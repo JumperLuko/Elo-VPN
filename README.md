@@ -1,0 +1,246 @@
+# Elo
+
+**A private network between friends, with nobody in the middle.** Elo joins Linux computers in different homes as if they were on the same local network, to play, share files or reach any service. The connection goes straight from one PC to the other, encrypted by WireGuard in the Linux kernel.
+
+There is no account, no company server that knows your network, and no relay that carries your traffic.
+
+<p align="center">
+  <img src="docs/images/window.png" width="300" alt="Elo window with two networks and the friends of each one">
+  &nbsp;&nbsp;
+  <img src="docs/images/invite.png" width="330" alt="Invitation dialog with the code to send and the field for the reply">
+</p>
+
+- [Install](#install)
+- [How to use](#how-to-use)
+- [How it works](#how-it-works)
+- [Connection methods](#connection-methods)
+- [Invitations](#invitations)
+- [Encryption](#encryption)
+- [Protection of your PC](#protection-of-your-pc)
+- [Updates](#updates)
+- [Limits](#limits)
+- [Command line](#command-line)
+- [Build and test](#build-and-test)
+
+## Install
+
+| You want | Command |
+|---|---|
+| Install or update | `curl -fsSL https://raw.githubusercontent.com/Kxinha/Elo-VPN/main/install.sh \| sh` |
+| Download from GitLab | `curl -fsSL https://gitlab.com/kxinha/Elo-VPN/-/raw/main/install.sh \| ELO_MIRROR=gitlab sh` |
+| A certain version | `curl -fsSL https://raw.githubusercontent.com/Kxinha/Elo-VPN/main/install.sh \| ELO_VERSION=0.4.0 sh` |
+| Remove, keep networks and keys | `curl -fsSL https://raw.githubusercontent.com/Kxinha/Elo-VPN/main/install.sh \| sh -s -- uninstall` |
+| Remove everything | `curl -fsSL https://raw.githubusercontent.com/Kxinha/Elo-VPN/main/install.sh \| sh -s -- uninstall --purge` |
+
+The installer picks the package of your system, checks its SHA256, checks the signature of the release when OpenSSL 3 is present, and hands the package to your package manager. The packages are also on the release pages of [GitHub](https://github.com/Kxinha/Elo-VPN/releases) and [GitLab](https://gitlab.com/kxinha/Elo-VPN/-/releases).
+
+| Package | Tested on |
+|---|---|
+| `.pkg.tar.zst` | Arch Linux |
+| `.deb` | Debian 12 and 13, Ubuntu 22.04, 24.04 and 26.04 |
+| `.rpm` | Fedora 43, 44 and 45, openSUSE Leap 15.6 and 16.0, openSUSE Tumbleweed, AlmaLinux 9 and 10 |
+
+Each of these was installed, used, updated from inside the app and removed in a container with its own systemd. Fedora 45 (SELinux enforcing, firewalld) and Ubuntu 24.04 (ufw) were also connected to each other as virtual machines, and restarted. Derivatives should work the same way. AlmaLinux 9 needs the EPEL repository, for Qt 6.
+
+Elo needs a 64 bit x86 PC, systemd, and a kernel with WireGuard and VXLAN (every distro above has both). On GNOME the tray icon needs the AppIndicator extension; without it, open Elo from the menu of applications.
+
+## How to use
+
+1. Press **New network** and give it a name.
+2. Copy the invitation and send it to your friend in a private chat.
+3. Your friend presses **Join**, pastes the invitation, and sends you the reply code that appears.
+4. You paste the reply and press **Let in**. That is all: both PCs see each other.
+
+One invitation works for all your friends. Each new member needs only one exchange of codes, with the owner of the network. The other members are introduced automatically, and they keep finding each other even when the owner is offline.
+
+If the owner's PC can be reached from the Internet, the reply code is not needed: the request shows up in the owner's window with an **Accept** button.
+
+Every PC gets a fixed address that starts with `10.66`. Use it in games and programs as you would use an address of your local network. A double click on a friend copies it.
+
+<p align="center">
+  <img src="docs/images/join.png" width="330" alt="Reply code that the new member sends back">
+  &nbsp;&nbsp;
+  <img src="docs/images/settings.png" width="330" alt="Settings with the list of allowed ports">
+</p>
+
+## How it works
+
+```mermaid
+flowchart LR
+  subgraph A[Your PC]
+    G1[Game or program] --> V1[elo0<br>virtual network]
+    V1 --> W1[elowg0<br>WireGuard]
+    S1[elod<br>finds the path]
+  end
+  subgraph B[PC of your friend]
+    W2[elowg0<br>WireGuard] --> V2[elo0<br>virtual network]
+    V2 --> G2[Game or program]
+    S2[elod<br>finds the path]
+  end
+  W1 <== encrypted, direct ==> W2
+  S1 <-. signed probes .-> S2
+```
+
+Elo has four small parts:
+
+| Part | What it does |
+|---|---|
+| `elod` | Service in C. Creates the network, finds a path to each friend, and then sleeps. It runs as a user of its own, never as root, with only two network capabilities. It starts with the app and ends with it. |
+| Linux kernel | Carries all the traffic. WireGuard encrypts it, and VXLAN on top gives you a network with broadcasts, so games find matches of friends by themselves. |
+| `elo` | Tray icon in C, without libraries. |
+| `elo-window` | Qt 6 window. It exists only while it is open. |
+
+Since the kernel does the heavy work, the service has nothing to do once friends are connected. In the lab it used about 150 KB of memory of its own and no measurable CPU with 1.6 Gbit/s passing through the network, the tray icon used 64 KB, and Elo added about 0.1 ms of delay.
+
+### What leaves your PC
+
+- **STUN**: your PC asks Google (`stun.l.google.com`) and Cloudflare (`stun.cloudflare.com`, `turn.cloudflare.com`) "from which address do you see me?". They see your IP address and port, which any website also sees. They learn nothing about your networks, codes or friends. Without this question a PC behind a router cannot know its own public port.
+- **Updates**: the window asks GitHub and GitLab for the newest version when it opens. You can turn this off.
+- **Your router** is asked to open a port for Elo. That request does not leave your home.
+- **Everything else goes only to your friends.**
+
+## Connection methods
+
+Most homes sit behind a router, and many behind a second one at the provider (CGNAT). Those let traffic out, but refuse what comes in uninvited. The way around it is to have both sides call at the same time: each router sees an outgoing call and lets the answer in.
+
+`elod` tries the methods below by itself, several at the same time, and keeps the best path that answers.
+
+| # | Method | When it helps |
+|---|---|---|
+| 1 | Local network | Both PCs are in the same house |
+| 2 | Direct IPv6 | Both have IPv6. There is no address translation to get around |
+| 3 | IPv6 through UDP port 500 | Routers that block IPv6 calls but let IKE through |
+| 4 | Port opened by the router (PCP, NAT-PMP, UPnP) | The router accepts requests to open a port |
+| 5 | UDP hole punching, IPv4 | The usual case, also behind CGNAT |
+| 6 | Port prediction | A router that changes ports in a regular order |
+| 7 | 256 ports against guesses | One of the two routers uses a random port for every connection |
+| 8 | TCP hole punching | UDP is blocked in one of the networks |
+
+The probes leave from the very port that WireGuard uses, so the opening they make in the router is the one that the traffic needs. In the lab a usual connection takes less than a second, TCP takes 1 to 4 seconds, and the many ports method about 15 to 30 seconds.
+
+There is no method 9 that uses somebody else's server. When both networks refuse all of these, Elo says so. See [Limits](#limits).
+
+## Invitations
+
+```mermaid
+sequenceDiagram
+  participant O as Owner
+  participant N as New member
+  participant M as Other members
+  O->>N: Invitation (private chat)
+  N->>O: Reply, encrypted (private chat)
+  Note over O: Lets the new member in<br>and signs the new member list
+  O-->>N: Both probe each other, and connect
+  O->>M: New member list and addresses (inside the tunnels)
+  M-->>N: Connect directly
+```
+
+**The invitation is a card, not a secret message.** It is text that starts with `elo-`, with a checksum that catches copying mistakes. It contains the name and public key of the network, the name, public key and addresses of the owner, and a random 128 bit secret. It is not encrypted, so whoever gets it can read the IP address of the owner. Send it in a private chat and do not post it in public.
+
+**An invitation alone lets nobody in.** The owner always decides, by pasting the reply or by pressing **Accept**.
+
+**The reply is encrypted** with a key made from the secret in the invitation. Only those who have the invitation can read the address of the new member.
+
+**The member list is signed by the owner.** Members pass it to each other, but nobody else can change it. Every list has a number, and an older one never replaces a newer one.
+
+**To cancel invitations**, right click the network and choose **Cancel old invitations**. Removing a member does the same by itself.
+
+A network can have up to 32 members, and each PC can be in up to 8 networks. Members of one network do not see those of another.
+
+## Encryption
+
+| What | How |
+|---|---|
+| Traffic between PCs | WireGuard: ChaCha20-Poly1305, with new session keys about every 2 minutes |
+| Agreement on the keys | Curve25519, in the Noise IK handshake of WireGuard. The private key is created on your PC and never leaves it |
+| Probes that look for a path | 128 bit keyed BLAKE2b, with a key that only the two PCs can compute |
+| Reply code | XChaCha20-Poly1305, with a key from the invitation |
+| Member list | EdDSA signature (Curve25519, BLAKE2b) of the owner |
+| Releases | Ed25519 signature, checked by the app before it installs |
+
+The traffic uses the WireGuard of the Linux kernel, unchanged. The other parts use [Monocypher](https://monocypher.org) 4.0.3, included in `vendor/`. Elo has no cryptography of its own, but the way it puts these parts together is new code that **has not been audited by third parties**.
+
+Your virtual address and hardware address are computed from your public key, so a member cannot take the address of another one.
+
+## Protection of your PC
+
+A friend is not a stranger, but the PC of a friend can be infected. With **Protect this PC** on, which is the default:
+
+- friends reach only the ports that you allow, for TCP, UDP or both;
+- answers to connections that you started, `ping`, and the search for games still work;
+- nothing passes through your PC to your home network, or from one friend to another.
+
+Allow the port of a game only on the PC that hosts it. For example, `25565` for Minecraft Java.
+
+If the system uses firewalld or ufw, Elo opens only what it needs while it is open, and undoes it when you quit.
+
+Only the person logged in at the PC, and root, can give orders to the service.
+
+## Updates
+
+<p align="center"><img src="docs/images/update.png" width="330" alt="Update dialog with what is new and the button to install"></p>
+
+When a new version comes out, a button shows up in the window. Press **Update**, type the password of the system, and Elo downloads, installs and opens again by itself. Your networks, keys and ports stay as they are.
+
+**The site is not trusted, the signature is.** Every release has a list of its files signed with a key that is only on the maintainer's computer. The public half is built into Elo. If somebody breaks into GitHub or GitLab and publishes a changed package, Elo refuses it. The check happens in the window and again as root right before the installation, which also refuses versions that are not newer.
+
+GitHub and GitLab are asked at the same time, and one is enough. To check only when you want, turn off **Updates** in the settings.
+
+To check a release by hand:
+
+```sh
+printf -- '-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEACCNkvNoRlGDDMkC3THKO9n6DkgBsJ7RmFPY1xqDcV5M=\n-----END PUBLIC KEY-----\n' > elo.pem
+openssl pkeyutl -verify -pubin -inkey elo.pem -rawin -in SHA256SUMS -sigfile SHA256SUMS.sig
+sha256sum --ignore-missing -c SHA256SUMS
+```
+
+## Limits
+
+- **Some pairs of networks cannot connect.** If both routers use a random port for every connection and there is no IPv6 on both sides, no direct method works, and Elo has no relay on purpose. The window tells you when this happens. Turning on IPv6 in both routers, or a public IP address on one side, solves it.
+- **Friends see your IP address.** That is what a direct connection means. Use Elo with people you know.
+- **It is not a VPN to hide on the Internet.** Your browsing keeps going out through your own provider.
+- **Linux only**, for now.
+- **After a change of address**, for example a new Wi-Fi, friends with a difficult router can take up to two minutes to find you again.
+- **If everybody in a network changes address while all are offline**, somebody has to exchange codes again.
+
+## Command line
+
+`elod` talks to the service that is running.
+
+| Command | What it does |
+|---|---|
+| `elod status` | Everything about the network, as JSON |
+| `elod on`, `elod off` | Connect, disconnect |
+| `elod create NAME` | New network |
+| `elod paste CODE` | Use an invitation or a reply |
+| `elod allow 25565` | Allow a port, TCP and UDP |
+| `elod allow tcp/80,8000-8010` | Several ports, only TCP |
+| `elod deny 25565` | Close it again |
+| `elod --help` | All the others |
+
+## Build and test
+
+You need a C and C++ compiler, `make`, `pkg-config` and the Qt 6 development files.
+
+```sh
+make                 # service, tray icon and window
+make LIBC=1          # tray icon linked to the C library, for other architectures
+sudo make install
+sudo systemctl enable --now elo.socket
+```
+
+A copy installed this way does not update itself. `packaging/build.sh` makes the packages.
+
+| Test | What it checks |
+|---|---|
+| `make check` | The connection lab: private networks with routers of several kinds, no root needed. Includes the window, clicked from start to end |
+| `tests/distros.sh` | Install, use, update and remove in 14 distros |
+| `tests/podman.sh` | Two PCs with systemd and firewalld, the window used with a mouse |
+| `pkexec sh tests/root.sh build/elod` | The cases that need real root |
+| `tests/fuzz.c` | Damaged and hostile codes |
+
+Found a problem? Open an issue on [GitHub](https://github.com/Kxinha/Elo-VPN/issues) or [GitLab](https://gitlab.com/kxinha/Elo-VPN/-/issues). Please do not paste invitation codes there, since they contain your IP address.
+
+## License
+
+[MIT](LICENSE). Monocypher has its [own license](vendor/LICENCE.md) (BSD 2 clause or CC0).

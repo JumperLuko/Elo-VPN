@@ -1,0 +1,23 @@
+"""The tray on a private session bus, with a made up panel and service."""
+import json, os, signal, subprocess as sp, sys, time
+D = sys.argv[1]; env = dict(os.environ, ELO_SOCK=f'{D}/t.sock', ELO_WINDOW='/bin/sleep-not-here', HOME=D, XDG_CONFIG_HOME=f'{D}/cfg', XDG_RUNTIME_DIR=D, LANG=sys.argv[2])
+os.makedirs(f'{D}/cfg', exist_ok=True); here = os.path.dirname(os.path.abspath(__file__))
+log = open(f'{D}/svc.log', 'w+'); svc = sp.Popen([sys.executable, f'{here}/fake_service.py', f'{D}/t.sock', 'full'], stdout=log)
+time.sleep(.5); tray = sp.Popen([f'{here}/../build/elo', '--tray'], env=env); time.sleep(.6)
+bad = 0
+def ok(n, v, x=''):
+    global bad; bad += not v; print('PASS' if v else 'FAIL', n, x)
+def call(*a): return sp.run(['busctl', '--user', '--json=short', '--', *a], text=True, capture_output=True, env=env).stdout
+N = 'com.kxinha.Elo'
+def prop(p): return json.loads(call('get-property', N, '/StatusNotifierItem', 'org.kde.StatusNotifierItem', p) or '{"data":null}')['data']
+def labels(): return {i['data'][0]: {k: v['data'] for k, v in i['data'][1].items()} for i in json.loads(call('call', N, '/MenuBar', 'com.canonical.dbusmenu', 'GetLayout', 'iias', '0', '-1', '0'))['data'][1][2]}
+def click(i): call('call', N, '/MenuBar', 'com.canonical.dbusmenu', 'Event', 'isvu', str(i), 'clicked', 's', '', '0'); time.sleep(.3)
+ok('icon', prop('IconName') == 'elo-vpn-up-symbolic', prop('IconName')); ok('tooltip', '2' in str(prop('ToolTip')), prop('ToolTip')[-1])
+m = labels(); ok('menu', len(m) == 7, [v.get('label') for v in m.values()])
+click(4); log.seek(0); ok('disconnect reaches the service', 'off' in log.read())
+click(5); f = f'{D}/cfg/autostart/elo.desktop'; ok('start with system on', os.path.exists(f) and '--tray' in open(f).read()); click(5); ok('and off', not os.path.exists(f))
+mem = {l.split(':')[0]: int(l.split()[1]) for l in open(f'/proc/{tray.pid}/smaps_rollup') if 'kB' in l}; print('INFO tray memory', mem['Rss'], 'kB')
+svc.terminate(); svc.wait(); time.sleep(.3); ok('service gone', prop('IconName') == 'elo-vpn-off-symbolic'); 
+svc = sp.Popen([sys.executable, f'{here}/fake_service.py', f'{D}/t.sock', 'full'], stdout=log); time.sleep(5.5); ok('service back', prop('IconName') == 'elo-vpn-up-symbolic')
+click(7); log.seek(0); ok('quit reaches the service', 'quit' in log.read()); svc.terminate(); time.sleep(1.5); ok('tray closed', tray.poll() == 0)
+sys.exit(bad)

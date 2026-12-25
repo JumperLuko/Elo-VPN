@@ -1,0 +1,69 @@
+# Elo build.
+#   make            service, tray and window
+#   make LIBC=1     tray linked to the system C library (any architecture)
+#   make check      the network lab (needs no root)
+#   make install DESTDIR=... PREFIX=/usr
+PREFIX ?= /usr
+CC ?= cc
+WARN = -Wall -Wextra -Wshadow -Wformat=2
+SVC_CFLAGS = -D_GNU_SOURCE -Os -std=gnu11 $(WARN) -fstack-protector-strong -fPIE -ffunction-sections -fdata-sections
+ifeq ($(findstring FORTIFY,$(CPPFLAGS) $(CFLAGS)),)
+SVC_CFLAGS += -D_FORTIFY_SOURCE=2
+endif
+SVC = src/elod.c src/nl.c src/code.c src/helper.c vendor/monocypher.c vendor/monocypher-ed25519.c
+
+TRAY_BASE = -Os -std=gnu11 $(WARN) -Wno-unused-function -fno-asynchronous-unwind-tables -fno-unwind-tables \
+            -fno-ident -ffunction-sections -fdata-sections
+ifeq ($(LIBC),1)
+TRAY_CFLAGS = $(TRAY_BASE) -DELO_LIBC -D_FORTIFY_SOURCE=2 -fstack-protector-strong
+TRAY_LDFLAGS = -Wl,--gc-sections -Wl,-z,relro,-z,now -s
+else
+TRAY_CFLAGS = $(TRAY_BASE) -ffreestanding -fno-builtin -fno-stack-protector -fno-pie \
+              -fno-tree-loop-distribute-patterns -fcf-protection=none
+TRAY_LDFLAGS = -nostdlib -static -no-pie -Wl,--gc-sections -Wl,--build-id=none \
+               -Wl,-z,noexecstack -Wl,-z,norelro -s
+endif
+
+# The window needs Qt 6 Widgets; without it the rest is still built.
+QT_CFLAGS := $(shell pkg-config --cflags Qt6Widgets 2>/dev/null)
+QT_LIBS := $(shell pkg-config --libs Qt6Widgets 2>/dev/null)
+MOC := $(firstword $(wildcard $(shell pkg-config --variable=libexecdir Qt6Core 2>/dev/null)/moc /usr/lib/qt6/moc /usr/lib/qt6/libexec/moc /usr/lib64/qt6/libexec/moc))
+
+all: build/elod build/elo $(if $(QT_LIBS),build/elo-window)
+build/window.moc: src/window.cpp
+	@mkdir -p build
+	$(MOC) $< -o $@
+build/elo-window: src/window.cpp src/elo.h build/window.moc
+	$(CXX) $(CPPFLAGS) -O2 $(CXXFLAGS) -std=c++17 -fPIC $(WARN) -Ibuild $(QT_CFLAGS) -o $@ $< $(LDFLAGS) $(QT_LIBS) -s
+build/elo: src/elo.c src/rt.h src/dbus.h
+	@mkdir -p build
+	$(CC) $(TRAY_CFLAGS) -o $@ src/elo.c $(TRAY_LDFLAGS)
+build/elod: $(SVC) src/elo.h src/update_key.h vendor/monocypher.h
+	@mkdir -p build
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(SVC_CFLAGS) -o $@ $(SVC) $(LDFLAGS) -pie -Wl,--gc-sections -Wl,-z,relro,-z,now -s
+build/t_window: tests/t_window.cpp src/window.cpp build/window.moc
+	$(CXX) -O1 -g -fsanitize=address,undefined -std=c++17 -fPIC -Ibuild $(QT_CFLAGS) -o $@ $< $(QT_LIBS) $(shell pkg-config --cflags --libs Qt6Test)
+check: build/elod build/t_window
+	tests/run.sh $(CURDIR)/build/elod
+	LAB=lab2.py tests/run.sh $(CURDIR)/build/elod firewall return rejoin net two_nets reach fraud window router pcp
+clean:
+	rm -rf build
+.PHONY: all check clean
+
+LIBDIR = $(DESTDIR)$(PREFIX)/lib
+SHARE = $(DESTDIR)$(PREFIX)/share
+install: all
+	install -Dm755 build/elo $(DESTDIR)$(PREFIX)/bin/elo
+	install -Dm755 build/elod $(DESTDIR)$(PREFIX)/bin/elod
+	if [ -f build/elo-window ]; then install -Dm755 build/elo-window $(LIBDIR)/elo/elo-window; fi
+	install -Dm755 data/elo-firewall $(LIBDIR)/elo/elo-firewall
+	install -Dm755 data/elo-update $(LIBDIR)/elo/elo-update
+	install -Dm644 data/com.kxinha.elo.policy $(SHARE)/polkit-1/actions/com.kxinha.elo.policy
+	install -Dm644 data/elo.socket $(LIBDIR)/systemd/system/elo.socket
+	install -Dm644 data/elo.service $(LIBDIR)/systemd/system/elo.service
+	install -Dm644 data/elo-networkmanager.conf $(LIBDIR)/NetworkManager/conf.d/elo.conf
+	install -Dm644 data/elo.desktop $(SHARE)/applications/elo.desktop
+	for i in elo-vpn elo-vpn-off-symbolic elo-vpn-on-symbolic elo-vpn-up-symbolic; do install -Dm644 assets/icons/$$i.svg $(SHARE)/icons/hicolor/scalable/apps/$$i.svg; done
+	install -Dm644 LICENSE $(SHARE)/licenses/elo/LICENSE
+	install -Dm644 vendor/LICENCE.md $(SHARE)/licenses/elo/MONOCYPHER
+.PHONY: install

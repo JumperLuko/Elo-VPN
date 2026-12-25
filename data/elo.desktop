@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Elo
+GenericName=Virtual Network
+GenericName[pt_BR]=Rede virtual
+Comment=Direct network between friends, with no servers in the middle
+Comment[pt_BR]=Rede direta entre amigos, sem servidores no meio
+Exec=elo
+Icon=elo-vpn
+Terminal=false
+Categories=Network;P2P;
+Keywords=vpn;lan;p2p;friends;amigos;jogos;

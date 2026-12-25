@@ -1,0 +1,39 @@
+#!/bin/sh
+# Lets Elo through the firewall of the system, only while Elo is open and
+# never in its saved settings. Elo has its own rules on what friends reach.
+state=/run/elo-firewall
+fw() { busctl call org.fedoraproject.FirewallD1 /org/fedoraproject/FirewallD1 org.fedoraproject.FirewallD1.zone "$@" 2>/dev/null; }
+undo() {
+  [ -f "$state" ] || return 0
+  read -r kind port zone <"$state"
+  rm -f "$state"
+  case $kind in
+    firewalld)
+      for i in elo0 elowg0; do fw removeInterface ss trusted $i; done
+      fw removePort sss "$zone" "$port" udp ;;
+    ufw)
+      for i in elo0 elowg0; do ufw delete allow in on $i; done
+      ufw delete allow "$port/udp" ;;
+  esac
+} >/dev/null
+case $1 in
+  up)
+    undo
+    port=$(/usr/bin/elod status | sed -n 's/.*"port":\([0-9]*\),.*/\1/p')
+    [ -n "$port" ] || exit 0
+    if systemctl -q is-active firewalld; then
+      dev=$(ip route show default | sed -n 's/.* dev \([^ ]*\).*/\1/p' | head -n1)
+      zone=$(fw getZoneOfInterface s "$dev" | sed 's/^s "\(.*\)"$/\1/')
+      [ -n "$zone" ] || zone=$(busctl call org.fedoraproject.FirewallD1 /org/fedoraproject/FirewallD1 org.fedoraproject.FirewallD1 getDefaultZone | sed 's/^s "\(.*\)"$/\1/')
+      echo "firewalld $port $zone" >"$state"
+      for i in elo0 elowg0; do fw changeZoneOfInterface ss trusted $i; done
+      # strangers get no answer here: WireGuard only talks to known keys
+      fw addPort sssi "$zone" "$port" udp 0
+    elif command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q '^Status: active'; then
+      echo "ufw $port -" >"$state"
+      for i in elo0 elowg0; do ufw allow in on $i; done
+      ufw allow "$port/udp"
+    fi >/dev/null ;;
+  down) undo ;;
+esac
+exit 0

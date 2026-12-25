@@ -1,0 +1,70 @@
+/* elo.h: what the parts of the Elo service share. */
+#ifndef ELO_H
+#define ELO_H
+#include <netinet/in.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <sys/socket.h>
+
+#define ELO_VERSION "0.4.0"
+#define IF_NET "elo0"    /* the virtual network, what games and programs see */
+#define IF_WG "elowg0"   /* the encrypted tunnel under it */
+#define VX_PORT 47711    /* VXLAN, only ever seen inside the tunnel */
+#define CTL_PORT 47710   /* service to service messages, inside the tunnel */
+
+/* an address and a UDP or TCP port; IPv4 uses the first 4 bytes of a */
+struct ep { uint8_t v6, a[16]; uint16_t port; };
+
+int ep_eq(const struct ep *x, const struct ep *y);
+int ep_same_ip(const struct ep *x, const struct ep *y);
+socklen_t ep_sa(const struct ep *e, struct sockaddr_storage *ss);
+int ep_from_sa(struct ep *e, const void *sa);
+int ep_parse(struct ep *e, const char *ip, int port);
+const char *ep_ip(const struct ep *e);  /* static buffer */
+int ep_public(const struct ep *e);      /* reachable address of the Internet */
+
+/* ---- nl.c: rtnetlink and WireGuard generic netlink ---- */
+int nl_open(void);
+int nl_ifindex(const char *name);
+int nl_link_del(const char *name);
+int nl_link_wg(const char *name);
+int nl_link_vxlan(const char *name, uint32_t local, const uint8_t mac[6], int under);
+int nl_link_up(const char *name, int mtu);
+int nl_addr4(int ifindex, uint32_t ip, int plen, uint32_t brd);
+int nl_neigh(int ifindex, uint32_t ip, const uint8_t mac[6], int add);
+int nl_fdb(int ifindex, const uint8_t mac[6], uint32_t dst, int add);
+int nl_wg_device(int ifindex, const uint8_t key[32], uint16_t port);
+#define NL_NO_ADDR 0xffffffffu
+/* e and allowed (0) may be left out, NL_NO_ADDR takes the address away; keepalive < 0 = leave */
+int nl_wg_peer(int ifindex, const uint8_t pub[32], const struct ep *e, uint32_t allowed, int keepalive);
+int nl_wg_peer_del(int ifindex, const uint8_t pub[32]);
+typedef void (*wg_cb)(const uint8_t pub[32], const struct ep *e, int64_t handshake, uint64_t rx, uint64_t tx);
+int nl_wg_dump(int ifindex, wg_cb cb);
+
+/* ---- code.c: addresses, cards and the codes friends exchange ---- */
+enum { K_LAN = 1, K_V6, K_V4, K_MAPPED, K_V6IKE, K_SEEN };
+#define CODE_CAND 6
+#define NAME_MAX_LEN 32
+#define F_HARD 1      /* the NAT picks another port for every destination */
+#define F_NOUDP 2     /* UDP does not get out */
+struct card {
+    uint8_t pub[32], flags, n;
+    int16_t delta;         /* how far apart a hard NAT puts two ports */
+    uint16_t port, tcp;
+    uint32_t stamp;        /* seconds since 1970, the newest card wins */
+    struct { uint8_t kind; struct ep e; } c[CODE_CAND];
+    char name[NAME_MAX_LEN + 1];
+};
+#define CARD_MAX 256
+#define BLOB_MAX 330
+#define CODE_MAX 560
+int card_pack(const struct card *c, uint8_t out[CARD_MAX]);
+int card_unpack(struct card *c, const uint8_t *b, int n);
+void code_write(const uint8_t *b, int n, char out[CODE_MAX]);
+int code_read(uint8_t out[BLOB_MAX], const char *text);
+void name_clean(char *s);
+
+/* ---- helper.c: runs in a short lived child process ---- */
+void helper_run(int out, uint16_t port, const char *stun);
+
+#endif

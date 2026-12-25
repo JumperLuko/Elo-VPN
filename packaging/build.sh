@@ -1,0 +1,135 @@
+#!/usr/bin/env bash
+# Builds everything of a release in dist/:
+#
+#   elo-vpn-V.tar.gz                 source
+#   elo-vpn-V-1-x86_64.pkg.tar.zst   Arch and derivatives
+#   elo-vpn_V-1_amd64.deb            Debian, Ubuntu and derivatives
+#   elo-vpn-V-1.x86_64.rpm           Fedora, openSUSE and the others
+#   install.sh, CHANGES.txt, SHA256SUMS
+#
+# The programs are compiled once, in a container of Ubuntu 22.04: the oldest
+# Qt 6 and C library that Elo supports, so the same files run on every newer
+# system. Needs podman, bsdtar, dpkg-deb and rpmbuild, and no root.
+# packaging/sign.sh signs the result.
+#
+# For the tests: ELO_AS=9.9.9 pretends to be another version, ELO_KEY=<hex>
+# builds in another release key, OUT=dir writes somewhere else.
+set -euo pipefail
+top=$(cd "$(dirname "$0")/.." && pwd)
+cd "$top"
+die() { echo "build: $*" >&2; exit 1; }
+version=$(sed -n 's/^#define ELO_VERSION "\(.*\)".*/\1/p' src/elo.h)
+grep -q "^#define ELO_VERSION \"$version\"" src/elo.c || die "src/elo.c has another version"
+sed -n "/^## $version\$/,/^## /p" CHANGELOG.md | sed '/^## /d' | sed 's/^- //; /^$/d' > /tmp/elo-changes.$$
+[ -s /tmp/elo-changes.$$ ] || die "CHANGELOG.md says nothing about $version"
+[ -n "${ELO_AS:-}${ELO_KEY:-}${ALLOW_DIRTY:-}" ] || [ -z "$(git status --porcelain)" ] || die "commit first (or ALLOW_DIRTY=1)"
+export SOURCE_DATE_EPOCH=$(git log -1 --format=%ct 2>/dev/null || date +%s)
+out=${OUT:-$top/dist}
+work=$(mktemp -d "${TMPDIR:-/tmp}/elo-build.XXXXXX")
+trap 'rm -rf "$work" /tmp/elo-changes.$$' EXIT
+rm -rf "$out"; mkdir -p "$out"
+
+mkdir "$work/tree"
+git ls-files -co --exclude-standard -z | while IFS= read -r -d '' f; do [ ! -e "$f" ] || printf '%s\0' "$f"; done | tar --null -T - -cf - | tar -C "$work/tree" -xf -
+if [ -n "${ELO_AS:-}" ]; then
+  sed -i "s/^#define ELO_VERSION \"$version\"/#define ELO_VERSION \"$ELO_AS\"/" "$work"/tree/src/elo.[ch]
+  version=$ELO_AS
+fi
+[ -z "${ELO_KEY:-}" ] || sed -i "s/^#define ELO_UPDATE_KEY .*/#define ELO_UPDATE_KEY \"$ELO_KEY\"/" "$work/tree/src/update_key.h"
+name=elo-vpn-$version
+mv "$work/tree" "$work/$name"
+tar -C "$work" --sort=name --mtime="@$SOURCE_DATE_EPOCH" --owner=0 --group=0 --numeric-owner -cf - "$name" | gzip -9n > "$out/$name.tar.gz"
+
+image=localhost/elo-build:22.04
+podman image exists $image || podman build -q -t $image - <<'D'
+FROM docker.io/library/ubuntu:22.04
+RUN export DEBIAN_FRONTEND=noninteractive; apt-get -qq update && apt-get -qq install -y --no-install-recommends gcc g++ make pkg-config qt6-base-dev libgl-dev binutils && rm -rf /var/lib/apt/lists/*
+D
+podman run --rm --network none -v "$work/$name:/src:Z" -w /src $image make -j4 -s all QT_CFLAGS="-I/usr/include/x86_64-linux-gnu/qt6 -I/usr/include/x86_64-linux-gnu/qt6/QtCore -I/usr/include/x86_64-linux-gnu/qt6/QtGui -I/usr/include/x86_64-linux-gnu/qt6/QtWidgets" QT_LIBS="-lQt6Widgets -lQt6Gui -lQt6Core"
+stage=$work/stage
+make -s -o all -C "$work/$name" DESTDIR="$stage" install
+find "$stage" -exec touch -h -d "@$SOURCE_DATE_EPOCH" {} +
+libc=$(objdump -T "$stage"/usr/bin/elod "$stage"/usr/lib/elo/elo-window | grep -o 'GLIBC_[0-9.]*' | sed 's/GLIBC_//' | sort -V | tail -1)
+qt=$(objdump -T "$stage"/usr/lib/elo/elo-window | grep -o 'Qt_6[0-9.]*' | sort -Vu | tail -1)
+echo "needs glibc $libc, Qt $qt"
+size=$(du -sk "$stage" | cut -f1)
+functions=$(sed '/^#/d' packaging/scripts.sh)
+summary='Direct virtual network between friends, with no servers in the middle'
+url=https://github.com/Kxinha/Elo-VPN
+who='Kxinha <110578985+Kxinha@users.noreply.github.com>'
+
+# ---- pacman
+a=$work/arch; cp -a "$stage" "$a"
+{ echo "$functions"; echo 'post_install() { elo_start; }
+post_upgrade() { elo_renew; }
+pre_remove() { elo_stop; }
+post_remove() { elo_gone; }'; } > "$a/.INSTALL"
+cat > "$a/.PKGINFO" <<P
+pkgname = elo-vpn
+pkgbase = elo-vpn
+xdata = pkgtype=pkg
+pkgver = $version-1
+pkgdesc = $summary
+url = $url
+builddate = $SOURCE_DATE_EPOCH
+packager = $who
+size = $((size * 1024))
+arch = x86_64
+license = MIT
+depend = glibc
+depend = gcc-libs
+depend = systemd
+depend = nftables
+depend = iproute2
+depend = curl
+depend = polkit
+depend = qt6-base
+optdepend = qt6-svg: the icon of the window on X11
+P
+(cd "$a" && LANG=C bsdtar -czf .MTREE --format=mtree --uid 0 --gid 0 --uname root --gname root --options='!all,use-set,type,uid,gid,mode,time,size,md5,sha256,link' .PKGINFO .INSTALL usr
+ LANG=C bsdtar --zstd -cf "$out/$name-1-x86_64.pkg.tar.zst" --uid 0 --gid 0 --uname root --gname root .PKGINFO .MTREE .INSTALL usr)
+
+# ---- deb
+d=$work/deb; cp -a "$stage" "$d"; mkdir -p "$d/DEBIAN" "$d/usr/share/doc/elo-vpn"
+{ cat LICENSE; echo; echo "vendor/monocypher (the cryptography library):"; echo; cat vendor/LICENCE.md; } > "$d/usr/share/doc/elo-vpn/copyright"
+rm -r "$d/usr/share/licenses"
+cat > "$d/DEBIAN/control" <<P
+Package: elo-vpn
+Version: $version-1
+Section: net
+Priority: optional
+Architecture: amd64
+Depends: libc6 (>= $libc), libstdc++6, libqt6widgets6t64 (>= 6.2) | libqt6widgets6 (>= 6.2), qt6-qpa-plugins, systemd, nftables, iproute2, curl, pkexec | policykit-1
+Recommends: qt6-wayland, qt6-svg-plugins | libqt6svg6
+Maintainer: $who
+Installed-Size: $size
+Homepage: $url
+Description: $summary
+ Elo joins the computers of friends in a private network over the Internet,
+ as if they were in the same room. The connection is direct and encrypted from
+ end to end by WireGuard in the kernel. There is no account, no central
+ service and no relay.
+P
+s() { { echo '#!/bin/sh'; echo "$functions"; echo "$2"; } > "$d/DEBIAN/$1"; chmod 755 "$d/DEBIAN/$1"; }
+s postinst '[ "$1" != configure ] || if [ -n "${2-}" ]; then elo_renew; else elo_start; fi'
+s prerm '[ "$1" != remove ] || elo_stop'
+s postrm 'elo_gone
+if [ "$1" = purge ]; then rm -rf /var/lib/private/elo /var/lib/elo; fi'
+(cd "$d" && find usr -type f -print0 | sort -z | xargs -0 md5sum > DEBIAN/md5sums)
+dpkg-deb --root-owner-group -Zxz --build "$d" "$out/elo-vpn_$version-1_amd64.deb" >/dev/null
+
+# ---- rpm (format 4 with xz: every rpm in use reads it)
+python3 -I - "$functions" packaging/elo-vpn.spec "$work/elo-vpn.spec" <<'P'
+import sys
+open(sys.argv[3], 'w').write(open(sys.argv[2]).read().replace('@FUNCTIONS@', sys.argv[1]))
+P
+rpmbuild --quiet --nodeps --define "_topdir $work/rpm" --define "stage $stage" --define "elo_version $version" --define "_buildhost elo" \
+  --define "_rpmformat 4" --define "_binary_payload w9.xzdio" --define "use_source_date_epoch_as_buildtime 1" --define "clamp_mtime_to_source_date_epoch 1" \
+  -bb "$work/elo-vpn.spec" > "$work/rpm.log" 2>&1 || { cat "$work/rpm.log"; die "rpmbuild"; }
+cp "$work"/rpm/RPMS/x86_64/elo-vpn-"$version"-1.x86_64.rpm "$out/"
+
+cp install.sh "$out/"
+if [ -n "${ELO_KEY:-}" ]; then sed -i "s|^KEY=.*|KEY='$(echo "302a300506032b6570032100$ELO_KEY" | xxd -r -p | base64)'|" "$out/install.sh"; fi
+cp /tmp/elo-changes.$$ "$out/CHANGES.txt"
+(cd "$out" && sha256sum -- elo-vpn* install.sh CHANGES.txt > SHA256SUMS)
+ls -l "$out"

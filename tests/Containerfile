@@ -1,0 +1,4 @@
+FROM docker.io/archlinux/archlinux:base
+RUN pacman -Syu --noconfirm --needed polkit curl procps-ng dbus nftables qt6-base iproute2 python iputils xorg-server-xvfb xorg-xauth openbox xdotool xclip imagemagick ttf-dejavu ttf-liberation firewalld && pacman -Scc --noconfirm
+RUN systemctl mask systemd-networkd-wait-online.service systemd-resolved.service
+CMD ["/sbin/init"]

@@ -1,0 +1,27 @@
+# What the packages run when they are installed and removed. build.sh copies
+# these functions into the scripts of each format.
+elo_start() { # the first time
+  systemctl enable elo.socket >/dev/null 2>&1 || :
+  if [ -d /run/systemd/system ]; then
+    systemctl daemon-reload || :
+    systemctl start elo.socket || :
+    if command -v nmcli >/dev/null 2>&1; then nmcli general reload conf >/dev/null 2>&1 || :; fi
+  fi
+}
+elo_renew() { # a new version: the tray icon and the window call the service again
+  systemctl enable elo.socket >/dev/null 2>&1 || :
+  if [ -d /run/systemd/system ]; then
+    # both at once: a tray icon that calls in between would start the service,
+    # and systemd does not open a socket whose service already runs
+    systemctl stop elo.socket elo.service || :
+    systemctl daemon-reload || :
+    systemctl start elo.socket || :
+  fi
+}
+elo_stop() {
+  if [ -d /run/systemd/system ]; then systemctl stop elo.socket elo.service || :; fi
+  systemctl disable elo.socket >/dev/null 2>&1 || :
+}
+elo_gone() {
+  if [ -d /run/systemd/system ]; then systemctl daemon-reload || :; fi
+}

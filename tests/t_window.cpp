@@ -1,0 +1,89 @@
+// Two windows, two real services: the whole way by clicking, from creating a
+// network to seeing each other online. Arguments: the two sockets.
+#define ELO_TEST
+#include "../src/window.cpp"
+#include <QtTest>
+#include <cstdio>
+static int bad;
+static void ok(const char *n, bool v) { bad += !v; printf("%s window: %s\n", v ? "PASS" : "FAIL", n), fflush(stdout); }
+static bool until(std::function<bool()> f, int ms = 8000)
+{
+    QElapsedTimer t;
+    for (t.start(); t.elapsed() < ms;) {
+        if (f()) return true;
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 30), QThread::msleep(5);
+    }
+    return f();
+}
+template <class D> static D *dialog(Window &w)
+{
+    D *d = nullptr;
+    until([&] {
+        for (auto *q : w.findChildren<QDialog *>()) if (auto *x = dynamic_cast<D *>(q)) d = x;
+        return d != nullptr;
+    });
+    return d;
+}
+int main(int argc, char **argv)
+{
+    QApplication app(argc, argv);
+    qputenv("ELO_SOCK", argv[1]);
+    Window a;
+    qputenv("ELO_SOCK", argv[2]);
+    Window b;
+    a.show(), b.show();
+    ok("both services answer", until([&] { return a.s->now["ready"].toBool() && b.s->now["ready"].toBool(); }));
+    a.create->click();
+    auto *n = dialog<NameDialog>(a);
+    n->e->setText("  Noite do Zé \"2\" "), n->go->click();
+    auto *i = dialog<InviteDialog>(a);
+    ok("invitation opens by itself", i && until([&] { return i->mine->text().startsWith("elo-"); }));
+    if (!i) return 1;
+    i->his->setText("elo-nonsense"), i->let->click();
+    ok("nonsense is explained", until([&] { return i->msg->text().contains("complete"); }));
+    i->his->setText(i->mine->text()), i->let->click();
+    ok("own invitation is explained", until([&] { return i->msg->text().contains("your own"); }));
+    i->copy->click();
+    b.join->click();
+    auto *j = dialog<JoinDialog>(b);
+    j->inv->setText("vem jogar!\n" + QGuiApplication::clipboard()->text() + "\n"), j->join->click();
+    ok("reply appears", until([&] { return j->two->isVisible() && j->rep->text().startsWith("elo-"); }));
+    j->copy->click();
+    i->his->setText(QGuiApplication::clipboard()->text()), i->let->click();
+    ok("friend is let in", until([&] { return i->msg->text().contains("is in"); }));
+    QPointer<JoinDialog> jp = j;
+    ok("the dialog of the friend closes alone", until([&] { return jp.isNull() || !jp->isVisible(); }, 15000));
+    auto up = [](Window &w) { return w.s->now["peers"].toArray()[0].toObject()["up"].toBool(); };
+    ok("both see each other", until([&] { return up(a) && up(b); }, 15000));
+    ok("name kept", b.tree->topLevelItem(0)->data(0, Data).toJsonObject()["name"] == "Noite do Zé \"2\"");
+    ok("delay measured", until([&] { return a.s->now["peers"].toArray()[0].toObject()["ms"].toInt(-1) >= 0; }));
+    i->close();
+    auto *st = new Settings(a.s, a.u, &a);
+    st->show(), st->port->setText("25565"), st->add->click();
+    ok("port allowed", until([&] { return st->list->count() == 1; }));
+    auto row = [&](const char *t) { return until([&] { return st->list->count() == 1 && st->list->item(0)->text() == t; }); };
+    ok("TCP and UDP together without choosing", row("TCP + UDP   25565"));
+    st->list->setCurrentRow(0), st->del->click();
+    ok("one click removes both", until([&] { return st->list->count() == 0; }));
+    st->proto->g->button(2)->click(), st->port->setText("7777 - 7778"), QTest::keyClick(st->port, Qt::Key_Return);
+    ok("only UDP", row("UDP   7777-7778"));
+    ok("the choice stays", st->proto->g->checkedId() == 2);
+    st->proto->g->button(1)->click(), st->port->setText("7777-7778"), st->add->click();
+    ok("TCP joins the same line", row("TCP + UDP   7777-7778"));
+    st->proto->g->button(0)->click(), st->port->setText("80 81;82,  90 – 95"), st->add->click();
+    ok("several at once", until([&] { return st->list->count() == 5 && st->list->item(4)->text() == "TCP + UDP   90-95"; }) && st->port->text().isEmpty());
+    st->list->setCurrentRow(4), st->list->setFocus(), QTest::keyClick(st->list, Qt::Key_Delete);
+    ok("Delete key", until([&] { return st->list->count() == 4; }));
+    st->port->setText("99999"), st->add->click();
+    ok("bad port explained", until([&] { return st->msg->text().contains("65535"); }));
+    QTest::keyClick(st->port, Qt::Key_Backspace);
+    ok("the error goes away on typing", !st->msg->isVisible());
+    st->close();
+    b.power->click();
+    ok("disconnect", until([&] { return !b.s->now["on"].toBool() && !up(a); }));
+    b.power->click();
+    ok("connect again", until([&] { return up(a) && up(b); }, 20000));
+    a.order("leave " + a.s->now["nets"].toArray()[0].toObject()["id"].toString());
+    ok("deleted network", until([&] { return a.s->now["nets"].toArray().isEmpty() && b.s->now["nets"].toArray()[0].toObject()["state"] == "out"; }));
+    return bad;
+}

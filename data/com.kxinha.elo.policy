@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN" "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+  <vendor>Elo</vendor>
+  <vendor_url>https://github.com/Kxinha/Elo-VPN</vendor_url>
+  <icon_name>elo-vpn</icon_name>
+  <action id="com.kxinha.elo.update">
+    <description>Install a new version of Elo</description>
+    <description xml:lang="pt_BR">Instalar uma nova versão do Elo</description>
+    <message>Elo needs your permission to install the new version</message>
+    <message xml:lang="pt_BR">O Elo precisa da sua permissão para instalar a nova versão</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/elo/elo-update</annotate>
+  </action>
+</policyconfig>

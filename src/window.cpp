@@ -1,0 +1,1171 @@
+// The Elo window. It only exists while it is open: everything it shows comes
+// from the service through a local socket, and closing it frees its memory.
+#include <QtWidgets>
+#include <csignal>
+#include <cerrno>
+#include <deque>
+#include <functional>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <unistd.h>
+#include "elo.h"
+
+static bool pt;
+static QString T(const char *en, const char *por) { return QString::fromUtf8(pt ? por : en); }
+
+// The look: soft dark surfaces and light text, no strong colour anywhere. The
+// one thing that calls for attention is the light button of each screen.
+namespace look {
+static const QColor back(0x18, 0x19, 0x1c), card(0x21, 0x23, 0x27), over(0x29, 0x2b, 0x30), raised(0x2f, 0x32, 0x38), line(0x2c, 0x2e, 0x34),
+    text(0xf0, 0xf0, 0xf2), soft(0xa6, 0xa8, 0xb0), faint(0x74, 0x77, 0x80), trouble(0xe5, 0x9a, 0x9a);
+static const char *const sheet = R"(
+QPushButton { background: #2f3238; color: #f0f0f2; border: 1px solid transparent; border-radius: 9px; padding: 8px 16px; font-weight: 600; }
+QPushButton:hover { background: #383b42; } QPushButton:pressed { background: #292b30; } QPushButton:focus { border-color: #747780; }
+QPushButton:disabled { background: #25272b; color: #6a6d75; }
+QPushButton[main="true"] { background: #ececef; color: #18191c; }
+QPushButton[main="true"]:hover { background: #ffffff; } QPushButton[main="true"]:pressed { background: #cfd0d5; }
+QPushButton[main="true"]:disabled { background: #33363c; color: #7d8088; }
+QPushButton[small="true"] { padding: 4px 12px; border-radius: 7px; }
+QLineEdit, QListWidget { background: #131416; color: #f0f0f2; border: 1px solid #2f3238; border-radius: 9px; padding: 8px 10px; selection-background-color: #4a4e57; }
+QLineEdit:focus, QListWidget:focus { border-color: #747780; }
+QListWidget { padding: 4px; outline: 0; } QListWidget::item { padding: 6px 8px; border-radius: 6px; } QListWidget::item:selected { background: #33363c; color: #f0f0f2; }
+#pick { background: #131416; border: 1px solid #2f3238; border-radius: 9px; }
+QPushButton[pick="true"] { background: transparent; color: #a6a8b0; border-radius: 7px; padding: 6px 4px; }
+QPushButton[pick="true"]:hover { color: #f0f0f2; } QPushButton[pick="true"]:checked { background: #3a3d45; color: #f0f0f2; }
+QPushButton[pick="true"]:disabled { color: #5b5e66; } QPushButton[pick="true"]:checked:disabled { background: #25272b; color: #6a6d75; }
+QPlainTextEdit { background: #131416; color: #a6a8b0; border: 1px solid #2f3238; border-radius: 9px; padding: 6px 8px; }
+QProgressBar { background: #131416; border: 0; border-radius: 3px; max-height: 6px; } QProgressBar::chunk { background: #ececef; border-radius: 3px; }
+QScrollArea, QTreeWidget { background: transparent; border: 0; outline: 0; }
+QScrollBar:vertical { background: transparent; width: 9px; margin: 2px; } QScrollBar::handle:vertical { background: #3a3d45; border-radius: 2px; min-height: 28px; }
+QScrollBar::handle:vertical:hover { background: #565a64; } QScrollBar::add-line, QScrollBar::sub-line { height: 0; } QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
+QMenu { background: #292b30; color: #f0f0f2; border: 1px solid #3a3d45; border-radius: 10px; padding: 5px; }
+QMenu::item { padding: 7px 18px 7px 12px; border-radius: 6px; } QMenu::item:selected { background: #3a3d45; } QMenu::separator { height: 1px; background: #3a3d45; margin: 5px 8px; }
+QToolTip { background: #292b30; color: #f0f0f2; border: 1px solid #3a3d45; padding: 5px; }
+)";
+static void dress(QApplication &a)
+{
+    a.setStyle("Fusion");
+    QPalette p(raised, back);
+    for (auto r : {QPalette::WindowText, QPalette::Text, QPalette::ButtonText, QPalette::ToolTipText, QPalette::BrightText}) p.setColor(r, text), p.setColor(QPalette::Disabled, r, faint);
+    p.setColor(QPalette::Base, QColor(0x13, 0x14, 0x16)), p.setColor(QPalette::AlternateBase, card), p.setColor(QPalette::ToolTipBase, over);
+    p.setColor(QPalette::Highlight, QColor(0x4a, 0x4e, 0x57)), p.setColor(QPalette::HighlightedText, text), p.setColor(QPalette::PlaceholderText, faint);
+#if QT_VERSION >= QT_VERSION_CHECK(6, 6, 0)
+    p.setColor(QPalette::Accent, soft);
+#endif
+    p.setColor(QPalette::Link, text);
+    a.setPalette(p), a.setStyleSheet(sheet);
+}
+}
+static void tint(QWidget *w, const QColor &c)
+{
+    QPalette q = w->palette();
+    q.setColor(QPalette::WindowText, c), w->setPalette(q);
+}
+static QFont sized(QFont f, double k, bool bold = false)
+{
+    f.setPointSizeF(f.pointSizeF() * k), f.setBold(bold);
+    return f;
+}
+static QLabel *label(const QString &t, const QColor &c = look::text, double k = 1, bool bold = false)
+{
+    auto *l = new QLabel(t);
+    l->setTextFormat(Qt::PlainText), l->setWordWrap(true), l->setFont(sized(l->font(), k, bold)), tint(l, c);
+    return l;
+}
+static QPushButton *button(const QString &t, bool main = false, bool small = false)
+{
+    auto *b = new QPushButton(t);
+    b->setProperty("main", main), b->setProperty("small", small), b->setAutoDefault(false), b->setCursor(Qt::PointingHandCursor);
+    if (!small) b->setMinimumHeight(38);
+    return b;
+}
+
+// ---------------------------------------------------------------- service
+class Service : public QObject {
+    Q_OBJECT
+public:
+    QJsonObject now;
+    bool alive = false;
+    explicit Service(QObject *p) : QObject(p)
+    {
+        retry.setInterval(1500);
+        connect(&retry, &QTimer::timeout, this, &Service::open);
+        open();
+    }
+    void send(const QString &line, std::function<void(QString)> done = {})
+    {
+        QByteArray b = QString(line).replace('\n', ' ').toUtf8() + '\n';
+        if (fd < 0 || ::send(fd, b.constData(), size_t(b.size()), MSG_NOSIGNAL) != b.size()) {
+            if (done) done("service");
+            return;
+        }
+        waiting.push_back(done);
+    }
+signals:
+    void changed();
+private:
+    int fd = -1;
+    QByteArray in;
+    QSocketNotifier *note = nullptr;
+    QTimer retry;
+    std::deque<std::function<void(QString)>> waiting;
+    void open()
+    {
+        sockaddr_un a{};
+        a.sun_family = AF_UNIX;
+        QByteArray p = qgetenv("ELO_SOCK");
+        if (p.isEmpty()) p = "/run/elo/elo.sock";
+        qstrncpy(a.sun_path, p.constData(), sizeof a.sun_path);
+        fd = ::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+        if (::connect(fd, reinterpret_cast<sockaddr *>(&a), sizeof a) < 0) {
+            ::close(fd), fd = -1;
+            retry.start();
+            emit changed();
+            return;
+        }
+        retry.stop();
+        note = new QSocketNotifier(fd, QSocketNotifier::Read, this);
+        connect(note, &QSocketNotifier::activated, this, &Service::read);
+        ::send(fd, "watch\n", 6, MSG_NOSIGNAL);
+    }
+    void read()
+    {
+        char b[16384];
+        ssize_t n = ::recv(fd, b, sizeof b, MSG_DONTWAIT);
+        if (n < 0 && (errno == EAGAIN || errno == EINTR)) return;
+        if (n <= 0) {
+            note->setEnabled(false), note->deleteLater(), note = nullptr;
+            ::close(fd), fd = -1, alive = false, now = {};
+            in.clear(), waiting.clear();
+            retry.start();
+            emit changed();
+            return;
+        }
+        in.append(b, n);
+        bool news = false;
+        for (qsizetype e; (e = in.indexOf('\n')) >= 0; in.remove(0, e + 1)) {
+            QByteArray l = in.left(e);
+            if (l.startsWith('{')) now = QJsonDocument::fromJson(l).object(), alive = true, news = true;
+            else if (!waiting.empty()) {
+                auto f = waiting.front();
+                waiting.pop_front();
+                if (f) f(l == "ok" ? QString() : QString::fromUtf8(l.mid(4)));
+            }
+        }
+        if (news) emit changed();
+    }
+};
+
+static QString problem(const QString &e)
+{
+    if (e == "code") return T("This is not a complete Elo code. Copy it again, from “elo-” to the end.", "Isso não é um código completo do Elo. Copie de novo, de “elo-” até o fim.");
+    if (e == "own") return T("This is your own invitation. Send it to your friend.", "Este é o seu próprio convite. Mande para o amigo.");
+    if (e == "own_reply") return T("This is your own reply. Send it to whoever invited you.", "Esta é a sua própria resposta. Mande para quem convidou você.");
+    if (e == "old") return T("This reply is for an invitation that is no longer valid. Send a new one.", "Esta resposta é de um convite que não vale mais. Mande um novo.");
+    if (e == "other") return T("This reply is for a network of somebody else.", "Esta resposta é da rede de outra pessoa.");
+    if (e == "already") return T("You are already in this network.", "Você já está nesta rede.");
+    if (e == "clash") return T("By rare chance two PCs got the same address. One of them has to reinstall Elo.", "Por um acaso raro, dois PCs ficaram com o mesmo endereço. Um deles precisa reinstalar o Elo.");
+    if (e == "full") return T("There is no more room.", "Não cabe mais.");
+    if (e == "name") return T("Write a name.", "Escreva um nome.");
+    if (e == "port") return T("Write ports from 1 to 65535. A range is like 7777-7780.", "Escreva portas de 1 a 65535. Um intervalo é assim: 7777-7780.");
+    if (e == "firewall") return T("The system firewall refused the change.", "O firewall do sistema recusou a mudança.");
+    if (e == "service") return T("The Elo service is not running.", "O serviço do Elo não está rodando.");
+    return T("It did not work: ", "Não deu certo: ") + e;
+}
+static QString why(const QString &h)
+{
+    if (h == "connecting" || h == "starting") return T("Connecting…", "Conectando…");
+    if (h == "off") return T("You are disconnected", "Você está desconectado");
+    if (h == "left") return T("Offline", "Offline");
+    if (h == "offline") return T("You have no Internet", "Você está sem internet");
+    if (h == "blocked") return T("UDP is blocked, trying TCP", "UDP bloqueado, tentando TCP");
+    if (h == "both_hard") return T("Both networks block direct connections", "As duas redes barram conexão direta");
+    return T("Offline", "Offline");
+}
+
+// ---------------------------------------------------------------- widgets
+// Small drawn buttons, the same on every desktop.
+class Glyph : public QAbstractButton {
+public:
+    enum What { Copy, Tune, Plus, Close, Done } what;
+    Glyph(What w, const QString &tip, QWidget *p = nullptr) : QAbstractButton(p), what(w)
+    {
+        setFixedSize(30, 30), setToolTip(tip), setAccessibleName(tip), setCursor(Qt::PointingHandCursor);
+    }
+    void paintEvent(QPaintEvent *) override
+    {
+        QPainter g(this);
+        g.setRenderHint(QPainter::Antialiasing);
+        if (underMouse() || hasFocus()) g.setPen(Qt::NoPen), g.setBrush(isDown() ? look::over : look::raised), g.drawRoundedRect(rect(), 8, 8);
+        g.translate(15, 15);
+        g.setBrush(Qt::NoBrush), g.setPen(QPen(!isEnabled() ? look::faint : underMouse() ? look::text : look::soft, 1.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        switch (what) {
+        case Copy:
+            g.drawRoundedRect(QRectF(-2.5, -2.5, 8.5, 8.5), 2, 2);
+            g.drawPolyline(QPolygonF{{-4.5, 2.5}, {-6, 2.5}, {-6, -6}, {2.5, -6}, {2.5, -4.5}});
+            break;
+        case Tune:
+            for (int i = 0; i < 2; i++) {
+                double y = i ? 3.5 : -3.5, x = i ? -2.5 : 2.5;
+                g.drawLine(QPointF(-7, y), QPointF(x - 2.2, y)), g.drawLine(QPointF(x + 2.2, y), QPointF(7, y)), g.drawEllipse(QPointF(x, y), 2.2, 2.2);
+            }
+            break;
+        case Plus: g.drawLine(QPointF(-5, 0), QPointF(5, 0)), g.drawLine(QPointF(0, -5), QPointF(0, 5)); break;
+        case Close: g.drawLine(QPointF(-4, -4), QPointF(4, 4)), g.drawLine(QPointF(4, -4), QPointF(-4, 4)); break;
+        case Done: g.drawPolyline(QPolygonF{{-5, 0}, {-1.5, 3.5}, {5, -4}}); break;
+        }
+    }
+};
+// An on and off switch that slides.
+class Switch : public QAbstractButton {
+public:
+    qreal at = 0;
+    QVariantAnimation move;
+    explicit Switch(QWidget *p = nullptr) : QAbstractButton(p)
+    {
+        setCheckable(true), setFixedSize(46, 26), setCursor(Qt::PointingHandCursor);
+        move.setDuration(130);
+        connect(&move, &QVariantAnimation::valueChanged, this, [this](const QVariant &v) { at = v.toReal(), update(); });
+    }
+    void set(bool on)
+    {
+        if (on == isChecked() && (at == on || move.state() == QAbstractAnimation::Running)) return;
+        setChecked(on);
+        if (!isVisible()) { move.stop(), at = on, update(); return; }
+        move.stop(), move.setStartValue(at), move.setEndValue(qreal(on)), move.start();
+    }
+    void nextCheckState() override {} // the service says when it changed
+    void paintEvent(QPaintEvent *) override
+    {
+        QPainter g(this);
+        g.setRenderHint(QPainter::Antialiasing);
+        auto mix = [](const QColor &a, const QColor &b, qreal t) { return QColor(int(a.red() + (b.red() - a.red()) * t), int(a.green() + (b.green() - a.green()) * t), int(a.blue() + (b.blue() - a.blue()) * t)); };
+        QRectF r = QRectF(rect()).adjusted(1, 1, -1, -1);
+        g.setPen(hasFocus() ? QPen(look::faint, 1.5) : QPen(Qt::NoPen));
+        g.setBrush(mix(underMouse() ? QColor(0x42, 0x46, 0x4f) : QColor(0x38, 0x3b, 0x43), QColor(0xec, 0xec, 0xef), at));
+        g.drawRoundedRect(r, r.height() / 2, r.height() / 2);
+        g.setPen(Qt::NoPen), g.setBrush(mix(look::soft, look::back, at));
+        g.drawEllipse(QPointF(13 + at * 20, 13), 8.5, 8.5);
+    }
+};
+// A few choices side by side, all in sight: one click and nothing opens.
+class Pick : public QFrame {
+public:
+    QButtonGroup *g = new QButtonGroup(this);
+    explicit Pick(const QStringList &names)
+    {
+        setObjectName("pick");
+        auto *h = new QHBoxLayout(this);
+        h->setContentsMargins(3, 3, 3, 3), h->setSpacing(2);
+        for (const QString &n : names) {
+            auto *b = button(n, false, true);
+            b->setProperty("pick", true), b->setCheckable(true), b->setFocusPolicy(Qt::TabFocus);
+            g->addButton(b, int(g->buttons().size())), h->addWidget(b, 1);
+        }
+        g->button(0)->setChecked(true);
+    }
+};
+// A rounded surface that holds a part of a dialog.
+class Card : public QWidget {
+public:
+    QVBoxLayout *in = new QVBoxLayout(this);
+    Card() { in->setContentsMargins(16, 14, 16, 16), in->setSpacing(8); }
+    void paintEvent(QPaintEvent *) override
+    {
+        QPainter g(this);
+        g.setRenderHint(QPainter::Antialiasing), g.setPen(Qt::NoPen), g.setBrush(look::card), g.drawRoundedRect(rect(), 12, 12);
+    }
+};
+
+enum { Kind = Qt::UserRole, Data }; // of each line of the list
+enum { KNet, KPeer, KAsk, KNote };
+
+// Each network is a card; its members are the lines inside.
+class Lines : public QStyledItemDelegate {
+public:
+    static constexpr int Side = 14, Gap = 12, Foot = 8;
+    using QStyledItemDelegate::QStyledItemDelegate;
+    static bool last(const QModelIndex &i) { return i.row() == i.model()->rowCount(i.parent()) - 1; }
+    QSize sizeHint(const QStyleOptionViewItem &, const QModelIndex &i) const override
+    {
+        int k = i.data(Kind).toInt();
+        return {100, k == KNet ? 46 + (i.row() ? Gap : 2) : (k == KPeer ? 52 : 46) + (last(i) ? Foot : 0)};
+    }
+    void paint(QPainter *g, const QStyleOptionViewItem &o, const QModelIndex &i) const override
+    {
+        QJsonObject d = i.data(Data).toJsonObject();
+        int k = i.data(Kind).toInt();
+        bool hot = o.state & QStyle::State_MouseOver, sel = o.state & QStyle::State_Selected, open = o.state & QStyle::State_Open;
+        QRect r = o.rect.adjusted(Side, k == KNet ? (i.row() ? Gap : 2) : 0, -Side, 0);
+        g->save();
+        g->setRenderHint(QPainter::Antialiasing);
+        // the piece of the card behind this line, round where the card ends
+        g->setClipRect(r), g->setPen(Qt::NoPen), g->setBrush(look::card);
+        bool top = k == KNet, bottom = k == KNet ? !open : last(i);
+        g->drawRoundedRect(r.adjusted(0, top ? 0 : -20, 0, bottom ? 0 : 20), 12, 12);
+        if (bottom && k != KNet) r.adjust(0, 0, 0, -Foot);
+        QFont bold = sized(o.font, 1, true), small = sized(o.font, .9);
+        auto put = [&](QRect a, const QFont &f, const QColor &c, const QString &t, int al = Qt::AlignVCenter) {
+            g->setFont(f), g->setPen(c), g->drawText(a, al | Qt::TextSingleLine, QFontMetrics(f).elidedText(t, Qt::ElideRight, a.width()));
+        };
+        if (k == KNet) {
+            QPointF c(r.left() + 20, r.center().y() + .5);
+            g->setBrush(Qt::NoBrush), g->setPen(QPen(hot ? look::text : look::faint, 1.6, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+            if (open) g->drawPolyline(QPolygonF{c + QPointF(-3.5, -1.75), c + QPointF(0, 1.75), c + QPointF(3.5, -1.75)});
+            else g->drawPolyline(QPolygonF{c + QPointF(-1.75, -3.5), c + QPointF(1.75, 0), c + QPointF(-1.75, 3.5)});
+            QString n = d["count"].toString();
+            int nw = QFontMetrics(small).horizontalAdvance(n), right = r.right() - (d["mine"].toBool() ? 46 : 16);
+            put(QRect(right - nw, r.top(), nw + 1, r.height()), small, look::faint, n);
+            put(QRect(r.left() + 34, r.top(), right - nw - 10 - r.left() - 34, r.height()), bold, look::text, d["name"].toString());
+        } else if (k == KPeer) {
+            bool up = d["up"].toBool();
+            if (hot || sel) g->setBrush(sel ? look::raised : look::over), g->drawRoundedRect(r.adjusted(6, 1, -6, -1), 9, 9);
+            QString nm = d["name"].toString(), hint = d["hint"].toString();
+            if (nm.isEmpty()) nm = d["ip"].toString();
+            QRectF av(r.left() + 14, r.center().y() - 15.5, 32, 32);
+            g->setPen(Qt::NoPen), g->setBrush(up ? QColor(0x4a, 0x4e, 0x58) : look::raised), g->drawEllipse(av);
+            put(av.toRect(), bold, up ? look::text : look::faint, nm.left(nm.at(0).isHighSurrogate() ? 2 : 1).toUpper(), Qt::AlignCenter);
+            if (up) { // a light dot on the edge: here right now
+                QPointF c(av.right() - 3.5, av.bottom() - 3.5);
+                g->setPen(Qt::NoPen), g->setBrush(sel ? look::raised : hot ? look::over : look::card), g->drawEllipse(c, 6.5, 6.5);
+                g->setBrush(QColor(0xf4, 0xf4, 0xf6)), g->drawEllipse(c, 4, 4);
+            }
+            int x = r.left() + 58, right = r.right() - 18, ms = d["ms"].toInt(-1);
+            QString t = !up || ms < 0 ? QString() : ms ? QString::number(ms) + " ms" : QString("< 1 ms");
+            int tw = QFontMetrics(o.font).horizontalAdvance(t), w = right - x - tw - (tw ? 10 : 0), h = o.fontMetrics.height(), y = r.center().y() - h + 1;
+            put(QRect(right - tw, r.top(), tw + 1, r.height()), o.font, look::soft, t);
+            put(QRect(x, y - 1, w, h), up ? bold : o.font, up ? look::text : look::soft, nm);
+            put(QRect(x, y + h, w, h), small, !up && hint == "both_hard" ? look::trouble : look::faint, up ? d["ip"].toString() + "  ·  " + d["via"].toString() : why(hint));
+        } else
+            put(QRect(r.left() + 20, r.top(), r.width() - 38 - d["room"].toInt(), r.height()), o.font, k == KAsk ? look::text : look::faint, d["text"].toString());
+        g->restore();
+    }
+};
+
+// a line that says "copied" or why something failed, and goes away
+class Toast : public QLabel {
+public:
+    QTimer t;
+    explicit Toast(QWidget *p) : QLabel(p)
+    {
+        setTextFormat(Qt::PlainText), setAlignment(Qt::AlignCenter), setWordWrap(true), hide();
+        setMargin(9), setAttribute(Qt::WA_TransparentForMouseEvents);
+        t.setSingleShot(true), connect(&t, &QTimer::timeout, this, &QWidget::hide);
+    }
+    void say(const QString &s, bool bad = false)
+    {
+        setText(s);
+        setStyleSheet(QString("background:%1;color:%2;border-radius:10px").arg(bad ? "#4a2f31" : "#ececef", bad ? "#f6dcdc" : "#18191c"));
+        int w = qMin(parentWidget()->width() - 48, bad ? 400 : QFontMetrics(font()).horizontalAdvance(s) + 40);
+        setFixedWidth(w), setFixedHeight(heightForWidth(w));
+        move((parentWidget()->width() - w) / 2, parentWidget()->height() - height() - 80);
+        show(), raise(), t.start(bad ? 6000 : 1600);
+    }
+};
+static void copy_text(const QString &s) { QGuiApplication::clipboard()->setText(s); }
+
+// ---------------------------------------------------------------- dialogs
+// As tall as its text needs at this width, now and when the text changes.
+static void fit_to(QWidget *w)
+{
+    for (auto *c : w->findChildren<QWidget *>()) if (c->layout()) c->layout()->invalidate();
+    w->layout()->invalidate(), w->layout()->activate();
+    int h = w->layout()->hasHeightForWidth() ? w->layout()->totalHeightForWidth(w->width()) : w->sizeHint().height();
+    w->setMinimumHeight(h), w->resize(w->width(), h);
+}
+class CodeDialog : public QDialog {
+public:
+    Service *s;
+    QVBoxLayout *v = new QVBoxLayout(this);
+    QLabel *msg = label("", look::trouble);
+    CodeDialog(Service *sv, QWidget *p, const QString &title) : QDialog(p), s(sv)
+    {
+        setWindowTitle(title);
+        v->setContentsMargins(18, 18, 18, 18), v->setSpacing(12);
+    }
+    static QLineEdit *field(bool ro)
+    {
+        auto *e = new QLineEdit;
+        e->setReadOnly(ro), e->setMaxLength(4000);
+        QFont f = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+        f.setPointSizeF(e->font().pointSizeF() * .95), e->setFont(f);
+        if (!ro) e->setPlaceholderText("elo-…");
+        return e;
+    }
+    static void head(Card *c, const QString &t, const QString &sub)
+    {
+        c->in->addWidget(label(t, look::text, 1.08, true)), c->in->addWidget(label(sub, look::soft, .95)), c->in->addSpacing(4);
+    }
+    // the code on one line and the button that copies it
+    QPushButton *copier(Card *c, QLineEdit *from, const QString &text)
+    {
+        auto *b = button(text, true);
+        connect(b, &QPushButton::clicked, this, [b, from, text] {
+            copy_text(from->text()), b->setText(T("Copied", "Copiado"));
+            QTimer::singleShot(1600, b, [b, text] { b->setText(text); });
+        });
+        c->in->addWidget(from), c->in->addWidget(b);
+        return b;
+    }
+    // where a code goes in, with a button that takes it from the clipboard
+    void paster(Card *c, QLineEdit *to)
+    {
+        auto *h = new QHBoxLayout;
+        auto *b = button(T("Paste", "Colar"));
+        h->setSpacing(8), h->addWidget(to, 1), h->addWidget(b), c->in->addLayout(h);
+        connect(b, &QPushButton::clicked, this, [to] { to->setText(QGuiApplication::clipboard()->text().simplified()), to->setCursorPosition(0), to->setFocus(); });
+    }
+    void say(const QString &t, bool bad) { tint(msg, bad ? look::trouble : look::text), msg->setText(t), msg->setVisible(!t.isEmpty()), fit(); }
+    void fit() { fit_to(this); }
+    void showEvent(QShowEvent *) override { fit(); }
+    QJsonObject net(const QString &id) const
+    {
+        for (const auto &n : s->now["nets"].toArray()) if (n.toObject()["id"].toString() == id) return n.toObject();
+        return {};
+    }
+    static void put(QLineEdit *e, QPushButton *b, QString code)
+    {
+        b->setEnabled(!code.isEmpty());
+        if (code.isEmpty()) code = T("Getting the code ready…", "Preparando o código…");
+        if (code != e->text()) e->setText(code), e->setCursorPosition(0);
+    }
+};
+
+// For the owner: send the invitation, let the friend in with the reply.
+class InviteDialog : public CodeDialog {
+public:
+    QString id;
+    QLineEdit *mine = field(true), *his = field(false);
+    QPushButton *copy, *let = button(T("Let in", "Deixar entrar"), true);
+    InviteDialog(Service *sv, QWidget *p, const QString &n) : CodeDialog(sv, p, T("Invite friends", "Convidar amigos")), id(n)
+    {
+        auto *a = new Card, *b = new Card;
+        head(a, T("1. Send the invitation", "1. Mande o convite"), T("In a private chat, because it shows your IP address. One invitation works for all your friends.", "No privado, porque ele mostra seu IP. Um convite serve para todos os amigos."));
+        copy = copier(a, mine, T("Copy invitation", "Copiar convite"));
+        head(b, T("2. Paste the reply", "2. Cole a resposta"), T("Your friend gets a reply code and sends it to you. Nobody is in before this.", "Seu amigo recebe um código de resposta e manda para você. Ninguém entra antes disto."));
+        paster(b, his);
+        b->in->addWidget(msg), msg->hide();
+        b->in->addWidget(let), let->setEnabled(false);
+        v->addWidget(a), v->addWidget(b), v->addStretch();
+        connect(his, &QLineEdit::textChanged, this, [this](const QString &t) {
+            bool some = t.contains("elo-", Qt::CaseInsensitive);
+            let->setEnabled(some);
+            if (some) say({}, false);
+        });
+        connect(his, &QLineEdit::returnPressed, let, &QPushButton::click);
+        connect(let, &QPushButton::clicked, this, [this] {
+            s->send("paste " + his->text().left(3000), [w = QPointer<InviteDialog>(this)](const QString &e) {
+                if (!w) return;
+                if (e.isEmpty()) w->his->clear(), w->say(T("Your friend is in. You can paste the reply of another one.", "Seu amigo entrou. Você já pode colar a resposta de outro."), false);
+                else w->say(problem(e), true);
+            });
+        });
+        connect(s, &Service::changed, this, &InviteDialog::fill);
+        fill(), resize(400, 10), fit(), copy->setFocus();
+    }
+    void fill() { put(mine, copy, net(id)["code"].toString()); }
+};
+
+// For the friend: paste the invitation, send the reply back.
+class JoinDialog : public CodeDialog {
+public:
+    QString id;
+    Card *one = new Card, *two = new Card;
+    QLineEdit *inv = field(false), *rep = field(true);
+    QPushButton *join = button(T("Continue", "Continuar"), true), *copy;
+    QSet<QString> before;
+    bool waiting = false;
+    JoinDialog(Service *sv, QWidget *p, const QString &n = {}) : CodeDialog(sv, p, T("Join a network", "Entrar numa rede")), id(n)
+    {
+        head(one, T("Paste the invitation", "Cole o convite"), T("Whoever created the network sends it to you.", "Quem criou a rede manda para você."));
+        paster(one, inv);
+        one->in->addWidget(msg), msg->hide();
+        one->in->addWidget(join), join->setEnabled(false);
+        head(two, T("Now send this reply back", "Agora mande esta resposta"), T("To whoever invited you. Keep Elo open: you get in as soon as it is pasted there.", "Para quem convidou você. Deixe o Elo aberto: você entra assim que a pessoa colar lá."));
+        copy = copier(two, rep, T("Copy reply", "Copiar resposta"));
+        v->addWidget(one), v->addWidget(two), v->addStretch(), two->hide();
+        connect(inv, &QLineEdit::textChanged, this, [this](const QString &t) { say({}, false), join->setEnabled(t.contains("elo-", Qt::CaseInsensitive)); });
+        connect(inv, &QLineEdit::returnPressed, join, &QPushButton::click);
+        connect(join, &QPushButton::clicked, this, [this] {
+            QSet<QString> had;
+            for (const auto &x : s->now["nets"].toArray()) if (x.toObject()["state"] == "joining") had << x.toObject()["id"].toString();
+            s->send("paste " + inv->text().left(3000), [w = QPointer<JoinDialog>(this), had](const QString &e) {
+                if (!w) return;
+                if (!e.isEmpty()) return w->say(problem(e), true);
+                w->before = had, w->waiting = true; // the next news has the network
+            });
+        });
+        connect(s, &Service::changed, this, &JoinDialog::fill);
+        if (!id.isEmpty()) show_reply();
+        fill(), resize(400, 10), fit();
+        if (id.isEmpty()) inv->setFocus();
+    }
+    void show_reply() { one->hide(), two->show(), copy->setFocus(), fit(); }
+    void fill()
+    {
+        if (waiting) { // the network that was not there before, or any still waiting
+            QString found;
+            for (const auto &x : s->now["nets"].toArray()) {
+                QJsonObject o = x.toObject();
+                if (o["state"] == "joining" && (found.isEmpty() || !before.contains(o["id"].toString()))) found = o["id"].toString();
+            }
+            if (found.isEmpty()) return;
+            id = found, waiting = false, show_reply();
+        }
+        if (id.isEmpty()) return;
+        QJsonObject n = net(id);
+        if (n["state"] == "member") return accept();
+        put(rep, copy, n["code"].toString());
+    }
+};
+
+// One line of text, for the name of a network.
+class NameDialog : public QDialog {
+public:
+    QLineEdit *e = new QLineEdit;
+    QPushButton *go;
+    NameDialog(QWidget *p, const QString &title, const QString &sub, const QString &old, const QString &yes, std::function<void(QString)> done) : QDialog(p)
+    {
+        setWindowTitle(title);
+        auto *v = new QVBoxLayout(this);
+        v->setContentsMargins(18, 18, 18, 18);
+        auto *c = new Card;
+        go = button(yes, true);
+        e->setMaxLength(32), e->setText(old), e->setPlaceholderText(T("Name of the network", "Nome da rede")), e->selectAll();
+        CodeDialog::head(c, title, sub), c->in->addWidget(e), c->in->addWidget(go), v->addWidget(c);
+        go->setEnabled(!old.isEmpty());
+        connect(e, &QLineEdit::textChanged, this, [this](const QString &t) { go->setEnabled(!t.trimmed().isEmpty()); });
+        connect(e, &QLineEdit::returnPressed, go, &QPushButton::click);
+        connect(go, &QPushButton::clicked, this, [this, done] { done(e->text().trimmed()), accept(); });
+        resize(360, 10), fit_to(this), e->setFocus();
+    }
+};
+// "Are you sure?"
+class SureDialog : public QDialog {
+public:
+    SureDialog(QWidget *p, const QString &title, const QString &q, const QString &more, const QString &yes, std::function<void()> done) : QDialog(p)
+    {
+        setWindowTitle(title);
+        auto *v = new QVBoxLayout(this);
+        v->setContentsMargins(18, 18, 18, 18), v->setSpacing(14);
+        auto *c = new Card;
+        CodeDialog::head(c, q, more), v->addWidget(c);
+        auto *h = new QHBoxLayout;
+        auto *no = button(T("Cancel", "Cancelar")), *ok = button(yes, true);
+        h->addWidget(no, 1), h->addWidget(ok, 1), h->setSpacing(8), v->addLayout(h);
+        connect(no, &QPushButton::clicked, this, &QDialog::reject);
+        connect(ok, &QPushButton::clicked, this, [this, done] { done(), accept(); });
+        resize(360, 10), fit_to(this), no->setFocus();
+    }
+};
+
+// ---------------------------------------------------------------- updates
+// Asks GitHub and GitLab for the newest release, and installs it. Every release
+// has a list of its files (SHA256SUMS) signed by the key of the project: that
+// signature, not the site, decides what is a new version. elo-update checks
+// everything again as root before it installs.
+class Updater : public QObject {
+    Q_OBJECT
+public:
+    enum State { Idle, Checking, Latest, Found, Unreachable, Working, Done, Reboot, Failed } state = Idle;
+    QString version, notes, step, trouble; // of the new release
+    explicit Updater(QObject *p) : QObject(p)
+    {
+        daily.setInterval(24 * 3600 * 1000);
+        connect(&daily, &QTimer::timeout, this, [this] { if (automatic()) check(); });
+        daily.start();
+    }
+    static QSettings &file() { static QSettings f("elo", "elo"); return f; }
+    static bool automatic() { return file().value("updates/automatic", true).toBool(); }
+    static void set_automatic(bool on) { file().setValue("updates/automatic", on); }
+    void check()
+    {
+        if (state == Checking || state == Working || state == Done || state == Reboot) return;
+        set(Checking);
+        found.clear(), left = 0;
+        const QList<QPair<QString, QString>> sites = mirrors();
+        for (int i = 0; i < sites.size(); i++) {
+            QString d = dir.filePath(QString::number(i)), latest = sites[i].first, by_version = sites[i].second;
+            QDir(d).removeRecursively(), QDir().mkpath(d);
+            left++;
+            fetch(latest, d, {"SHA256SUMS", "SHA256SUMS.sig"}, [this, d, by_version](bool ok) {
+                if (!ok) return checked();
+                run("elod", {"verify", d + "/SHA256SUMS", d + "/SHA256SUMS.sig"}, [this, d, by_version](int code, const QString &) {
+                    if (!code) {
+                        QFile f(d + "/SHA256SUMS");
+                        QRegularExpressionMatch m;
+                        if (f.open(QIODevice::ReadOnly)) m = QRegularExpression("  elo-vpn-(\\d+\\.\\d+\\.\\d+)\\.tar\\.gz\n").match(f.readAll());
+                        if (m.hasMatch()) found << Release{m.captured(1), d, by_version};
+                    }
+                    checked();
+                });
+            });
+        }
+    }
+    void install()
+    {
+        if (state != Found && state != Failed) return;
+        set(Working, T("Downloading…", "Baixando…"));
+        run(QString::fromLocal8Bit(helper()), {"name", found[0].dir + "/SHA256SUMS"}, [this](int code, const QString &out) {
+            if (code) return fail(T("This copy of Elo did not come from a package. Install it with the command of the project page: ", "Esta cópia do Elo não veio de um pacote. Instale com o comando da página do projeto: ") + "github.com/Kxinha/Elo-VPN");
+            download(0, out.trimmed());
+        });
+    }
+signals:
+    void changed();
+private:
+    struct Release { QString version, dir, by_version; };
+    QList<Release> found; // the newest first
+    QTemporaryDir dir;
+    QTimer daily;
+    int left = 0;
+    static QByteArray helper() { return qEnvironmentVariableIsSet("ELO_UPDATE") ? qgetenv("ELO_UPDATE") : QByteArray("/usr/lib/elo/elo-update"); }
+    // where the newest release is, and where a certain one is (%1)
+    static QList<QPair<QString, QString>> mirrors()
+    {
+        if (QString t = qEnvironmentVariable("ELO_UPDATE_URL"); !t.isEmpty()) return {{t, t}}; // tests; the signature is needed all the same
+        return {{"https://github.com/Kxinha/Elo-VPN/releases/latest/download/", "https://github.com/Kxinha/Elo-VPN/releases/download/v%1/"},
+                {"https://gitlab.com/kxinha/Elo-VPN/-/releases/permalink/latest/downloads/", "https://gitlab.com/kxinha/Elo-VPN/-/releases/v%1/downloads/"}};
+    }
+    void set(State s, const QString &t = {}) { state = s, step = t; emit changed(); }
+    void fail(const QString &t) { trouble = t, set(Failed); }
+    void run(const QString &program, const QStringList &args, std::function<void(int, const QString &)> done)
+    {
+        auto *p = new QProcess(this);
+        p->setProcessChannelMode(QProcess::MergedChannels), p->setStandardInputFile(QProcess::nullDevice());
+        connect(p, &QProcess::finished, this, [p, done](int code, QProcess::ExitStatus how) { p->deleteLater(), done(how == QProcess::NormalExit ? code : -1, QString::fromUtf8(p->readAll())); });
+        connect(p, &QProcess::errorOccurred, this, [p, done](QProcess::ProcessError e) { if (e == QProcess::FailedToStart) p->deleteLater(), done(-1, p->errorString()); });
+        p->start(program, args);
+    }
+    void fetch(const QString &base, const QString &to, const QStringList &names, std::function<void(bool)> done, int seconds = 20)
+    {
+        QStringList a{"-fsSL", "--connect-timeout", "10", "--max-time", QString::number(seconds), "--max-filesize", "100000000"};
+        if (!qEnvironmentVariableIsSet("ELO_UPDATE_URL")) a << "--proto" << "=https" << "--proto-redir" << "=https";
+        a << "--fail-early";
+        for (const QString &n : names) a << "-o" << to + "/" + n << base + n;
+        run("curl", a, [done](int code, const QString &) { done(!code); });
+    }
+    void checked()
+    {
+        if (--left) return;
+        if (found.isEmpty()) return set(Unreachable);
+        std::stable_sort(found.begin(), found.end(), [](const Release &a, const Release &b) { return QVersionNumber::fromString(a.version) > QVersionNumber::fromString(b.version); });
+        found.erase(std::remove_if(found.begin(), found.end(), [v = found[0].version](const Release &x) { return x.version != v; }), found.end());
+        version = found[0].version;
+        if (QVersionNumber::fromString(version) <= QVersionNumber::fromString(ELO_VERSION)) return set(Latest);
+        // what is new, only if it is the text that was signed
+        fetch(found[0].by_version.arg(version), found[0].dir, {"CHANGES.txt"}, [this](bool ok) {
+            QFile f(found[0].dir + "/CHANGES.txt");
+            notes = ok && matches(found[0].dir, "CHANGES.txt") && f.open(QIODevice::ReadOnly) ? QString::fromUtf8(f.read(20000)).trimmed() : QString();
+            set(Found);
+        });
+    }
+    static bool matches(const QString &d, const QString &name)
+    {
+        QFile f(d + "/" + name), l(d + "/SHA256SUMS");
+        QCryptographicHash h(QCryptographicHash::Sha256);
+        return f.open(QIODevice::ReadOnly) && l.open(QIODevice::ReadOnly) && h.addData(&f) && ("\n" + l.readAll()).contains("\n" + h.result().toHex() + "  " + name.toUtf8() + "\n");
+    }
+    void download(int at, const QString &name)
+    {
+        if (at >= found.size()) return fail(T("The download did not finish. Try again in a moment.", "O download não terminou. Tente de novo daqui a pouco."));
+        fetch(found[at].by_version.arg(version), found[at].dir, {name}, [this, at, name](bool ok) {
+            if (!ok || !matches(found[at].dir, name)) return download(at + 1, name);
+            set(Working, T("Installing. The system asks for your password…", "Instalando. O sistema pede a sua senha…"));
+            run("pkexec", {QString::fromLocal8Bit(helper()), "install", found[at].dir}, [this](int code, const QString &out) {
+                if (!code) return set(Done);
+                if (code == 3) return set(Reboot);
+                if (code == 126 || code == 127) return fail(T("Without the permission nothing was changed.", "Sem a permissão, nada foi mudado."));
+                QStringList l = out.trimmed().split('\n');
+                fail(T("Nothing was installed. ", "Nada foi instalado. ") + l.mid(qMax(0, int(l.size()) - 3)).join('\n'));
+            });
+        }, 300);
+    }
+};
+class UpdateDialog : public QDialog {
+public:
+    Updater *u;
+    QLabel *title = label("", look::text, 1.08, true), *sub = label("", look::soft, .95);
+    QPlainTextEdit *notes = new QPlainTextEdit;
+    QProgressBar *bar = new QProgressBar;
+    QPushButton *later = button(T("Later", "Depois")), *go = button(T("Update", "Atualizar"), true);
+    UpdateDialog(Updater *up, QWidget *p) : QDialog(p), u(up)
+    {
+        setWindowTitle(T("Update", "Atualização"));
+        auto *v = new QVBoxLayout(this);
+        v->setContentsMargins(18, 18, 18, 18), v->setSpacing(14);
+        auto *c = new Card;
+        notes->setReadOnly(true), notes->setPlainText(u->notes), notes->setFixedHeight(150), notes->setFrameShape(QFrame::NoFrame);
+        bar->setRange(0, 0), bar->setTextVisible(false);
+        c->in->addWidget(title), c->in->addWidget(sub), c->in->addSpacing(4), c->in->addWidget(notes), c->in->addWidget(bar), v->addWidget(c);
+        auto *h = new QHBoxLayout;
+        h->addWidget(later, 1), h->addWidget(go, 1), h->setSpacing(8), v->addLayout(h);
+        connect(later, &QPushButton::clicked, this, &QDialog::reject);
+        connect(go, &QPushButton::clicked, this, [this] { if (u->state == Updater::Done) QCoreApplication::exit(10); else u->install(); });
+        connect(u, &Updater::changed, this, &UpdateDialog::fill);
+        resize(380, 10), fill(), go->setFocus();
+    }
+    void reject() override { if (u->state != Updater::Working && u->state != Updater::Done) QDialog::reject(); } // not in the middle
+    void fill()
+    {
+        auto st = u->state;
+        bool busy = st == Updater::Working, over = st == Updater::Done || st == Updater::Reboot;
+        title->setText(over ? T("Elo was updated", "O Elo foi atualizado") : T("Elo ", "Elo ") + u->version + T(" is available", " está disponível"));
+        tint(sub, st == Updater::Failed ? look::trouble : look::soft);
+        sub->setText(busy ? u->step : st == Updater::Done ? T("Version ", "A versão ") + u->version + T(" is installed. Elo opens again now.", " está instalada. O Elo abre de novo agora.")
+                     : st == Updater::Reboot ? T("The new version starts when you restart the PC.", "A versão nova começa quando você reiniciar o PC.")
+                     : st == Updater::Failed ? u->trouble : T("You have ", "Você tem a ") + ELO_VERSION + T(". Friends lose the connection for a few seconds.", ". Os amigos perdem a conexão por alguns segundos."));
+        notes->setVisible(!busy && !over && !u->notes.isEmpty()), bar->setVisible(busy);
+        later->setVisible(!busy && st != Updater::Done), go->setVisible(!busy && st != Updater::Reboot);
+        later->setText(st == Updater::Reboot ? T("Close", "Fechar") : T("Later", "Depois"));
+        go->setText(st == Updater::Done ? T("Open again", "Abrir de novo") : st == Updater::Failed ? T("Try again", "Tentar de novo") : T("Update", "Atualizar"));
+        fit_to(this);
+        if (st == Updater::Done) QTimer::singleShot(2500, this, [] { QCoreApplication::exit(10); }); // the tray icon starts the new version
+    }
+};
+
+class Settings : public QDialog {
+public:
+    Service *s;
+    QLineEdit *name = new QLineEdit, *port = new QLineEdit;
+    Switch *guard = new Switch, *lan = new Switch;
+    Pick *proto = new Pick({"TCP + UDP", "TCP", "UDP"});
+    QListWidget *list = new QListWidget;
+    QLabel *msg = label("", look::trouble), *net = label("", look::faint, .92);
+    QPushButton *add = button(T("Allow", "Liberar")), *del = button(T("Remove", "Remover"));
+    QWidget *ports = new QWidget;
+    Updater *u;
+    Switch *autoup = new Switch;
+    QLabel *upstate = label("", look::faint, .93);
+    QPushButton *look_now = button(T("Check now", "Verificar"));
+    // "25565 7777 - 7780; 80" as the service wants it: "25565,7777-7780,80"
+    static QString ports_of(QString t)
+    {
+        static const QRegularExpression dash("\\s*[-\u2013]\\s*"), gap("[\\s,;]+");
+        return t.replace(dash, "-").split(gap, Qt::SkipEmptyParts).join(',');
+    }
+    static QHBoxLayout *option(const QString &t, const QString &sub, QWidget *w)
+    {
+        auto *h = new QHBoxLayout;
+        auto *l = new QVBoxLayout;
+        l->setSpacing(2), l->addWidget(label(t, look::text, 1, true)), l->addWidget(label(sub, look::soft, .93));
+        h->setSpacing(14), h->addLayout(l, 1), h->addWidget(w, 0, Qt::AlignVCenter);
+        return h;
+    }
+    Settings(Service *sv, Updater *up, QWidget *p) : QDialog(p), s(sv), u(up)
+    {
+        setWindowTitle(T("Settings", "Configurações"));
+        auto *v = new QVBoxLayout(this);
+        v->setContentsMargins(18, 18, 18, 18), v->setSpacing(12);
+        auto *a = new Card, *b = new Card, *c = new Card;
+        a->in->addWidget(label(T("Your name", "Seu nome"), look::text, 1, true)), a->in->addWidget(name);
+        name->setMaxLength(32);
+        b->in->addLayout(option(T("Protect this PC", "Proteger este PC"), T("Friends reach only the ports in this list. Off, they reach everything.", "Os amigos alcançam só as portas desta lista. Desligado, alcançam tudo."), guard));
+        auto *pv = new QVBoxLayout(ports);
+        pv->setContentsMargins(0, 6, 0, 0), pv->setSpacing(8);
+        auto *ph = new QHBoxLayout;
+        ph->setSpacing(8), port->setPlaceholderText("25565, 7777-7780"), port->setMaxLength(300);
+        ph->addWidget(port, 1), ph->addWidget(add);
+        list->setFixedHeight(92);
+        auto *pl = new QHBoxLayout;
+        pl->setSpacing(8), pl->addWidget(list, 1), pl->addWidget(del, 0, Qt::AlignTop);
+        pv->addWidget(proto), pv->addLayout(ph), pv->addWidget(msg), msg->hide(), pv->addLayout(pl);
+        b->in->addWidget(ports);
+        c->in->addLayout(option(T("Games on the network", "Jogos na rede"), T("Games find matches of friends by themselves.", "Os jogos acham sozinhos as partidas dos amigos."), lan));
+        auto *d = new Card;
+        d->in->addLayout(option(T("Updates", "Atualizações"), T("Look for a new version when Elo opens.", "Procurar versão nova quando o Elo abre."), autoup));
+        auto *uh = new QHBoxLayout;
+        uh->setSpacing(8), uh->addWidget(upstate, 1), uh->addWidget(look_now), d->in->addLayout(uh);
+        v->addWidget(a), v->addWidget(b), v->addWidget(c), v->addWidget(d), v->addWidget(net), v->addStretch();
+        name->setText(s->now["name"].toString());
+        connect(name, &QLineEdit::editingFinished, this, [this] {
+            if (!name->text().trimmed().isEmpty() && name->text() != s->now["name"].toString()) go("name " + name->text().trimmed());
+        });
+        connect(guard, &QAbstractButton::clicked, this, [this] { go(guard->isChecked() ? "open 1" : "open 0"); });
+        connect(lan, &QAbstractButton::clicked, this, [this] { go(lan->isChecked() ? "lan 0" : "lan 1"); });
+        auto allow = [this] {
+            QString t = ports_of(port->text());
+            port->setFocus();
+            if (!t.isEmpty()) go("allow " + QStringList{"both/", "tcp/", "udp/"}[proto->g->checkedId()] + t, [this] { port->clear(); });
+        };
+        connect(add, &QPushButton::clicked, this, allow);
+        connect(port, &QLineEdit::returnPressed, this, allow);
+        connect(port, &QLineEdit::textEdited, this, [this] { if (msg->isVisible()) msg->hide(), fit_to(this); });
+        auto *key = new QAction(list);
+        key->setShortcut(QKeySequence::Delete), key->setShortcutContext(Qt::WidgetShortcut), list->addAction(key);
+        connect(key, &QAction::triggered, del, &QPushButton::click);
+        connect(del, &QPushButton::clicked, this, [this] { if (auto *i = list->currentItem()) go("deny " + i->data(Qt::UserRole).toString()); });
+        connect(list, &QListWidget::itemSelectionChanged, this, [this] { del->setEnabled(!list->selectedItems().isEmpty()); });
+        connect(s, &Service::changed, this, &Settings::fill);
+        connect(autoup, &QAbstractButton::clicked, this, [this] { Updater::set_automatic(!autoup->isChecked()), autoup->set(Updater::automatic()); });
+        connect(look_now, &QPushButton::clicked, this, [this] {
+            if (u->state != Updater::Found && u->state != Updater::Failed) return u->check();
+            auto *q = new UpdateDialog(u, this);
+            q->setAttribute(Qt::WA_DeleteOnClose), q->setModal(true), q->open();
+        });
+        connect(u, &Updater::changed, this, &Settings::news);
+        autoup->set(Updater::automatic()), news();
+        fill(), resize(400, 10), fit_to(this);
+    }
+    void go(const QString &c, std::function<void()> ok = {})
+    {
+        s->send(c, [w = QPointer<Settings>(this), ok](const QString &e) {
+            if (!w) return;
+            w->msg->setText(e.isEmpty() ? QString() : problem(e)), w->msg->setVisible(!e.isEmpty()), fit_to(w);
+            if (e.isEmpty() && ok) ok();
+        });
+    }
+    void news()
+    {
+        auto st = u->state;
+        bool there = st == Updater::Found || st == Updater::Failed;
+        upstate->setText(T("Version ", "Versão ") + ELO_VERSION + (st == Updater::Checking ? T(", checking…", ", verificando…") : st == Updater::Latest ? T(", the latest", ", a mais nova")
+                         : st == Updater::Unreachable ? T(", no answer from the sites", ", os sites não responderam") : there ? ", " + u->version + T(" is available", " disponível") : QString()));
+        look_now->setText(there ? T("Update…", "Atualizar…") : T("Check now", "Verificar")), look_now->setEnabled(st != Updater::Checking);
+    }
+    void fill()
+    {
+        const QJsonObject &o = s->now;
+        guard->set(!o["open"].toBool()), ports->setEnabled(guard->isChecked()), lan->set(o["lan"].toBool());
+        QStringList l;
+        for (const auto &a : o["allow"].toArray()) l << a.toString();
+        if (l != list->property("have").toStringList() || !list->property("have").isValid()) {
+            list->setProperty("have", l), list->clear();
+            for (const QString &a : l) (new QListWidgetItem((a.startsWith("both") ? QString("TCP + UDP") : a.section('/', 0, 0).toUpper()) + "   " + a.section('/', 1), list))->setData(Qt::UserRole, a);
+            del->setEnabled(false);
+        }
+        QStringList n;
+        if (o["ready"].toBool()) {
+            n << (o["v6"].toBool() ? "IPv6" : T("no IPv6", "sem IPv6"));
+            QString nat = o["nat"].toString(), m = o["map"].toString();
+            n << (!o["udp"].toBool() ? T("UDP blocked", "UDP bloqueado") : nat == "hard" ? T("hard NAT", "NAT difícil") : nat == "none" ? T("public IPv4", "IPv4 público") : T("easy NAT", "NAT fácil"));
+            if (!m.isEmpty()) n << T("port opened by the router", "porta aberta pelo roteador");
+            n << T("port ", "porta ") + QString::number(o["port"].toInt());
+        }
+        net->setText(n.isEmpty() ? QString() : T("Your network: ", "Sua rede: ") + n.join("  ·  "));
+    }
+};
+
+class Window : public QWidget {
+    Q_OBJECT
+public:
+    Service *s;
+    Updater *u = new Updater(this);
+    QPushButton *newer = button("", false);
+    Switch *power = new Switch;
+    QLabel *name = label("", look::soft), *ip = label("", look::text, 1.65, true), *state = label("", look::faint, .95), *empty_title = label("", look::text, 1.15, true), *empty_text = label("", look::soft);
+    Glyph *copyip = new Glyph(Glyph::Copy, T("Copy my address", "Copiar meu endereço")), *gear = new Glyph(Glyph::Tune, T("Settings", "Configurações"));
+    QPushButton *create = button(T("New network", "Nova rede"), true), *join = button(T("Join", "Entrar"));
+    QTreeWidget *tree = new QTreeWidget;
+    QWidget *empty = new QWidget;
+    Toast *toast;
+    QString full_name, shape;
+    QSet<QString> closed;
+    Window()
+    {
+        s = new Service(this);
+        setWindowTitle("Elo");
+        setWindowIcon(QIcon::fromTheme("elo-vpn"));
+        setMinimumSize(310, 400);
+        resize(360, 580);
+        auto *v = new QVBoxLayout(this);
+        v->setContentsMargins(0, 0, 0, 0), v->setSpacing(0);
+
+        auto *g = new QGridLayout;
+        g->setContentsMargins(22, 16, 18, 18), g->setHorizontalSpacing(6), g->setVerticalSpacing(1);
+        for (QLabel *l : {name, ip, state}) l->setWordWrap(false);
+        name->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred), state->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+        ip->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        auto *ih = new QHBoxLayout;
+        ih->setSpacing(4), ih->addWidget(ip), ih->addWidget(copyip), ih->addStretch();
+        g->addWidget(name, 0, 0), g->addWidget(gear, 0, 1, Qt::AlignRight);
+        g->addLayout(ih, 1, 0), g->addWidget(power, 1, 1, Qt::AlignRight | Qt::AlignVCenter);
+        g->addWidget(state, 2, 0, 1, 2), g->setColumnStretch(0, 1);
+        v->addLayout(g);
+
+        tree->setHeaderHidden(true), tree->setRootIsDecorated(false), tree->setIndentation(0), tree->setFrameShape(QFrame::NoFrame);
+        tree->setItemDelegate(new Lines(tree)), tree->setMouseTracking(true), tree->setExpandsOnDoubleClick(false);
+        tree->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff), tree->setContextMenuPolicy(Qt::CustomContextMenu);
+        tree->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+        tree->viewport()->setAutoFillBackground(false);
+        v->addWidget(tree, 1);
+        auto *ev = new QVBoxLayout(empty);
+        ev->setContentsMargins(40, 0, 40, 20), ev->setSpacing(6);
+        empty_title->setAlignment(Qt::AlignCenter), empty_text->setAlignment(Qt::AlignCenter);
+        ev->addStretch(), ev->addWidget(empty_title), ev->addWidget(empty_text), ev->addStretch();
+        v->addWidget(empty, 1);
+
+        auto *nh = new QHBoxLayout; // only there when a new version is
+        nh->setContentsMargins(14, 8, 14, 0), nh->addWidget(newer), v->addLayout(nh), newer->hide();
+        connect(newer, &QPushButton::clicked, this, [this] { show_dialog(new UpdateDialog(u, this)); });
+        connect(u, &Updater::changed, this, [this] {
+            newer->setText("Elo " + u->version + T(" is available", " está disponível"));
+            newer->setVisible(u->state == Updater::Found || u->state == Updater::Failed);
+        });
+
+        auto *bottom = new QHBoxLayout;
+        bottom->setContentsMargins(14, 12, 14, 14), bottom->setSpacing(8);
+        for (QPushButton *b : {create, join}) b->setMinimumHeight(40), bottom->addWidget(b, 1);
+        v->addLayout(bottom);
+        toast = new Toast(this);
+        setFocusPolicy(Qt::ClickFocus), setFocus();
+
+        connect(s, &Service::changed, this, &Window::fill);
+        connect(power, &QAbstractButton::clicked, this, [this] {
+            s->send(power->isChecked() ? "off" : "on", [this](const QString &e) { if (!e.isEmpty() && e != "network") toast->say(problem(e), true); });
+        });
+        connect(copyip, &QAbstractButton::clicked, this, [this] { copied(ip->text()); });
+        connect(gear, &QAbstractButton::clicked, this, [this] { show_dialog(new Settings(s, u, this)); });
+        connect(create, &QPushButton::clicked, this, &Window::new_net);
+        connect(join, &QPushButton::clicked, this, [this] { show_dialog(new JoinDialog(s, this)); });
+        connect(tree, &QTreeWidget::itemClicked, this, [](QTreeWidgetItem *i) { if (i->data(0, Kind) == KNet) i->setExpanded(!i->isExpanded()); });
+        connect(tree, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem *i) { if (i->data(0, Kind) == KPeer) copied(i->data(0, Data).toJsonObject()["ip"].toString()); });
+        connect(tree, &QTreeWidget::itemCollapsed, this, [this](QTreeWidgetItem *i) { closed << i->data(0, Data).toJsonObject()["id"].toString(); });
+        connect(tree, &QTreeWidget::itemExpanded, this, [this](QTreeWidgetItem *i) { closed.remove(i->data(0, Data).toJsonObject()["id"].toString()); });
+        connect(tree, &QWidget::customContextMenuRequested, this, &Window::menu);
+        fill();
+    }
+    void copied(const QString &t) { copy_text(t), toast->say(T("Address copied", "Endereço copiado")); }
+    void show_dialog(QDialog *d) { d->setAttribute(Qt::WA_DeleteOnClose), d->setModal(true), d->open(); }
+    void order(const QString &c)
+    {
+        s->send(c, [this](const QString &e) { if (!e.isEmpty()) toast->say(problem(e), true); });
+    }
+    void new_net()
+    {
+        show_dialog(new NameDialog(this, T("New network", "Nova rede"), T("Your friends see this name.", "Seus amigos veem este nome."), {}, T("Create", "Criar"), [this](const QString &t) {
+            QSet<QString> had;
+            for (const auto &n : s->now["nets"].toArray()) had << n.toObject()["id"].toString();
+            s->send("create " + t, [this, had](const QString &e) {
+                if (!e.isEmpty()) return toast->say(problem(e), true);
+                // the next news from the service brings the new network: go on to the invitation
+                auto *c = new QMetaObject::Connection;
+                *c = connect(s, &Service::changed, this, [this, had, c] {
+                    for (const auto &n : s->now["nets"].toArray())
+                        if (QString id = n.toObject()["id"].toString(); !had.contains(id)) {
+                            disconnect(*c), delete c;
+                            show_dialog(new InviteDialog(s, this, id));
+                            return;
+                        }
+                });
+            });
+        }));
+    }
+    void sure(const QString &title, const QString &q, const QString &more, const QString &yes, const QString &cmd)
+    {
+        show_dialog(new SureDialog(this, title, q, more, yes, [this, cmd] { order(cmd); }));
+    }
+    void menu(const QPoint &at)
+    {
+        QTreeWidgetItem *i = tree->itemAt(at);
+        if (!i) return;
+        QMenu m;
+        m.setWindowFlag(Qt::FramelessWindowHint), m.setAttribute(Qt::WA_TranslucentBackground); // round corners
+        QJsonObject d = i->data(0, Data).toJsonObject();
+        QString id = d["id"].toString(), nm = d["name"].toString();
+        auto act = [&](const QString &t, std::function<void()> f) { connect(m.addAction(t), &QAction::triggered, this, f); };
+        if (i->data(0, Kind) == KNet) {
+            if (d["mine"].toBool()) {
+                act(T("Invite friends…", "Convidar amigos…"), [=, this] { show_dialog(new InviteDialog(s, this, id)); });
+                act(T("Rename…", "Renomear…"), [=, this] { show_dialog(new NameDialog(this, T("Rename network", "Renomear rede"), T("The new name reaches all members.", "O nome novo chega a todos os membros."), nm, T("Rename", "Renomear"), [=, this](const QString &t) { order("rename " + id + " " + t); })); });
+                act(T("Cancel old invitations", "Cancelar convites antigos"), [=, this] { order("reinvite " + id), toast->say(T("Invitations sent before no longer work", "Os convites já enviados não valem mais")); });
+                m.addSeparator();
+                act(T("Delete network…", "Apagar rede…"), [=, this] { sure(T("Delete network", "Apagar rede"), T("Delete ", "Apagar ") + nm + "?", T("It ends for all members.", "Ela acaba para todos os membros."), T("Delete", "Apagar"), "leave " + id); });
+            } else if (d["state"] == "joining") {
+                act(T("Show reply code…", "Ver código de resposta…"), [=, this] { show_dialog(new JoinDialog(s, this, id)); });
+                act(T("Give up joining", "Desistir de entrar"), [=, this] { order("leave " + id); });
+            } else if (d["state"] == "out") act(T("Remove from the list", "Tirar da lista"), [=, this] { order("leave " + id); });
+            else act(T("Leave network…", "Sair da rede…"), [=, this] { sure(T("Leave network", "Sair da rede"), T("Leave ", "Sair de ") + nm + "?", T("To come back you will need a new invitation.", "Para voltar, você vai precisar de um novo convite."), T("Leave", "Sair"), "leave " + id); });
+        } else if (i->data(0, Kind) == KPeer) {
+            QString addr = d["ip"].toString();
+            act(T("Copy address ", "Copiar endereço ") + addr, [=, this] { copied(addr); });
+            if (!d["up"].toBool()) act(T("Try again now", "Tentar de novo agora"), [this] { order("retry"); });
+            QJsonObject n = i->parent()->data(0, Data).toJsonObject();
+            if (n["mine"].toBool()) {
+                m.addSeparator();
+                act(T("Remove from the network…", "Tirar da rede…"), [=, this] {
+                    sure(T("Remove member", "Tirar membro"), T("Remove ", "Tirar ") + nm + "?", T("All members stop talking to this PC, and invitations sent before stop working.", "Todos os membros param de falar com esse PC, e os convites já enviados deixam de valer."),
+                         T("Remove", "Tirar"), "kick " + n["id"].toString() + " " + id);
+                });
+            }
+        }
+        if (!m.isEmpty()) m.exec(tree->viewport()->mapToGlobal(at));
+    }
+    static QString details(const QJsonObject &p)
+    {
+        if (!p["up"].toBool()) return p["hint"] == "both_hard"
+            ? T("Both routers change ports for every connection and there is no IPv6 on both sides.\nTurn IPv6 on in both routers, or ask one provider for a public IP address.",
+                "Os dois roteadores trocam a porta a cada conexão e não há IPv6 dos dois lados.\nAtive o IPv6 nos dois roteadores, ou peça um IP público a um dos provedores.") : QString();
+        QLocale l;
+        QString t = T("Direct and encrypted from end to end", "Direto e criptografado de ponta a ponta");
+        if (!p["addr"].toString().isEmpty()) t += "\n" + p["addr"].toString();
+        return t + "\n" + T("Received ", "Recebido ") + l.formattedDataSize(qint64(p["rx"].toDouble())) + ", " + T("sent ", "enviado ") + l.formattedDataSize(qint64(p["tx"].toDouble()));
+    }
+    void fill()
+    {
+        const QJsonObject &o = s->now;
+        bool on = o["on"].toBool();
+        QString err = o["error"].toString();
+        power->set(on), power->setEnabled(s->alive), power->setToolTip(on ? T("Disconnect", "Desconectar") : T("Connect", "Conectar")), power->setAccessibleName(power->toolTip());
+        full_name = s->alive ? o["name"].toString() : "Elo";
+        ip->setText(s->alive ? o["ip"].toString() : "—");
+        tint(ip, on ? look::text : look::faint);
+        copyip->setVisible(s->alive), gear->setEnabled(s->alive), create->setEnabled(s->alive), join->setEnabled(s->alive);
+        int online = 0;
+        for (const auto &x : o["peers"].toArray()) online += x.toObject()["up"].toBool();
+        bool bad = true;
+        QString st_;
+        if (!s->alive) st_ = T("Service not running", "Serviço parado");
+        else if (!err.isEmpty()) st_ = T("Could not start", "Não conseguiu iniciar");
+        else if (on && o["ready"].toBool() && !o["v4"].toBool() && !o["v6"].toBool()) st_ = T("No Internet", "Sem internet");
+        else bad = false, st_ = !on ? T("Disconnected", "Desconectado") : !o["ready"].toBool() ? T("Checking your network…", "Verificando sua rede…")
+                                : !online ? T("Connected", "Conectado") : online == 1 ? T("1 friend online", "1 amigo online") : QString::number(online) + T(" friends online", " amigos online");
+        state->setText(st_), tint(state, bad ? look::trouble : look::faint);
+        elide();
+
+        QHash<QString, QJsonObject> peers;
+        for (const auto &x : o["peers"].toArray()) {
+            QJsonObject p = x.toObject();
+            if (!on) p["hint"] = "off";
+            peers[p["id"].toString()] = p;
+        }
+        // lines are made again only when who is there changes, so that a menu
+        // or the selection never jumps
+        QStringList sh;
+        for (const auto &x : o["nets"].toArray()) {
+            QJsonObject n = x.toObject();
+            sh << n["id"].toString() + n["state"].toString();
+            for (const auto &m : n["members"].toArray()) sh << m.toString();
+            for (const auto &a : n["asks"].toArray()) sh << "?" + a.toObject()["id"].toString();
+        }
+        bool again = sh.join(' ') != shape;
+        if (again) shape = sh.join(' '), tree->clear();
+        int ni = 0;
+        for (const auto &x : o["nets"].toArray()) {
+            QJsonObject n = x.toObject();
+            QString id = n["id"].toString(), st = n["state"].toString();
+            auto *t = again ? new QTreeWidgetItem(tree) : tree->topLevelItem(ni);
+            ni++;
+            int up = 0, all = int(n["members"].toArray().size());
+            for (const auto &m : n["members"].toArray()) up += peers[m.toString()]["up"].toBool();
+            n.remove("code");
+            n["count"] = st == "member" ? QString("%1/%2").arg(up + on).arg(all + 1) : QString();
+            t->setData(0, Kind, KNet), t->setData(0, Data, n);
+            if (again && n["mine"].toBool()) {
+                auto *w = new QWidget;
+                auto *l = new QHBoxLayout(w);
+                l->setContentsMargins(0, ni > 1 ? Lines::Gap : 2, Lines::Side + 9, 0), l->addStretch();
+                auto *b = new Glyph(Glyph::Plus, T("Invite friends", "Convidar amigos"));
+                l->addWidget(b);
+                connect(b, &QAbstractButton::clicked, this, [this, id] { show_dialog(new InviteDialog(s, this, id)); });
+                tree->setItemWidget(t, 0, w);
+            }
+            int at = 0, lines = int(n["asks"].toArray().size() + (st == "member" ? qMax(all, 1) : 1));
+            auto line = [&](int kind, const QJsonObject &d) {
+                auto *c = again ? new QTreeWidgetItem(t) : t->child(at);
+                at++;
+                c->setData(0, Kind, kind), c->setData(0, Data, d);
+                return c;
+            };
+            auto buttons = [&](QTreeWidgetItem *c, QList<QPair<QString, std::function<void()>>> bs) {
+                auto *w = new QWidget;
+                auto *l = new QHBoxLayout(w);
+                l->setContentsMargins(0, 0, Lines::Side + 14, c->parent()->indexOfChild(c) == lines - 1 ? Lines::Foot : 0), l->setSpacing(4), l->addStretch();
+                for (auto &b : bs) {
+                    QAbstractButton *q = b.first == "x" ? static_cast<QAbstractButton *>(new Glyph(Glyph::Close, T("Refuse", "Recusar"))) : button(b.first, true, true);
+                    connect(q, &QAbstractButton::clicked, this, b.second), l->addWidget(q);
+                }
+                tree->setItemWidget(c, 0, w);
+                QJsonObject d = c->data(0, Data).toJsonObject();
+                d["room"] = l->sizeHint().width() - Lines::Side, c->setData(0, Data, d);
+            };
+            for (const auto &a : n["asks"].toArray()) {
+                QString who = a.toObject()["id"].toString();
+                if (!again) { at++; continue; }
+                buttons(line(KAsk, {{"text", a.toObject()["name"].toString() + T(" wants in", " quer entrar")}}),
+                        {{T("Accept", "Aceitar"), [this, id, who] { order("admit " + id + " " + who); }}, {"x", [this, id, who] { order("refuse " + id + " " + who); }}});
+            }
+            if (st == "joining") {
+                if (again) buttons(line(KNote, {{"text", T("Waiting to be let in", "Esperando liberarem")}}), {{T("Reply code…", "Resposta…"), [this, id] { show_dialog(new JoinDialog(s, this, id)); }}});
+            } else if (st == "out") line(KNote, {{"text", T("You are no longer in this network", "Você não está mais nesta rede")}});
+            else {
+                // who is online first, then by name; the place of each line may change, the lines do not
+                QList<QJsonObject> l;
+                for (const auto &m : n["members"].toArray()) l << peers[m.toString()];
+                std::stable_sort(l.begin(), l.end(), [](const QJsonObject &a, const QJsonObject &b) {
+                    if (a["up"].toBool() != b["up"].toBool()) return a["up"].toBool();
+                    return a["name"].toString().localeAwareCompare(b["name"].toString()) < 0;
+                });
+                for (const QJsonObject &p : l) line(KPeer, p)->setToolTip(0, details(p));
+                if (l.isEmpty() && again) {
+                    auto *c = line(KNote, {{"text", T("Nobody here yet", "Ninguém aqui ainda")}});
+                    if (n["mine"].toBool()) buttons(c, {{T("Invite", "Convidar"), [this, id] { show_dialog(new InviteDialog(s, this, id)); }}});
+                }
+            }
+            if (again) t->setExpanded(!closed.contains(id));
+        }
+        bool any = ni && s->alive && err.isEmpty();
+        tree->setVisible(any), empty->setVisible(!any);
+        empty_title->setText(!s->alive ? T("No answer", "Sem resposta") : !err.isEmpty() ? T("The network could not be created", "A rede não pôde ser criada") : T("Play together, directly", "Joguem juntos, direto"));
+        empty_text->setText(!s->alive ? T("The Elo service is not answering. Try closing and opening Elo again.", "O serviço do Elo não está respondendo. Tente fechar e abrir o Elo.")
+                            : !err.isEmpty() ? err : T("Create a network and invite your friends, or join one with an invitation.", "Crie uma rede e convide seus amigos, ou entre em uma com um convite."));
+    }
+    void resizeEvent(QResizeEvent *) override { elide(); }
+    void elide() { name->setText(name->fontMetrics().elidedText(full_name, Qt::ElideRight, qMax(60, name->width()))); }
+};
+
+static int sig[2];
+#ifndef ELO_TEST
+int main(int argc, char **argv)
+{
+    QApplication app(argc, argv);
+    QApplication::setApplicationName("elo");
+    QApplication::setApplicationDisplayName("Elo");
+    QGuiApplication::setDesktopFileName("elo");
+    QByteArray l = qgetenv("LC_ALL");
+    if (l.isEmpty()) l = qgetenv("LC_MESSAGES");
+    if (l.isEmpty()) l = qgetenv("LANG");
+    pt = l.startsWith("pt");
+    look::dress(app);
+    Window w;
+    if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sig)) return 1;
+    auto h = [](int n) { char c = char(n); if (write(sig[0], &c, 1) < 0) {} };
+    signal(SIGUSR1, h), signal(SIGTERM, h);
+    QSocketNotifier woken(sig[1], QSocketNotifier::Read);
+    QObject::connect(&woken, &QSocketNotifier::activated, &w, [&] {
+        char c = 0;
+        if (read(sig[1], &c, 1) == 1 && c == SIGTERM) QApplication::quit();
+        else w.hide(), w.show(), w.raise(), w.activateWindow(); // a new surface comes to the front
+    });
+    w.show();
+    if (Updater::automatic() && qEnvironmentVariableIsEmpty("ELO_SHOT")) w.u->check();
+    // tests: accept the new version without a click (the system still asks for the password)
+    if (qEnvironmentVariableIsSet("ELO_UPDATE_GO")) QObject::connect(w.u, &Updater::changed, &w, [&w, once = false]() mutable {
+        if (once || w.u->state != Updater::Found) return;
+        once = true;
+        auto *d = new UpdateDialog(w.u, &w);
+        w.show_dialog(d), d->go->click();
+    }, Qt::QueuedConnection);
+    // tests: pictures of the window, the add dialog and the settings
+    QByteArray shot = qgetenv("ELO_SHOT");
+    if (!shot.isEmpty()) QTimer::singleShot(qEnvironmentVariableIntValue("ELO_SHOT_MS"), &w, [&] {
+        QString d = shot;
+        w.grab().save(d + "-window.png");
+        if (w.s->alive) {
+            for (const auto &x : w.s->now["nets"].toArray()) {
+                QJsonObject n = x.toObject();
+                QDialog *a = n["mine"].toBool() ? static_cast<QDialog *>(new InviteDialog(w.s, &w, n["id"].toString())) : new JoinDialog(w.s, &w, n["state"] == "joining" ? n["id"].toString() : QString());
+                a->show(), QApplication::processEvents(), a->grab().save(d + "-dialog-" + n["state"].toString() + (n["mine"].toBool() ? "-mine" : "") + ".png"), a->close();
+            }
+            auto *b = new Settings(w.s, w.u, &w);
+            b->show(), b->grab().save(d + "-settings.png");
+            w.u->state = Updater::Found, w.u->version = "0.5.0", w.u->notes = "Connects faster after the PC wakes up.\nThe list of ports can be sorted.\nCorrections in the Portuguese texts.";
+            auto *c = new UpdateDialog(w.u, &w);
+            c->show(), c->grab().save(d + "-update.png");
+        }
+        QApplication::quit();
+    });
+    return app.exec();
+}
+#endif
+#include "window.moc"
