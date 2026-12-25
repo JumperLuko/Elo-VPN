@@ -6,7 +6,7 @@
 #include <stdint.h>
 #include <sys/socket.h>
 
-#define ELO_VERSION "0.4.0"
+#define ELO_VERSION "0.5.0"
 #define IF_NET "elo0"    /* the virtual network, what games and programs see */
 #define IF_WG "elowg0"   /* the encrypted tunnel under it */
 #define VX_PORT 47711    /* VXLAN, only ever seen inside the tunnel */
@@ -31,6 +31,8 @@ int nl_link_wg(const char *name);
 int nl_link_vxlan(const char *name, uint32_t local, const uint8_t mac[6], int under);
 int nl_link_up(const char *name, int mtu);
 int nl_addr4(int ifindex, uint32_t ip, int plen, uint32_t brd);
+int nl_addr6(int ifindex, const uint8_t ip[16], int plen);
+int nl_neigh6(int ifindex, const uint8_t ip[16], const uint8_t mac[6], int add);
 int nl_neigh(int ifindex, uint32_t ip, const uint8_t mac[6], int add);
 int nl_fdb(int ifindex, const uint8_t mac[6], uint32_t dst, int add);
 int nl_wg_device(int ifindex, const uint8_t key[32], uint16_t port);

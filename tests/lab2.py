@@ -49,6 +49,41 @@ def part_firewall():
     result('no passage to the home network', 'bytes from' not in ns('pa', 'ping -c2 -i.2 -W1 192.168.77.1', ok=False))
     for bad in ('allow tcp/0', 'allow tcp/70000', 'allow x', 'allow tcp/5-2', 'allow tcp/80;drop', 'allow both/', 'allow 80,', 'allow 1-2-3', 'allow tcp/ 80', 'allow sctp/80', 'allow -5', 'allow tcp/99999999999999999999', 'paste elo-abc', 'nope', 'kick 12', 'create', 'leave 12345678'):
         result('refuses ' + bad, elo('b', *bad.split(), ok=False).startswith('err'))
+def part_inside6():
+    # IPv6 inside the network, between two homes that have none
+    topo({'pcfw': 1}, {'pcfw': 1}); start('a', name='Ana'); start('b', name='Bob da Silva'); pair(); wait_up(15); time.sleep(3)
+    a, b = st('a'), st('b'); p = a['peers'][0]; to = b['ip6']
+    result('each one knows the address of the other', p['ip6'] == to and b['peers'][0]['ip6'] == a['ip6'] and to.startswith('fd66:e10::'), to)
+    result('and the version', p['ver'] == b['version'], p['ver'])
+    result('ping over IPv6', ns('pa', f'ping -6 -c3 -i.2 -W2 {to}', ok=False).count('bytes from') == 3)
+    bg('pb', "python3 -m http.server --bind :: 8000", 'h6.log'); time.sleep(.6)
+    def tcp6(ip): return ns('pa', f"""python3 -c "import socket
+try: socket.create_connection(('{ip}',8000),1.5); print('open')
+except Exception as e: print('shut')\"""").strip()
+    result('protected: IPv6 port closed', tcp6(to) == 'shut')
+    elo('b', 'allow', 'tcp/8000'); result('allowed port opens on both', tcp6(to) == 'open' == tcp_try(b['ip'], 8000))
+    elo('b', 'deny', 'tcp/8000'); result('denied again', tcp6(to) == 'shut')
+    # a hacked friend says "I am your router": nothing changes, not even with the protection off
+    elo('b', 'open', '1'); result('protection off: open', tcp6(to) == 'open')
+    ns('pb', 'sysctl -qw net.ipv6.conf.elo0.accept_ra=2')
+    ns('pa', 'ip -6 addr add fe80::66/64 dev elo0 nodad')
+    ns('pa', """python3 -c "import socket,struct
+s=socket.socket(socket.AF_INET6,socket.SOCK_RAW,58); s.setsockopt(41,socket.IPV6_MULTICAST_HOPS,255); i=socket.if_nametoindex('elo0'); s.setsockopt(41,socket.IPV6_MULTICAST_IF,i)
+s.bind(('fe80::66',0,0,i))
+for _ in range(3): s.sendto(struct.pack('!BBHBBHII',134,0,0,64,0,1800,0,0)+struct.pack('!BBBBIII16s',3,4,64,0xc0,3600,3600,0,socket.inet_pton(10,'2a00:bad::')),('ff02::1',0,0,i))\"""")
+    time.sleep(1); r = ns('pb', 'ip -6 route') + ns('pb', 'ip -6 addr'); result('a friend cannot become the router', 'default' not in r and 'bad' not in r)
+    out = elo('a', 'ping', 'bob', 'da', 'silva'); result('elod ping by name', out.count(' ms\n') == 4 and '4 of 4' in out, out.split('\n')[-2])
+    result('elod ping by IPv6', '4 of 4' in elo('a', 'ping', to))
+    result('ping of nobody', 'nobody' in sp.run(['ip', 'netns', 'exec', 'pa', ELOD, '--sock', f'{T}/a.sock', 'ping', 'Zed'], text=True, capture_output=True).stderr)
+    elo('b', 'quit'); time.sleep(.6); result('nothing left behind', to not in ns('pb', 'ip -6 addr'))
+    ns('pb', 'sysctl -qw net.ipv6.conf.all.disable_ipv6=1 net.ipv6.conf.default.disable_ipv6=1'); start('b', keep=True); wait_up(20); time.sleep(3)
+    p = st('a')['peers'][0]; result('a PC with IPv6 off still works', check_ping() == 3 and not st('b')['ip6'] and not p['ip6'] and p['ver'] == b['version'], str(st('b')['error']))
+def part_older():
+    # a friend that did not update: OLD=path of its elod
+    old = os.environ['OLD']; topo({'pcfw': 1}, {'pcfw': 1}); start('a', name='Ana'); start('b', name='Bob', elod=old); pair(); r = wait_up(15); time.sleep(3)
+    p = st('a')['peers'][0]; result('connects to an older Elo', bool(r) and check_ping() == 3, st('b')['version'])
+    result('says nothing about IPv6 there', p['ver'] == '' == p['ip6'])
+    result('ping works with it too', '4 of 4' in elo('a', 'ping', st('b')['ip']))
 def part_games():
     a, b = up()
     # a game looks for matches with a broadcast on the friends' network; the answer comes to the asking port

@@ -69,9 +69,9 @@ def elo(s, *a, ok=True):
     if ok and r.returncode: raise SystemExit(f'elo {s} {a}: {r.stdout}{r.stderr}')
     return r.stdout
 def st(s): return json.loads(elo(s, 'status'))
-def start(s, stun='9.9.9.1=3478,9.9.9.2=3478,2a00:9::1=3478', keep=False, name=None):
+def start(s, stun='9.9.9.1=3478,9.9.9.2=3478,2a00:9::1=3478', keep=False, name=None, elod=ELOD):
     if not keep: sh(f'rm -f {T}/{s}.state')
-    p = bg('p' + s, f'{ELOD} --stay --any-user -v --sock {T}/{s}.sock --state {T}/{s}.state --stun {stun}', f'{s}.log')
+    p = bg('p' + s, f'{elod} --stay --any-user -v --sock {T}/{s}.sock --state {T}/{s}.state --stun {stun}', f'{s}.log')
     for _ in range(50):
         time.sleep(.1)
         if os.path.exists(f'{T}/{s}.sock') and p.poll() is None and sp.run(['ip','netns','exec','p'+s,ELOD,'--sock',f'{T}/{s}.sock','status'],capture_output=True).returncode==0: break

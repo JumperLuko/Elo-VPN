@@ -28,7 +28,7 @@ There is no account, no company server that knows your network, and no relay tha
 |---|---|
 | Install or update | `curl -fsSL https://raw.githubusercontent.com/Kxinha/Elo-VPN/main/install.sh \| sh` |
 | Download from GitLab | `curl -fsSL https://gitlab.com/kxinha/Elo-VPN/-/raw/main/install.sh \| ELO_MIRROR=gitlab sh` |
-| A certain version | `curl -fsSL https://raw.githubusercontent.com/Kxinha/Elo-VPN/main/install.sh \| ELO_VERSION=0.4.0 sh` |
+| A certain version | `curl -fsSL https://raw.githubusercontent.com/Kxinha/Elo-VPN/main/install.sh \| ELO_VERSION=0.5.0 sh` |
 | Remove, keep networks and keys | `curl -fsSL https://raw.githubusercontent.com/Kxinha/Elo-VPN/main/install.sh \| sh -s -- uninstall` |
 | Remove everything | `curl -fsSL https://raw.githubusercontent.com/Kxinha/Elo-VPN/main/install.sh \| sh -s -- uninstall --purge` |
 
@@ -55,7 +55,15 @@ One invitation works for all your friends. Each new member needs only one exchan
 
 If the owner's PC can be reached from the Internet, the reply code is not needed: the request shows up in the owner's window with an **Accept** button.
 
-Every PC gets a fixed address that starts with `10.66`. Use it in games and programs as you would use an address of your local network. A double click on a friend copies it.
+Every PC gets a fixed IPv4 address that starts with `10.66` and a fixed IPv6 address that starts with `fd66:e10::`. Use them in games and programs as you would use an address of your local network. The IPv6 address works even when neither provider has IPv6; both PCs need Elo 0.5.0 or newer. A double click on a friend copies the IPv4 address.
+
+A right click on a friend has **Ping**, which measures the delay once a second, and **Properties**, with the addresses, the kind of connection, the speed, the traffic and the version of Elo on that PC.
+
+<p align="center">
+  <img src="docs/images/friend.png" width="330" alt="Properties of a friend with addresses, connection, traffic and version">
+  &nbsp;&nbsp;
+  <img src="docs/images/ping.png" width="300" alt="Ping dialog with the delay of each second as bars">
+</p>
 
 <p align="center">
   <img src="docs/images/join.png" width="330" alt="Reply code that the new member sends back">
@@ -160,7 +168,7 @@ A network can have up to 32 members, and each PC can be in up to 8 networks. Mem
 
 The traffic uses the WireGuard of the Linux kernel, unchanged. The other parts use [Monocypher](https://monocypher.org) 4.0.3, included in `vendor/`. Elo has no cryptography of its own, but the way it puts these parts together is new code that **has not been audited by third parties**.
 
-Your virtual address and hardware address are computed from your public key, so a member cannot take the address of another one.
+Your virtual addresses (IPv4 and IPv6) and hardware address are computed from your public key, so a member cannot take the address of another one.
 
 ## Protection of your PC
 
@@ -169,6 +177,8 @@ A friend is not a stranger, but the PC of a friend can be infected. With **Prote
 - friends reach only the ports that you allow, for TCP, UDP or both;
 - answers to connections that you started, `ping`, and the search for games still work;
 - nothing passes through your PC to your home network, or from one friend to another.
+
+The rules are the same for IPv4 and IPv6. Messages that announce IPv6 routers or neighbours are always dropped, also with the protection off, so the PC of a friend cannot pose as your router.
 
 Allow the port of a game only on the PC that hosts it. For example, `25565` for Minecraft Java.
 
@@ -213,6 +223,7 @@ sha256sum --ignore-missing -c SHA256SUMS
 | `elod on`, `elod off` | Connect, disconnect |
 | `elod create NAME` | New network |
 | `elod paste CODE` | Use an invitation or a reply |
+| `elod ping NAME` | Delay to a friend, by name or address |
 | `elod allow 25565` | Allow a port, TCP and UDP |
 | `elod allow tcp/80,8000-8010` | Several ports, only TCP |
 | `elod deny 25565` | Close it again |

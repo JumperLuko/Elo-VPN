@@ -45,7 +45,7 @@ build/t_window: tests/t_window.cpp src/window.cpp build/window.moc
 	$(CXX) -O1 -g -fsanitize=address,undefined -std=c++17 -fPIC -Ibuild $(QT_CFLAGS) -o $@ $< $(QT_LIBS) $(shell pkg-config --cflags --libs Qt6Test)
 check: build/elod build/t_window
 	tests/run.sh $(CURDIR)/build/elod
-	LAB=lab2.py tests/run.sh $(CURDIR)/build/elod firewall return rejoin net two_nets reach fraud window router pcp
+	LAB=lab2.py tests/run.sh $(CURDIR)/build/elod inside6 firewall return rejoin net two_nets reach fraud window router pcp
 clean:
 	rm -rf build
 .PHONY: all check clean

@@ -29,6 +29,7 @@
 #include <linux/rtnetlink.h>
 #include <netinet/tcp.h>
 #include <signal.h>
+#include <poll.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -70,6 +71,8 @@ struct peer {
     struct card card;
     uint8_t id[4], kp[32], mac[6], txid[8];
     uint32_t ip, under;
+    char ver[16];        /* the Elo of the friend, as it says; empty before 0.5.0 */
+    int in6;             /* and whether it has the IPv6 address of the network */
     struct cand cand[MAX_CAND];
     struct ep cur;
     int64_t burst, since, next_ping, first_ok, set_at, rx_at, up_at, hello_at, next_spray, next_alt, next_tcp, ping_back, kick, w_hs;
@@ -82,7 +85,8 @@ struct peer {
     int relay, tc;       /* TCP mode: local socket towards WireGuard, connection */
 };
 struct tconn { int fd, peer, up; int64_t born; int inlen, outlen, outat; uint8_t *in, *out; };
-struct client { int fd, watch, tray, len; char *in; };
+struct echo { uint64_t token; int64_t at; long seq; };
+struct client { int fd, watch, tray, len, necho; char *in; struct echo echo[4]; };
 enum { R_TCP = 1, R_UDP, R_BOTH };
 struct rule { uint8_t proto; uint16_t lo, hi; };
 struct stun { struct ep srv, seen; uint8_t txid[12]; int ok; };
@@ -109,6 +113,7 @@ static int extras_ok;
 static int nrules, fw_open, lan_on = 1, want_on = 1, is_on;
 static uint8_t key[32], pub[32], my_id[4], my_mac[6];
 static uint32_t my_ip, my_under;
+static int in6_on; /* elo0 has its IPv6 address */
 static uint16_t port;
 static char my_name[NAME_MAX_LEN + 1], state_path[512], sock_path[108], run_error[160];
 static const char *stun_arg = "";
@@ -132,6 +137,12 @@ static int64_t mono(void)
     struct timespec t;
     clock_gettime(CLOCK_BOOTTIME, &t);
     return t.tv_sec * 1000LL + t.tv_nsec / 1000000;
+}
+static int64_t micro(void)
+{
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (int64_t)t.tv_sec * 1000000 + t.tv_nsec / 1000;
 }
 static int64_t wall(void)
 {
@@ -190,6 +201,20 @@ static void derive(const uint8_t k[32], uint8_t id[4], uint32_t *ip, uint32_t *u
     *ip = 10u << 24 | 66u << 16 | low;
     *under = 198u << 24 | 18u << 16 | low;
     mac[0] = 2, memcpy(mac + 1, h + 6, 5);
+}
+/* The IPv6 address inside the network: a private prefix (fd00::/8) and the id,
+ * which also comes from the key and which no two members share. */
+static void addr6(const uint8_t id[4], uint8_t a[16])
+{
+    static const uint8_t prefix[16] = {0xfd, 0x66, 0x0e, 0x10};
+    memcpy(a, prefix, 16), memcpy(a + 12, id, 4);
+}
+static const char *ip6s(const uint8_t id[4])
+{
+    static char t[INET6_ADDRSTRLEN];
+    uint8_t a[16];
+    addr6(id, a);
+    return inet_ntop(AF_INET6, a, t, sizeof t);
 }
 
 /* ------------------------------------------------------- saved settings */
@@ -357,12 +382,15 @@ static int firewall(void)
         "  iifname != \"" IF_WG "\" udp dport %d drop\n"
         "  iifname \"" IF_WG "\" udp dport { %d, %d } accept\n"
         "  iifname \"" IF_WG "\" drop\n"
+        /* every address is fixed by key: nobody announces routers or neighbours here */
+        "  iifname \"" IF_NET "\" icmpv6 type { nd-router-solicit, nd-router-advert, nd-neighbor-solicit, nd-neighbor-advert, nd-redirect } drop\n"
         "  iifname \"" IF_NET "\" jump friends\n }\n", VX_PORT, VX_PORT, CTL_PORT);
     ADD(" chain friends {\n");
     if (fw_open) ADD("  accept\n");
     else {
         ADD("  ct state established,related accept\n"
             "  icmp type echo-request accept\n"
+            "  icmpv6 type echo-request accept\n"
             "  udp dport @asked accept\n");
         if (lan_on) ADD("  meta pkttype { broadcast, multicast } meta l4proto udp udp dport != { 67, 68, 137, 138, 1900, 5353, 5355 } accept\n");
         for (int i = 0; i < nrules; i++)
@@ -1119,6 +1147,9 @@ static void send_card(struct peer *to, const struct peer *x)
  * other members are. This is how members meet without exchanging codes. */
 static void sync_with(struct peer *p)
 {
+    char v[] = "V?" ELO_VERSION; /* and what this Elo is and has */
+    v[1] = in6_on ? '6' : '4';
+    ctl_send(p, v, sizeof v - 1);
     hello(p);
     for (int i = 0; i < MAX_NETS; i++)
         if (nets[i].used && nets[i].state == N_MEMBER && member(&nets[i], p->card.pub) >= 0) send_roster(p, &nets[i]);
@@ -1428,6 +1459,19 @@ static int card_same(const struct card *a, const struct card *b)
     for (int i = 0; i < a->n; i++) if (a->c[i].kind != b->c[i].kind || !ep_eq(&a->c[i].e, &b->c[i].e)) return 0;
     return 1;
 }
+/* The friend says which Elo it has: text from somebody else, so only digits
+ * and dots get in. */
+static void on_version(struct peer *p, const uint8_t *b, int n)
+{
+    char v[sizeof p->ver] = "";
+    if (n < 2 || n > (int)sizeof v) return;
+    for (int i = 1; i < n; i++) {
+        if (!isdigit(b[i]) && b[i] != '.') return;
+        v[i - 1] = (char)b[i];
+    }
+    strcpy(p->ver, v), p->in6 = b[0] == '6', dirty = 1;
+}
+static int on_echo(const uint8_t token[8]);
 static void on_ctl(void)
 {
     uint8_t b[ROSTER_MAX + 8];
@@ -1440,6 +1484,10 @@ static void on_ctl(void)
         if (!p) continue;
         if (b[0] == 'E' && n == 9) {
             b[0] = 'R', ctl_send(p, b, 9);
+        } else if (b[0] == 'V') {
+            on_version(p, b + 1, (int)n - 1);
+        } else if (b[0] == 'R' && n == 9 && on_echo(b + 1)) {
+            continue; /* a ping somebody asked for */
         } else if (b[0] == 'R' && n == 9) {
             int64_t t;
             memcpy(&t, b + 1, 8);
@@ -1678,15 +1726,19 @@ static void on_raw(int v6)
 static void peer_kernel(struct peer *p, int add)
 {
     static const uint8_t all[6];
+    uint8_t a6[16];
     if (!is_on) return;
+    addr6(p->id, a6);
     if (add) {
         nl_wg_peer(if_wg, p->card.pub, 0, 0, 0);
         nl_neigh(if_net, p->ip, p->mac, 1);
+        if (in6_on) nl_neigh6(if_net, a6, p->mac, 1);
         nl_fdb(if_net, p->mac, p->under, 1);
         nl_fdb(if_net, all, p->under, 1);
     } else {
         nl_wg_peer_del(if_wg, p->card.pub);
         nl_neigh(if_net, p->ip, p->mac, 0);
+        if (in6_on) nl_neigh6(if_net, a6, p->mac, 0);
         nl_fdb(if_net, p->mac, p->under, 0);
         nl_fdb(if_net, all, p->under, 0);
     }
@@ -1707,7 +1759,7 @@ static void net_down(void)
     if (helper_pid > 0) kill(helper_pid, SIGKILL);
     nl_link_del(IF_NET), nl_link_del(IF_WG);
     nft("table inet elo\ndelete table inet elo\ntable ip elo4\ndelete table ip elo4\n");
-    is_on = ready = 0, have_card = 0, dirty = 1;
+    is_on = ready = in6_on = 0, have_card = 0, dirty = 1;
 }
 static int net_up(void)
 {
@@ -1735,6 +1787,12 @@ static int net_up(void)
     }
     TRY("address", nl_addr4(if_net, my_ip, 16, 10u << 24 | 66u << 16 | 0xffff));
     TRY("network", nl_link_up(IF_NET, NET_MTU));
+    /* a system with IPv6 turned off refuses this one, and goes on without it */
+    uint8_t a6[16];
+    addr6(my_id, a6);
+    r = nl_addr6(if_net, a6, 64);
+    in6_on = !r;
+    if (r) say("no IPv6 inside the network: %s", strerror(-r));
     is_on = 1;
     ctl = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
     struct sockaddr_in a = {.sin_family = AF_INET, .sin_port = htons(CTL_PORT), .sin_addr.s_addr = htonl(my_under)};
@@ -1810,12 +1868,13 @@ static const char *hint(const struct peer *p)
 }
 static char *status(void)
 {
-    static char b[40000];
+    static char b[65536];
     size_t cap = sizeof b, n = 0;
     ADD("{\"version\":\"" ELO_VERSION "\",\"on\":%s,\"ready\":%s,\"error\":\"", is_on ? "true" : "false", ready ? "true" : "false");
     jstr(b, cap, &n, run_error);
     ADD("\",\"name\":\"");
     jstr(b, cap, &n, my_name);
+    ADD("\",\"ip6\":\"%s", in6_on ? ip6s(my_id) : "");
     ADD("\",\"ip\":\"%s\",\"v4\":%s,\"v6\":%s,\"udp\":%s,\"nat\":\"%s\",\"map\":\"%s\",\"pin\":%s,\"port\":%d,\"open\":%s,\"lan\":%s,\"allow\":[",
         ip4s(my_ip), have4 ? "true" : "false", have6 ? "true" : "false", udp_dead ? "false" : "true",
         !ready ? "" : have4 && ep_public(&local4) ? "none" : hard ? "hard" : "easy", map_how, pin_ok ? "true" : "false", port,
@@ -1863,7 +1922,15 @@ static char *status(void)
             ip4s(p->ip), up ? "true" : "false", hint(p),
             !up ? "" : p->over_tcp ? "TCP" : p->cur.v6 ? "IPv6" : !ep_public(&p->cur) ? "LAN" : "IPv4",
             up ? p->ms : -1, (unsigned long long)p->rx, (unsigned long long)p->tx, up ? (long long)(now - p->up_at) / 1000 : 0LL);
-        ADD(",\"addr\":\"%s\"}", up && !p->over_tcp ? eps(&p->cur) : "");
+        ADD(",\"addr\":\"%s\"", up && !p->over_tcp ? eps(&p->cur) : "");
+        /* for the properties of the friend */
+        int net6 = 0;
+        for (int k = 0; k < p->card.n; k++) if (p->card.c[k].kind == K_V6) net6 = 1;
+        ADD(",\"ip6\":\"%s\",\"ver\":\"%s\",\"net6\":%s,\"nat\":\"%s\",\"shake\":%lld", p->in6 ? ip6s(p->id) : "", p->ver, net6 ? "true" : "false",
+            !p->card.n ? "" : p->card.flags & F_NOUDP ? "noudp" : p->card.flags & F_HARD ? "hard" : "easy", up && p->w_hs ? (long long)(wall() / 1000 - p->w_hs) : -1LL);
+        ADD(",\"mac\":\"%02x:%02x:%02x:%02x:%02x:%02x\",\"key\":\"", p->mac[0], p->mac[1], p->mac[2], p->mac[3], p->mac[4], p->mac[5]);
+        for (int k = 0; k < 32; k++) ADD("%02x", p->card.pub[k]);
+        ADD("\"}");
     }
     ADD("]}\n");
     return b;
@@ -1889,6 +1956,48 @@ static void tray_line(struct client *c)
     char l[64];
     snprintf(l, sizeof l, "state %d %d %d\n", is_on, anyone(1), anyone(1) + anyone(0));
     client_send(c, l);
+}
+/* A ping goes to the Elo of the friend, through the tunnel, the way the games
+ * go. Every version answers it, and no firewall of the friend stops it. */
+static int on_echo(const uint8_t token[8])
+{
+    for (int i = 0; i < MAX_CLIENTS; i++) if (clients[i].fd >= 0)
+        for (int k = 0; k < 4; k++) {
+            struct echo *e = &clients[i].echo[k];
+            if (!e->at || memcmp(&e->token, token, 8)) continue;
+            char l[64];
+            snprintf(l, sizeof l, "pong %ld %lld\n", e->seq, (long long)(micro() - e->at));
+            e->at = 0;
+            client_send(&clients[i], l);
+            return 1;
+        }
+    return 0;
+}
+static struct peer *peer_find(const char *who) /* id, address or name */
+{
+    char id[9];
+    struct peer *f = 0;
+    for (int i = 0; i < MAX_PEERS; i++) if (peers[i].used) {
+        struct peer *p = &peers[i];
+        snprintf(id, sizeof id, "%02x%02x%02x%02x", p->id[0], p->id[1], p->id[2], p->id[3]);
+        if (!strcmp(who, id) || !strcmp(who, ip4s(p->ip)) || !strcasecmp(who, ip6s(p->id))) return p;
+        if (!f && !strcasecmp(who, p->card.name)) f = p;
+    }
+    return f;
+}
+static const char *echo_send(struct client *c, char *arg) /* "SEQ WHO" */
+{
+    char *who;
+    long seq = strtol(arg, &who, 10);
+    struct peer *p = *who == ' ' ? peer_find(who + 1) : 0;
+    if (!p) return "unknown";
+    if (p->state != S_UP) return "not_up";
+    struct echo *e = &c->echo[c->necho++ & 3];
+    uint8_t b[9] = {'E'};
+    rnd(&e->token, 8), memcpy(b + 1, &e->token, 8);
+    e->seq = seq, e->at = micro();
+    ctl_send(p, b, 9);
+    return 0;
 }
 static void push(void)
 {
@@ -2033,6 +2142,12 @@ static void command(struct client *c, char *l)
             firewall();
         }
         if (!err) save_state();
+    } else if (!strcmp(l, "ping")) {
+        err = echo_send(c, arg);
+        if (!err) { /* nothing changed: no news for the others */
+            client_send(c, "ok\n");
+            return;
+        }
     } else if (!strcmp(l, "retry")) {
         for (int i = 0; i < MAX_PEERS; i++) if (peers[i].used) peers[i].since = now;
         for (int i = 0; i < MAX_NETS; i++) nets[i].since = now, nets[i].next_ask = 0;
@@ -2167,6 +2282,54 @@ static int verify_main(const char *file, const char *sigfile)
     fprintf(stderr, "elo: the signature is not valid\n");
     return 1;
 }
+/* elod ping WHO: four times, one each second */
+static int ping_main(int fd, const char *who)
+{
+    char in[1024], q[600];
+    int len = 0, got = 0;
+    double low = 0, high = 0, sum = 0;
+    for (int seq = 1; seq <= 4; seq++) {
+        int64_t start = mono(), end = start + 2000;
+        int done = 0;
+        snprintf(q, sizeof q, "ping %d %.500s\n", seq, who);
+        if (send(fd, q, strlen(q), MSG_NOSIGNAL) < 0) return 1;
+        while (!done) {
+            char *e;
+            while (!done && (e = memchr(in, '\n', (size_t)len))) {
+                int at;
+                long long us;
+                *e = 0;
+                if (!strncmp(in, "err", 3)) {
+                    fprintf(stderr, "elo: %s\n", !strcmp(in, "err unknown") ? "nobody here has this name or address" : !strcmp(in, "err not_up") ? "this friend is not connected now" : in);
+                    return 1;
+                }
+                if (sscanf(in, "pong %d %lld", &at, &us) == 2 && at == seq) {
+                    double ms = (double)us / 1000;
+                    printf("%d: %.2f ms\n", seq, ms);
+                    low = !got || ms < low ? ms : low, high = ms > high ? ms : high, sum += ms, got++, done = 1;
+                }
+                len -= (int)(e + 1 - in), memmove(in, e + 1, (size_t)len);
+            }
+            int64_t left = end - mono();
+            if (done) break;
+            struct pollfd p = {.fd = fd, .events = POLLIN};
+            if (left <= 0 || !poll(&p, 1, (int)left)) {
+                printf("%d: no answer\n", seq);
+                break;
+            }
+            ssize_t n = recv(fd, in + len, sizeof in - (size_t)len, 0);
+            if (n <= 0) return 1;
+            len += (int)n;
+        }
+        fflush(stdout);
+        int64_t rest = start + 1000 - mono();
+        if (seq < 4 && rest > 0) usleep((useconds_t)rest * 1000);
+    }
+    printf("%d of 4 answered", got);
+    if (got) printf(", %.2f / %.2f / %.2f ms (lowest, average, highest)", low, sum / got, high);
+    puts("");
+    return !got;
+}
 static int client_main(int argc, char **argv)
 {
     char b[4096] = "";
@@ -2179,10 +2342,13 @@ static int client_main(int argc, char **argv)
     for (char *c = b; *c; c++) if (*c == '\n') *c = ' ';
     strcat(b, "\n");
     int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
-    if (connect(fd, (void *)&a, sizeof a) || send(fd, b, strlen(b), MSG_NOSIGNAL) < 0) {
+    int ping_ = !strcmp(argv[0], "ping") && argc > 1;
+    if (ping_) b[strlen(b) - 1] = 0;
+    if (connect(fd, (void *)&a, sizeof a) || (!ping_ && send(fd, b, strlen(b), MSG_NOSIGNAL) < 0)) {
         fprintf(stderr, "elo: the service does not answer: %s\n", strerror(errno));
         return 1;
     }
+    if (ping_) return ping_main(fd, b + 5);
     int bad = 0, first = 1, follow = argc && (!strcmp(argv[0], "watch") || !strcmp(argv[0], "tray"));
     for (;;) {
         ssize_t n = recv(fd, b, sizeof b - 1, 0);
@@ -2213,6 +2379,7 @@ int main(int argc, char **argv)
                             "       elod status | on | off | name TEXT | open 0|1 | lan 0|1 | create NAME | paste CODE\n"
                             "            leave NET | rename NET NAME | reinvite NET | kick NET ID | admit NET ID | refuse NET ID\n"
                             "            allow 25565 | allow tcp/80,8000-8010 | deny udp/7777 | retry | watch | quit\n"
+                            "            ping NAME, or an address or id\n"
                             "            verify SHA256SUMS SHA256SUMS.sig\n");
             return 2;
         }

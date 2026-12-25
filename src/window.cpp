@@ -103,6 +103,7 @@ public:
     }
 signals:
     void changed();
+    void pong(int seq, double ms);
 private:
     int fd = -1;
     QByteArray in;
@@ -146,6 +147,7 @@ private:
         for (qsizetype e; (e = in.indexOf('\n')) >= 0; in.remove(0, e + 1)) {
             QByteArray l = in.left(e);
             if (l.startsWith('{')) now = QJsonDocument::fromJson(l).object(), alive = true, news = true;
+            else if (l.startsWith("pong ")) emit pong(l.split(' ').value(1).toInt(), l.split(' ').value(2).toDouble() / 1000);
             else if (!waiting.empty()) {
                 auto f = waiting.front();
                 waiting.pop_front();
@@ -169,6 +171,7 @@ static QString problem(const QString &e)
     if (e == "name") return T("Write a name.", "Escreva um nome.");
     if (e == "port") return T("Write ports from 1 to 65535. A range is like 7777-7780.", "Escreva portas de 1 a 65535. Um intervalo é assim: 7777-7780.");
     if (e == "firewall") return T("The system firewall refused the change.", "O firewall do sistema recusou a mudança.");
+    if (e == "not_up") return T("This friend is not connected now.", "Este amigo não está conectado agora.");
     if (e == "service") return T("The Elo service is not running.", "O serviço do Elo não está rodando.");
     return T("It did not work: ", "Não deu certo: ") + e;
 }
@@ -197,7 +200,7 @@ public:
         QPainter g(this);
         g.setRenderHint(QPainter::Antialiasing);
         if (underMouse() || hasFocus()) g.setPen(Qt::NoPen), g.setBrush(isDown() ? look::over : look::raised), g.drawRoundedRect(rect(), 8, 8);
-        g.translate(15, 15);
+        g.translate(width() / 2., height() / 2.);
         g.setBrush(Qt::NoBrush), g.setPen(QPen(!isEnabled() ? look::faint : underMouse() ? look::text : look::soft, 1.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
         switch (what) {
         case Copy:
@@ -559,6 +562,205 @@ public:
     }
 };
 
+// ---------------------------------------------------------------- one friend
+static QJsonObject friend_of(const Service *s, const QString &id)
+{
+    for (const auto &x : s->now["peers"].toArray()) if (x.toObject()["id"].toString() == id) return x.toObject();
+    return {};
+}
+static QString called(const QJsonObject &p) { return p["name"].toString().isEmpty() ? p["ip"].toString() : p["name"].toString(); }
+static QString millis(double ms) { return ms < 0 ? QString("—") : QLocale().toString(ms, 'f', ms < 10 ? 1 : 0) + " ms"; }
+
+// The last pings as bars, the newest on the right; a lost one is a mark below.
+class Bars : public QWidget {
+public:
+    static constexpr int Many = 40;
+    QList<double> v; // -1 lost
+    Bars() { setFixedHeight(64); }
+    void paintEvent(QPaintEvent *) override
+    {
+        QPainter g(this);
+        g.setRenderHint(QPainter::Antialiasing), g.setPen(Qt::NoPen);
+        double top = 1, step = double(width()) / Many;
+        for (double x : v) top = qMax(top, x);
+        for (int i = 0; i < Many; i++) {
+            int at = int(v.size()) - Many + i;
+            double x = at < 0 ? 0 : v[at], h = at < 0 || x < 0 ? 3 : qMax(3., x / top * height());
+            g.setBrush(at < 0 ? look::raised : x < 0 ? look::trouble : look::soft);
+            g.drawRoundedRect(QRectF(i * step + 1, height() - h, step - 2, h), 1.5, 1.5);
+        }
+    }
+};
+// Pings a friend once a second while it is open.
+class PingDialog : public QDialog {
+public:
+    Service *s;
+    QString id;
+    QLabel *big = label("—", look::text, 2.2, true), *sub = label("", look::soft, .95), *msg = label("", look::trouble, .95), *low = label("—"), *mid = label("—"), *high = label("—"), *lost = label("—");
+    Bars *bars = new Bars;
+    QTimer beat;
+    QHash<int, QElapsedTimer> out; // sent, no answer yet
+    int seq = 0, got = 0, gone = 0;
+    double least = 0, most = 0, sum = 0;
+    PingDialog(Service *sv, QWidget *p, const QString &who) : QDialog(p), s(sv), id(who)
+    {
+        QJsonObject f = friend_of(s, id);
+        setWindowTitle(T("Ping ", "Ping em ") + called(f));
+        auto *v = new QVBoxLayout(this);
+        v->setContentsMargins(18, 18, 18, 18), v->setSpacing(12);
+        auto *c = new Card;
+        sub->setText(called(f) + "  ·  " + f["ip"].toString());
+        c->in->addWidget(sub), c->in->addWidget(big), c->in->addWidget(bars), c->in->addSpacing(6);
+        auto *g = new QGridLayout;
+        g->setVerticalSpacing(1);
+        int at = 0;
+        for (auto &x : QList<QPair<QString, QLabel *>>{{T("Lowest", "Menor"), low}, {T("Average", "Média"), mid}, {T("Highest", "Maior"), high}, {T("Lost", "Perdidos"), lost}})
+            g->addWidget(label(x.first, look::faint, .9), 0, at), g->addWidget(x.second, 1, at), g->setColumnStretch(at++, 1);
+        c->in->addLayout(g), c->in->addWidget(msg), msg->hide(), v->addWidget(c);
+        beat.setInterval(1000);
+        connect(&beat, &QTimer::timeout, this, &PingDialog::next);
+        connect(s, &Service::pong, this, [this](int n, double ms) {
+            if (!out.remove(n)) return;
+            least = got ? qMin(least, ms) : ms, most = qMax(most, ms), sum += ms, got++;
+            add(ms);
+        });
+        resize(360, 10), fit_to(this), beat.start(), next();
+    }
+    void add(double ms)
+    {
+        bars->v << ms;
+        if (bars->v.size() > Bars::Many) bars->v.removeFirst();
+        bars->update(), big->setText(ms < 0 ? T("No answer", "Sem resposta") : millis(ms));
+        if (got) low->setText(millis(least)), mid->setText(millis(sum / got)), high->setText(millis(most));
+        lost->setText(QString("%1/%2").arg(gone).arg(got + gone));
+    }
+    void trouble(const QString &e)
+    {
+        if (msg->text() == e) return;
+        msg->setText(e), msg->setVisible(!e.isEmpty()), fit_to(this);
+    }
+    void next()
+    {
+        QList<int> late;
+        for (auto i = out.begin(); i != out.end(); ++i) if (i->elapsed() > 2500) late << i.key();
+        std::sort(late.begin(), late.end());
+        for (int n : late) out.remove(n), gone++, add(-1);
+        int n = ++seq;
+        out[n].start();
+        s->send(QString("ping %1 ").arg(n) + id, [w = QPointer<PingDialog>(this), n](const QString &e) {
+            if (!w) return;
+            if (!e.isEmpty()) w->out.remove(n), w->big->setText("—"); // never sent, so not lost
+            w->trouble(e.isEmpty() ? QString() : problem(e == "unknown" ? "not_up" : e));
+        });
+    }
+};
+// Everything Elo knows about a friend; a click copies what is worth copying.
+class FriendDialog : public QDialog {
+public:
+    Service *s;
+    QString id;
+    QHash<QString, QLabel *> val;
+    QHash<QString, Glyph *> cp;
+    QLabel *title = label("", look::text, 1.25, true), *sub = label("", look::soft, .95);
+    QPushButton *ping = button("Ping", true);
+    QElapsedTimer since;
+    double rx = -1, tx = -1;
+    QString speed = "—";
+    void row(Card *c, const QString &k, const QString &name, bool copy = false)
+    {
+        auto *h = new QHBoxLayout;
+        auto *n = label(name, look::faint, .95), *t = label("", look::text, .95);
+        n->setFixedWidth(116), n->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+        t->setTextInteractionFlags(Qt::TextSelectableByMouse), t->setMinimumHeight(22), val[k] = t;
+        h->setSpacing(6), h->addWidget(n), h->addWidget(t, 1);
+        if (copy) {
+            auto *g = cp[k] = new Glyph(Glyph::Copy, T("Copy ", "Copiar ") + name);
+            g->setFixedSize(30, 24);
+            h->addWidget(g);
+            connect(g, &QAbstractButton::clicked, this, [t, g] {
+                copy_text(t->property("full").toString()), g->what = Glyph::Done, g->update();
+                QTimer::singleShot(1200, g, [g] { g->what = Glyph::Copy, g->update(); });
+            });
+        }
+        c->in->addLayout(h);
+    }
+    void put(const QString &k, const QString &t, const QString &full = {})
+    {
+        if (val[k]->text() != t) val[k]->setText(t);
+        val[k]->setProperty("full", full);
+        if (cp.contains(k)) cp[k]->setVisible(!full.isEmpty());
+    }
+    static QString lasting(qint64 n)
+    {
+        if (n < 60) return QString::number(n) + " s";
+        if (n < 3600) return QString::number(n / 60) + " min";
+        return n < 86400 ? QString("%1 h %2 min").arg(n / 3600).arg(n % 3600 / 60) : QString("%1 d %2 h").arg(n / 86400).arg(n % 86400 / 3600);
+    }
+    FriendDialog(Service *sv, QWidget *p, const QString &who) : QDialog(p), s(sv), id(who)
+    {
+        setWindowTitle(T("Properties", "Propriedades"));
+        auto *v = new QVBoxLayout(this);
+        v->setContentsMargins(18, 18, 18, 18), v->setSpacing(12);
+        auto *h = new QHBoxLayout;
+        auto *l = new QVBoxLayout;
+        l->setSpacing(1), l->addWidget(title), l->addWidget(sub), h->addLayout(l, 1), h->addWidget(ping, 0, Qt::AlignVCenter), v->addLayout(h);
+        auto *a = new Card, *b = new Card, *c = new Card;
+        for (Card *x : {a, b, c}) x->in->setSpacing(3), v->addWidget(x);
+        row(a, "ip", T("IPv4 address", "Endereço IPv4"), true), row(a, "ip6", T("IPv6 address", "Endereço IPv6"), true), row(a, "nets", T("Networks", "Redes"));
+        row(b, "via", T("Connection", "Conexão")), row(b, "addr", T("Real address", "Endereço real"), true), row(b, "inet", T("Internet", "Internet")), row(b, "ms", T("Delay", "Atraso"));
+        row(b, "speed", T("Right now", "Agora")), row(b, "total", T("Total", "Total"));
+        row(c, "ver", T("Elo version", "Versão do Elo")), row(c, "mac", T("MAC address", "Endereço MAC"), true), row(c, "key", T("Public key", "Chave pública"), true), row(c, "shake", T("Keys renewed", "Chaves trocadas"));
+        connect(ping, &QPushButton::clicked, this, [this] {
+            auto *q = new PingDialog(s, this, id);
+            q->setAttribute(Qt::WA_DeleteOnClose), q->setModal(true), q->open();
+        });
+        connect(s, &Service::changed, this, &FriendDialog::fill);
+        fill(), resize(430, 10), fit_to(this), ping->setFocus();
+    }
+    void fill()
+    {
+        QJsonObject p = friend_of(s, id);
+        if (p.isEmpty()) {
+            if (s->alive) reject(); // no longer in any network
+            return;
+        }
+        bool up = p["up"].toBool(), on = s->now["on"].toBool();
+        QString none = "—", ver = p["ver"].toString(), addr = p["addr"].toString(), nat = p["nat"].toString();
+        QLocale l;
+        title->setText(called(p)), ping->setEnabled(up);
+        sub->setText(up ? T("Online for ", "Online há ") + lasting(qint64(p["for"].toDouble())) : why(on ? p["hint"].toString() : "off"));
+        put("ip", p["ip"].toString(), p["ip"].toString());
+        // the friend says it has one only since 0.5.0
+        QString six = p["ip6"].toString();
+        put("ip6", !six.isEmpty() ? six : up && ver.isEmpty() ? T("needs Elo 0.5.0 there", "precisa do Elo 0.5.0 lá") : up ? T("IPv6 is off on that PC", "IPv6 desligado nesse PC") : none, six);
+        QStringList in;
+        for (const auto &x : s->now["nets"].toArray()) if (x.toObject()["members"].toArray().contains(id)) in << x.toObject()["name"].toString();
+        put("nets", in.isEmpty() ? none : in.join(", "));
+        QString via = p["via"].toString();
+        put("via", !up ? none : via == "LAN" ? T("Direct, same local network", "Direta, na mesma rede local") : T("Direct, over ", "Direta, por ") + via);
+        put("addr", addr.isEmpty() ? none : addr, addr);
+        put("inet", nat.isEmpty() ? none : QStringList{p["net6"].toBool() ? T("IPv4 and IPv6", "IPv4 e IPv6") : T("no IPv6", "sem IPv6"),
+            nat == "noudp" ? T("UDP blocked", "UDP bloqueado") : nat == "hard" ? T("hard NAT", "NAT difícil") : T("easy NAT", "NAT fácil")}.join("  ·  "));
+        int ms = p["ms"].toInt(-1);
+        put("ms", !up || ms < 0 ? none : ms ? QString::number(ms) + " ms" : QString("< 1 ms"));
+        double r = p["rx"].toDouble(), t = p["tx"].toDouble();
+        if (!up) speed = none, rx = -1;
+        else if (rx < 0 || r < rx || t < tx) since.start(), rx = r, tx = t;
+        else if (since.elapsed() > 2000) { // the totals are read every 3 seconds
+            double k = 1000. / double(since.restart());
+            speed = "↓ " + l.formattedDataSize(qint64((r - rx) * k)) + "/s   ↑ " + l.formattedDataSize(qint64((t - tx) * k)) + "/s", rx = r, tx = t;
+        }
+        put("speed", speed);
+        put("total", "↓ " + l.formattedDataSize(qint64(r)) + "   ↑ " + l.formattedDataSize(qint64(t)));
+        put("ver", !ver.isEmpty() ? ver : up ? T("older than 0.5.0", "anterior à 0.5.0") : none);
+        put("mac", p["mac"].toString(), p["mac"].toString());
+        QString key = QString::fromLatin1(QByteArray::fromHex(p["key"].toString().toLatin1()).toBase64()); // as wg shows it
+        put("key", key.left(20) + "…", key);
+        double sh = p["shake"].toDouble(-1);
+        put("shake", sh < 0 ? none : lasting(qint64(sh)) + T(" ago", " atrás"));
+    }
+};
+
 // ---------------------------------------------------------------- updates
 // Asks GitHub and GitLab for the newest release, and installs it. Every release
 // has a list of its files (SHA256SUMS) signed by the key of the project: that
@@ -853,8 +1055,8 @@ public:
     Updater *u = new Updater(this);
     QPushButton *newer = button("", false);
     Switch *power = new Switch;
-    QLabel *name = label("", look::soft), *ip = label("", look::text, 1.65, true), *state = label("", look::faint, .95), *empty_title = label("", look::text, 1.15, true), *empty_text = label("", look::soft);
-    Glyph *copyip = new Glyph(Glyph::Copy, T("Copy my address", "Copiar meu endereço")), *gear = new Glyph(Glyph::Tune, T("Settings", "Configurações"));
+    QLabel *name = label("", look::soft), *ip = label("", look::text, 1.65, true), *ip6 = label("", look::soft, .95), *state = label("", look::faint, .95), *empty_title = label("", look::text, 1.15, true), *empty_text = label("", look::soft);
+    Glyph *copyip = new Glyph(Glyph::Copy, T("Copy my address", "Copiar meu endereço")), *copyip6 = new Glyph(Glyph::Copy, T("Copy my IPv6 address", "Copiar meu endereço IPv6")), *gear = new Glyph(Glyph::Tune, T("Settings", "Configurações"));
     QPushButton *create = button(T("New network", "Nova rede"), true), *join = button(T("Join", "Entrar"));
     QTreeWidget *tree = new QTreeWidget;
     QWidget *empty = new QWidget;
@@ -873,14 +1075,18 @@ public:
 
         auto *g = new QGridLayout;
         g->setContentsMargins(22, 16, 18, 18), g->setHorizontalSpacing(6), g->setVerticalSpacing(1);
-        for (QLabel *l : {name, ip, state}) l->setWordWrap(false);
+        for (QLabel *l : {name, ip, ip6, state}) l->setWordWrap(false);
         name->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred), state->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
         ip->setTextInteractionFlags(Qt::TextSelectableByMouse);
         auto *ih = new QHBoxLayout;
         ih->setSpacing(4), ih->addWidget(ip), ih->addWidget(copyip), ih->addStretch();
         g->addWidget(name, 0, 0), g->addWidget(gear, 0, 1, Qt::AlignRight);
         g->addLayout(ih, 1, 0), g->addWidget(power, 1, 1, Qt::AlignRight | Qt::AlignVCenter);
-        g->addWidget(state, 2, 0, 1, 2), g->setColumnStretch(0, 1);
+        ip6->setTextInteractionFlags(Qt::TextSelectableByMouse), copyip6->setFixedSize(26, 22);
+        auto *ih6 = new QHBoxLayout;
+        ih6->setSpacing(4), ih6->addWidget(ip6), ih6->addWidget(copyip6), ih6->addStretch();
+        g->addLayout(ih6, 2, 0, 1, 2);
+        g->addWidget(state, 3, 0, 1, 2), g->setColumnStretch(0, 1);
         v->addLayout(g);
 
         tree->setHeaderHidden(true), tree->setRootIsDecorated(false), tree->setIndentation(0), tree->setFrameShape(QFrame::NoFrame);
@@ -915,6 +1121,7 @@ public:
             s->send(power->isChecked() ? "off" : "on", [this](const QString &e) { if (!e.isEmpty() && e != "network") toast->say(problem(e), true); });
         });
         connect(copyip, &QAbstractButton::clicked, this, [this] { copied(ip->text()); });
+        connect(copyip6, &QAbstractButton::clicked, this, [this] { copied(ip6->text()); });
         connect(gear, &QAbstractButton::clicked, this, [this] { show_dialog(new Settings(s, u, this)); });
         connect(create, &QPushButton::clicked, this, &Window::new_net);
         connect(join, &QPushButton::clicked, this, [this] { show_dialog(new JoinDialog(s, this)); });
@@ -979,7 +1186,10 @@ public:
         } else if (i->data(0, Kind) == KPeer) {
             QString addr = d["ip"].toString();
             act(T("Copy address ", "Copiar endereço ") + addr, [=, this] { copied(addr); });
+            if (QString six = d["ip6"].toString(); !six.isEmpty()) act(T("Copy address ", "Copiar endereço ") + six, [=, this] { copied(six); });
+            if (d["up"].toBool()) act("Ping…", [=, this] { show_dialog(new PingDialog(s, this, id)); });
             if (!d["up"].toBool()) act(T("Try again now", "Tentar de novo agora"), [this] { order("retry"); });
+            act(T("Properties…", "Propriedades…"), [=, this] { show_dialog(new FriendDialog(s, this, id)); });
             QJsonObject n = i->parent()->data(0, Data).toJsonObject();
             if (n["mine"].toBool()) {
                 m.addSeparator();
@@ -1010,6 +1220,7 @@ public:
         full_name = s->alive ? o["name"].toString() : "Elo";
         ip->setText(s->alive ? o["ip"].toString() : "—");
         tint(ip, on ? look::text : look::faint);
+        ip6->setText(o["ip6"].toString()), ip6->setVisible(!ip6->text().isEmpty()), copyip6->setVisible(ip6->isVisibleTo(this));
         copyip->setVisible(s->alive), gear->setEnabled(s->alive), create->setEnabled(s->alive), join->setEnabled(s->alive);
         int online = 0;
         for (const auto &x : o["peers"].toArray()) online += x.toObject()["up"].toBool();
@@ -1156,6 +1367,14 @@ int main(int argc, char **argv)
                 QJsonObject n = x.toObject();
                 QDialog *a = n["mine"].toBool() ? static_cast<QDialog *>(new InviteDialog(w.s, &w, n["id"].toString())) : new JoinDialog(w.s, &w, n["state"] == "joining" ? n["id"].toString() : QString());
                 a->show(), QApplication::processEvents(), a->grab().save(d + "-dialog-" + n["state"].toString() + (n["mine"].toBool() ? "-mine" : "") + ".png"), a->close();
+            }
+            if (QString id = w.s->now["peers"].toArray().at(0).toObject()["id"].toString(); !id.isEmpty()) {
+                auto *f = new FriendDialog(w.s, &w, id);
+                f->show(), f->grab().save(d + "-friend.png"), f->close();
+                auto *q = new PingDialog(w.s, &w, id);
+                q->beat.stop(), q->least = 13.2, q->most = 41, q->sum = 15.1 * 30, q->got = 30, q->gone = 1;
+                for (int i = 0; i < 30; i++) q->bars->v << (i == 17 ? -1 : i == 9 ? 41 : 13.2 + i * 7 % 5);
+                q->add(14.3), q->show(), q->grab().save(d + "-ping.png"), q->close();
             }
             auto *b = new Settings(w.s, w.u, &w);
             b->show(), b->grab().save(d + "-settings.png");

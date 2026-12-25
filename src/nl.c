@@ -127,7 +127,7 @@ int nl_link_vxlan(const char *name, uint32_t local, const uint8_t mac[6], int un
 {
     link_begin(name);
     put(IFLA_ADDRESS, mac, 6);
-    /* no automatic IPv6 link local address: the virtual network is IPv4 */
+    /* no automatic IPv6 address: the only one comes from the key, like the IPv4 */
     struct nlattr *sp = nest(IFLA_AF_SPEC), *v6 = nest(AF_INET6);
     put8(IFLA_INET6_ADDR_GEN_MODE, IN6_ADDR_GEN_MODE_NONE);
     end(v6), end(sp);
@@ -171,6 +171,23 @@ int nl_addr4(int ifindex, uint32_t ip, int plen, uint32_t brd)
     put32(IFA_LOCAL, htonl(ip));
     put32(IFA_ADDRESS, htonl(ip));
     if (brd) put32(IFA_BROADCAST, htonl(brd));
+    return talk(rt, 0, 0);
+}
+/* from the key, so nobody else has it: no need to ask around first (NODAD) */
+int nl_addr6(int ifindex, const uint8_t ip[16], int plen)
+{
+    struct ifaddrmsg a = {.ifa_family = AF_INET6, .ifa_prefixlen = (uint8_t)plen, .ifa_flags = IFA_F_NODAD, .ifa_index = (unsigned)ifindex};
+    begin(RTM_NEWADDR, NLM_F_CREATE | NLM_F_REPLACE, &a, sizeof a);
+    put(IFA_LOCAL, ip, 16);
+    put(IFA_ADDRESS, ip, 16);
+    return talk(rt, 0, 0);
+}
+int nl_neigh6(int ifindex, const uint8_t ip[16], const uint8_t mac[6], int add)
+{
+    struct ndmsg n = {.ndm_family = AF_INET6, .ndm_ifindex = ifindex, .ndm_state = NUD_PERMANENT};
+    begin(add ? RTM_NEWNEIGH : RTM_DELNEIGH, add ? NLM_F_CREATE | NLM_F_REPLACE : 0, &n, sizeof n);
+    put(NDA_DST, ip, 16);
+    if (add) put(NDA_LLADDR, mac, 6);
     return talk(rt, 0, 0);
 }
 int nl_neigh(int ifindex, uint32_t ip, const uint8_t mac[6], int add)
