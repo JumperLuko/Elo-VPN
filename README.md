@@ -12,6 +12,7 @@ There is no account, no company server that knows your network, and no relay tha
 
 - [Install](#install)
 - [How to use](#how-to-use)
+- [Chat and files](#chat-and-files)
 - [How it works](#how-it-works)
 - [Connection methods](#connection-methods)
 - [Invitations](#invitations)
@@ -28,7 +29,7 @@ There is no account, no company server that knows your network, and no relay tha
 |---|---|
 | Install or update | `curl -fsSL https://raw.githubusercontent.com/Kxinha/Elo-VPN/main/install.sh \| sh` |
 | Download from GitLab | `curl -fsSL https://gitlab.com/kxinha/Elo-VPN/-/raw/main/install.sh \| ELO_MIRROR=gitlab sh` |
-| A certain version | `curl -fsSL https://raw.githubusercontent.com/Kxinha/Elo-VPN/main/install.sh \| ELO_VERSION=0.5.0 sh` |
+| A certain version | `curl -fsSL https://raw.githubusercontent.com/Kxinha/Elo-VPN/main/install.sh \| ELO_VERSION=0.6.0 sh` |
 | Remove, keep networks and keys | `curl -fsSL https://raw.githubusercontent.com/Kxinha/Elo-VPN/main/install.sh \| sh -s -- uninstall` |
 | Remove everything | `curl -fsSL https://raw.githubusercontent.com/Kxinha/Elo-VPN/main/install.sh \| sh -s -- uninstall --purge` |
 
@@ -70,6 +71,20 @@ A right click on a friend has **Ping**, which measures the delay once a second, 
   &nbsp;&nbsp;
   <img src="docs/images/settings.png" width="330" alt="Settings with the list of allowed ports">
 </p>
+
+## Chat and files
+
+<p align="center"><img src="docs/images/chat.png" width="330" alt="Chat with a friend, with messages, a file on its way and a file that waits for the answer"></p>
+
+Click the balloon next to a friend. The chat works only while both of you are online and connected, since there is no server that could keep a message for later.
+
+- **Messages** go through the encrypted tunnel, straight to the PC of your friend. They live in memory while Elo is open and are never written to the disk.
+- **Files** of any kind and size: use the clip, drop them on the chat, or paste them. Your friend sees the name and the size, and **the transfer starts only after the friend accepts**. Both sides can cancel at any moment.
+- **Where they go**: Elo asks for each file. In the settings you can choose a folder and turn off the question. A file that is already there is never replaced without asking.
+- **Speed**: Elo sets no limit. It depends on the upload of who sends and the download of who receives.
+- Closing the window does not stop a file on its way. Quitting Elo does.
+
+Elo never opens a received file by itself. As with any file from the Internet, open only what you expected.
 
 ## How it works
 
@@ -153,7 +168,7 @@ sequenceDiagram
 
 **To cancel invitations**, right click the network and choose **Cancel old invitations**. Removing a member does the same by itself.
 
-A network can have up to 32 members, and each PC can be in up to 8 networks. Members of one network do not see those of another.
+A network can have up to 255 members, and each PC can be in up to 64 networks, with 512 friends in all. Above 31 members everybody needs Elo 0.6.0 or newer. Members of one network do not see those of another.
 
 ## Encryption
 
@@ -164,6 +179,7 @@ A network can have up to 32 members, and each PC can be in up to 8 networks. Mem
 | Probes that look for a path | 128 bit keyed BLAKE2b, with a key that only the two PCs can compute |
 | Reply code | XChaCha20-Poly1305, with a key from the invitation |
 | Member list | EdDSA signature (Curve25519, BLAKE2b) of the owner |
+| Messages and files | The WireGuard tunnel above, nothing else in between. For each file the receiver opens one port, only for that friend, and expects a random 128 bit password sent through the tunnel |
 | Releases | Ed25519 signature, checked by the app before it installs |
 
 The traffic uses the WireGuard of the Linux kernel, unchanged. The other parts use [Monocypher](https://monocypher.org) 4.0.3, included in `vendor/`. Elo has no cryptography of its own, but the way it puts these parts together is new code that **has not been audited by third parties**.
@@ -175,7 +191,7 @@ Your virtual addresses (IPv4 and IPv6) and hardware address are computed from yo
 A friend is not a stranger, but the PC of a friend can be infected. With **Protect this PC** on, which is the default:
 
 - friends reach only the ports that you allow, for TCP, UDP or both;
-- answers to connections that you started, `ping`, and the search for games still work;
+- answers to connections that you started, `ping`, the chat, and the search for games still work;
 - nothing passes through your PC to your home network, or from one friend to another.
 
 The rules are the same for IPv4 and IPv6. Messages that announce IPv6 routers or neighbours are always dropped, also with the protection off, so the PC of a friend cannot pose as your router.
@@ -224,6 +240,7 @@ sha256sum --ignore-missing -c SHA256SUMS
 | `elod create NAME` | New network |
 | `elod paste CODE` | Use an invitation or a reply |
 | `elod ping NAME` | Delay to a friend, by name or address |
+| `elod say ADDRESS TEXT` | Send a message to a friend |
 | `elod allow 25565` | Allow a port, TCP and UDP |
 | `elod allow tcp/80,8000-8010` | Several ports, only TCP |
 | `elod deny 25565` | Close it again |
@@ -248,7 +265,7 @@ A copy installed this way does not update itself. `packaging/build.sh` makes the
 | `tests/distros.sh` | Install, use, update and remove in 14 distros |
 | `tests/podman.sh` | Two PCs with systemd and firewalld, the window used with a mouse |
 | `pkexec sh tests/root.sh build/elod` | The cases that need real root |
-| `tests/fuzz.c` | Damaged and hostile codes |
+| `tests/fuzz.c`, `tests/fuzz_chat.c` | Damaged and hostile codes and messages |
 
 Found a problem? Open an issue on [GitHub](https://github.com/Kxinha/Elo-VPN/issues) or [GitLab](https://gitlab.com/kxinha/Elo-VPN/-/issues). Please do not paste invitation codes there, since they contain your IP address.
 

@@ -85,6 +85,7 @@ depend = curl
 depend = polkit
 depend = qt6-base
 optdepend = qt6-svg: the icon of the window on X11
+optdepend = noto-fonts-emoji: emoji in the chat
 P
 (cd "$a" && LANG=C bsdtar -czf .MTREE --format=mtree --uid 0 --gid 0 --uname root --gname root --options='!all,use-set,type,uid,gid,mode,time,size,md5,sha256,link' .PKGINFO .INSTALL usr
  LANG=C bsdtar --zstd -cf "$out/$name-1-x86_64.pkg.tar.zst" --uid 0 --gid 0 --uname root --gname root .PKGINFO .MTREE .INSTALL usr)
@@ -101,6 +102,7 @@ Priority: optional
 Architecture: amd64
 Depends: libc6 (>= $libc), libstdc++6, libqt6widgets6t64 (>= 6.2) | libqt6widgets6 (>= 6.2), qt6-qpa-plugins, systemd, nftables, iproute2, curl, pkexec | policykit-1
 Recommends: qt6-wayland, qt6-svg-plugins | libqt6svg6
+Suggests: fonts-noto-color-emoji
 Maintainer: $who
 Installed-Size: $size
 Homepage: $url

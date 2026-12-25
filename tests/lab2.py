@@ -78,11 +78,93 @@ for _ in range(3): s.sendto(struct.pack('!BBHBBHII',134,0,0,64,0,1800,0,0)+struc
     elo('b', 'quit'); time.sleep(.6); result('nothing left behind', to not in ns('pb', 'ip -6 addr'))
     ns('pb', 'sysctl -qw net.ipv6.conf.all.disable_ipv6=1 net.ipv6.conf.default.disable_ipv6=1'); start('b', keep=True); wait_up(20); time.sleep(3)
     p = st('a')['peers'][0]; result('a PC with IPv6 off still works', check_ping() == 3 and not st('b')['ip6'] and not p['ip6'] and p['ver'] == b['version'], str(st('b')['error']))
+class Win:
+    """A window without a screen: hears everything the service of that PC says."""
+    def __init__(self, s):
+        self.k = socket.socket(socket.AF_UNIX); self.k.connect(f'{T}/{s}.sock'); self.b = b''; self.chat = {}; self.log = []; self.now = {}; self.said = []; self.k.sendall(b'watch\n'); self.hear(.2)
+    def hear(self, t=.05):
+        e = time.time() + t
+        while (w := e - time.time()) > 0:
+            self.k.settimeout(w)
+            try: d = self.k.recv(1 << 20)
+            except OSError: break
+            if not d: break
+            self.b += d
+            *l, self.b = self.b.split(b'\n')
+            for x in map(bytes.decode, l):
+                if x.startswith('{'): self.now = json.loads(x)
+                elif x.startswith('chat '): m = json.loads(x[5:]); self.log.append(m); self.chat[m['key']] = m
+                else: self.said.append(x)
+        return self
+    def ask(self, l):
+        self.said = []; self.k.sendall(l.encode() + b'\n'); e = time.time() + 5
+        while time.time() < e and not [x for x in self.said if x == 'ok' or x.startswith('err')]: self.hear(.02)
+        return next(x for x in self.said if x == 'ok' or x.startswith('err'))
+    def until(self, f, t=6):
+        e = time.time() + t
+        while not (r := f(self)) and time.time() < e: self.hear(.03)
+        return r
+    def texts(self, mine=False): return [m['text'] for m in self.chat.values() if 'text' in m and m['mine'] == mine]
+def part_chat():
+    a, b = up(); time.sleep(2.5); A, B = Win('a'), Win('b'); toB, toA = A.now['peers'][0]['id'], B.now['peers'][0]['id']
+    result('both know they can talk', A.now['peers'][0]['chat'] and B.now['peers'][0]['chat'])
+    odd = 'oi "Zé" \\\\ \\n fim 😄👨‍👩‍👧 <b>x</b>'; tray = socket.socket(socket.AF_UNIX); tray.connect(f'{T}/b.sock'); tray.sendall(b'tray\n')
+    A.ask(f'say {toB} {odd}'); ok = B.until(lambda w: w.texts()); result('message arrives as written', ok == ['oi "Zé" \\ \n fim 😄👨‍👩‍👧 <b>x</b>'], str(ok))
+    result('and the sender knows', bool(A.until(lambda w: [m for m in w.chat.values() if m['state'] == 'sent'])))
+    time.sleep(.3); r = tray.recv(9999).decode(); result('notice for the tray icon', f'msg {toA}\tAna\toi "Zé"' in r, repr(r[-80:]))
+    result('counted until it is read', B.until(lambda w: w.now['peers'][0]['unread'] == 1)); B.ask(f'reading {toA}'); result('and then no more', B.until(lambda w: w.now['peers'][0]['unread'] == 0))
+    tray.settimeout(.6); A.ask(f'say {toB} de novo'); B.until(lambda w: len(w.texts()) == 2)
+    try: r = tray.recv(9999).decode()
+    except OSError: r = ''
+    result('no notice for the chat in front', 'msg' not in r and B.now['peers'][0]['unread'] == 0, repr(r))
+    n0 = len(B.texts()); A.k.sendall(b''.join(f'say {toB} {i} '.encode() + b'x' * 950 + b'\n' for i in range(12))); B.until(lambda w: len(w.texts()) == n0 + 12); result('a long text at once does not cut the window off', len(B.texts()) == n0 + 12 and [t[:2].strip() for t in B.texts()[n0:]] == [str(i) for i in range(12)], str(len(B.texts()) - n0))
+    # a bad line: a third of all packets get lost on the way (two routers), and a third of the answers
+    for r_ in 'ab': nft('r' + r_, 'table inet bad { chain f { type filter hook forward priority -5; meta l4proto udp numgen random mod 100 < 20 drop\n}\n}')
+    many = [f'linha {i}' for i in range(25)]
+    for m in many: A.ask(f'say {toB} {m}')
+    B.until(lambda w: len(w.texts()) >= 39, 45); result('bad line: all of them, once, in order', B.texts()[14:] == many, f'{len(B.texts())}')
+    for r_ in 'ab': ns('r' + r_, 'nft delete table inet bad')
+    A.until(lambda w: not [m for m in w.chat.values() if m['state'] == 'sending'], 12)
+    result('a new window sees it all', len(Win('b').chat) == 39)
+    result('too long, empty, nobody', (A.ask(f'say {toB} ' + 'é' * 900), A.ask(f'say {toB}  '), A.ask('say 00000000 x')) == ('ok', 'err empty', 'err unknown')); B.until(lambda w: len(w.texts()) == 40); result('cut at a letter', B.texts()[-1] == 'é' * 500, str(len(B.texts()[-1])))
+    # files
+    A.ask(f'offer {toB} 00000000000000a1 5 ../../.bashrc'); f = B.until(lambda w: w.chat.get('00000000000000a1')); result('a name is only a name', f['file'] == '_bashrc' and f['size'] == 5 and f['state'] == 'wait', f['file'])
+    bg('pb', 'python3 -m http.server 7001', 'h.log'); time.sleep(.6); result('nothing is open before the yes', tcp_try(b, 7001) == 'shut')
+    B.ask(f'take {toA} 00000000000000a1 7001 ' + 'ab' * 16); g = A.until(lambda w: [m for m in w.log if m['key'] == '00000000000000a1' and m['state'] == 'going'])
+    result('the yes brings where to call', g and g[0]['port'] == 7001 and g[0]['token'] == 'ab' * 16); result('the port opens for the friend', tcp_try(b, 7001) == 'open'); bg('pb', 'python3 -m http.server 7002', 'h2.log'); time.sleep(.5); result('and no other port', tcp_try(b, 7002) == 'shut')
+    elo('b', 'allow', 'tcp/9999'); result('also after the rules change', tcp_try(b, 7001) == 'open')
+    B.ask(f'filed {toA} 00000000000000a1 1'); A.ask(f'filed {toB} 00000000000000a1 1'); result('done on both', all(w.hear(.3).chat['00000000000000a1']['state'] == 'done' for w in (A, B)))
+    A.ask(f'offer {toB} 00000000000000a2 5 x.zip'); B.until(lambda w: '00000000000000a2' in w.chat); B.ask(f'drop {toA} 00000000000000a2'); result('refused', A.until(lambda w: w.chat['00000000000000a2']['state'] == 'refused'))
+    A.ask(f'offer {toB} 00000000000000a3 5 x.zip'); B.until(lambda w: '00000000000000a3' in w.chat); A.k.close(); result('the window with the file closes: cancelled', B.until(lambda w: w.chat['00000000000000a3']['state'] == 'cancelled')); result('too late for a yes', B.ask(f'take {toA} 00000000000000a3 7001 ' + 'ab' * 16) == 'err gone')
+    A = Win('a'); A.ask(f'offer {toB} 00000000000000a4 5 x.zip'); B.until(lambda w: '00000000000000a4' in w.chat); elo('b', 'off'); result('the friend leaves: not kept waiting', A.until(lambda w: w.chat['00000000000000a4']['state'] == 'failed'))
+    result('nobody to talk to', A.ask(f'say {toB} oi') == 'err not_up'); m = [l.split()[1] for l in open(f'/proc/{procs[1].pid}/smaps_rollup') if l.startswith('Private_Dirty')]; print('INFO own memory with 41 messages', m[0], 'kB')
+def part_crowd():
+    # more PCs than the 32 of before, all in one network: N=60 to change it
+    n = int(os.environ.get('N', 40)); sh('ip netns add inet'); ALL.append('inet'); ns('inet', 'ip link set lo up'); ns('inet', 'ip addr add 9.9.9.1/32 dev lo'); ns('inet', 'sysctl -qw net.ipv4.ip_forward=1')
+    who = [f'k{i}' for i in range(n)]
+    for i, s in enumerate(who):
+        sh(f'ip netns add p{s}'); ALL.append('p' + s); link('inet', 'v' + s, 'p' + s, 'eth0'); ip = f'9.9.{10 + i // 200}.{1 + i % 200}'; ns('p' + s, f'ip addr add {ip}/32 dev eth0'); ns('p' + s, 'ip link set eth0 up'); ns('p' + s, 'ip link set lo up'); ns('inet', f'ip link set v{s} up'); ns('inet', f'ip route add {ip}/32 dev v{s} src 9.9.9.1'); ns('p' + s, 'ip route add default via 9.9.9.1 dev eth0 onlink')
+    bg('inet', f'python3 {HERE}/stun_server.py 9.9.9.1 9.9.9.1', 'stun.log'); time.sleep(.3)
+    for s in who: bg('p' + s, f'{ELOD} --stay --any-user --sock {T}/{s}.sock --state {T}/{s}.state --stun 9.9.9.1=3478', f'{s}.log')
+    time.sleep(1); W = {s: Win(s) for s in who}
+    for s in who: W[s].ask('name PC-' + s); W[s].until(lambda w: w.now.get('ready'), 15)
+    o = W[who[0]]; o.ask('create Multidão'); o.until(lambda w: w.now['nets'] and w.now['nets'][0]['code']); t = time.time(); bad = 0
+    for s in who[1:]:
+        W[s].ask('paste ' + o.now['nets'][0]['code']); W[s].until(lambda w: w.now['nets'] and w.now['nets'][0]['code']); r = o.ask('paste ' + W[s].now['nets'][0]['code']); bad += r != 'ok'
+    result(f'{n} PCs let in', not bad, f'{time.time() - t:.0f}s')
+    full = lambda w: w.now['nets'][0]['state'] == 'member' and len(w.now['nets'][0]['members']) == n - 1 and sum(p['up'] for p in w.now['peers']) == n - 1
+    t = time.time(); e = t + 60
+    while time.time() < e and not all(full(W[s].hear(.01)) for s in who): pass
+    r = [s for s in who if not full(W[s])]; result('everybody sees everybody', not r, f'{time.time() - t:.0f}s more, missing: {[(s, len(W[s].now["nets"][0]["members"]), sum(p["up"] for p in W[s].now["peers"])) for s in r[:4]]}')
+    x, y = W[who[1]], W[who[-1]]; y1 = next(p for p in x.now['peers'] if p['name'] == 'PC-' + who[-1]); result('two members far apart talk', x.ask(f'say {y1["id"]} oi') == 'ok' and y.until(lambda w: w.texts() == ['oi']))
+    result('and ping', ns('p' + who[1], f"ping -c2 -i.2 -W2 {y1['ip']}", ok=False).count('bytes from') == 2)
+    m = [int(l.split()[1]) for p in procs[1:] for l in open(f'/proc/{p.pid}/smaps_rollup') if l.startswith('Private_Dirty')]; print(f'INFO own memory of the service with {n - 1} friends: {max(m)} kB')
 def part_older():
     # a friend that did not update: OLD=path of its elod
     old = os.environ['OLD']; topo({'pcfw': 1}, {'pcfw': 1}); start('a', name='Ana'); start('b', name='Bob', elod=old); pair(); r = wait_up(15); time.sleep(3)
     p = st('a')['peers'][0]; result('connects to an older Elo', bool(r) and check_ping() == 3, st('b')['version'])
-    result('says nothing about IPv6 there', p['ver'] == '' == p['ip6'])
+    v = st('b')['version']; result('what it says about itself', (p['ver'], bool(p['ip6'])) == (('', False) if v == '0.4.0' else (v, True)))
+    result('no chat with it, and it says why', not p['chat'] and elo('a', 'say', p['id'], 'oi', ok=False) == 'err no_chat\n')
     result('ping works with it too', '4 of 4' in elo('a', 'ping', st('b')['ip']))
 def part_games():
     a, b = up()
@@ -170,6 +252,14 @@ def part_fraud():
 def part_window():
     topo({'pcfw': 1}, {'pcfw': 1}); start('a', name='Ana'); start('b', name='Bob')
     print(sh(f'env -u DISPLAY -u WAYLAND_DISPLAY LANG=en_US.UTF-8 QT_QPA_PLATFORM=offscreen {os.path.dirname(ELOD)}/t_window {T}/a.sock {T}/b.sock 2>&1', ok=False), flush=True)
+def part_talk():
+    # two windows, each in its own PC: they write to each other and send files
+    up(); d = os.environ.get('TMPDIR', '/tmp') + f'/elo-talk.{os.getpid()}'; q = []
+    for s, who in (('b', 'bob'), ('a', 'ana')):
+        os.makedirs(f'{d}/{who}'); q.append(sp.Popen(f'exec ip netns exec p{s} env -u DISPLAY -u WAYLAND_DISPLAY ASAN_OPTIONS=detect_leaks=0 LANG=en_US.UTF-8 HOME={d}/{who} XDG_CONFIG_HOME={d}/{who} QT_QPA_PLATFORM=offscreen {os.path.dirname(ELOD)}/t_chat {T}/{s}.sock {who} {d}/{who}', shell=True, text=True, stdout=sp.PIPE, stderr=sp.STDOUT))
+    os.symlink(f'{d}/bob/got', f'{d}/ana/got')
+    for p in reversed(q): print(p.communicate(timeout=100)[0], end='', flush=True); result('window ends well', p.returncode == 0)
+    sh(f'rm -rf {d}')
 def part_moved():
     # a new local address: the router keeps the old port for the old one, so
     # this PC gets another public port and the friend still calls the old one

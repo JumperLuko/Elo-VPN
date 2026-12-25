@@ -16,6 +16,24 @@ ok('icon', prop('IconName') == 'elo-vpn-up-symbolic', prop('IconName')); ok('too
 m = labels(); ok('menu', len(m) == 7, [v.get('label') for v in m.values()])
 click(4); log.seek(0); ok('disconnect reaches the service', 'off' in log.read())
 click(5); f = f'{D}/cfg/autostart/elo.desktop'; ok('start with system on', os.path.exists(f) and '--tray' in open(f).read()); click(5); ok('and off', not os.path.exists(f))
+# a message of a friend: one notice that changes, and a click on it opens that chat
+code = """
+import sys
+from gi.repository import Gio, GLib
+X = '<node><interface name="org.freedesktop.Notifications"><method name="Notify"><arg type="s" direction="in"/><arg type="u" direction="in"/><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="as" direction="in"/><arg type="a{sv}" direction="in"/><arg type="i" direction="in"/><arg type="u" direction="out"/></method></interface></node>'
+n = [40]
+def call(c, who, path, ifc, m, a, inv):
+    a = a.unpack(); i = a[1] or n[0] + 1; n[0] = max(n[0], i); print(repr(a), flush=True); inv.return_value(GLib.Variant('(u)', (i,)))
+    if 'clica' in a[4]:
+        for s, v in (('ActivationToken', 'tok'), ('ActionInvoked', 'default')): c.emit_signal(None, path, ifc, s, GLib.Variant('(us)', (i, v)))
+Gio.bus_own_name(Gio.BusType.SESSION, 'org.freedesktop.Notifications', 0, lambda c, _: c.register_object('/org/freedesktop/Notifications', Gio.DBusNodeInfo.new_for_xml(X).interfaces[0], call, None, None), None, None)
+GLib.MainLoop().run()"""
+nl = open(f'{D}/note.log', 'w+'); note = sp.Popen([sys.executable, '-c', code], stdout=nl, env=env); time.sleep(.7)
+import socket; k = socket.socket(socket.AF_UNIX); k.connect(f'{D}/t.sock')
+def say(l): k.sendall(b'! ' + l.encode() + b'\n'); time.sleep(.4); nl.seek(0); return [eval(x) for x in nl.read().split('\n') if x]
+r = say('msg a1b2c3d4\tBob\toi <b>tudo</b> & bem? \U0001f604'); ok('message shows, without its markup', len(r) == 1 and r[0][3:5] == ('Bob', 'oi &lt;b&gt;tudo&lt;/b&gt; &amp; bem? \U0001f604'), r[-1:])
+r = say('msg a1b2c3d4\tBob\toutra'); ok('the next one takes its place', r[-1][1] == 41, r[-1][1]); r = say('file 51b2c3d4\tCarol\tmapa.zip'); ok('a file of somebody else, apart', r[-1][1] == 0 and 'mapa.zip' in r[-1][4], r[-1][4])
+r = say('msg a1b2c3d4\tBob\tclica'); log.seek(0); ok('a click asks for that chat', 'show a1b2c3d4' in log.read()); note.terminate(); k.close()
 mem = {l.split(':')[0]: int(l.split()[1]) for l in open(f'/proc/{tray.pid}/smaps_rollup') if 'kB' in l}; print('INFO tray memory', mem['Rss'], 'kB')
 svc.terminate(); svc.wait(); time.sleep(.3); ok('service gone', prop('IconName') == 'elo-vpn-off-symbolic'); 
 svc = sp.Popen([sys.executable, f'{here}/fake_service.py', f'{D}/t.sock', 'full'], stdout=log); time.sleep(5.5); ok('service back', prop('IconName') == 'elo-vpn-up-symbolic')

@@ -16,6 +16,7 @@ Requires:       curl
 Requires:       /usr/bin/pkexec
 Recommends:     (qt6-qtsvg or libQt6Svg6)
 Recommends:     (qt6-qtwayland or qt6-wayland)
+Suggests:       (google-noto-color-emoji-fonts or google-noto-coloremoji-fonts)
 
 %description
 Elo joins the computers of friends in a private network over the Internet, as

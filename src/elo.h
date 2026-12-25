@@ -6,7 +6,7 @@
 #include <stdint.h>
 #include <sys/socket.h>
 
-#define ELO_VERSION "0.5.0"
+#define ELO_VERSION "0.6.0"
 #define IF_NET "elo0"    /* the virtual network, what games and programs see */
 #define IF_WG "elowg0"   /* the encrypted tunnel under it */
 #define VX_PORT 47711    /* VXLAN, only ever seen inside the tunnel */
@@ -65,6 +65,8 @@ int card_unpack(struct card *c, const uint8_t *b, int n);
 void code_write(const uint8_t *b, int n, char out[CODE_MAX]);
 int code_read(uint8_t out[BLOB_MAX], const char *text);
 void name_clean(char *s);
+void text_clean(char *s, size_t max, int message); /* a message may have lines and joined emoji */
+void file_clean(char *s, size_t max);              /* only a name, never a path */
 
 /* ---- helper.c: runs in a short lived child process ---- */
 void helper_run(int out, uint16_t port, const char *stun);

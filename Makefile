@@ -10,7 +10,7 @@ SVC_CFLAGS = -D_GNU_SOURCE -Os -std=gnu11 $(WARN) -fstack-protector-strong -fPIE
 ifeq ($(findstring FORTIFY,$(CPPFLAGS) $(CFLAGS)),)
 SVC_CFLAGS += -D_FORTIFY_SOURCE=2
 endif
-SVC = src/elod.c src/nl.c src/code.c src/helper.c vendor/monocypher.c vendor/monocypher-ed25519.c
+SVC = src/elod.c src/chat.c src/nl.c src/code.c src/helper.c vendor/monocypher.c vendor/monocypher-ed25519.c
 
 TRAY_BASE = -Os -std=gnu11 $(WARN) -Wno-unused-function -fno-asynchronous-unwind-tables -fno-unwind-tables \
             -fno-ident -ffunction-sections -fdata-sections
@@ -30,22 +30,27 @@ QT_LIBS := $(shell pkg-config --libs Qt6Widgets 2>/dev/null)
 MOC := $(firstword $(wildcard $(shell pkg-config --variable=libexecdir Qt6Core 2>/dev/null)/moc /usr/lib/qt6/moc /usr/lib/qt6/libexec/moc /usr/lib64/qt6/libexec/moc))
 
 all: build/elod build/elo $(if $(QT_LIBS),build/elo-window)
-build/window.moc: src/window.cpp
+build/window.moc: src/window.cpp src/chat_ui.h
 	@mkdir -p build
 	$(MOC) $< -o $@
-build/elo-window: src/window.cpp src/elo.h build/window.moc
+build/elo-window: src/window.cpp src/chat_ui.h src/elo.h build/window.moc
 	$(CXX) $(CPPFLAGS) -O2 $(CXXFLAGS) -std=c++17 -fPIC $(WARN) -Ibuild $(QT_CFLAGS) -o $@ $< $(LDFLAGS) $(QT_LIBS) -s
 build/elo: src/elo.c src/rt.h src/dbus.h
 	@mkdir -p build
 	$(CC) $(TRAY_CFLAGS) -o $@ src/elo.c $(TRAY_LDFLAGS)
-build/elod: $(SVC) src/elo.h src/update_key.h vendor/monocypher.h
+build/elod: $(SVC) src/elo.h src/chat.h src/update_key.h vendor/monocypher.h
 	@mkdir -p build
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(SVC_CFLAGS) -o $@ $(SVC) $(LDFLAGS) -pie -Wl,--gc-sections -Wl,-z,relro,-z,now -s
-build/t_window: tests/t_window.cpp src/window.cpp build/window.moc
+build/t_window: tests/t_window.cpp src/window.cpp src/chat_ui.h build/window.moc
 	$(CXX) -O1 -g -fsanitize=address,undefined -std=c++17 -fPIC -Ibuild $(QT_CFLAGS) -o $@ $< $(QT_LIBS) $(shell pkg-config --cflags --libs Qt6Test)
-check: build/elod build/t_window
+build/t_chat: tests/t_chat.cpp src/window.cpp src/chat_ui.h build/window.moc
+	$(CXX) -O1 -g -fsanitize=address,undefined -std=c++17 -fPIC -Ibuild $(QT_CFLAGS) -o $@ $< $(QT_LIBS) $(shell pkg-config --cflags --libs Qt6Test)
+build/fuzz_chat: tests/fuzz_chat.c src/chat.c src/chat.h src/code.c
+	$(CC) -g -O1 -D_GNU_SOURCE $(WARN) -fsanitize=address,undefined -fno-sanitize-recover=all -o $@ tests/fuzz_chat.c src/chat.c src/code.c vendor/monocypher.c
+check: build/elod build/t_window build/t_chat build/fuzz_chat
+	build/fuzz_chat
 	tests/run.sh $(CURDIR)/build/elod
-	LAB=lab2.py tests/run.sh $(CURDIR)/build/elod inside6 firewall return rejoin net two_nets reach fraud window router pcp
+	LAB=lab2.py tests/run.sh $(CURDIR)/build/elod chat crowd inside6 firewall return rejoin net two_nets reach fraud window talk router pcp
 clean:
 	rm -rf build
 .PHONY: all check clean

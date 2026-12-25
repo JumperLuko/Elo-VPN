@@ -71,9 +71,9 @@ int ep_public(const struct ep *e)
 
 /* A name comes from another person: valid UTF-8, no control characters, no
  * characters that reorder the text around it. */
-void name_clean(char *s)
+void text_clean(char *s, size_t max, int message)
 {
-    unsigned char *r = (unsigned char *)s, *w = r, *last = r + NAME_MAX_LEN;
+    unsigned char *r = (unsigned char *)s, *w = r, *last = r + max;
     while (*r) {
         int n = *r < 0x80 ? 1 : *r >= 0xc2 && *r < 0xe0 ? 2 : *r >= 0xe0 && *r < 0xf0 ? 3 : *r >= 0xf0 && *r < 0xf5 ? 4 : 0;
         unsigned v = n == 1 ? *r : n ? *r & (0x7fu >> n) : 0;
@@ -87,7 +87,7 @@ void name_clean(char *s)
             continue;
         }
         if ((n == 3 && v < 0x800) || (n == 4 && (v < 0x10000 || v > 0x10ffff)) || (v >= 0xd800 && v < 0xe000)) v = 0;
-        if (v < 32 || (v >= 127 && v < 160) || (v >= 0x200b && v <= 0x200f) || (v >= 0x2028 && v <= 0x202e) ||
+        if ((v < 32 && !(message && v == '\n')) || (v >= 127 && v < 160) || (!message && v >= 0x200b && v <= 0x200f) || (v >= 0x2028 && v <= 0x202e) ||
             (v >= 0x2060 && v <= 0x206f) || v == 0xfeff) {
             r += n;
             continue;
@@ -97,7 +97,19 @@ void name_clean(char *s)
         w += n, r += n;
     }
     *w = 0;
-    while (w > (unsigned char *)s && w[-1] == ' ') *--w = 0;
+    while (w > (unsigned char *)s && (w[-1] == ' ' || w[-1] == '\n')) *--w = 0;
+}
+void name_clean(char *s) { text_clean(s, NAME_MAX_LEN, 0); }
+void file_clean(char *s, size_t max)
+{
+    char *b = s;
+    text_clean(s, max, 0);
+    for (char *c = s; *c; c++) if (*c == '/' || *c == '\\') b = c + 1;
+    memmove(s, b, strlen(b) + 1);
+    for (char *c = s; *c; c++) if (strchr(":*?\"<>|", *c)) *c = '_'; /* not allowed on Windows */
+    if (*s == '.') *s = '_'; /* no hidden files, and no ".." */
+    for (size_t n = strlen(s); n && (s[n - 1] == '.' || s[n - 1] == ' ');) s[--n] = 0;
+    if (!*s) strcpy(s, "file");
 }
 
 struct wr { uint8_t *b; int n; };

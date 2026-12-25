@@ -86,6 +86,13 @@ ok "a wrong port changes nothing" list "both/25565 both/7777-7780 both/9000"
 x xdotool key ctrl+a BackSpace; row 1; remove
 ok "one removal closes both" list "both/7777-7780 both/9000"
 ok "Ana is shut out of it" sees "shut tcp+udp tcp+udp tcp+udp"
+# the chat, with the mouse: Bob writes and sends a file, Ana says yes
+x xdotool key Escape; sleep .4; W=$(x xdotool search --onlyvisible --name '^Elo$' | tail -1); at 320 211; sleep .3
+must "a click opens the chat" wait_ 20 "podman exec -e DISPLAY=:7 elo-bob xdotool search --onlyvisible --name '^ana$'"
+C=$(x xdotool search --onlyvisible --name '^ana$' | tail -1); sleep .3; x xdotool type --delay 8 'oi ana, bora?'; x xdotool key Return; sleep .6; pic 4-chat
+ok "Ana gets the message" sh -c "podman exec elo-ana timeout 1 elod watch | grep '\"text\":\"oi ana, bora?\"'"
+x xdotool key --window "$C" alt+F4; sleep .5; ok "closing the chat leaves Elo open" in_ bob pgrep -x elo-window
+x xdotool windowactivate "$W" key alt+F4; ok "closing the last window ends the program" wait_ 12 "! podman exec elo-bob pgrep -x elo-window"
 # Bob restarts the PC
 podman restart -t 3 elo-bob >/dev/null; wait_ 80 "podman exec elo-bob systemctl is-system-running | grep -E 'running|degraded'"
 in_ bob ip route add default via 10.89.77.1; in_ bob systemctl start firewalld

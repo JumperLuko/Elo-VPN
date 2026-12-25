@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.6.0
+
+- Chat with a friend: click the balloon next to the name. Text and emoji, directly from PC to PC. It opens only while both are online, and nothing is saved on the disk.
+- Files in the chat, of any size and at the full speed of the connection. Nothing is sent before the other side accepts.
+- You choose where each file goes, or set a folder in the settings and turn off the question.
+- Messages show up as a notification, and a click on it opens the chat.
+- Larger networks: up to 255 members each, and up to 64 networks. Before it was 32 and 8.
+- A quiet connection is no longer taken for a lost one.
+
 ## 0.5.0
 
 - Ping a friend from the window: right click, Ping. It shows the delay each second, with the lowest, the average, the highest and the lost ones.

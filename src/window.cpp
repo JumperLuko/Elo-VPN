@@ -9,6 +9,8 @@
 #include <sys/un.h>
 #include <unistd.h>
 #include "elo.h"
+#include <cmath>
+#include <sys/time.h>
 
 static bool pt;
 static QString T(const char *en, const char *por) { return QString::fromUtf8(pt ? por : en); }
@@ -33,6 +35,9 @@ QListWidget { padding: 4px; outline: 0; } QListWidget::item { padding: 6px 8px; 
 QPushButton[pick="true"] { background: transparent; color: #a6a8b0; border-radius: 7px; padding: 6px 4px; }
 QPushButton[pick="true"]:hover { color: #f0f0f2; } QPushButton[pick="true"]:checked { background: #3a3d45; color: #f0f0f2; }
 QPushButton[pick="true"]:disabled { color: #5b5e66; } QPushButton[pick="true"]:checked:disabled { background: #25272b; color: #6a6d75; }
+QTextEdit#said { background: transparent; border: 0; }
+QPlainTextEdit#pen { color: #f0f0f2; padding: 5px 6px; } QPlainTextEdit#pen:focus { border-color: #747780; } QPlainTextEdit#pen:disabled { background: #1c1d21; }
+QToolButton { background: transparent; border: 0; border-radius: 7px; } QToolButton:hover { background: #3a3d45; }
 QPlainTextEdit { background: #131416; color: #a6a8b0; border: 1px solid #2f3238; border-radius: 9px; padding: 6px 8px; }
 QProgressBar { background: #131416; border: 0; border-radius: 3px; max-height: 6px; } QProgressBar::chunk { background: #ececef; border-radius: 3px; }
 QScrollArea, QTreeWidget { background: transparent; border: 0; outline: 0; }
@@ -104,6 +109,8 @@ public:
 signals:
     void changed();
     void pong(int seq, double ms);
+    void chat(const QJsonObject &o);       // a message or a file, new or changed
+    void wanted(const QString &peer);      // the person clicked the notice of a message
 private:
     int fd = -1;
     QByteArray in;
@@ -147,6 +154,8 @@ private:
         for (qsizetype e; (e = in.indexOf('\n')) >= 0; in.remove(0, e + 1)) {
             QByteArray l = in.left(e);
             if (l.startsWith('{')) now = QJsonDocument::fromJson(l).object(), alive = true, news = true;
+            else if (l.startsWith("chat {")) emit chat(QJsonDocument::fromJson(l.mid(5)).object());
+            else if (l.startsWith("open ")) emit wanted(QString::fromUtf8(l.mid(5)));
             else if (l.startsWith("pong ")) emit pong(l.split(' ').value(1).toInt(), l.split(' ').value(2).toDouble() / 1000);
             else if (!waiting.empty()) {
                 auto f = waiting.front();
@@ -171,6 +180,8 @@ static QString problem(const QString &e)
     if (e == "name") return T("Write a name.", "Escreva um nome.");
     if (e == "port") return T("Write ports from 1 to 65535. A range is like 7777-7780.", "Escreva portas de 1 a 65535. Um intervalo é assim: 7777-7780.");
     if (e == "firewall") return T("The system firewall refused the change.", "O firewall do sistema recusou a mudança.");
+    if (e == "no_chat") return T("Your friend needs Elo 0.6.0 for this.", "Para isso, seu amigo precisa do Elo 0.6.0.");
+    if (e == "gone") return T("This file is no longer offered.", "Este arquivo não está mais disponível.");
     if (e == "not_up") return T("This friend is not connected now.", "Este amigo não está conectado agora.");
     if (e == "service") return T("The Elo service is not running.", "O serviço do Elo não está rodando.");
     return T("It did not work: ", "Não deu certo: ") + e;
@@ -190,7 +201,7 @@ static QString why(const QString &h)
 // Small drawn buttons, the same on every desktop.
 class Glyph : public QAbstractButton {
 public:
-    enum What { Copy, Tune, Plus, Close, Done } what;
+    enum What { Copy, Tune, Plus, Close, Done, Face, Clip, Send } what;
     Glyph(What w, const QString &tip, QWidget *p = nullptr) : QAbstractButton(p), what(w)
     {
         setFixedSize(30, 30), setToolTip(tip), setAccessibleName(tip), setCursor(Qt::PointingHandCursor);
@@ -216,6 +227,18 @@ public:
         case Plus: g.drawLine(QPointF(-5, 0), QPointF(5, 0)), g.drawLine(QPointF(0, -5), QPointF(0, 5)); break;
         case Close: g.drawLine(QPointF(-4, -4), QPointF(4, 4)), g.drawLine(QPointF(4, -4), QPointF(-4, 4)); break;
         case Done: g.drawPolyline(QPolygonF{{-5, 0}, {-1.5, 3.5}, {5, -4}}); break;
+        case Face:
+            g.drawEllipse(QPointF(0, 0), 7.5, 7.5), g.drawArc(QRectF(-3.8, -3.6, 7.6, 7.6), 200 * 16, 140 * 16);
+            g.drawLine(QPointF(-2.6, -2.4), QPointF(-2.6, -1.6)), g.drawLine(QPointF(2.6, -2.4), QPointF(2.6, -1.6));
+            break;
+        case Clip: {
+            QPainterPath p(QPointF(3.4, -3));
+            g.rotate(35);
+            p.lineTo(3.4, 4), p.arcTo(QRectF(-3.4, .6, 6.8, 6.8), 0, -180), p.lineTo(-3.4, -5), p.arcTo(QRectF(-3.4, -7.3, 4.6, 4.6), 180, -180), p.lineTo(1.2, 3.6), p.arcTo(QRectF(-1.2, 2.4, 2.4, 2.4), 0, -180), p.lineTo(-1.2, -2);
+            g.drawPath(p);
+            break;
+        }
+        case Send: g.drawPolygon(QPolygonF{{-6.5, -6}, {7, 0}, {-6.5, 6}, {-4, 0}}), g.drawLine(QPointF(-4, 0), QPointF(1, 0)); break;
         }
     }
 };
@@ -283,11 +306,43 @@ public:
 enum { Kind = Qt::UserRole, Data }; // of each line of the list
 enum { KNet, KPeer, KAsk, KNote };
 
+// The chat of a friend; with news, how many.
+static void draw_chat(QPainter *g, const QPointF &c, const QColor &ink, int news, const QFont &f)
+{
+    if (news) {
+        QString n = news > 99 ? "99+" : QString::number(news);
+        QFont b = sized(f, .82, true);
+        double w = qMax(20., QFontMetricsF(b).horizontalAdvance(n) + 11.);
+        QRectF r(c.x() - w / 2, c.y() - 10, w, 20);
+        g->setPen(Qt::NoPen), g->setBrush(QColor(0xec, 0xec, 0xef)), g->drawRoundedRect(r, 10, 10);
+        g->setFont(b), g->setPen(look::back), g->drawText(r, Qt::AlignCenter, n);
+        return;
+    }
+    QPainterPath p;
+    p.addRoundedRect(QRectF(-7, -6.5, 14, 10.5), 3.5, 3.5);
+    QPainterPath t(QPointF(-4, 3));
+    t.lineTo(-4, 7), t.lineTo(.5, 3), t.closeSubpath();
+    g->save(), g->translate(c), g->setBrush(Qt::NoBrush), g->setPen(QPen(ink, 1.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin)), g->drawPath(p.united(t)), g->restore();
+}
+
 // Each network is a card; its members are the lines inside.
 class Lines : public QStyledItemDelegate {
 public:
     static constexpr int Side = 14, Gap = 12, Foot = 8;
     using QStyledItemDelegate::QStyledItemDelegate;
+    std::function<void(QString)> chat;
+    mutable QElapsedTimer pressed;
+    static int news(const QJsonObject &d) { return d["unread"].toInt(); }
+    static bool talks(const QJsonObject &d) { return (d["up"].toBool() && d["chat"].toBool()) || news(d); }
+    bool editorEvent(QEvent *e, QAbstractItemModel *, const QStyleOptionViewItem &o, const QModelIndex &i) override
+    {
+        if (e->type() != QEvent::MouseButtonRelease || i.data(Kind).toInt() != KPeer || !chat) return false;
+        auto *m = static_cast<QMouseEvent *>(e);
+        QJsonObject d = i.data(Data).toJsonObject();
+        if (m->button() != Qt::LeftButton || !talks(d) || m->position().x() < o.rect.right() - Side - 48 || m->position().x() > o.rect.right() - Side) return false;
+        pressed.start(), chat(d["id"].toString());
+        return true;
+    }
     static bool last(const QModelIndex &i) { return i.row() == i.model()->rowCount(i.parent()) - 1; }
     QSize sizeHint(const QStyleOptionViewItem &, const QModelIndex &i) const override
     {
@@ -333,7 +388,9 @@ public:
                 g->setPen(Qt::NoPen), g->setBrush(sel ? look::raised : hot ? look::over : look::card), g->drawEllipse(c, 6.5, 6.5);
                 g->setBrush(QColor(0xf4, 0xf4, 0xf6)), g->drawEllipse(c, 4, 4);
             }
-            int x = r.left() + 58, right = r.right() - 18, ms = d["ms"].toInt(-1);
+            bool talk = talks(d);
+            if (talk) draw_chat(g, QPointF(r.right() - 26, r.center().y() + .5), hot || sel ? look::text : look::soft, news(d), o.font);
+            int x = r.left() + 58, right = r.right() - (talk ? 50 : 18), ms = d["ms"].toInt(-1);
             QString t = !up || ms < 0 ? QString() : ms ? QString::number(ms) + " ms" : QString("< 1 ms");
             int tw = QFontMetrics(o.font).horizontalAdvance(t), w = right - x - tw - (tw ? 10 : 0), h = o.fontMetrics.height(), y = r.center().y() - h + 1;
             put(QRect(right - tw, r.top(), tw + 1, r.height()), o.font, look::soft, t);
@@ -761,6 +818,8 @@ public:
     }
 };
 
+#include "chat_ui.h"
+
 // ---------------------------------------------------------------- updates
 // Asks GitHub and GitLab for the newest release, and installs it. Every release
 // has a list of its files (SHA256SUMS) signed by the key of the project: that
@@ -940,6 +999,10 @@ public:
     Switch *autoup = new Switch;
     QLabel *upstate = label("", look::faint, .93);
     QPushButton *look_now = button(T("Check now", "Verificar"));
+    Switch *asks = new Switch;
+    QLabel *where = label("", look::faint, .93);
+    QPushButton *move_it = button(T("Change…", "Mudar…"));
+    QWidget *page = new QWidget;
     // "25565 7777 - 7780; 80" as the service wants it: "25565,7777-7780,80"
     static QString ports_of(QString t)
     {
@@ -957,7 +1020,11 @@ public:
     Settings(Service *sv, Updater *up, QWidget *p) : QDialog(p), s(sv), u(up)
     {
         setWindowTitle(T("Settings", "Configurações"));
-        auto *v = new QVBoxLayout(this);
+        auto *all = new QVBoxLayout(this);
+        auto *roll = new QScrollArea; // only rolls on a small screen
+        all->setContentsMargins(0, 0, 0, 0), all->addWidget(roll), roll->setWidget(page), roll->setWidgetResizable(true), roll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        roll->viewport()->setAutoFillBackground(false), page->setAutoFillBackground(false);
+        auto *v = new QVBoxLayout(page);
         v->setContentsMargins(18, 18, 18, 18), v->setSpacing(12);
         auto *a = new Card, *b = new Card, *c = new Card;
         a->in->addWidget(label(T("Your name", "Seu nome"), look::text, 1, true)), a->in->addWidget(name);
@@ -978,7 +1045,12 @@ public:
         d->in->addLayout(option(T("Updates", "Atualizações"), T("Look for a new version when Elo opens.", "Procurar versão nova quando o Elo abre."), autoup));
         auto *uh = new QHBoxLayout;
         uh->setSpacing(8), uh->addWidget(upstate, 1), uh->addWidget(look_now), d->in->addLayout(uh);
-        v->addWidget(a), v->addWidget(b), v->addWidget(c), v->addWidget(d), v->addWidget(net), v->addStretch();
+        auto *e = new Card;
+        e->in->addLayout(option(T("Ask where to save", "Perguntar onde salvar"), T("Off, the files you accept go to this folder.", "Desligado, os arquivos que você aceitar vão para esta pasta."), asks));
+        auto *fh = new QHBoxLayout;
+        fh->setSpacing(8), fh->addWidget(where, 1), fh->addWidget(move_it), e->in->addLayout(fh);
+        where->setWordWrap(false), where->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+        v->addWidget(a), v->addWidget(b), v->addWidget(c), v->addWidget(e), v->addWidget(d), v->addWidget(net), v->addStretch();
         name->setText(s->now["name"].toString());
         connect(name, &QLineEdit::editingFinished, this, [this] {
             if (!name->text().trimmed().isEmpty() && name->text() != s->now["name"].toString()) go("name " + name->text().trimmed());
@@ -992,7 +1064,7 @@ public:
         };
         connect(add, &QPushButton::clicked, this, allow);
         connect(port, &QLineEdit::returnPressed, this, allow);
-        connect(port, &QLineEdit::textEdited, this, [this] { if (msg->isVisible()) msg->hide(), fit_to(this); });
+        connect(port, &QLineEdit::textEdited, this, [this] { if (msg->isVisible()) msg->hide(), fit(); });
         auto *key = new QAction(list);
         key->setShortcut(QKeySequence::Delete), key->setShortcutContext(Qt::WidgetShortcut), list->addAction(key);
         connect(key, &QAction::triggered, del, &QPushButton::click);
@@ -1006,14 +1078,34 @@ public:
             q->setAttribute(Qt::WA_DeleteOnClose), q->setModal(true), q->open();
         });
         connect(u, &Updater::changed, this, &Settings::news);
+        connect(asks, &QAbstractButton::clicked, this, [this] { Chats::file().setValue("files/ask", !asks->isChecked()), asks->set(Chats::ask()); });
+        connect(move_it, &QPushButton::clicked, this, [this] {
+            auto *q = new QFileDialog(this, T("Folder for the files", "Pasta para os arquivos"), Chats::folder());
+            q->setAttribute(Qt::WA_DeleteOnClose), q->setFileMode(QFileDialog::Directory), q->setOption(QFileDialog::ShowDirsOnly);
+            connect(q, &QFileDialog::fileSelected, this, [this](const QString &to) { Chats::file().setValue("files/folder", to), Chats::file().remove("files/last"), show_folder(); });
+            q->open();
+        });
+        asks->set(Chats::ask());
         autoup->set(Updater::automatic()), news();
-        fill(), resize(400, 10), fit_to(this);
+        fill(), resize(400, 10), fit(), show_folder();
+    }
+    void fit()
+    {
+        page->resize(width(), page->height()), fit_to(page);
+        int h = page->minimumHeight(), most = screen()->availableGeometry().height() - 60;
+        setMinimumHeight(qMin(h, most)), resize(width(), qMin(h, most));
+    }
+    void show_folder()
+    {
+        QString d = QDir::toNativeSeparators(Chats::folder());
+        if (d.startsWith(QDir::homePath() + "/")) d.replace(0, QDir::homePath().size(), "~");
+        where->setToolTip(Chats::folder()), where->setText(where->fontMetrics().elidedText(d, Qt::ElideMiddle, qMax(120, width() - 80 - move_it->sizeHint().width())));
     }
     void go(const QString &c, std::function<void()> ok = {})
     {
         s->send(c, [w = QPointer<Settings>(this), ok](const QString &e) {
             if (!w) return;
-            w->msg->setText(e.isEmpty() ? QString() : problem(e)), w->msg->setVisible(!e.isEmpty()), fit_to(w);
+            w->msg->setText(e.isEmpty() ? QString() : problem(e)), w->msg->setVisible(!e.isEmpty()), w->fit();
             if (e.isEmpty() && ok) ok();
         });
     }
@@ -1053,6 +1145,7 @@ class Window : public QWidget {
 public:
     Service *s;
     Updater *u = new Updater(this);
+    Chats *chats;
     QPushButton *newer = button("", false);
     Switch *power = new Switch;
     QLabel *name = label("", look::soft), *ip = label("", look::text, 1.65, true), *ip6 = label("", look::soft, .95), *state = label("", look::faint, .95), *empty_title = label("", look::text, 1.15, true), *empty_text = label("", look::soft);
@@ -1065,7 +1158,7 @@ public:
     QSet<QString> closed;
     Window()
     {
-        s = new Service(this);
+        s = new Service(this), chats = new Chats(s);
         setWindowTitle("Elo");
         setWindowIcon(QIcon::fromTheme("elo-vpn"));
         setMinimumSize(310, 400);
@@ -1090,7 +1183,9 @@ public:
         v->addLayout(g);
 
         tree->setHeaderHidden(true), tree->setRootIsDecorated(false), tree->setIndentation(0), tree->setFrameShape(QFrame::NoFrame);
-        tree->setItemDelegate(new Lines(tree)), tree->setMouseTracking(true), tree->setExpandsOnDoubleClick(false);
+        auto *look_of = new Lines(tree);
+        look_of->chat = [this](const QString &id) { chats->show(id); };
+        tree->setItemDelegate(look_of), tree->setMouseTracking(true), tree->setExpandsOnDoubleClick(false);
         tree->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff), tree->setContextMenuPolicy(Qt::CustomContextMenu);
         tree->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
         tree->viewport()->setAutoFillBackground(false);
@@ -1126,7 +1221,7 @@ public:
         connect(create, &QPushButton::clicked, this, &Window::new_net);
         connect(join, &QPushButton::clicked, this, [this] { show_dialog(new JoinDialog(s, this)); });
         connect(tree, &QTreeWidget::itemClicked, this, [](QTreeWidgetItem *i) { if (i->data(0, Kind) == KNet) i->setExpanded(!i->isExpanded()); });
-        connect(tree, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem *i) { if (i->data(0, Kind) == KPeer) copied(i->data(0, Data).toJsonObject()["ip"].toString()); });
+        connect(tree, &QTreeWidget::itemDoubleClicked, this, [this, look_of](QTreeWidgetItem *i) { if (i->data(0, Kind) == KPeer && !(look_of->pressed.isValid() && look_of->pressed.elapsed() < 600)) copied(i->data(0, Data).toJsonObject()["ip"].toString()); });
         connect(tree, &QTreeWidget::itemCollapsed, this, [this](QTreeWidgetItem *i) { closed << i->data(0, Data).toJsonObject()["id"].toString(); });
         connect(tree, &QTreeWidget::itemExpanded, this, [this](QTreeWidgetItem *i) { closed.remove(i->data(0, Data).toJsonObject()["id"].toString()); });
         connect(tree, &QWidget::customContextMenuRequested, this, &Window::menu);
@@ -1185,6 +1280,12 @@ public:
             else act(T("Leave network…", "Sair da rede…"), [=, this] { sure(T("Leave network", "Sair da rede"), T("Leave ", "Sair de ") + nm + "?", T("To come back you will need a new invitation.", "Para voltar, você vai precisar de um novo convite."), T("Leave", "Sair"), "leave " + id); });
         } else if (i->data(0, Kind) == KPeer) {
             QString addr = d["ip"].toString();
+            if (d["up"].toBool() && !d["chat"].toBool() && !Lines::news(d)) m.addAction(T("Chat (needs Elo 0.6.0 there)", "Conversar (precisa do Elo 0.6.0 lá)"))->setEnabled(false), m.addSeparator();
+            else if (Lines::talks(d)) {
+                act(T("Chat…", "Conversar…"), [=, this] { chats->show(id); });
+                if (d["up"].toBool()) act(T("Send a file…", "Mandar um arquivo…"), [=, this] { chats->show(id), chats->windows[id]->browse(); });
+                m.addSeparator();
+            }
             act(T("Copy address ", "Copiar endereço ") + addr, [=, this] { copied(addr); });
             if (QString six = d["ip6"].toString(); !six.isEmpty()) act(T("Copy address ", "Copiar endereço ") + six, [=, this] { copied(six); });
             if (d["up"].toBool()) act("Ping…", [=, this] { show_dialog(new PingDialog(s, this, id)); });
@@ -1339,6 +1440,8 @@ int main(int argc, char **argv)
     pt = l.startsWith("pt");
     look::dress(app);
     Window w;
+    // a file on its way goes on when the window closes, and the program ends after it
+    QApplication::setQuitOnLastWindowClosed(false);
     if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sig)) return 1;
     auto h = [](int n) { char c = char(n); if (write(sig[0], &c, 1) < 0) {} };
     signal(SIGUSR1, h), signal(SIGTERM, h);
@@ -1375,6 +1478,15 @@ int main(int argc, char **argv)
                 q->beat.stop(), q->least = 13.2, q->most = 41, q->sum = 15.1 * 30, q->got = 30, q->gone = 1;
                 for (int i = 0; i < 30; i++) q->bars->v << (i == 17 ? -1 : i == 9 ? 41 : 13.2 + i * 7 % 5);
                 q->add(14.3), q->show(), q->grab().save(d + "-ping.png"), q->close();
+            }
+            for (auto i = w.chats->all.begin(); i != w.chats->all.end(); ++i) { // half way
+                for (const ItemP &x : i.value()) if (x->state == "going" || (x->state == "done" && !x->mine)) x->job = std::make_shared<Job>(), x->job->done = x->size * 2 / 5, x->job->end = Job::Fine, x->speed = 11.4e6;
+                for (const ItemP &x : i.value()) if (x->state == "going") x->job->end = Job::Running;
+                w.chats->show(i.key());
+                auto *k = w.chats->windows[i.key()];
+                QApplication::processEvents(), k->fill(), k->grab().save(d + "-chat-" + i.key() + ".png");
+                Faces q(k);
+                q.show(), q.grab().save(d + "-faces.png"), k->close();
             }
             auto *b = new Settings(w.s, w.u, &w);
             b->show(), b->grab().save(d + "-settings.png");

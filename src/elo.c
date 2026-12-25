@@ -10,7 +10,7 @@
 #include "rt.h"
 #include "dbus.h"
 
-#define ELO_VERSION "0.5.0"
+#define ELO_VERSION "0.6.0"
 #define SNI_PATH "/StatusNotifierItem"
 #define MENU_PATH "/MenuBar"
 #define APP_BUS "com.kxinha.Elo"
@@ -19,7 +19,7 @@
 enum { ID_ROOT, ID_STATE, ID_SEP1, ID_OPEN, ID_ON, ID_AUTO, ID_SEP2, ID_QUIT, ID_LAST = ID_QUIT };
 
 static struct db_conn sess;
-static unsigned char rep_buf[8192], sig_buf[1024];
+static unsigned char rep_buf[8192], sig_buf[2048];
 static char sni_name[64], token[256];
 static int svc = -1, net_on, n_up, n_all, autostart_on, pt, window_pid, quit_wanted;
 static long svc_next, quit_at;
@@ -152,6 +152,36 @@ static void notify(const char *summary, const char *text)
     db_call(&sess, DB_NO_REPLY, "org.freedesktop.Notifications", "/org/freedesktop/Notifications",
             "org.freedesktop.Notifications", "Notify", "susssasa{sv}i", &w);
 }
+/* Messages of friends: one notice for each friend, which changes instead of
+ * piling up. A click on it opens that chat. */
+static struct { unsigned id, serial; char peer[9]; } notes[4];
+static void notify_chat(const char *peer, const char *name, const char *text, int file)
+{
+    static unsigned next;
+    char b[800];
+    struct rt_sb s;
+    struct db_w w;
+    unsigned at = 4;
+    for (unsigned i = 0; i < 4; i++) if (rt_streq(notes[i].peer, peer)) at = i;
+    if (at == 4) at = next++ & 3, notes[at].id = 0, path_join(notes[at].peer, sizeof notes[at].peer, peer, "");
+    sb_init(&s, b, sizeof b);
+    if (file) sb_add(&s, T("Wants to send you a file: ", "Quer mandar um arquivo: "));
+    for (const char *c = text; *c; c++) { /* the text of a notice may have markup, and this one comes from somebody else */
+        char one[2] = {*c, 0};
+        sb_add(&s, *c == '<' ? "&lt;" : *c == '>' ? "&gt;" : *c == '&' ? "&amp;" : one);
+    }
+    dw_init(&w, sig_buf, sizeof sig_buf);
+    dw_str(&w, "Elo"), dw_u32(&w, notes[at].id), dw_str(&w, "elo-vpn"), dw_str(&w, name), dw_str(&w, b);
+    unsigned a = dw_abegin(&w, 4);
+    dw_str(&w, "default"), dw_str(&w, T("Open chat", "Abrir conversa"));
+    dw_aend(&w, a, 4);
+    a = dw_abegin(&w, 8);
+    dw_pad(&w, 8), dw_str(&w, "category"), dw_var_s(&w, "im.received");
+    dw_aend(&w, a, 8);
+    dw_u32(&w, (unsigned)-1);
+    notes[at].serial = db_call(&sess, 0, "org.freedesktop.Notifications", "/org/freedesktop/Notifications",
+                               "org.freedesktop.Notifications", "Notify", "susssasa{sv}i", &w);
+}
 static void register_sni(void)
 {
     struct db_w w;
@@ -206,6 +236,12 @@ static void svc_line(const char *l)
         notify(l + 3, T("Connected directly to you", "Conectado direto com você"));
     } else if (rt_startswith(l, "ask ")) {
         notify(l + 4, T("Wants to join your network. Open Elo to accept.", "Quer entrar na sua rede. Abra o Elo para aceitar."));
+    } else if (rt_startswith(l, "msg ") || rt_startswith(l, "file ")) { /* PEER, name and text with tabs between them */
+        char b[400], *p[3] = {b, 0, 0};
+        int file = *l == 'f', n = 1;
+        path_join(b, sizeof b, l + (file ? 5 : 4), "");
+        for (char *c = b; *c && n < 3; c++) if (*c == '\t') *c = 0, p[n++] = c + 1;
+        if (n == 3 && rt_strlen(p[0]) == 8) notify_chat(p[0], p[1], p[2], file);
     } else if (rt_streq(l, "err denied")) {
         notify("Elo", T("Only the person using this computer can control Elo", "Só quem está usando este computador controla o Elo"));
     }
@@ -610,11 +646,35 @@ static void handle_call(struct db_msg *m)
     }
 }
 
+static void on_notice(struct db_msg *m)
+{
+    struct db_r r = {m->body, m->body_len, 0, 0};
+    unsigned id = dr_u32(&r);
+    const char *what = dr_str(&r);
+    for (int i = 0; i < 4 && !r.err; i++) if (id && notes[i].id == id) {
+        if (rt_streq(m->member, "ActivationToken")) { /* lets the window come to the front on Wayland */
+            path_join(token, sizeof token, what, "");
+        } else if (rt_streq(what, "default")) {
+            char l[32];
+            struct rt_sb s;
+            sb_init(&s, l, sizeof l);
+            sb_add(&s, "show "), sb_add(&s, notes[i].peer), sb_add(&s, "\n");
+            svc_send(l);
+            if (window_pid <= 0) open_window(1); /* an open one hears it from the service */
+        }
+    }
+}
 static void on_session_msg(struct db_conn *c, struct db_msg *m)
 {
     (void)c;
     if (m->type == DB_CALL) {
         handle_call(m);
+    } else if (m->type == DB_RETURN && rt_streq(m->sig, "u")) {
+        struct db_r r = {m->body, m->body_len, 0, 0};
+        unsigned id = dr_u32(&r);
+        for (int i = 0; i < 4; i++) if (!r.err && notes[i].serial == m->reply_serial) notes[i].id = id;
+    } else if (m->type == DB_SIGNAL && rt_streq(m->iface, "org.freedesktop.Notifications") && rt_streq(m->sig, "us")) {
+        on_notice(m);
     } else if (m->type == DB_SIGNAL && rt_streq(m->member, "NameOwnerChanged") &&
                rt_streq(m->sender, "org.freedesktop.DBus") && rt_streq(m->sig, "sss")) {
         struct db_r r = {m->body, m->body_len, 0, 0};
@@ -706,6 +766,8 @@ int main(int argc, char **argv)
     bus("RequestName", sni_name);
     bus("AddMatch", "type='signal',sender='org.freedesktop.DBus',interface='org.freedesktop.DBus',"
                     "member='NameOwnerChanged',path='/org/freedesktop/DBus',arg0='" WATCHER "'");
+    bus("AddMatch", "type='signal',sender='org.freedesktop.Notifications',interface='org.freedesktop.Notifications',member='ActionInvoked'");
+    bus("AddMatch", "type='signal',sender='org.freedesktop.Notifications',interface='org.freedesktop.Notifications',member='ActivationToken'");
     autostart_on = autostart_enabled();
     svc_open();
     register_sni();
