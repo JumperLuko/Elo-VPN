@@ -1,0 +1,9 @@
+# The compiler, Qt and the installer program for the Windows version of Elo.
+# packaging/build.sh makes this image the first time; Qt takes a while.
+FROM registry.fedoraproject.org/fedora:45
+RUN dnf -y -q install --setopt=install_weak_deps=False \
+      mingw32-gcc-c++ mingw64-gcc-c++ mingw32-winpthreads-static mingw64-winpthreads-static \
+      mingw-nsis-base mingw32-nsis cmake ninja-build qt6-qtbase-devel python3 perl-interpreter \
+      librsvg2-tools zip unzip xz patch findutils diffutils file && dnf clean all
+COPY qt.sh /opt/elo/
+RUN sh /opt/elo/qt.sh

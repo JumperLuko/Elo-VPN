@@ -10,7 +10,8 @@ n=0
 [ $# -gt 0 ] || set -- "both easy" "8 s apart" "ipv6 both" "ipv6 one side" "hard nat A" "hard nat B" "blocked, tcp" "blocked one side" "both hard"
 for c; do
   n=$((n + 1))
-  timeout "${LIMIT:-150}" $ns --propagation private sh -c 'mount -t tmpfs t /run && mkdir -p /run/netns && exec python3 "$@"' x "${LAB:-lab.py}" "$elod" "$c" >"$out/$n" 2>&1 &
+  { timeout "${LIMIT:-150}" $ns --propagation private sh -c 'mount -t tmpfs t /run && mkdir -p /run/netns && exec python3 "$@"' x "${LAB:-lab.py}" "$elod" "$c" >"$out/$n" 2>&1
+    r=$?; [ $r = 0 ] || grep -q '^FAIL' "$out/$n" || echo "FAIL $c ended early ($r)" >>"$out/$n"; } &
 done
 wait
 grep -hv '^failures' "$out"/*

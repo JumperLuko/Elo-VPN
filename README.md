@@ -1,6 +1,6 @@
 # Elo
 
-**A private network between friends, with nobody in the middle.** Elo joins Linux computers in different homes as if they were on the same local network, to play, share files or reach any service. The connection goes straight from one PC to the other, encrypted by WireGuard in the Linux kernel.
+**A private network between friends, with nobody in the middle.** Elo joins Linux and Windows computers in different homes as if they were on the same local network, to play, share files or reach any service. The connection goes straight from one PC to the other, encrypted with WireGuard.
 
 There is no account, no company server that knows your network, and no relay that carries your traffic.
 
@@ -25,11 +25,35 @@ There is no account, no company server that knows your network, and no relay tha
 
 ## Install
 
+### Windows 10 and 11
+
+**[Download Elo for Windows (.zip)](https://github.com/Kxinha/Elo-VPN/releases/download/v0.7.0/elo-vpn-0.7.0-windows.zip)** or [get the installer directly (.exe)](https://github.com/Kxinha/Elo-VPN/releases/download/v0.7.0/elo-vpn-0.7.0-windows-setup.exe). Both downloads contain the same installer. You can also get them from [GitLab](https://gitlab.com/kxinha/Elo-VPN/-/releases).
+
+| System | Version installed |
+|---|---|
+| Windows 10, version 1809 or later, 32-bit | x86 |
+| Windows 10, version 1809 or later, 64-bit | x64 |
+| Windows 11, 64-bit | x64 |
+
+1. If you downloaded the ZIP, extract it first. Open `elo-vpn-0.7.0-windows-setup.exe`.
+2. Confirm the administrator prompt to install the service and virtual network adapter. The installer chooses the right version automatically.
+3. Open Elo from the Start menu or the icon next to the clock. You can use it as a regular user. Leave Windows Firewall on.
+
+The installer has no Authenticode signature, so Windows SmartScreen may warn you about an unknown publisher. Check the file against the project's [signed release checksums](#updates) before continuing.
+
+To install silently, run `elo-vpn-0.7.0-windows-setup.exe /S` as administrator. To remove Elo, open **Settings → Apps → Elo → Uninstall**. The uninstaller lets you choose whether to delete your networks, friends and keys.
+
+<p align="center"><img src="docs/images/windows.png" width="640" alt="Elo on Windows 11 with a Linux friend, a chat and a pending file transfer"></p>
+
+We tested Windows 10 22H2 (32-bit and 64-bit) and Windows 11 x64 against Linux. Windows Firewall and Microsoft Defender were enabled on the Windows VMs.
+
+### Linux
+
 | You want | Command |
 |---|---|
 | Install or update | `curl -fsSL https://raw.githubusercontent.com/Kxinha/Elo-VPN/main/install.sh \| sh` |
 | Download from GitLab | `curl -fsSL https://gitlab.com/kxinha/Elo-VPN/-/raw/main/install.sh \| ELO_MIRROR=gitlab sh` |
-| A certain version | `curl -fsSL https://raw.githubusercontent.com/Kxinha/Elo-VPN/main/install.sh \| ELO_VERSION=0.6.0 sh` |
+| A certain version | `curl -fsSL https://raw.githubusercontent.com/Kxinha/Elo-VPN/main/install.sh \| ELO_VERSION=0.7.0 sh` |
 | Remove, keep networks and keys | `curl -fsSL https://raw.githubusercontent.com/Kxinha/Elo-VPN/main/install.sh \| sh -s -- uninstall` |
 | Remove everything | `curl -fsSL https://raw.githubusercontent.com/Kxinha/Elo-VPN/main/install.sh \| sh -s -- uninstall --purge` |
 
@@ -43,7 +67,7 @@ The installer picks the package of your system, checks its SHA256, checks the si
 
 Each of these was installed, used, updated from inside the app and removed in a container with its own systemd. Fedora 45 (SELinux enforcing, firewalld) and Ubuntu 24.04 (ufw) were also connected to each other as virtual machines, and restarted. Derivatives should work the same way. AlmaLinux 9 needs the EPEL repository, for Qt 6.
 
-Elo needs a 64 bit x86 PC, systemd, and a kernel with WireGuard and VXLAN (every distro above has both). On GNOME the tray icon needs the AppIndicator extension; without it, open Elo from the menu of applications.
+On Linux Elo needs a 64 bit x86 PC, systemd, and a kernel with WireGuard and VXLAN (every distro above has both). On GNOME the tray icon needs the AppIndicator extension; without it, open Elo from the menu of applications.
 
 ## How to use
 
@@ -104,7 +128,9 @@ flowchart LR
   S1 <-. signed probes .-> S2
 ```
 
-Elo has four small parts:
+### On Linux
+
+The diagram above shows the Linux interfaces.
 
 | Part | What it does |
 |---|---|
@@ -114,6 +140,19 @@ Elo has four small parts:
 | `elo-window` | Qt 6 window. It exists only while it is open. |
 
 Since the kernel does the heavy work, the service has nothing to do once friends are connected. In the lab it used about 150 KB of memory of its own and no measurable CPU with 1.6 Gbit/s passing through the network, the tray icon used 64 KB, and Elo added about 0.1 ms of delay.
+
+### On Windows
+
+On Windows, `elod.exe` runs WireGuard and VXLAN in user space so it can use the same UDP port for path discovery and encrypted traffic. Windows and Linux PCs can join the same network, find games, chat and transfer files.
+
+| Part | What it does |
+|---|---|
+| `elod.exe` | Service. Creates the network, finds a path to each friend, encrypts and decrypts the traffic. Windows starts it with the app, and it ends with it |
+| `wintun.dll` | The network card, made and signed by the authors of WireGuard. It exists only while Elo is connected |
+| `elo.exe` | Icon next to the clock, in C |
+| `elo-window.exe` | The same window, with Qt 6 inside. It exists only while it is open |
+
+In a local test with Windows 10 x64 in a virtual machine and a Linux peer, the tunnel carried 439 Mbit/s to Windows and 342 Mbit/s to Linux. The Windows service used about 13 MB of private memory. These figures depend on the CPU and network.
 
 ### What leaves your PC
 
@@ -182,7 +221,7 @@ A network can have up to 255 members, and each PC can be in up to 64 networks, w
 | Messages and files | The WireGuard tunnel above, nothing else in between. For each file the receiver opens one port, only for that friend, and expects a random 128 bit password sent through the tunnel |
 | Releases | Ed25519 signature, checked by the app before it installs |
 
-The traffic uses the WireGuard of the Linux kernel, unchanged. The other parts use [Monocypher](https://monocypher.org) 4.0.3, included in `vendor/`. Elo has no cryptography of its own, but the way it puts these parts together is new code that **has not been audited by third parties**.
+On Linux the traffic uses the WireGuard of the kernel, unchanged. On Windows it uses the same protocol, written for Elo in [`src/wg.c`](src/wg.c) and tested against the one of the kernel. That code and all the other parts use [Monocypher](https://monocypher.org) 4.0.3, included in `vendor/`. Elo invents no cryptography, but the way it puts these parts together, and its WireGuard for Windows, are new code that **has not been audited by third parties**.
 
 Your virtual addresses (IPv4 and IPv6) and hardware address are computed from your public key, so a member cannot take the address of another one.
 
@@ -191,7 +230,7 @@ Your virtual addresses (IPv4 and IPv6) and hardware address are computed from yo
 A friend is not a stranger, but the PC of a friend can be infected. With **Protect this PC** on, which is the default:
 
 - friends reach only the ports that you allow, for TCP, UDP or both;
-- answers to connections that you started, `ping`, the chat, and the search for games still work;
+- answers to connections that you started, `ping`, the chat, and the search for games still work. That search never reaches services of the system, like remote desktop;
 - nothing passes through your PC to your home network, or from one friend to another.
 
 The rules are the same for IPv4 and IPv6. Messages that announce IPv6 routers or neighbours are always dropped, also with the protection off, so the PC of a friend cannot pose as your router.
@@ -200,19 +239,21 @@ Allow the port of a game only on the PC that hosts it. For example, `25565` for 
 
 If the system uses firewalld or ufw, Elo opens only what it needs while it is open, and undoes it when you quit.
 
-Only the person logged in at the PC, and root, can give orders to the service.
+**On Windows** the rules are the same, and Elo checks them before Windows sees a packet. Shared folders, remote desktop and everything else stay closed to friends until you allow the port. Windows Firewall stays on. While connected, Elo adds temporary rules for its virtual adapter and service. The installer also adds a TCP rule for file transfers to `elo-window.exe` on local Elo addresses (`10.66.0.0/16`). Uninstalling removes that rule.
+
+Only the person logged in at the PC, and root or an administrator, can give orders to the service. When two people are logged in at the same PC, both see the same Elo, with its chats.
 
 ## Updates
 
 <p align="center"><img src="docs/images/update.png" width="330" alt="Update dialog with what is new and the button to install"></p>
 
-When a new version comes out, a button shows up in the window. Press **Update**, type the password of the system, and Elo downloads, installs and opens again by itself. Your networks, keys and ports stay as they are.
+When a new version comes out, a button shows up in the window. Press **Update**, type the password of the system (on Windows, answer **Yes**), and Elo downloads, installs and opens again by itself. Your networks, keys and ports stay as they are.
 
-**The site is not trusted, the signature is.** Every release has a list of its files signed with a key that is only on the maintainer's computer. The public half is built into Elo. If somebody breaks into GitHub or GitLab and publishes a changed package, Elo refuses it. The check happens in the window and again as root right before the installation, which also refuses versions that are not newer.
+**The site is not trusted, the signature is.** Every release has a list of its files signed with a key that is only on the maintainer's computer. The public half is built into Elo. If somebody breaks into GitHub or GitLab and publishes a changed package, Elo refuses it. The check happens in the window and again as root or administrator right before the installation, which also refuses versions that are not newer.
 
 GitHub and GitLab are asked at the same time, and one is enough. To check only when you want, turn off **Updates** in the settings.
 
-To check a release by hand:
+To check a release by hand, on Linux:
 
 ```sh
 printf -- '-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEACCNkvNoRlGDDMkC3THKO9n6DkgBsJ7RmFPY1xqDcV5M=\n-----END PUBLIC KEY-----\n' > elo.pem
@@ -220,18 +261,20 @@ openssl pkeyutl -verify -pubin -inkey elo.pem -rawin -in SHA256SUMS -sigfile SHA
 sha256sum --ignore-missing -c SHA256SUMS
 ```
 
+On Windows, `Get-FileHash` in PowerShell shows the SHA256 of the installer, to compare with its line in `SHA256SUMS`. When Elo updates itself, it also checks the signature.
+
 ## Limits
 
 - **Some pairs of networks cannot connect.** If both routers use a random port for every connection and there is no IPv6 on both sides, no direct method works, and Elo has no relay on purpose. The window tells you when this happens. Turning on IPv6 in both routers, or a public IP address on one side, solves it.
 - **Friends see your IP address.** That is what a direct connection means. Use Elo with people you know.
 - **It is not a VPN to hide on the Internet.** Your browsing keeps going out through your own provider.
-- **Linux only**, for now.
+- **On Windows** there is no version for ARM processors, nor for anything older than Windows 10 version 1809.
 - **After a change of address**, for example a new Wi-Fi, friends with a difficult router can take up to two minutes to find you again.
 - **If everybody in a network changes address while all are offline**, somebody has to exchange codes again.
 
 ## Command line
 
-`elod` talks to the service that is running.
+`elod` talks to the service that is running. On Windows it is `"C:\Program Files\Elo\elod.exe"`, with the same commands.
 
 | Command | What it does |
 |---|---|
@@ -257,18 +300,36 @@ sudo make install
 sudo systemctl enable --now elo.socket
 ```
 
-A copy installed this way does not update itself. `packaging/build.sh` makes the packages.
+A copy installed this way does not update itself.
+
+### Build the Windows installer on Linux
+
+Install Podman and run the following from the repository root. The first build compiles a static copy of Qt for each architecture. The [build recipe](packaging/windows/qt.sh) checks the downloads of Qt and Wintun.
+
+```sh
+podman build -t elo-build-win packaging/windows
+mkdir -p dist
+podman run --rm --network none -e SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)" \
+  -v "$PWD:/src:ro" -v "$PWD/dist:/out" elo-build-win \
+  sh /src/packaging/windows/build.sh /src /out
+```
+
+The installer and ZIP appear in `dist/`. To build the full release with Linux packages as well, use `packaging/build.sh` with Podman, bsdtar, dpkg-deb and rpmbuild installed.
+
+### Tests
 
 | Test | What it checks |
 |---|---|
 | `make check` | The connection lab: private networks with routers of several kinds, no root needed. Includes the window, clicked from start to end |
+| `tests/winlab.sh` | The same lab with a real Windows, in a virtual machine, as one of the PCs |
 | `tests/distros.sh` | Install, use, update and remove in 14 distros |
 | `tests/podman.sh` | Two PCs with systemd and firewalld, the window used with a mouse |
 | `pkexec sh tests/root.sh build/elod` | The cases that need real root |
 | `tests/fuzz.c`, `tests/fuzz_chat.c` | Damaged and hostile codes and messages |
+| `tests/t_wg.c` | The WireGuard of the Windows version and its filter of packets |
 
 Found a problem? Open an issue on [GitHub](https://github.com/Kxinha/Elo-VPN/issues) or [GitLab](https://gitlab.com/kxinha/Elo-VPN/-/issues). Please do not paste invitation codes there, since they contain your IP address.
 
 ## License
 
-[MIT](LICENSE). Monocypher has its [own license](vendor/LICENCE.md) (BSD 2 clause or CC0).
+[MIT](LICENSE). Monocypher has its [own license](vendor/LICENCE.md) (BSD 2 clause or CC0). The version for Windows also contains Qt (LGPL 3) and Wintun; their terms are in `licenses.txt`, next to the program.

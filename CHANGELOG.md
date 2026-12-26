@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.7.0
+
+- Elo for Windows 10 (version 1809 or newer, 32 and 64 bits) and Windows 11. The same networks, window, chat and files as on Linux, so friends on both systems play together.
+- When both PCs run 0.7.0, they compare member lists, addresses and chat availability and retry missing updates after packet loss.
+- A friend who quits right after connecting shows up as gone at once.
+- Fewer writes to the disk when many friends come online together.
+- In the chat, the cursor stays in the message field after a click on another button.
+- Two files with the same name, accepted before the first one is complete, are both kept.
+- The service checks the source port of messages from a friend’s Elo service.
+- With protection on, game discovery traffic is filtered to keep it away from system services such as Remote Desktop.
+
 ## 0.6.0
 
 - Chat with a friend: click the balloon next to the name. Text and emoji, directly from PC to PC. It opens only while both are online, and nothing is saved on the disk.

@@ -1,0 +1,12 @@
+/* names.h: how the tray, the window and the installer of Windows find each
+ * other. packaging/windows/setup.nsi has the class and the message too. */
+#ifndef ELO_NAMES_H
+#define ELO_NAMES_H
+#define ELO_APP_ID L"Kxinha.Elo"
+#define ELO_TRAY_CLASS L"EloTray"
+#define ELO_MUTEX L"Local\\EloTray"
+#define ELO_SHOW_EVENT L"Local\\EloShow"
+#define ELO_QUIT_EVENT L"Local\\EloQuit"
+#define WM_SHOW_ELO (WM_APP + 10)
+#define WM_QUIT_ELO (WM_APP + 11)
+#endif

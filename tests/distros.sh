@@ -10,7 +10,7 @@ mkdir -p "$w"; if [ ! -e "$w/bad/SHA256SUMS.sig" ] || [ -n "$REBUILD" ]; then
   rm -rf "${w:?}"/*; umask 022
   openssl genpkey -algorithm ed25519 -out "$w/key.pem"
   k=$(openssl pkey -in "$w/key.pem" -pubout -outform DER | tail -c 32 | xxd -p -c 64)
-  ELO_KEY=$k OUT=$w/old ../packaging/build.sh >/dev/null && ELO_KEY=$k ELO_AS=9.9.9 OUT=$w/new ../packaging/build.sh >/dev/null || exit 1
+  WINDOWS=0 ELO_KEY=$k OUT=$w/old ../packaging/build.sh >/dev/null && ELO_KEY=$k ELO_AS=9.9.9 OUT=$w/new ../packaging/build.sh >/dev/null || exit 1
   for d in old new; do ../packaging/sign.sh "$w/$d" "$w/key.pem"; done
   cp -r "$w/new" "$w/bad"; for f in "$w"/bad/elo-vpn[-_]*; do echo x >>"$f"; done   # changed after it was signed
   cp -r "$w/new" "$w/forged"; openssl genpkey -algorithm ed25519 -out "$w/other.pem"; ../packaging/sign.sh "$w/forged" "$w/other.pem"

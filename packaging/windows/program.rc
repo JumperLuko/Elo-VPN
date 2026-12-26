@@ -1,0 +1,51 @@
+/* What Windows shows about each program. version.h and the icons are made by
+ * build.sh. */
+#include "version.h"
+#if defined TRAY
+#define NAME "elo.exe"
+#define ABOUT "Elo"
+#elif defined WINDOW
+#define NAME "elo-window.exe"
+#define ABOUT "Elo"
+#else
+#define NAME "elod.exe"
+#define ABOUT "Elo VPN service"
+#endif
+
+1 24 "program.manifest"
+IDI_ICON1 ICON "elo.ico"
+#ifdef TRAY /* off, connected, with a friend: for a dark taskbar and for a light one */
+11 ICON "off-dark.ico"
+12 ICON "on-dark.ico"
+13 ICON "up-dark.ico"
+21 ICON "off-light.ico"
+22 ICON "on-light.ico"
+23 ICON "up-light.ico"
+#endif
+
+1 VERSIONINFO
+FILEVERSION VERSION_NUMBERS
+PRODUCTVERSION VERSION_NUMBERS
+FILEFLAGSMASK 0x3fL
+FILEOS 0x40004L
+FILETYPE 1
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904b0"
+    BEGIN
+      VALUE "CompanyName", "Kxinha"
+      VALUE "FileDescription", ABOUT
+      VALUE "FileVersion", VERSION
+      VALUE "InternalName", NAME
+      VALUE "LegalCopyright", "MIT License, github.com/Kxinha/Elo-VPN"
+      VALUE "OriginalFilename", NAME
+      VALUE "ProductName", "Elo"
+      VALUE "ProductVersion", VERSION
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x409, 1200
+  END
+END

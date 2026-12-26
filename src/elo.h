@@ -1,19 +1,38 @@
 /* elo.h: what the parts of the Elo service share. */
 #ifndef ELO_H
 #define ELO_H
-#include <netinet/in.h>
 #include <stddef.h>
 #include <stdint.h>
+#ifdef _WIN32
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#else
+#include <netinet/in.h>
 #include <sys/socket.h>
+#endif
 
-#define ELO_VERSION "0.6.0"
+#define ELO_VERSION "0.7.0"
 #define IF_NET "elo0"    /* the virtual network, what games and programs see */
 #define IF_WG "elowg0"   /* the encrypted tunnel under it */
 #define VX_PORT 47711    /* VXLAN, only ever seen inside the tunnel */
 #define CTL_PORT 47710   /* service to service messages, inside the tunnel */
+#define WG_MTU 1360
+#define NET_MTU 1310
 
-/* an address and a UDP or TCP port; IPv4 uses the first 4 bytes of a */
-struct ep { uint8_t v6, a[16]; uint16_t port; };
+/* an address and a UDP or TCP port; IPv4 uses the first 4 bytes of a.
+ * via: the socket it is reached from, only with tunnel.c (0 = the usual one) */
+struct ep { uint8_t v6, a[16], via; uint16_t port; };
+
+/* a port that friends may reach */
+enum { R_TCP = 1, R_UDP, R_BOTH };
+#define MAX_RULES 32
+struct rule { uint8_t proto; uint16_t lo, hi; };
+
+/* ---- the system: elod.c for Linux, win/port.c for Windows ---- */
+int64_t mono(void);               /* milliseconds since the PC started, asleep or not */
+int64_t micro(void);              /* microseconds, to measure how long something takes */
+int64_t wall(void);               /* milliseconds since 1970 */
+void rnd(void *p, size_t n);
 
 int ep_eq(const struct ep *x, const struct ep *y);
 int ep_same_ip(const struct ep *x, const struct ep *y);
@@ -44,6 +63,8 @@ typedef void (*wg_cb)(const uint8_t pub[32], const struct ep *e, int64_t handsha
 int nl_wg_dump(int ifindex, wg_cb cb);
 
 /* ---- code.c: addresses, cards and the codes friends exchange ---- */
+void derive(const uint8_t key[32], uint8_t id[4], uint32_t *ip, uint32_t *under, uint8_t mac[6]);
+void addr6(const uint8_t id[4], uint8_t a[16]);
 enum { K_LAN = 1, K_V6, K_V4, K_MAPPED, K_V6IKE, K_SEEN };
 #define CODE_CAND 6
 #define NAME_MAX_LEN 32

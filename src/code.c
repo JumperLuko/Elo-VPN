@@ -1,10 +1,31 @@
 /* code.c: addresses, the card of a PC (its public key and where to look for
  * it) and the text form of the codes friends send each other. */
+#include "os.h"
 #include "elo.h"
 #include "../vendor/monocypher.h"
-#include <arpa/inet.h>
+#include <ctype.h>
 #include <stdio.h>
 #include <string.h>
+
+/* Everything about a PC comes from its key, so nobody can pick the address
+ * of somebody else. */
+void derive(const uint8_t k[32], uint8_t id[4], uint32_t *ip, uint32_t *under, uint8_t mac[6])
+{
+    uint8_t h[32];
+    crypto_blake2b(h, 32, k, 32);
+    memcpy(id, h, 4);
+    uint32_t low = (uint32_t)h[4] << 8 | (1 + h[5] % 254);
+    *ip = 10u << 24 | 66u << 16 | low;
+    *under = 198u << 24 | 18u << 16 | low;
+    mac[0] = 2, memcpy(mac + 1, h + 6, 5);
+}
+/* The IPv6 address inside the network: a private prefix (fd00::/8) and the id,
+ * which also comes from the key and which no two members share. */
+void addr6(const uint8_t id[4], uint8_t a[16])
+{
+    static const uint8_t prefix[16] = {0xfd, 0x66, 0x0e, 0x10};
+    memcpy(a, prefix, 16), memcpy(a + 12, id, 4);
+}
 
 int ep_same_ip(const struct ep *x, const struct ep *y)
 {
@@ -110,6 +131,17 @@ void file_clean(char *s, size_t max)
     if (*s == '.') *s = '_'; /* no hidden files, and no ".." */
     for (size_t n = strlen(s); n && (s[n - 1] == '.' || s[n - 1] == ' ');) s[--n] = 0;
     if (!*s) strcpy(s, "file");
+#ifdef _WIN32
+    /* aux.c, nul.txt: names that Windows keeps for its devices */
+    static const char *const device[] = {"con", "prn", "aux", "nul", "com", "lpt"};
+    size_t n = strcspn(s, ".");
+    while (n && s[n - 1] == ' ') n--;
+    for (int i = 0; i < 6; i++) if (!_strnicmp(s, device[i], 3) && (i < 4 ? n == 3 : (n == 4 || n == 5) && !isalpha((uint8_t)s[3]))) {
+        if (strlen(s) < max) memmove(s + 1, s, strlen(s) + 1);
+        *s = '_';
+        break;
+    }
+#endif
 }
 
 struct wr { uint8_t *b; int n; };

@@ -3,11 +3,79 @@
 // straight from one window to the other over TCP, inside the tunnel, and only
 // after the person on the other side accepted it.
 #include <atomic>
+#include <cmath>
 #include <memory>
 #include <thread>
+#ifndef Q_OS_WIN
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <poll.h>
+#endif
+
+// ---------------------------------------------------------------------- sockets
+// give and take wait up to a second, and then say later(), so that whoever
+// calls them can see if it should still go on.
+#ifdef Q_OS_WIN
+static void hang_up(int fd) { ::closesocket(SOCKET(fd)); }
+static bool later() { int e = WSAGetLastError(); return e == WSAEWOULDBLOCK || e == WSAEINTR; }
+static bool ready(int fd, bool out, int ms) // SO_RCVTIMEO can lose data there
+{
+    WSAPOLLFD p{SOCKET(fd), SHORT(out ? POLLOUT : POLLIN), 0};
+    if (WSAPoll(&p, 1, ms) > 0) return true;
+    return WSASetLastError(WSAEWOULDBLOCK), false;
+}
+static qint64 give(int fd, const char *b, qint64 n) { return ready(fd, true, 1000) ? ::send(SOCKET(fd), b, int(n), 0) : -1; }
+static qint64 take(int fd, char *b, qint64 n) { return ready(fd, false, 1000) ? ::recv(SOCKET(fd), b, int(n), 0) : -1; }
+static int new_socket(bool = false)
+{
+    SOCKET s = WSASocketW(AF_INET, SOCK_STREAM, IPPROTO_TCP, nullptr, 0, WSA_FLAG_OVERLAPPED | WSA_FLAG_NO_HANDLE_INHERIT);
+    u_long on = 1;
+    if (s != INVALID_SOCKET) ::ioctlsocket(s, FIONBIO, &on);
+    return int(s);
+}
+static bool call(int fd, const sockaddr_in &a)
+{
+    fd_set yes, no;
+    timeval t{3, 0};
+    if (!::connect(SOCKET(fd), reinterpret_cast<const sockaddr *>(&a), sizeof a)) return true;
+    if (WSAGetLastError() != WSAEWOULDBLOCK) return false;
+    yes.fd_count = no.fd_count = 1, yes.fd_array[0] = no.fd_array[0] = SOCKET(fd);
+    return ::select(0, nullptr, &yes, &no, &t) > 0 && FD_ISSET(SOCKET(fd), &yes);
+}
+static int answer(int door, sockaddr_in *who)
+{
+    int n = sizeof *who, fd = ready(door, false, 200) ? int(::accept(SOCKET(door), reinterpret_cast<sockaddr *>(who), &n)) : -1;
+    if (fd >= 0) SetHandleInformation(HANDLE(SOCKET(fd)), HANDLE_FLAG_INHERIT, 0);
+    return fd;
+}
+using size_of_address = int;
+#else
+static void hang_up(int fd) { ::close(fd); }
+static bool later() { return errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR; }
+static void patient(int fd, int seconds)
+{
+    timeval t{seconds, 0};
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &t, sizeof t), setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &t, sizeof t);
+}
+static qint64 give(int fd, const char *b, qint64 n) { return ::send(fd, b, size_t(n), MSG_NOSIGNAL); }
+static qint64 take(int fd, char *b, qint64 n) { return ::recv(fd, b, size_t(n), 0); }
+static int new_socket(bool listens = false) { return ::socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC | (listens ? SOCK_NONBLOCK : 0), 0); }
+static bool call(int fd, const sockaddr_in &a)
+{
+    patient(fd, 3);
+    bool ok = !::connect(fd, reinterpret_cast<const sockaddr *>(&a), sizeof a);
+    return patient(fd, 1), ok;
+}
+static int answer(int door, sockaddr_in *who)
+{
+    pollfd p{door, POLLIN, 0};
+    socklen_t n = sizeof *who;
+    int fd = poll(&p, 1, 200) > 0 ? ::accept4(door, reinterpret_cast<sockaddr *>(who), &n, SOCK_CLOEXEC) : -1;
+    if (fd >= 0) patient(fd, 1);
+    return fd;
+}
+using size_of_address = socklen_t;
+#endif
 
 static QString bytes_of(double n) { return QLocale().formattedDataSize(qint64(n), 1, QLocale::DataSizeTraditionalFormat); }
 
@@ -25,22 +93,14 @@ struct Job {
 };
 static constexpr int Piece = 1 << 20, Patience = 45000;
 
-static void patient(int fd, int seconds)
-{
-    timeval t{seconds, 0};
-    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &t, sizeof t), setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &t, sizeof t);
-}
 // All of it, or false: the other side is gone, silent for too long, or it was cancelled.
 static bool move_all(int fd, char *b, qint64 n, bool out, const Job &j)
 {
     QElapsedTimer quiet;
     for (quiet.start(); n > 0;) {
-        ssize_t k = out ? ::send(fd, b, size_t(n), MSG_NOSIGNAL) : ::recv(fd, b, size_t(n), 0);
-        if (j.stop || k == 0) return false;
-        if (k < 0) {
-            if ((errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) || quiet.elapsed() > Patience) return false;
-            continue;
-        }
+        qint64 k = out ? give(fd, b, n) : take(fd, b, n);
+        if (k < 0 && later() && !j.stop && quiet.elapsed() < Patience) continue;
+        if (j.stop || k <= 0) return false;
         b += k, n -= k, quiet.restart();
     }
     return true;
@@ -53,20 +113,33 @@ static QString other_name(const QString &path, int n)
     if (!s.isEmpty()) b.chop(s.size() + 1), s.prepend('.');
     return f.path() + "/" + b + QString(" (%1)").arg(n) + s;
 }
+// What came from another PC says so, as after a download: Windows then checks
+// a program before it runs for the first time.
+static void from_outside(const QString &path)
+{
+#ifdef Q_OS_WIN
+    static const char zone[] = "[ZoneTransfer]\r\nZoneId=3\r\n";
+    QString s = QDir::toNativeSeparators(QDir::cleanPath(QFileInfo(path).absoluteFilePath())) + ":Zone.Identifier";
+    if (s.startsWith("\\\\")) s = "\\\\?\\UNC" + s.mid(1); // else a long path is refused
+    else s.prepend("\\\\?\\");
+    DWORD n;
+    HANDLE h = CreateFileW(reinterpret_cast<const wchar_t *>(s.utf16()), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
+    if (h != INVALID_HANDLE_VALUE) WriteFile(h, zone, sizeof zone - 1, &n, nullptr), CloseHandle(h);
+#else
+    Q_UNUSED(path);
+#endif
+}
 static Job::End receive_file(Job &j, int door, quint32 from)
 {
     int fd = -1;
     QElapsedTimer t;
     for (t.start(); fd < 0 && !j.stop && t.elapsed() < 60000;) {
-        pollfd p{door, POLLIN, 0};
         sockaddr_in a{};
-        socklen_t n = sizeof a;
-        if (poll(&p, 1, 200) <= 0 || (fd = ::accept4(door, reinterpret_cast<sockaddr *>(&a), &n, SOCK_CLOEXEC)) < 0) continue;
+        if ((fd = answer(door, &a)) < 0) continue;
         char said[16];
-        patient(fd, 1);
-        if (a.sin_addr.s_addr != from || !move_all(fd, said, sizeof said, false, j) || memcmp(said, j.token.constData(), sizeof said)) ::close(fd), fd = -1;
+        if (a.sin_addr.s_addr != from || !move_all(fd, said, sizeof said, false, j) || memcmp(said, j.token.constData(), sizeof said)) hang_up(fd), fd = -1;
     }
-    ::close(door);
+    hang_up(door);
     if (fd < 0) return Job::Broken;
     QFile f(j.path + ".part");
     for (int n = 2; f.exists() && n < 1000; n++) f.setFileName(j.path + QString(".%1.part").arg(n));
@@ -74,15 +147,16 @@ static Job::End receive_file(Job &j, int door, quint32 from)
     Job::End r = made ? Job::Fine : Job::NoWrite;
     std::unique_ptr<char[]> b(new char[Piece]);
     while (r == Job::Fine && j.done < j.size) {
-        ssize_t n;
+        qint64 n;
         QElapsedTimer quiet;
-        for (quiet.start(); (n = ::recv(fd, b.get(), size_t(qMin<qint64>(Piece, j.size - j.done)), 0)) < 0 && (errno == EAGAIN || errno == EINTR) && !j.stop && quiet.elapsed() < Patience;) {}
+        for (quiet.start(); (n = take(fd, b.get(), qMin<qint64>(Piece, j.size - j.done))) < 0 && later() && !j.stop && quiet.elapsed() < Patience;) {}
         if (n <= 0 || j.stop) r = Job::Broken;
         else if (f.write(b.get(), n) != n) r = Job::NoRoom;
         else j.done += n;
     }
     if (r == Job::Fine && !f.flush()) r = Job::NoRoom;
     f.close();
+    if (r == Job::Fine) from_outside(f.fileName());
     if (r == Job::Fine) {
         QString to = j.path;
         if (j.replace) QFile::remove(to);
@@ -94,7 +168,7 @@ static Job::End receive_file(Job &j, int door, quint32 from)
     }
     if (r != Job::Fine && made) QFile::remove(f.fileName());
     if (r == Job::Fine) { char ok = 'K'; move_all(fd, &ok, 1, true, j); }
-    ::close(fd);
+    hang_up(fd);
     return r;
 }
 static Job::End send_file(Job &j, quint32 to, quint16 port)
@@ -106,12 +180,11 @@ static Job::End send_file(Job &j, quint32 to, quint16 port)
     a.sin_family = AF_INET, a.sin_addr.s_addr = to, a.sin_port = htons(port);
     int fd = -1;
     for (int n = 0; fd < 0 && n < 20 && !j.stop; n++) {
-        fd = ::socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0), patient(fd, 3);
-        if (!::connect(fd, reinterpret_cast<sockaddr *>(&a), sizeof a)) break;
-        ::close(fd), fd = -1, QThread::msleep(300);
+        fd = new_socket();
+        if (call(fd, a)) break;
+        hang_up(fd), fd = -1, QThread::msleep(300);
     }
     if (fd < 0) return Job::Broken;
-    patient(fd, 1);
     Job::End r = move_all(fd, j.token.data(), j.token.size(), true, j) ? Job::Fine : Job::Broken;
     std::unique_ptr<char[]> b(new char[Piece]);
     while (r == Job::Fine && j.done < j.size) {
@@ -124,7 +197,7 @@ static Job::End send_file(Job &j, quint32 to, quint16 port)
     }
     char ok = 0; // the friend has it all, on the disk
     if (r == Job::Fine && (!move_all(fd, &ok, 1, false, j) || ok != 'K')) r = Job::Broken;
-    ::close(fd);
+    hang_up(fd);
     return r;
 }
 
@@ -408,7 +481,10 @@ public:
     bool down = true; // the end is in sight: stay there when something comes
     ChatWindow(Service *sv, Chats *cs, const QString &who) : s(sv), c(cs), id(who)
     {
-        setAttribute(Qt::WA_DeleteOnClose), setAcceptDrops(true), setWindowIcon(QIcon::fromTheme("elo-vpn"));
+        setAttribute(Qt::WA_DeleteOnClose), setAcceptDrops(true);
+#ifndef Q_OS_WIN
+        setWindowIcon(QIcon::fromTheme("elo-vpn"));
+#endif
         setMinimumSize(300, 320), resize(400, 540);
         auto *v = new QVBoxLayout(this);
         v->setContentsMargins(0, 14, 0, 12), v->setSpacing(10);
@@ -423,7 +499,7 @@ public:
         auto *b = new QHBoxLayout;
         b->setContentsMargins(10, 0, 10, 0), b->setSpacing(4);
         b->addWidget(face, 0, Qt::AlignBottom), b->addWidget(clip, 0, Qt::AlignBottom), b->addWidget(pen, 1), b->addWidget(go, 0, Qt::AlignBottom), v->addLayout(b);
-        for (Glyph *g : {face, clip, go}) g->setFixedSize(34, 38);
+        for (Glyph *g : {face, clip, go}) g->setFixedSize(34, 38), g->setFocusPolicy(Qt::TabFocus); // a click leaves the cursor in the text
         toast = new Toast(this);
         pen->enter = [this] { send(); };
         pen->files = [this](const QStringList &l) { offer(l); };
@@ -463,6 +539,7 @@ public:
         Bubble *b;
         if (i->file.isEmpty()) b = new TextBubble(i);
         else b = new FileBubble(i, [this, i](bool yes) {
+            pen->setFocus(); // the button that was pressed goes away
             if (!yes) return c->drop(id, i);
             if (i->state == "done") return void(QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(i->job->path).path()))); // never the file itself
             c->accept(id, i, this, [w = QPointer<ChatWindow>(this)](const QString &e) { if (w) w->toast->say(e, true); });
@@ -659,7 +736,7 @@ inline void Chats::accept(const QString &peer, const ItemP &i, QWidget *over, st
     d->setAttribute(Qt::WA_DeleteOnClose), d->setAcceptMode(QFileDialog::AcceptSave), d->setFileMode(QFileDialog::AnyFile), d->selectFile(name);
     connect(d, &QFileDialog::fileSelected, this, [this, peer, i, bad](const QString &p) {
         file().setValue("files/last", QFileInfo(p).path());
-        start(peer, i, p, true, bad);
+        start(peer, i, p, QFileInfo::exists(p), bad); // else another one with this name may come in before it
     });
     d->open();
 }
@@ -669,17 +746,17 @@ inline void Chats::start(const QString &peer, const ItemP &i, const QString &pat
     QStorageInfo disk(QFileInfo(path).path());
     if (disk.isValid() && disk.bytesAvailable() < i->size) return bad(T("It does not fit there. Missing ", "Não cabe aí. Faltam ") + bytes_of(double(i->size - disk.bytesAvailable())));
     sockaddr_in a{};
-    socklen_t n = sizeof a;
+    size_of_address n = sizeof a;
     a.sin_family = AF_INET, a.sin_addr.s_addr = inet_addr(s->now["ip"].toString().toLatin1().constData());
-    int door = ::socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
-    if (::bind(door, reinterpret_cast<sockaddr *>(&a), sizeof a) || ::listen(door, 4) || ::getsockname(door, reinterpret_cast<sockaddr *>(&a), &n)) return ::close(door), bad(T("Could not open a port for the file", "Não deu para abrir uma porta para o arquivo"));
+    int door = new_socket(true);
+    if (::bind(door, reinterpret_cast<sockaddr *>(&a), sizeof a) || ::listen(door, 4) || ::getsockname(door, reinterpret_cast<sockaddr *>(&a), &n)) return hang_up(door), bad(T("Could not open a port for the file", "Não deu para abrir uma porta para o arquivo"));
     QByteArray t(16, 0);
     QRandomGenerator::system()->generate(reinterpret_cast<quint32 *>(t.data()), reinterpret_cast<quint32 *>(t.data() + 16));
     i->job = std::make_shared<Job>();
     i->job->path = path, i->job->replace = replace, i->job->size = i->size, i->job->token = t;
     quint32 from = inet_addr(friend_of(s, peer)["ip"].toString().toLatin1().constData());
     s->send(QString("take %1 %2 %3 ").arg(peer, i->key).arg(ntohs(a.sin_port)) + t.toHex(), [this, peer, i, door, from, bad](const QString &e) {
-        if (!e.isEmpty()) return ::close(door), i->job.reset(), bad(problem(e));
+        if (!e.isEmpty()) return hang_up(door), i->job.reset(), bad(problem(e));
         run(peer, i, [door, from](Job &j) { return receive_file(j, door, from); });
     });
 }

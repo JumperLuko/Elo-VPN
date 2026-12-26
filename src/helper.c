@@ -3,20 +3,16 @@
  * seconds, so the memory of the resolver and any trouble reading what a
  * router answered never stay in the service. Results are lines on a pipe:
  *   stun IP PORT | tcpstun IP PORT | map METHOD IP PORT | pin METHOD */
+#include "os.h"
 #include "elo.h"
-#include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
-#include <netdb.h>
 #include <stdarg.h>
-#include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
-#include <sys/random.h>
 #include <time.h>
-#include <unistd.h>
 
 static int out;
 static uint16_t port;
@@ -46,6 +42,15 @@ static int local_for(int fam, const char *dst, struct sockaddr_storage *ss)
     if (s >= 0) close(s);
     return r;
 }
+#ifdef _WIN32
+static void gateways(void)
+{
+    static const struct in6_addr none;
+    uint32_t i;
+    route_to(0, &gw, &i);
+    if (!route_to(1, &gw6.sin6_addr, &i) && memcmp(&gw6.sin6_addr, &none, 16)) gw6.sin6_family = AF_INET6, gw6.sin6_scope_id = i;
+}
+#else
 static void gateways(void)
 {
     char l[256], dev[32];
@@ -78,6 +83,7 @@ static void gateways(void)
         }
     if (f) fclose(f);
 }
+#endif
 static int ask(int s, const void *q, size_t n, uint8_t *a, size_t cap)
 {
     for (int t = 0, wait = 250; t < 3; t++, wait *= 2) {
@@ -102,7 +108,7 @@ static int pcp(int v6)
     put32(q + 4, 3600);
     if (v6) memcpy(q + 8, &lan6_a.sin6_addr, 16);
     else q[18] = q[19] = 0xff, memcpy(q + 20, &lan_a, 4);
-    if (getrandom(q + 24, 12, 0) != 12) return -1;
+    rnd(q + 24, 12);
     q[36] = IPPROTO_UDP;
     put16(q + 40, port), put16(q + 42, port);
     if (!v6) q[54] = q[55] = 0xff;

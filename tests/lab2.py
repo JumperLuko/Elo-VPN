@@ -41,8 +41,9 @@ def part_firewall():
     elo('b', 'deny', '7999-8001,9000'); result('all closed', both() == ('shut', 'shut') and not have())
     elo('b', 'open', '1'); result('open mode', tcp_try(b, 8000) == 'open')
     elo('b', 'open', '0'); result('protected again', tcp_try(b, 8000) == 'shut')
-    under = re.search(r'198\.18\.\d+\.\d+', ns('pb', 'ip -4 -br addr show elowg0')).group()
-    result('nothing else inside the tunnel', tcp_try(under, 8000) == 'shut')
+    if exe('b') == ELOD: # with tunnel.c there is no such address
+        under = re.search(r'198\.18\.\d+\.\d+', ns('pb', 'ip -4 -br addr show elowg0')).group()
+        result('nothing else inside the tunnel', tcp_try(under, 8000) == 'shut')
     # the friend's PC is no way into the friend's home network
     ns('pb', 'sysctl -qw net.ipv4.ip_forward=1'); ns('pa', f'ip route add 192.168.77.0/24 via {b}'); ns('rb', 'ip addr add 192.168.77.1/24 dev lan')
     ns('pb', 'ip route add 192.168.77.0/24 dev eth0')
@@ -145,7 +146,7 @@ def part_crowd():
     for i, s in enumerate(who):
         sh(f'ip netns add p{s}'); ALL.append('p' + s); link('inet', 'v' + s, 'p' + s, 'eth0'); ip = f'9.9.{10 + i // 200}.{1 + i % 200}'; ns('p' + s, f'ip addr add {ip}/32 dev eth0'); ns('p' + s, 'ip link set eth0 up'); ns('p' + s, 'ip link set lo up'); ns('inet', f'ip link set v{s} up'); ns('inet', f'ip route add {ip}/32 dev v{s} src 9.9.9.1'); ns('p' + s, 'ip route add default via 9.9.9.1 dev eth0 onlink')
     bg('inet', f'python3 {HERE}/stun_server.py 9.9.9.1 9.9.9.1', 'stun.log'); time.sleep(.3)
-    for s in who: bg('p' + s, f'{ELOD} --stay --any-user --sock {T}/{s}.sock --state {T}/{s}.state --stun 9.9.9.1=3478', f'{s}.log')
+    for i, s in enumerate(who): bg('p' + s, f'{exe("ab"[i & 1])} --stay --any-user --sock {T}/{s}.sock --state {T}/{s}.state --stun 9.9.9.1=3478', f'{s}.log')
     time.sleep(1); W = {s: Win(s) for s in who}
     for s in who: W[s].ask('name PC-' + s); W[s].until(lambda w: w.now.get('ready'), 15)
     o = W[who[0]]; o.ask('create Multidão'); o.until(lambda w: w.now['nets'] and w.now['nets'][0]['code']); t = time.time(); bad = 0
@@ -156,6 +157,9 @@ def part_crowd():
     t = time.time(); e = t + 60
     while time.time() < e and not all(full(W[s].hear(.01)) for s in who): pass
     r = [s for s in who if not full(W[s])]; result('everybody sees everybody', not r, f'{time.time() - t:.0f}s more, missing: {[(s, len(W[s].now["nets"][0]["members"]), sum(p["up"] for p in W[s].now["peers"])) for s in r[:4]]}')
+    t = time.time(); e = t + 10
+    while time.time() < e and not all(p['chat'] for s in who for p in W[s].hear(.01).now['peers']): pass
+    left = sum(not p['chat'] for s in who for p in W[s].now['peers']); result('and knows that they can talk', not left, f'{time.time() - t:.1f}s more, {left} of {n * (n - 1)} missing')
     x, y = W[who[1]], W[who[-1]]; y1 = next(p for p in x.now['peers'] if p['name'] == 'PC-' + who[-1]); result('two members far apart talk', x.ask(f'say {y1["id"]} oi') == 'ok' and y.until(lambda w: w.texts() == ['oi']))
     result('and ping', ns('p' + who[1], f"ping -c2 -i.2 -W2 {y1['ip']}", ok=False).count('bytes from') == 2)
     m = [int(l.split()[1]) for p in procs[1:] for l in open(f'/proc/{p.pid}/smaps_rollup') if l.startswith('Private_Dirty')]; print(f'INFO own memory of the service with {n - 1} friends: {max(m)} kB')
@@ -164,7 +168,8 @@ def part_older():
     old = os.environ['OLD']; topo({'pcfw': 1}, {'pcfw': 1}); start('a', name='Ana'); start('b', name='Bob', elod=old); pair(); r = wait_up(15); time.sleep(3)
     p = st('a')['peers'][0]; result('connects to an older Elo', bool(r) and check_ping() == 3, st('b')['version'])
     v = st('b')['version']; result('what it says about itself', (p['ver'], bool(p['ip6'])) == (('', False) if v == '0.4.0' else (v, True)))
-    result('no chat with it, and it says why', not p['chat'] and elo('a', 'say', p['id'], 'oi', ok=False) == 'err no_chat\n')
+    if v in ('0.4.0', '0.5.0'): result('no chat with it, and it says why', not p['chat'] and elo('a', 'say', p['id'], 'oi', ok=False) == 'err no_chat\n')
+    else: A, B = Win('a'), Win('b'); result('chat with it', A.ask(f'say {p["id"]} oi') == 'ok' and B.until(lambda w: w.texts() == ['oi']) and B.ask(f'say {st("b")["peers"][0]["id"]} tudo bem') == 'ok' and A.until(lambda w: w.texts() == ['tudo bem']))
     result('ping works with it too', '4 of 4' in elo('a', 'ping', st('b')['ip']))
 def part_games():
     a, b = up()
@@ -178,7 +183,8 @@ while 1:
 try: print(s.recvfrom(99))
 except Exception as e: print('none')"''').strip()
     r = seek('10.66.255.255'); result('network broadcast finds the game', b in r and 'match ' + a in r, r)
-    r = seek('255.255.255.255'); result('255.255.255.255 finds the game', b in r and 'match ' + a in r, r)
+    if exe('a') == ELOD: # with tunnel.c this is up to the card of the system
+        r = seek('255.255.255.255'); result('255.255.255.255 finds the game', b in r and 'match ' + a in r, r)
     log = open(f'{T}/a.log').read(); result('LAN rules accepted', 'LAN games' not in log)
 def part_return():
     a, b = up()
@@ -190,6 +196,41 @@ def part_return():
     time.sleep(3); result('back after a crash', check_ping() == 3)
     n = net('a'); elo('a', 'kick', n['id'], st('a')['peers'][0]['id']); time.sleep(.7)
     result('removed friend is out', check_ping() == 0 and not st('b')['peers'] and net('b')['state'] == 'out' and net('a')['code'] != n['code'])
+def part_again():
+    # off and on again at once: the same port, so the friend finds it in a moment
+    up(); port, t = st('b')['port'], []
+    for _ in range(4):
+        elo('b', 'off'); t0 = time.time()
+        while st('a')['peers'][0]['up'] and time.time() - t0 < 5: time.sleep(.01)
+        elo('b', 'on'); t0 = time.time()
+        while not all(st(s)['peers'][0]['up'] for s in 'ab') and time.time() - t0 < 30: time.sleep(.02)
+        t.append(round(time.time() - t0, 1)); time.sleep(.3)
+    result('off and on again', max(t) < 5 and st('b')['port'] == port, f"{t} port {port} {st('b')['port']}")
+def part_knock():
+    # somebody calls all the time, also in the moment when Elo starts, and a
+    # friend sends a message with nothing in it: the others are still heard
+    topo({'pcfw': 1}, {}); start('a', name='Ana'); start('b', name='Bob'); pair(); result('connected', bool(wait_up(15))); port, t = st('b')['port'], []
+    ip = re.search(r'src ([\d.]+)', ns('pb', 'ip route get 9.9.9.9')).group(1)
+    bg('rb', f"""python3 -c "import socket,time
+s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM)
+while 1: s.sendto(bytes([9]*8),('{ip}',{port})); time.sleep(.0005)" """, 'knock.log')
+    for _ in range(8):
+        elo('b', 'off'); elo('b', 'on'); t0 = time.time()
+        while not (st('b')['ready'] and all(st(s)['peers'][0]['up'] for s in 'ab')) and time.time() - t0 < 12: time.sleep(.02)
+        t.append(round(time.time() - t0, 1))
+    result('starts while somebody calls', max(t) < 6, str(t))
+    if exe('a') == ELOD: # else there is no such network card
+        to = re.search(r'dst ([\d.]+)', ns('pa', 'bridge fdb show dev elo0')).group(1)
+        ns('pa', f"""python3 -c "import socket,struct
+s=socket.socket(socket.AF_INET,socket.SOCK_RAW,17)
+for _ in range(5): s.sendto(struct.pack('!HHHH',47710,47710,8,0),('{to}',0))" """)
+        time.sleep(.5); elo('a', 'name', 'Ana Clara'); time.sleep(3)
+        result('an empty message stops nothing', st('b')['peers'][0]['name'] == 'Ana Clara', st('b')['peers'][0]['name'])
+        # another program on the PC of the friend, which cannot have the port of the service
+        W = Win('b'); ns('pa', f"""python3 -c "import socket
+s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM)
+s.sendto(b'C'+b'12345678'+b'T'+b'not me',('{to}',47710)); s.sendto(b'B',('{to}',47710))" """)
+        W.hear(1.5); result('only the Elo of the friend speaks for it', not W.texts() and st('b')['peers'][0]['up'], str(W.texts()))
 def part_rejoin():
     # "online" has to be true at once: ask for data in the moment it appears
     a, b = up(); slow = []
@@ -219,6 +260,14 @@ def part_net():
     elo('a', 'kick', net('a')['id'], next(p['id'] for p in st('a')['peers'] if p['name'] == 'Cid')); time.sleep(1)
     result('kicked by all at once', ping_to('b', 'c') == 0 and ping_to('a', 'c') == 0 and net('c')['state'] == 'out' and len(st('b')['peers']) == 1)
     elo('b', 'leave', net('b')['id']); time.sleep(.7); result('leaving is noticed', not st('b')['nets'] and not st('a')['peers'])
+def part_lossy():
+    # one packet in seven gets lost: the lists and what each Elo can do arrive all the same
+    three()
+    for r_ in 'abc': nft('r' + r_, 'table inet bad { chain f { type filter hook forward priority -5; meta l4proto udp numgen random mod 100 < 7 drop\n}\n}')
+    join('b'); t = meet('ab', 70); result('two meet', bool(t), f'{t and round(t, 1)}s'); join('c'); t0 = time.time(); e = t0 + 75 # a second attempt comes after 42 s
+    good = lambda s: (n := net(s)) and n['state'] == 'member' and len(n['members']) == 2 and sum(p['up'] and p['chat'] and bool(p['ver']) for p in st(s)['peers']) == 2
+    while time.time() < e and not all(good(s) for s in 'abc'): time.sleep(.2)
+    result('the third too, with the lists and the chat', all(good(s) for s in 'abc'), f'{time.time() - t0:.1f}s ' + ('' if all(good(s) for s in 'abc') else str([(s, net(s)['state'], len(net(s)['members']), [(p['up'], p['chat'], p['ver']) for p in st(s)['peers']]) for s in 'abc'])))
 def part_two_nets():
     # Ana owns one network with Bob and another one with Cid: Bob and Cid never meet
     three(); join('b'); elo('a', 'create', 'Trabalho'); elo('c', 'paste', net('a', 1)['code']); elo('a', 'paste', net('c')['code'])
@@ -245,7 +294,7 @@ def part_fraud():
     elo('c', 'paste', old); rep = net('c')['code']; result('reply on the wrong side', r('c', rep) == 'err own_reply'); result('reply to a stranger', r('b', rep).startswith('err'))
     elo('a', 'reinvite', net('a')['id']); result('old invitation is dead', r('a', rep) == 'err old')
     # Bob changes his copy of the list to let Cid in: the signature is gone
-    txt = open(f'{T}/b.state').read(); elo('b', 'quit'); time.sleep(.5)
+    elo('b', 'quit'); time.sleep(.5); txt = open(f'{T}/b.state').read()
     ros = next(l for l in txt.split('\n') if l.startswith('roster ')); h = ros.split()[1]; bad = h[:-140] + ('0' if h[-140] != '0' else '1') + h[-139:]
     open(f'{T}/b.state', 'w').write(txt.replace(h, bad)); start('b', keep=True); time.sleep(1)
     result('changed list is refused', 'damaged' in open(f'{T}/b.log').read() and not st('b')['peers'])
@@ -292,6 +341,29 @@ s.close()"'''); time.sleep(.5); el = time.time() - t; c1 = cpu('a'); m = mem('a'
     n = int(open(f'{T}/sink.log').read() or 0)
     print(f"INFO full speed: {n*8/8/1e6:.0f} Mbit/s, {(c1-c0)/el:.3f}% CPU in elod, own memory {m['Private_Dirty']+m['Private_Clean']} kB")
     result('moves data', n > 10_000_000)
+def part_rekey():
+    # WireGuard changes its keys every two minutes: nothing may get lost, with
+    # traffic both ways, one way, or none for longer than the keys live
+    a, b = up()
+    lost = lambda t: int(re.search(r'(\d+) packets transmitted, (\d+)', t).group(1)) - int(re.search(r'(\d+) packets transmitted, (\d+)', t).group(2))
+    t = ns('pa', f'ping -q -i.02 -w260 {b}', ok=False); result('no packet lost in 260 s', lost(t) == 0, t.split('\n')[-3])
+    elo('b', 'allow', 'udp/6000')
+    n = ns('pb', f'''python3 -c "import socket,subprocess,sys
+s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); s.bind(('',6000)); s.settimeout(3); n=0
+p=subprocess.Popen(['ip','netns','exec','pa','python3','-c','import socket,time\\ns=socket.socket(socket.AF_INET,socket.SOCK_DGRAM)\\nfor i in range(2600): s.sendto(bytes(500),(\\'{b}\\',6000)); time.sleep(.1)'])
+while 1:
+    try: s.recv(999); n+=1
+    except TimeoutError: break
+print(n)"''').strip(); result('one way for 260 s', n == '2600', n)
+    time.sleep(200); t = ns('pa', f'ping -c5 -i.2 -W1 {b}', ok=False); result('first packet after 200 s of silence', lost(t) == 0, t.split('\n')[-3])
+def part_idle():
+    # nothing to say for two minutes: the connection stays, and is ready
+    a, b = up(); t = time.time(); seen = []
+    while time.time() - t < int(os.environ.get('QUIET', 125)):
+        time.sleep(5); seen.append((round(time.time() - t), st('a')['peers'][0]['up'], st('b')['peers'][0]['up'], st('a')['peers'][0]['rx'], st('b')['peers'][0]['rx']))
+    p = ns('pa', f'ping -c5 -i.2 -W1 {b}', ok=False)
+    ok = all(x[1] and x[2] for x in seen) and '5 received' in p
+    result('a long silence', ok, '' if ok else f"{seen}\n{p}\n" + ''.join('--' + s + '\n' + open(f'{T}/{s}.log').read() for s in 'ab'))
 def part_router():
     topo({'pcfw': 1}, {'pcfw': 1})
     ns('ra', 'ip addr add 5.5.5.5/32 dev lo', ok=False); p = bg('ra', f'python3 {HERE}/fake_router.py natpmp 5.5.5.5', 'nat.log'); time.sleep(.3)

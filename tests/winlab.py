@@ -1,0 +1,286 @@
+#!/usr/bin/env python3
+"""The lab of lab.py with a real Windows as the PC of Bob. Needs KVM,
+a Windows image with OpenSSH (PowerShell, user ia) and:
+  tests/winlab.sh KIND BUILD_DIR [CASE...]      KIND: win11 win10 win10-32
+WINVMS contains the VM folders, each with base.qcow2 and ssh/id_ed25519.
+Set WINSETUP to an installer to test a release instead of loose binaries.
+The image is only read: what happens goes to a file that is thrown away."""
+import base64, os, shutil, signal, socket, sys
+KIND, BUILD = sys.argv[1:3]; PICK = sys.argv[3:]
+sys.argv = [sys.argv[0], BUILD + '/elod', *PICK]
+from lab import *
+import lab
+VMS = os.environ['WINVMS']; WORK = os.environ['WINWORK']; SETUP = os.environ.get('WINSETUP')
+HOME = {'win11': 'win11-ia', 'win10': 'win10-64', 'win10-32': 'win10-32'}[KIND]; ARCH = 'i686' if KIND == 'win10-32' else 'x86_64'
+KEY = f'{VMS}/{HOME}/ssh/id_ed25519'; DISK = f'{WORK}/{KIND}-{os.getpid()}.qcow2'
+OPT = ['-F', 'none', '-i', KEY, '-o', 'StrictHostKeyChecking=no', '-o', 'UserKnownHostsFile=/dev/null', '-o', 'LogLevel=ERROR', '-o', 'ConnectTimeout=5',
+       '-o', 'ControlMaster=auto', '-o', f'ControlPath={T}/cm', '-o', 'ControlPersist=600']
+EXE = r'C:\Program Files\Elo\elod.exe'; TOOL = r'C:\testes\wintool.exe'
+
+def win(c, ok=True, t=60):
+    if '"' in c: c = 'powershell -NoProfile -EncodedCommand ' + base64.b64encode(("$ProgressPreference='SilentlyContinue'; " + c).encode('utf-16-le')).decode() # quotes do not get through SSH
+    r = sp.run(['ssh', *OPT, '-p', '2200', 'ia@127.0.0.1', c], capture_output=True, timeout=t)
+    o = r.stdout.decode('utf-8', 'replace').replace('\r', '')
+    if ok and r.returncode: raise SystemExit(f'windows: {c[:200]}\n{o}{r.stderr.decode("utf-8", "replace")}'[:900])
+    return o
+def put(*f, to='C:/testes/'): sp.run(['scp', '-q', *OPT, '-P', '2200', *f, f'ia@127.0.0.1:{to}'], check=True)
+def q(a): return "'" + a.replace("'", "''") + "'"
+def tool(*a, **k): return win(f'& {TOOL} ' + ' '.join(q(str(x)) for x in a), **k).strip()
+def tool_bg(*a):
+    p = sp.Popen(['ssh', *OPT, '-p', '2200', 'ia@127.0.0.1', f'& {TOOL} ' + ' '.join(q(str(x)) for x in a)], stdout=sp.PIPE, stderr=sp.STDOUT, text=True)
+    l = p.stdout.readline().strip()
+    if l != 'ready': raise SystemExit(f'wintool {a}: {l}')
+    return p
+def tool_end(): win('Get-Process wintool -ErrorAction SilentlyContinue | Stop-Process -Force', ok=False)
+
+def boot():
+    sp.run(['qemu-img', 'create', '-q', '-f', 'qcow2', '-b', f'{VMS}/{HOME}/base.qcow2', '-F', 'qcow2', DISK], check=True)
+    sh('ip link set lo up; ip link add br0 type bridge; ip link set br0 up; ip tuntap add tapb mode tap; ip link set tapb master br0 up')
+    nic = 'e1000e' if KIND == 'win11' else 'e1000'
+    c = ['setpriv', '--pdeathsig', 'KILL', 'nice', 'qemu-system-x86_64', '-rtc', 'base=localtime', '-display', 'none', '-vga', 'std', '-qmp', f'unix:{T}/qmp,server,nowait', '-m', '3072',
+         '-device', 'qemu-xhci', '-device', 'usb-tablet', '-device', 'ahci,id=ahci', '-device', 'ide-hd,drive=d0,bus=ahci.0,bootindex=1', '-nic', f'user,model={nic},restrict=on,hostfwd=tcp:127.0.0.1:2200-:22', '-netdev', 'tap,id=l,ifname=tapb,script=no,downscript=no', '-device', f'{nic},netdev=l,mac=52:54:00:e1:00:0b']
+    d = f'id=d0,if=none,file={DISK},format=qcow2,cache=unsafe'
+    if KIND == 'win11':
+        shutil.copyfile(f'{VMS}/{HOME}/OVMF_VARS.fd', f'{T}/vars.fd')
+        c += ['-machine', 'q35,accel=kvm', '-cpu', 'host,hv_relaxed,hv_spinlocks=0x1fff,hv_vapic,hv_time', '-smp', '4', '-drive', 'if=pflash,format=raw,readonly=on,file=/usr/share/edk2/x64/OVMF_CODE.4m.fd',
+              '-drive', f'if=pflash,format=raw,file={T}/vars.fd', '-drive', d]
+    else:
+        cpu = 'SandyBridge' if KIND == 'win10-32' else 'host,hv_relaxed,hv_spinlocks=0x1fff,hv_vapic,hv_time'
+        c += ['-machine', 'pc,accel=kvm', '-cpu', cpu, '-smp', '4,sockets=1,cores=2,threads=2', '-drive', d]
+    p = sp.Popen(c, stdout=open(f'{T}/qemu.log', 'w'), stderr=sp.STDOUT); t = time.time()
+    while time.time() - t < 60:
+        if p.poll() is not None: raise SystemExit('qemu: ' + open(f'{T}/qemu.log').read())
+        try:
+            why = sp.run(['ssh', *OPT, '-p', '2200', 'ia@127.0.0.1', 'echo ready'], capture_output=True, text=True, timeout=8)
+            if 'ready' in why.stdout: break
+        except sp.TimeoutExpired as e: why = e
+        time.sleep(1)
+    else: raise SystemExit(f'Windows does not answer: {why}\n' + open(f'{T}/qemu.log').read())
+    print(f'INFO {KIND} is up in {time.time() - t:.0f} s', flush=True); return p
+def prepare():
+    win(r'New-Item -ItemType Directory -Force C:\testes | Out-Null')
+    put(f'{BUILD}/win/{ARCH}/wintool.exe')
+    if SETUP:
+        put(SETUP, to='C:/testes/setup.exe')
+        installed = win(r'''$p = Start-Process "C:\testes\setup.exe" /S -Wait -PassThru
+if ($p.ExitCode -ne 0) { throw "Installer returned $($p.ExitCode)" }
+$folder = "C:\Program Files\Elo"
+foreach ($name in "elo.exe","elod.exe","elo-window.exe","wintun.dll") {
+    $b = [IO.File]::ReadAllBytes("$folder\$name")
+    $machine = [BitConverter]::ToUInt16($b, [BitConverter]::ToInt32($b,60) + 4)
+    if ($machine -ne $(if ([Environment]::Is64BitOperatingSystem) { 0x8664 } else { 0x014c })) { throw "Wrong architecture for $name" }
+}
+& "$folder\elod.exe" --version''', t=120).strip()
+        result('installer chose ' + ARCH, installed.startswith('elo '), installed)
+    else:
+        put(*(f'{BUILD}/win/{ARCH}/{x}' for x in ('elod.exe', 'wintun.dll')))
+        win(f'''New-Item -ItemType Directory -Force "C:\\Program Files\\Elo" | Out-Null
+Copy-Item C:\\testes\\elod.exe,C:\\testes\\wintun.dll "C:\\Program Files\\Elo\\" -Force
+& "{EXE}" install''')
+    print(win(f'''
+sc.exe config elo binPath= '\\"{EXE}\\" service -v --stay --stun 9.9.9.1=3478,9.9.9.2=3478,2a00:9::1=3478' | Out-Null
+$l = Get-NetAdapter | Where-Object MacAddress -eq '52-54-00-E1-00-0B'; Rename-NetAdapter -Name $l.Name -NewName Lab
+Get-NetAdapter | Where-Object Name -ne Lab | Set-NetIPInterface -InterfaceMetric 900
+netsh interface ipv4 set address Lab static 192.168.1.10 255.255.255.0 192.168.1.1 | Out-Null
+netsh interface ipv4 set interface Lab metric=5 dadtransmits=0 | Out-Null
+netsh interface ipv6 set interface Lab dadtransmits=0 routerdiscovery=disabled | Out-Null
+netsh interface ipv6 set global randomizeidentifiers=disabled | Out-Null
+"INFO firewall of Windows: " + ((Get-NetFirewallProfile | ForEach-Object {{ $_.Name + "=" + $_.Enabled }}) -join " ")'''), end='')
+six = None
+def plug(o):
+    """The cable of Bob goes to Windows instead of the network namespace."""
+    global six
+    ns('pb', 'ip link del eth0'); sh('ip link add vb type veth peer name lan netns rb; ip link set vb master br0 up')
+    ns('rb', 'ip link set lan address 02:00:00:00:00:01'); ns('rb', 'ip addr add 192.168.1.1/24 dev lan'); ns('rb', 'ip link set lan up') # always the same router for Windows
+    if o.get('v6'): ns('rb', f'ip -6 addr add {W6["b"]}:1::1/64 dev lan nodad')
+    if bool(o.get('v6')) != six:
+        six = bool(o.get('v6')); w = 'add' if six else 'delete'
+        win(f'netsh interface ipv6 {w} address Lab {W6["b"]}:1::10/64; netsh interface ipv6 {w} route ::/0 Lab {W6["b"]}:1::1', ok=False)
+_topo, _elo, _start = lab.topo, lab.elo, lab.start
+def topo(A, B, C=None): _topo(A, B, C); plug(B)
+def elo(s, *a, ok=True):
+    if s != 'b': return _elo(s, *a, ok=ok)
+    r = sp.run(['ssh', *OPT, '-p', '2200', 'ia@127.0.0.1', f'& {q(EXE)} ' + ' '.join(q(x) for x in a)], capture_output=True, timeout=30); o = r.stdout.decode().replace('\r', '')
+    if ok and r.returncode: raise SystemExit(f'elo b {a}: {o}{r.stderr.decode()}')
+    return o
+def start(s, keep=False, name=None, **k):
+    if s != 'b': return _start(s, keep=keep, name=name, **k)
+    win('Stop-Service elo -ErrorAction SilentlyContinue; ' + ('' if keep else 'Remove-Item "C:\\Program Files\\Elo\\Data\\*" -ErrorAction SilentlyContinue; ') + 'Start-Service elo')
+    if name: elo('b', 'name', name)
+def wlog(): return win('Get-Content -Encoding UTF8 "C:\\Program Files\\Elo\\Data\\log.txt"', ok=False)
+def clean():
+    win('Stop-Service elo -ErrorAction SilentlyContinue', ok=False); lab_clean(); sh('ip link del vb', ok=False)
+def ready(s, t=20):
+    if s != 'b': return _ready(s)
+    e = time.time() + t; j = None
+    while time.time() < e and not (j := st('b'))['ready'] and not j['error']: time.sleep(.2)
+    if not j['ready']: raise SystemExit(f'b not ready after {t} s: {j}\n' + wlog()[-3000:])
+    return j
+lab_clean, _ready = lab.clean, lab.ready
+lab.topo, lab.elo, lab.start, lab.clean, lab.ready = topo, elo, start, clean, ready
+E_, H_ = {'pcfw': 1}, {'nat': 'hard', 'pcfw': 1}
+CONNECT = {'easy': (E_, E_, 'IPv4', 20), 'ipv6': (E_ | {'v6': 1}, E_ | {'v6': 1}, 'IPv6', 20), 'hard_a': (H_, E_, 'IPv4', 75), 'hard_b': (E_, H_, 'IPv4', 75),
+           'tcp': (E_ | {'noudp': 1}, E_ | {'noudp': 1}, 'TCP', 45), 'tcp_one': (E_ | {'noudp': 1}, E_, 'TCP', 45)}
+def connect(name):
+    A, B, via, t = CONNECT[name]
+    # For this case Linux has to rewrite its UDP source port. The kernel
+    # refuses that in a user namespace, so run the userspace tunnel there.
+    topo(A, B); start('a', name='Ana', elod=ELOD + '-user' if name == 'hard_a' else None)
+    start('b', name='Zé do Windows'); pair(); r = wait_up(t)
+    if not r: return result(name, False, 'no connection\n' + open(f'{T}/a.log').read()[-1500:] + '\n-- windows\n' + wlog()[-2500:])
+    p = check_ping(); w = win(f"ping -n 3 -w 2000 {st('a')['ip']}", ok=False).count('TTL=')
+    result(name, p == 3 and w == 3 and r[1]['via'] == via and r[1]['name'] == 'Zé do Windows', f'{r[0]:.1f}s via {r[1]["via"]}/{r[2]["via"]}, ping to Windows {p}/3, from Windows {w}/3')
+def up(A=E_, B=E_):
+    topo(A, B); start('a', name='Ana'); start('b', name='Bob'); pair()
+    if not wait_up(20): raise SystemExit('no connection\n' + open(f'{T}/a.log').read()[-1500:] + '\n-- windows\n' + wlog()[-2500:])
+    return st('a')['ip'], st('b')['ip']
+def from_a(proto, ip, port):
+    if proto == 'tcp': return ns('pa', f'''python3 -c "import socket;s=socket.socket();s.settimeout(1.5);
+try: s.connect(('{ip}',{port})); print('open')
+except Exception as e: print('shut')"''').strip()
+    return ns('pa', f'''python3 -c "import socket;s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM);s.settimeout(1);s.sendto(b'x',('{ip}',{port}))
+try: s.recv(99); print('open')
+except Exception as e: print('shut')"''').strip()
+def protect():
+    a, b = up(); x = [tool_bg('tcp', 8000), tool_bg('udp', 8000)]
+    both = lambda: (from_a('tcp', b, 8000), from_a('udp', b, 8000))
+    result('protected: closed', both() == ('shut', 'shut'), str(both()))
+    elo('b', 'allow', '8000'); result('allowed: open, whatever Windows Firewall thinks', both() == ('open', 'open'), str(both()))
+    elo('b', 'deny', 'udp/8000'); result('only TCP', both() == ('open', 'shut'), str(both()))
+    elo('b', 'deny', '8000'); elo('b', 'open', '1'); result('open mode', both() == ('open', 'open')); elo('b', 'open', '0'); result('protected again', both() == ('shut', 'shut'))
+    result('shares of Windows are not in sight', all(from_a('tcp', b, p) == 'shut' for p in (135, 139, 445, 22, 5357)))
+    elo('a', 'allow', '9000'); bg('pa', 'python3 -m http.server 9000', 'h.log'); time.sleep(.5); result('Windows reaches a port of the friend', tool('try', 'tcp', a, 9000) == 'open'); result('and not a closed one', tool('try', 'tcp', a, 9001) == 'shut')
+    lan = ns('rb', '''python3 -c "import socket;s=socket.socket();s.settimeout(1.5);
+try: s.connect(('192.168.1.10',8000)); print('open')
+except Exception as e: print('shut')"''').strip(); result('at home Windows Firewall decides as before', lan == 'shut', lan)
+    ns('pa', f'ip route add 192.168.1.0/24 via {b}', ok=False); ns('pa', f'ip route add 192.168.77.0/24 via {b}')
+    result('no way through this PC', from_a('tcp', '192.168.77.1', 80) == 'shut')
+    tool_end()
+def games():
+    a, b = up(); w = tool_bg('udp', 27015); open(f'{T}/srv.py', 'w').write('''import socket
+s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); s.bind(('',27016))
+while 1:
+    d,f=s.recvfrom(99); s.sendto(b'match '+f[0].encode(),f)'''); bg('pa', f'python3 {T}/srv.py', 'srv.log')
+    open(f'{T}/home.py', 'w').write('''import socket
+s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); s.bind(('',27016))
+while 1:
+    d,f=s.recvfrom(99); s.sendto(b'home '+f[0].encode(),f)'''); bg('rb', f'python3 {T}/home.py', 'home.log'); time.sleep(.5)
+    def seek(dst): return ns('pa', f'''python3 -c "import socket;s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM);s.setsockopt(1,6,1);s.settimeout(2);s.sendto(b'?',('{dst}',27015))
+try: print(s.recvfrom(99))
+except Exception as e: print('none')"''').strip()
+    r = seek('10.66.255.255'); result('Linux finds a game on Windows', b in r and 'match ' + a in r, r)
+    r = tool('seek', '10.66.255.255', 27016); result('Windows finds a game on Linux', f'{a} says match {b}' in r, r)
+    r = tool('seek', '255.255.255.255', 27016); result('255.255.255.255 reaches friends', f'{a} says match {b}' in r, r); result('and still the network at home', 'says home' in r, r)
+    # Minecraft, both ways
+    open(f'{T}/mc.py', 'w').write(f'''import socket,struct,sys
+s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM)
+s.setsockopt(socket.IPPROTO_IP,socket.IP_MULTICAST_IF,socket.inet_aton('{a}')); s.sendto(b'[MOTD]Linux world[/MOTD][AD]1[/AD]',('224.0.2.60',4445))''')
+    h = tool_bg('minecraft', 'hear'); time.sleep(.5)
+    for _ in range(3): ns('pa', f'python3 {T}/mc.py'); time.sleep(.3)
+    r = h.communicate(timeout=15)[0].strip(); result('a Minecraft world of Linux shows up on Windows', f'{a} says [MOTD]Linux' in r, r)
+    d = bg('pa', 'python3 -c "' + "import socket\\ns=socket.socket(socket.AF_PACKET,socket.SOCK_DGRAM,socket.htons(2048)); s.bind(('elo0',0)); s.settimeout(8)\\nwhile 1:\\n    p=s.recv(2000)\\n    if p[16:20]==bytes([224,0,2,60]): print(socket.inet_ntoa(p[12:16]),p[28:]); break".replace('\\n', '\n') + '"', 'mc.log')
+    time.sleep(.5); tool('minecraft', 'say'); time.sleep(.5); r = open(f'{T}/mc.log').read().strip(); result('a Minecraft world of Windows goes to friends', b in r and 'A world' in r, r); tool_end()
+def back():
+    a, b = up(); elo('b', 'quit'); time.sleep(1); j = st('a')['peers'][0]; result('goodbye seen at once', not j['up'] and j['hint'] == 'left', j['hint'])
+    left = win('Get-NetAdapter -Name Elo -ErrorAction SilentlyContinue | Out-String', ok=False).strip(); time.sleep(1); result('the card goes away', not left, left)
+    s = win('(Get-Service elo).Status').strip(); result('the service stopped by itself', s == 'Stopped', s)
+    start('b', keep=True); r = wait_up(20); result('comes back without new codes', bool(r) and check_ping() == 3, f'{r and round(r[0], 1)}s')
+    win('Stop-Process -Name elod -Force'); time.sleep(1); start('b', keep=True); r = wait_up(25); time.sleep(3); result('back after a crash', check_ping() == 3)
+    port, t = st('b')['port'], []
+    for _ in range(3): # off and on again at once: the same port, so the friend finds it in a moment
+        elo('b', 'off'); elo('b', 'on'); t0 = time.time(); r = wait_up(25); t.append(r and round(r[0], 1)); time.sleep(.5)
+    result('off and on again', None not in t and max(t) < 6 and st('b')['port'] == port, f"{t} port {port} {st('b')['port']}")
+    n = net('a'); elo('a', 'kick', n['id'], st('a')['peers'][0]['id']); time.sleep(1.5); result('removed friend is out', check_ping() == 0 and not st('b')['peers'] and net('b')['state'] == 'out')
+def knock():
+    # somebody calls all the time, also while the network card is being made; Windows Firewall would keep that away
+    up(); port, t = st('b')['port'], []; win('Set-NetFirewallProfile -All -Enabled False')
+    bg('rb', f"""python3 -c "import socket,time
+s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM)
+while 1: s.sendto(bytes([9]*8),('192.168.1.10',{port})); time.sleep(.0005)" """, 'knock.log')
+    for _ in range(4): elo('b', 'off'); elo('b', 'on'); r = wait_up(25); t.append(r and round(r[0], 1)); time.sleep(.5)
+    win('Set-NetFirewallProfile -All -Enabled True'); result('starts while somebody calls', None not in t and max(t) < 6, str(t))
+def inside6():
+    a, b = up(); time.sleep(3); a6, b6 = st('a')['ip6'], st('b')['ip6']
+    result('Windows has an address of IPv6 in the network', b6.startswith('fd66:e10::') and st('a')['peers'][0]['ip6'] == b6, b6)
+    p, w = ns('pa', f'ping -6 -c3 -i.2 -W2 {b6}', ok=False).count('bytes from'), win(f'ping -6 -n 3 -w 2000 {a6}', ok=False).count('Reply from'); result('ping over IPv6, both ways', p == w == 3, f'{p} {w}')
+    def six_(): return ns('pa', f"""python3 -c "import socket
+try: socket.create_connection(('{b6}',8000),1.5); print('open')
+except Exception as e: print('shut')\"""").strip()
+    tool_bg('tcp6', 8000); x = [six_()]; elo('b', 'allow', 'tcp/8000'); x.append(six_()); elo('b', 'deny', 'tcp/8000'); x.append(six_()); result('the protection is the same', x == ['shut', 'open', 'shut'], str(x)); tool_end()
+    elo('a', 'allow', '9000'); bg('pa', 'python3 -m http.server --bind :: 9000', 'h6.log'); time.sleep(.6); x = [tool('try6', a6, 9000), tool('try6', a6, 9001)]; result('Windows reaches a port of the friend over IPv6', x == ['open', 'shut'], str(x))
+    r = elo('b', 'ping', 'Ana'); result('elod ping on Windows', '4 of 4' in r, r.strip().split('\n')[-1])
+def chat():
+    import json
+    a, b = up(); time.sleep(3); k = socket.socket(socket.AF_UNIX); k.connect(f'{T}/a.sock'); k.sendall(b'watch\n'); k.settimeout(.5); d = b''; e = time.time() + 12
+    elo('b', 'say', a, 'Hello from Windows'); elo('a', 'say', b, 'Hello from Linux')
+    def seen(): return {(m['mine'], m['text'], m['state']) for m in (json.loads(x[5:]) for x in d.decode('utf-8', 'replace').split('\n')[:-1] if x.startswith('chat ')) if 'text' in m}
+    while time.time() < e and not {(False, 'Hello from Windows', 'sent'), (True, 'Hello from Linux', 'sent')} <= seen():
+        try: d += k.recv(1 << 20)
+        except TimeoutError: pass
+    result('messages arrive on both sides', {(False, 'Hello from Windows', 'sent'), (True, 'Hello from Linux', 'sent')} <= seen(), str(seen())); k.close()
+def speed():
+    a, b = up(); elo('a', 'allow', '5001'); elo('b', 'allow', '5001')
+    x = tool_bg('sink', 5001); ns('pa', f'''python3 -c "import socket,time
+s=socket.create_connection(('{b}',5001));e=time.time()+6;b=bytes(1<<20)
+while time.time()<e: s.sendall(b)
+s.close()"'''); r = x.communicate(timeout=20)[0].strip(); result('Linux to Windows', r.isdigit() and int(r) > 50, r + ' Mbit/s')
+    y = bg('pa', '''python3 -c "import socket,time
+s=socket.create_server(('',5001));c,_=s.accept();n=0;t=0
+while 1:
+    d=c.recv(1<<20)
+    if not d: break
+    t=t or time.time();n+=len(d)
+print(round(n*8/1e6/(time.time()-t)))"''', 'sink.log'); time.sleep(.5); tool('pour', a, 5001, 6); time.sleep(.5); r = open(f'{T}/sink.log').read().strip(); result('Windows to Linux', r.isdigit() and int(r) > 50, r + ' Mbit/s')
+    avg = ns('pa', f'ping -c40 -i.05 -q {b}').split('=')[1].split('/')[1]; print('INFO delay', avg, 'ms; service:', win('Get-Process elod | ForEach-Object { "$([int]($_.WorkingSet64/1kb)) kB in memory, $([int]($_.PrivateMemorySize64/1kb)) kB its own" }').strip(), flush=True)
+def quiet():
+    a, b = up(); t = time.time(); bad = []
+    while time.time() - t < int(os.environ.get('QUIET', 60)):
+        time.sleep(5)
+        if not (st('a')['peers'][0]['up'] and st('b')['peers'][0]['up']): bad.append(round(time.time() - t))
+    p = check_ping(); result('a long silence', not bad and p == 3, f'{bad} {p}' + ('' if p == 3 else '\n' + wlog()[-2000:]))
+def qmp(*cmds):
+    import json
+    k = socket.socket(socket.AF_UNIX); k.connect(f'{T}/qmp'); f = k.makefile('rw'); f.readline(); r = None
+    for c in ({'execute': 'qmp_capabilities'}, *cmds):
+        f.write(json.dumps(c) + '\n'); f.flush()
+        while 'return' not in (r := json.loads(f.readline())) and 'error' not in r: pass
+    k.close(); return r
+def screen(name): qmp({'execute': 'screendump', 'arguments': {'filename': f'{WORK}/{name}.png', 'format': 'png'}})
+def desk():
+    """Elo as a person has it, on the desktop of Windows; STAY seconds to look at it."""
+    if not SETUP:
+        put(*(f'{BUILD}/win/{ARCH}/{x}' for x in ('elo.exe', 'elo-window.exe')))
+        win('Copy-Item C:\\testes\\elo.exe,C:\\testes\\elo-window.exe "C:\\Program Files\\Elo\\"')
+    a, b = up()
+    win('schtasks /create /f /tn elo /sc once /st 00:00 /ru ia /it /tr "\'C:\\Program Files\\Elo\\elo.exe\'" | Out-Null; schtasks /run /tn elo | Out-Null', ok=False)
+    e = time.time() + 40 # the person may just be logging in
+    while (n := win('(Get-Process elo,elo-window -ErrorAction SilentlyContinue).Count', ok=False).strip()) != '2' and time.time() < e: time.sleep(1)
+    time.sleep(3); result('icon and window are open', n == '2', n); screen(KIND)
+    print('desk:', os.getpid(), a, b, flush=True); time.sleep(int(os.environ.get('STAY', 0)))
+def shell(): up(); print('shell: ' + ' '.join(['ssh', *OPT, '-p', '2200', 'ia@127.0.0.1']), os.getpid(), flush=True); time.sleep(int(os.environ.get('STAY', 3000)))
+def uninstall():
+    left = win(r'''$p = Start-Process "C:\Program Files\Elo\uninstall.exe" "/S /PURGE" -Wait -PassThru
+if ($p.ExitCode -ne 0) { throw "Uninstaller returned $($p.ExitCode)" }
+if (Test-Path "C:\Program Files\Elo") { "folder" }
+if (Get-Service elo -ErrorAction SilentlyContinue) { "service" }
+if (Get-NetAdapter -Name Elo -ErrorAction SilentlyContinue) { "adapter" }
+if (Get-NetFirewallRule -DisplayName "Elo, files from friends" -ErrorAction SilentlyContinue) { "firewall rule" }
+if (Get-Process elo,elo-window,elod -ErrorAction SilentlyContinue) { "process" }
+exit 0''').strip()
+    result('uninstall removes Elo', not left, left)
+if __name__ == '__main__':
+    class Stop(BaseException): pass
+    def stop(*_): raise Stop
+    vm = None; signal.signal(signal.SIGTERM, stop) # by timeout: no more cases, the VM and its disk go too
+    try:
+        vm = boot(); prepare()
+        for c in PICK or [*CONNECT, 'protect', 'inside6', 'chat', 'games', 'back', 'knock', 'speed']:
+            try: connect(c) if c in CONNECT else globals()[c]()
+            except (SystemExit, Exception) as e: result(c, False, f'{type(e).__name__}: {e}')
+            finally: clean()
+        if SETUP: uninstall()
+    except (SystemExit, Stop) as e: result('lab', False, str(e) or 'stopped')
+    finally:
+        if vm: vm.kill(); vm.wait()
+        if os.path.exists(DISK): os.unlink(DISK)
+    sys.exit(bool(lab.fails))

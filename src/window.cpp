@@ -1,16 +1,28 @@
 // The Elo window. It only exists while it is open: everything it shows comes
 // from the service through a local socket, and closing it frees its memory.
+#include "elo.h"
 #include <QtWidgets>
-#include <csignal>
 #include <cerrno>
+#include <csignal>
 #include <deque>
 #include <functional>
+#ifdef Q_OS_WIN
+#include <winsock2.h>
+#include <windows.h>
+#include <dwmapi.h>
+#include <shellapi.h>
+#include <shobjidl.h>
+#include "win/link.h"
+#include "win/names.h"
+#undef small
+#undef near
+#undef far
+#else
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <unistd.h>
-#include "elo.h"
-#include <cmath>
 #include <sys/time.h>
+#endif
 
 static bool pt;
 static QString T(const char *en, const char *por) { return QString::fromUtf8(pt ? por : en); }
@@ -47,8 +59,29 @@ QMenu { background: #292b30; color: #f0f0f2; border: 1px solid #3a3d45; border-r
 QMenu::item { padding: 7px 18px 7px 12px; border-radius: 6px; } QMenu::item:selected { background: #3a3d45; } QMenu::separator { height: 1px; background: #3a3d45; margin: 5px 8px; }
 QToolTip { background: #292b30; color: #f0f0f2; border: 1px solid #3a3d45; padding: 5px; }
 )";
+#ifdef Q_OS_WIN
+// the title bar of every window in the colour of what is below it; Windows 10
+// only knows light and dark
+class Caption : public QObject {
+public:
+    using QObject::QObject;
+    bool eventFilter(QObject *o, QEvent *e) override
+    {
+        auto *w = e->type() == QEvent::Show && o->isWidgetType() ? static_cast<QWidget *>(o) : nullptr;
+        if (w && w->isWindow() && (w->windowType() == Qt::Window || w->windowType() == Qt::Dialog)) {
+            COLORREF c = RGB(back.red(), back.green(), back.blue());
+            DwmSetWindowAttribute(reinterpret_cast<HWND>(w->winId()), 35 /* DWMWA_CAPTION_COLOR */, &c, sizeof c);
+        }
+        return false;
+    }
+};
+#endif
 static void dress(QApplication &a)
 {
+#ifdef Q_OS_WIN
+    a.styleHints()->setColorScheme(Qt::ColorScheme::Dark);
+    a.installEventFilter(new Caption(&a));
+#endif
     a.setStyle("Fusion");
     QPalette p(raised, back);
     for (auto r : {QPalette::WindowText, QPalette::Text, QPalette::ButtonText, QPalette::ToolTipText, QPalette::BrightText}) p.setColor(r, text), p.setColor(QPalette::Disabled, r, faint);
@@ -100,7 +133,7 @@ public:
     void send(const QString &line, std::function<void(QString)> done = {})
     {
         QByteArray b = QString(line).replace('\n', ' ').toUtf8() + '\n';
-        if (fd < 0 || ::send(fd, b.constData(), size_t(b.size()), MSG_NOSIGNAL) != b.size()) {
+        if (!put(b)) {
             if (done) done("service");
             return;
         }
@@ -112,11 +145,78 @@ signals:
     void chat(const QJsonObject &o);       // a message or a file, new or changed
     void wanted(const QString &peer);      // the person clicked the notice of a message
 private:
-    int fd = -1;
     QByteArray in;
-    QSocketNotifier *note = nullptr;
     QTimer retry;
     std::deque<std::function<void(QString)>> waiting;
+#ifdef Q_OS_WIN
+    HANDLE pipe = INVALID_HANDLE_VALUE;
+    OVERLAPPED get{};
+    QWinEventNotifier *note = nullptr;
+    char buf[16384];
+    int tries = 0;
+public:
+    ~Service() override
+    {
+        DWORD n;
+        if (pipe != INVALID_HANDLE_VALUE) CancelIoEx(pipe, &get), GetOverlappedResult(pipe, &get, &n, TRUE), CloseHandle(pipe);
+    }
+private:
+    bool put(const QByteArray &b)
+    {
+        if (pipe == INVALID_HANDLE_VALUE) return false;
+        OVERLAPPED o{};
+        DWORD n = 0;
+        o.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        bool ok = WriteFile(pipe, b.constData(), DWORD(b.size()), nullptr, &o) || GetLastError() == ERROR_IO_PENDING;
+        if (ok && WaitForSingleObject(o.hEvent, 2000)) CancelIoEx(pipe, &o);
+        ok = ok && GetOverlappedResult(pipe, &o, &n, TRUE) && n == DWORD(b.size());
+        CloseHandle(o.hEvent);
+        return ok;
+    }
+    void open()
+    {
+        QString p = qEnvironmentVariable("ELO_SOCK", QString::fromWCharArray(ELO_PIPE));
+        pipe = elo_link(reinterpret_cast<const wchar_t *>(p.utf16()));
+        if (pipe == INVALID_HANDLE_VALUE) { // the service starts when somebody asks, and that takes a moment
+            if (GetLastError() == ERROR_FILE_NOT_FOUND && tries % 20 == 0) elo_start();
+            retry.start(++tries < 40 ? 200 : 2000);
+            if (tries == 1 || tries == 40) emit changed();
+            return;
+        }
+        retry.stop(), tries = 0;
+        if (!get.hEvent) {
+            get.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+            note = new QWinEventNotifier(get.hEvent, this);
+            connect(note, &QWinEventNotifier::activated, this, &Service::read);
+        }
+        put("watch\n"), next();
+    }
+    void next()
+    {
+        ResetEvent(get.hEvent), get.Offset = get.OffsetHigh = 0;
+        if (!ReadFile(pipe, buf, sizeof buf, nullptr, &get) && GetLastError() != ERROR_IO_PENDING) lost();
+    }
+    void read()
+    {
+        DWORD n = 0;
+        if (pipe == INVALID_HANDLE_VALUE) { ResetEvent(get.hEvent); return; }
+        if (!GetOverlappedResult(pipe, &get, &n, FALSE)) {
+            if (GetLastError() != ERROR_IO_INCOMPLETE) lost();
+            return;
+        }
+        ResetEvent(get.hEvent), hear(QByteArray(buf, n));
+        if (pipe != INVALID_HANDLE_VALUE) next();
+    }
+    void lost()
+    {
+        ResetEvent(get.hEvent);
+        if (pipe != INVALID_HANDLE_VALUE) CloseHandle(pipe);
+        pipe = INVALID_HANDLE_VALUE, over();
+    }
+#else
+    int fd = -1;
+    QSocketNotifier *note = nullptr;
+    bool put(const QByteArray &b) { return fd >= 0 && ::send(fd, b.constData(), size_t(b.size()), MSG_NOSIGNAL) == b.size(); }
     void open()
     {
         sockaddr_un a{};
@@ -143,13 +243,22 @@ private:
         if (n < 0 && (errno == EAGAIN || errno == EINTR)) return;
         if (n <= 0) {
             note->setEnabled(false), note->deleteLater(), note = nullptr;
-            ::close(fd), fd = -1, alive = false, now = {};
-            in.clear(), waiting.clear();
-            retry.start();
-            emit changed();
+            ::close(fd), fd = -1, over();
             return;
         }
-        in.append(b, n);
+        hear(QByteArray(b, n));
+    }
+#endif
+    void over() // the service went away
+    {
+        alive = false, now = {};
+        in.clear(), waiting.clear();
+        retry.start();
+        emit changed();
+    }
+    void hear(const QByteArray &b)
+    {
+        in.append(b);
         bool news = false;
         for (qsizetype e; (e = in.indexOf('\n')) >= 0; in.remove(0, e + 1)) {
             QByteArray l = in.left(e);
@@ -448,6 +557,9 @@ public:
         auto *e = new QLineEdit;
         e->setReadOnly(ro), e->setMaxLength(4000);
         QFont f = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+#ifdef Q_OS_WIN
+        f.setFamily("Consolas"); // it says Courier New
+#endif
         f.setPointSizeF(e->font().pointSizeF() * .95), e->setFont(f);
         if (!ro) e->setPlaceholderText("elo-…");
         return e;
@@ -851,11 +963,16 @@ public:
             left++;
             fetch(latest, d, {"SHA256SUMS", "SHA256SUMS.sig"}, [this, d, by_version](bool ok) {
                 if (!ok) return checked();
-                run("elod", {"verify", d + "/SHA256SUMS", d + "/SHA256SUMS.sig"}, [this, d, by_version](int code, const QString &) {
+                run(elod(), {"verify", d + "/SHA256SUMS", d + "/SHA256SUMS.sig"}, [this, d, by_version](int code, const QString &) {
                     if (!code) {
                         QFile f(d + "/SHA256SUMS");
                         QRegularExpressionMatch m;
-                        if (f.open(QIODevice::ReadOnly)) m = QRegularExpression("  elo-vpn-(\\d+\\.\\d+\\.\\d+)\\.tar\\.gz\n").match(f.readAll());
+#ifdef Q_OS_WIN
+                        const char *mark = "  elo-vpn-(\\d+\\.\\d+\\.\\d+)-windows-setup\\.exe\n";
+#else
+                        const char *mark = "  elo-vpn-(\\d+\\.\\d+\\.\\d+)\\.tar\\.gz\n";
+#endif
+                        if (f.open(QIODevice::ReadOnly)) m = QRegularExpression(mark).match(f.readAll());
                         if (m.hasMatch()) found << Release{m.captured(1), d, by_version};
                     }
                     checked();
@@ -867,10 +984,14 @@ public:
     {
         if (state != Found && state != Failed) return;
         set(Working, T("Downloading…", "Baixando…"));
+#ifdef Q_OS_WIN
+        download(0, "elo-vpn-" + version + "-windows-setup.exe");
+#else
         run(QString::fromLocal8Bit(helper()), {"name", found[0].dir + "/SHA256SUMS"}, [this](int code, const QString &out) {
             if (code) return fail(T("This copy of Elo did not come from a package. Install it with the command of the project page: ", "Esta cópia do Elo não veio de um pacote. Instale com o comando da página do projeto: ") + "github.com/Kxinha/Elo-VPN");
             download(0, out.trimmed());
         });
+#endif
     }
 signals:
     void changed();
@@ -880,6 +1001,32 @@ private:
     QTemporaryDir dir;
     QTimer daily;
     int left = 0;
+#ifdef Q_OS_WIN
+    static QString elod() { return QCoreApplication::applicationDirPath() + "/elod.exe"; }
+    static QString curl() { return qEnvironmentVariable("SystemRoot", "C:\\Windows") + "\\System32\\curl.exe"; }
+    // "elod update", as administrator; done gets its exit code, or -1 when that was not allowed
+    void elevate(const QString &from, std::function<void(int)> done)
+    {
+        QWidget *w = QApplication::activeWindow();
+        HWND over = w ? reinterpret_cast<HWND>(w->winId()) : nullptr;
+        auto code = std::make_shared<int>(-1);
+        // Windows asks in a window of its own; this one goes on in the meantime
+        QThread *t = QThread::create([code, over, exe = QDir::toNativeSeparators(elod()), args = "update \"" + QDir::toNativeSeparators(from) + "\""] {
+            SHELLEXECUTEINFOW x{};
+            DWORD r = 1;
+            x.cbSize = sizeof x, x.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI, x.hwnd = over, x.lpVerb = L"runas", x.nShow = SW_HIDE;
+            x.lpFile = reinterpret_cast<const wchar_t *>(exe.utf16()), x.lpParameters = reinterpret_cast<const wchar_t *>(args.utf16());
+            (void)CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+            if (ShellExecuteExW(&x) && x.hProcess) WaitForSingleObject(x.hProcess, INFINITE), GetExitCodeProcess(x.hProcess, &r), CloseHandle(x.hProcess), *code = int(r);
+            CoUninitialize();
+        });
+        connect(t, &QThread::finished, this, [t, code, done] { t->deleteLater(), done(*code); });
+        t->start();
+    }
+#else
+    static QString elod() { return "elod"; }
+    static QString curl() { return "curl"; }
+#endif
     static QByteArray helper() { return qEnvironmentVariableIsSet("ELO_UPDATE") ? qgetenv("ELO_UPDATE") : QByteArray("/usr/lib/elo/elo-update"); }
     // where the newest release is, and where a certain one is (%1)
     static QList<QPair<QString, QString>> mirrors()
@@ -902,9 +1049,12 @@ private:
     {
         QStringList a{"-fsSL", "--connect-timeout", "10", "--max-time", QString::number(seconds), "--max-filesize", "100000000"};
         if (!qEnvironmentVariableIsSet("ELO_UPDATE_URL")) a << "--proto" << "=https" << "--proto-redir" << "=https";
+#ifdef Q_OS_WIN
+        a << "--ssl-no-revoke"; // some networks block the lists of revoked certificates; the signature decides anyway
+#endif
         a << "--fail-early";
         for (const QString &n : names) a << "-o" << to + "/" + n << base + n;
-        run("curl", a, [done](int code, const QString &) { done(!code); });
+        run(curl(), a, [done](int code, const QString &) { done(!code); });
     }
     void checked()
     {
@@ -932,6 +1082,14 @@ private:
         if (at >= found.size()) return fail(T("The download did not finish. Try again in a moment.", "O download não terminou. Tente de novo daqui a pouco."));
         fetch(found[at].by_version.arg(version), found[at].dir, {name}, [this, at, name](bool ok) {
             if (!ok || !matches(found[at].dir, name)) return download(at + 1, name);
+#ifdef Q_OS_WIN
+            set(Working, T("Installing. Windows asks for your permission…", "Instalando. O Windows pede a sua permissão…"));
+            elevate(found[at].dir, [this](int code) {
+                if (!code) return set(Done);
+                fail(code < 0 ? T("Without the permission nothing was changed.", "Sem a permissão, nada foi mudado.")
+                              : T("Nothing was installed. Try again, or download the installer from the project page: ", "Nada foi instalado. Tente de novo, ou baixe o instalador na página do projeto: ") + "github.com/Kxinha/Elo-VPN");
+            });
+#else
             set(Working, T("Installing. The system asks for your password…", "Instalando. O sistema pede a sua senha…"));
             run("pkexec", {QString::fromLocal8Bit(helper()), "install", found[at].dir}, [this](int code, const QString &out) {
                 if (!code) return set(Done);
@@ -940,6 +1098,7 @@ private:
                 QStringList l = out.trimmed().split('\n');
                 fail(T("Nothing was installed. ", "Nada foi instalado. ") + l.mid(qMax(0, int(l.size()) - 3)).join('\n'));
             });
+#endif
         }, 300);
     }
 };
@@ -973,9 +1132,14 @@ public:
         bool busy = st == Updater::Working, over = st == Updater::Done || st == Updater::Reboot;
         title->setText(over ? T("Elo was updated", "O Elo foi atualizado") : T("Elo ", "Elo ") + u->version + T(" is available", " está disponível"));
         tint(sub, st == Updater::Failed ? look::trouble : look::soft);
+#ifdef Q_OS_WIN
+        const QString asks = T(" Windows will ask for permission for elod.exe, which is part of Elo.", " O Windows vai pedir permissão para o elod.exe, que faz parte do Elo.");
+#else
+        const QString asks;
+#endif
         sub->setText(busy ? u->step : st == Updater::Done ? T("Version ", "A versão ") + u->version + T(" is installed. Elo opens again now.", " está instalada. O Elo abre de novo agora.")
                      : st == Updater::Reboot ? T("The new version starts when you restart the PC.", "A versão nova começa quando você reiniciar o PC.")
-                     : st == Updater::Failed ? u->trouble : T("You have ", "Você tem a ") + ELO_VERSION + T(". Friends lose the connection for a few seconds.", ". Os amigos perdem a conexão por alguns segundos."));
+                     : st == Updater::Failed ? u->trouble : T("You have ", "Você tem a ") + ELO_VERSION + T(". Friends lose the connection for a few seconds.", ". Os amigos perdem a conexão por alguns segundos.") + asks);
         notes->setVisible(!busy && !over && !u->notes.isEmpty()), bar->setVisible(busy);
         later->setVisible(!busy && st != Updater::Done), go->setVisible(!busy && st != Updater::Reboot);
         later->setText(st == Updater::Reboot ? T("Close", "Fechar") : T("Later", "Depois"));
@@ -1160,7 +1324,9 @@ public:
     {
         s = new Service(this), chats = new Chats(s);
         setWindowTitle("Elo");
+#ifndef Q_OS_WIN // there it comes with the program
         setWindowIcon(QIcon::fromTheme("elo-vpn"));
+#endif
         setMinimumSize(310, 400);
         resize(360, 580);
         auto *v = new QVBoxLayout(this);
@@ -1426,10 +1592,18 @@ public:
     void elide() { name->setText(name->fontMetrics().elidedText(full_name, Qt::ElideRight, qMax(60, name->width()))); }
 };
 
+#ifndef Q_OS_WIN
 static int sig[2];
+#endif
 #ifndef ELO_TEST
 int main(int argc, char **argv)
 {
+#ifdef Q_OS_WIN
+    SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32);
+    SetCurrentProcessExplicitAppUserModelID(ELO_APP_ID); // one place in the taskbar, with the name of Elo
+    WSADATA sockets;
+    (void)WSAStartup(MAKEWORD(2, 2), &sockets);
+#endif
     QApplication app(argc, argv);
     QApplication::setApplicationName("elo");
     QApplication::setApplicationDisplayName("Elo");
@@ -1437,11 +1611,19 @@ int main(int argc, char **argv)
     QByteArray l = qgetenv("LC_ALL");
     if (l.isEmpty()) l = qgetenv("LC_MESSAGES");
     if (l.isEmpty()) l = qgetenv("LANG");
+#ifdef Q_OS_WIN
+    if (l.isEmpty() && PRIMARYLANGID(GetUserDefaultUILanguage()) == LANG_PORTUGUESE) l = "pt";
+#endif
     pt = l.startsWith("pt");
     look::dress(app);
     Window w;
     // a file on its way goes on when the window closes, and the program ends after it
     QApplication::setQuitOnLastWindowClosed(false);
+#ifdef Q_OS_WIN // the icon says when to come to the front, and when to close
+    QWinEventNotifier shown(CreateEventW(nullptr, FALSE, FALSE, ELO_SHOW_EVENT)), ended(CreateEventW(nullptr, FALSE, FALSE, ELO_QUIT_EVENT));
+    QObject::connect(&shown, &QWinEventNotifier::activated, &w, [&] { w.setWindowState(w.windowState() & ~Qt::WindowMinimized), w.show(), w.raise(), w.activateWindow(); });
+    QObject::connect(&ended, &QWinEventNotifier::activated, &w, [] { QApplication::quit(); });
+#else
     if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sig)) return 1;
     auto h = [](int n) { char c = char(n); if (write(sig[0], &c, 1) < 0) {} };
     signal(SIGUSR1, h), signal(SIGTERM, h);
@@ -1451,6 +1633,7 @@ int main(int argc, char **argv)
         if (read(sig[1], &c, 1) == 1 && c == SIGTERM) QApplication::quit();
         else w.hide(), w.show(), w.raise(), w.activateWindow(); // a new surface comes to the front
     });
+#endif
     w.show();
     if (Updater::automatic() && qEnvironmentVariableIsEmpty("ELO_SHOT")) w.u->check();
     // tests: accept the new version without a click (the system still asks for the password)

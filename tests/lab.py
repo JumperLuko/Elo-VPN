@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 """Two homes, two routers and a small Internet, inside network namespaces.
-Run it with tests/run.sh: nothing here touches the real network."""
+Run it with tests/run.sh: nothing here touches the real network.
+USER_NET=b (or ab, bc...) runs these PCs with build/elod-user, which carries the
+traffic by itself as on Windows; the others leave it to the kernel."""
 import json, os, subprocess as sp, sys, time
 HERE = os.path.dirname(os.path.abspath(__file__)); ELOD = sys.argv[1]; ONLY = sys.argv[2:]
+def exe(s): return ELOD + '-user' if s in os.environ.get('USER_NET', '') else ELOD
 T = '/run/elolab'; os.makedirs(T, exist_ok=True)  # /run is private to each run
 procs = []
 def sh(c, ok=True, inp=None):
@@ -69,9 +72,9 @@ def elo(s, *a, ok=True):
     if ok and r.returncode: raise SystemExit(f'elo {s} {a}: {r.stdout}{r.stderr}')
     return r.stdout
 def st(s): return json.loads(elo(s, 'status'))
-def start(s, stun='9.9.9.1=3478,9.9.9.2=3478,2a00:9::1=3478', keep=False, name=None, elod=ELOD):
+def start(s, stun='9.9.9.1=3478,9.9.9.2=3478,2a00:9::1=3478', keep=False, name=None, elod=None):
     if not keep: sh(f'rm -f {T}/{s}.state')
-    p = bg('p' + s, f'{elod} --stay --any-user -v --sock {T}/{s}.sock --state {T}/{s}.state --stun {stun}', f'{s}.log')
+    p = bg('p' + s, f'{elod or exe(s)} --stay --any-user -v --sock {T}/{s}.sock --state {T}/{s}.state --stun {stun}', f'{s}.log')
     for _ in range(50):
         time.sleep(.1)
         if os.path.exists(f'{T}/{s}.sock') and p.poll() is None and sp.run(['ip','netns','exec','p'+s,ELOD,'--sock',f'{T}/{s}.sock','status'],capture_output=True).returncode==0: break

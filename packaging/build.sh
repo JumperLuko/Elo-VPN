@@ -5,15 +5,20 @@
 #   elo-vpn-V-1-x86_64.pkg.tar.zst   Arch and derivatives
 #   elo-vpn_V-1_amd64.deb            Debian, Ubuntu and derivatives
 #   elo-vpn-V-1.x86_64.rpm           Fedora, openSUSE and the others
+#   elo-vpn-V-windows-setup.exe      Windows 10 and 11, 64 and 32 bits
+#   elo-vpn-V-windows.zip            the same installer in a .zip
 #   install.sh, CHANGES.txt, SHA256SUMS
 #
 # The programs are compiled once, in a container of Ubuntu 22.04: the oldest
 # Qt 6 and C library that Elo supports, so the same files run on every newer
-# system. Needs podman, bsdtar, dpkg-deb and rpmbuild, and no root.
+# system. Those for Windows come from packaging/windows, in a container of their
+# own; making that one takes a while the first time, because it compiles Qt.
+# Needs podman, bsdtar, dpkg-deb and rpmbuild, and no root.
 # packaging/sign.sh signs the result.
 #
 # For the tests: ELO_AS=9.9.9 pretends to be another version, ELO_KEY=<hex>
-# builds in another release key, OUT=dir writes somewhere else.
+# builds in another release key, OUT=dir writes somewhere else, WINDOWS=0
+# leaves the version for Windows out.
 set -euo pipefail
 top=$(cd "$(dirname "$0")/.." && pwd)
 cd "$top"
@@ -39,6 +44,14 @@ fi
 name=elo-vpn-$version
 mv "$work/tree" "$work/$name"
 tar -C "$work" --sort=name --mtime="@$SOURCE_DATE_EPOCH" --owner=0 --group=0 --numeric-owner -cf - "$name" | gzip -9n > "$out/$name.tar.gz"
+
+# ---- Windows, at the same time as the rest
+if [ "${WINDOWS:-1}" = 1 ]; then
+  image=localhost/elo-build-win:$(cat packaging/windows/{Containerfile,qt.sh} | sha256sum | cut -c1-12)
+  podman image exists $image || podman build -t $image packaging/windows
+  cp -a "$work/$name" "$work/windows"
+  podman run --rm --network none -e SOURCE_DATE_EPOCH -v "$work/windows:/src:Z" -v "$out:/out:Z" $image sh /src/packaging/windows/build.sh /src /out > "$work/windows.log" 2>&1 & windows=$!
+fi
 
 image=localhost/elo-build:22.04
 podman image exists $image || podman build -q -t $image - <<'D'
@@ -129,6 +142,8 @@ rpmbuild --quiet --nodeps --define "_topdir $work/rpm" --define "stage $stage" -
   --define "_rpmformat 4" --define "_binary_payload w9.xzdio" --define "use_source_date_epoch_as_buildtime 1" --define "clamp_mtime_to_source_date_epoch 1" \
   -bb "$work/elo-vpn.spec" > "$work/rpm.log" 2>&1 || { cat "$work/rpm.log"; die "rpmbuild"; }
 cp "$work"/rpm/RPMS/x86_64/elo-vpn-"$version"-1.x86_64.rpm "$out/"
+
+if [ "${WINDOWS:-1}" = 1 ]; then wait $windows || { cat "$work/windows.log"; die "windows"; }; fi
 
 cp install.sh "$out/"
 if [ -n "${ELO_KEY:-}" ]; then sed -i "s|^KEY=.*|KEY='$(echo "302a300506032b6570032100$ELO_KEY" | xxd -r -p | base64)'|" "$out/install.sh"; fi
