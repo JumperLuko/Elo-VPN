@@ -269,7 +269,7 @@ On Windows, `Get-FileHash` in PowerShell shows the SHA256 of the installer, to c
 - **Friends see your IP address.** That is what a direct connection means. Use Elo with people you know.
 - **It is not a VPN to hide on the Internet.** Your browsing keeps going out through your own provider.
 - **On Windows** there is no version for ARM processors, nor for anything older than Windows 10 version 1809.
-- **After a change of address**, for example a new Wi-Fi, friends with a difficult router can take up to two minutes to find you again.
+- **After a change of address**, such as switching Wi-Fi networks, some routers can take a few minutes to let friends reconnect. Keep Elo open while it retries. You usually keep the same invitation and virtual addresses.
 - **If everybody in a network changes address while all are offline**, somebody has to exchange codes again.
 
 ## Command line
@@ -327,6 +327,31 @@ The installer and ZIP appear in `dist/`. To build the full release with Linux pa
 | `pkexec sh tests/root.sh build/elod` | The cases that need real root |
 | `tests/fuzz.c`, `tests/fuzz_chat.c` | Damaged and hostile codes and messages |
 | `tests/t_wg.c` | The WireGuard of the Windows version and its filter of packets |
+
+#### Test the installer in Windows VMs
+
+On a Linux host with KVM, QEMU, MinGW-w64, OpenSSH and the Linux network lab dependencies, place the Windows images under `WINVMS`. The lab expects these folders.
+
+| Test argument | Folder under `WINVMS` |
+|---|---|
+| `win10-32` | `win10-32` |
+| `win10` | `win10-64` |
+| `win11` | `win11-ia` |
+
+Each folder needs a powered-off `base.qcow2` and an SSH key at `ssh/id_ed25519` for a test administrator named `ia`. Use PowerShell as the SSH shell. Windows 11 also needs `OVMF_VARS.fd`. The lab writes to a disposable disk overlay and uses an isolated network. Use test images without personal data.
+
+```sh
+make build/elod build/elod-user
+for arch in i686 x86_64; do
+    mkdir -p "build/win/$arch"
+    "$arch-w64-mingw32-gcc" -O2 -s -static -o "build/win/$arch/wintool.exe" tests/wintool.c -lws2_32
+done
+export WINVMS=/path/to/Windows
+export WINSETUP="$PWD/dist/elo-vpn-0.7.0-windows-setup.exe"
+tests/winlab.sh win11 build easy ipv6 chat games protect inside6 back
+```
+
+Replace `win11` with either Windows 10 test argument to test the same installer there. To check the desktop window and tray icon, enable automatic sign-in for the test account in the guest and add `desk` as the last test.
 
 Found a problem? Open an issue on [GitHub](https://github.com/Kxinha/Elo-VPN/issues) or [GitLab](https://gitlab.com/kxinha/Elo-VPN/-/issues). Please do not paste invitation codes there, since they contain your IP address.
 
