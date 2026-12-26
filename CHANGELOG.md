@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.11.1
+
+- A friend can now be a bridge. When two networks refuse every direct connection, another member connected to both carries the traffic, encrypted from end to end. Turn on Help friends connect in Settings, Network. It is off until you do, and the three PCs need Elo 0.11.1.
+- A direct connection still comes first. Elo keeps looking for one while the bridge works, and changes over by itself.
+- Properties of a friend says whether the connection is direct or through whom, which path it takes, and whether that friend helps others connect.
+- The public IP address of a friend is no longer shown, not in the window nor in the command line.
+
 ## 0.11.0
 
 - Share your screen at 15, 30, 60 or 120 frames per second, in 720p, 1080p or the native size.

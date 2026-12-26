@@ -333,6 +333,65 @@ def part_net():
     elo('a', 'kick', net('a')['id'], next(p['id'] for p in st('a')['peers'] if p['name'] == 'Cid')); time.sleep(1)
     result('kicked by all at once', ping_to('b', 'c') == 0 and ping_to('a', 'c') == 0 and net('c')['state'] == 'out' and len(st('b')['peers']) == 1)
     elo('b', 'leave', net('b')['id']); time.sleep(.7); result('leaving is noticed', not st('b')['nets'] and not st('a')['peers'])
+def pr(s, n): return next((p for p in st(s)['peers'] if p['name'] == n), {'up': False, 'id': '', 'bridge': '', 'via': '', 'hint': ''})
+def until(f, t=20):
+    t0 = time.time()
+    while time.time() - t0 < t:
+        if f(): return round(time.time() - t0, 1)
+        time.sleep(.1)
+def both(via): return pr('b', 'Cid')['via'] == via == pr('c', 'Bob')['via']
+def far(carry=True, hard=False):
+    # nothing gets from Bob to Cid, or both sit behind a hard NAT: only a friend that agrees can join them
+    H = {'nat': 'hard', 'pcfw': 1}
+    if hard: three(B=H, C=H)
+    else:
+        three()
+        for x, y in ('bc', 'cb'): nft('r' + x, f"table inet wall {{ chain f {{ type filter hook forward priority -5; ip daddr {WAN[y]} drop\n}}\n}}")
+    if carry: elo('a', 'carry', '1')
+    join('b'); join('c'); t = until(lambda: all(pr('a', n)['up'] for n in ('Bob', 'Cid')), 70); result('the owner reaches both', t is not None, f'{t}s')
+    if carry: t = until(lambda: both('bridge'), 30); result('the bridge opens', t is not None, f'{t}s')
+    return st('c')['ip']
+def part_bridge(hard=False):
+    far(False, hard); time.sleep(3)
+    until(lambda: not hard or pr('b', 'Cid')['hint'] == 'both_hard', 35); result('nobody helps without being asked', not st('a')['carry'] and not pr('b', 'Cid')['up'] and (not hard or pr('b', 'Cid')['hint'] == 'both_hard'), pr('b', 'Cid')['hint'])
+    elo('a', 'carry', '1'); t = until(lambda: both('bridge')); result('a friend carries', t is not None and pr('b', 'Cid')['bridge'] == 'Ana' == pr('c', 'Bob')['bridge'], f"{t}s {pr('b', 'Cid')}")
+    result('ping over the bridge', ping_to('b', 'c') == 2 == ping_to('c', 'b')); ip = st('c')['ip']
+    result('large packets too', ns('pb', f'ping -c5 -i.1 -W2 -s1200 {ip}', ok=False).count('bytes from') == 5 == ns('pb', f'ping -c5 -i.1 -W2 -s8000 {ip}', ok=False).count('bytes from'))
+    result('the one in the middle knows that it helps', st('a')['carrying'] == 2, str(st('a')['carrying']))
+    B, C = Win('b'), Win('c'); id = lambda s, n: pr(s, n)['id']
+    result('chat over the bridge', B.ask('say ' + id('b', 'Cid') + ' oi') == 'ok' and bool(C.until(lambda w: 'oi' in w.texts())))
+    result('no public address of a friend in the status', not any(x in json.dumps(st(s)['peers']) for s in 'abc' for x in WAN.values()))
+    if exe('a') == ELOD: # not one readable byte reaches the PC in the middle, and it gives no way into itself
+        bg('pa', 'python3 -m http.server 8000', 'h.log'); time.sleep(.4); result('no way into the PC in the middle', 'open' not in ns('pb', f"""python3 -c "import socket
+try: socket.create_connection(('{st('a')['ip']}',8000),1); print('open')
+except Exception: print('shut')" """))
+    elo('c', 'allow', 'tcp/5001'); bg('pc', f"""python3 -c "import socket
+s=socket.create_server(('{ip}',5001));c,_=s.accept();n=0
+while 1:
+    d=c.recv(1<<20)
+    if not d: break
+    n+=len(d)
+print(n)" """, 'sink.log'); time.sleep(.4)
+    ns('pb', f"""python3 -c "import socket,time
+s=socket.create_connection(('{ip}',5001));e=time.time()+5;b=bytes(1<<18)
+while time.time()<e: s.sendall(b)
+s.close()" """); time.sleep(1); n = int(open(f'{T}/sink.log').read() or 0); result('moves data', n > 20_000_000, f'{n * 8 / 5e6:.0f} Mbit/s'); result('still on the bridge', both('bridge'))
+def part_bridge_hard(): part_bridge(True)
+def part_bridge_ends():
+    far()
+    elo('a', 'carry', '0'); t = until(lambda: not pr('b', 'Cid')['up'] and not pr('c', 'Bob')['up'], 8); result('turned off, it stops at once', t is not None, f'{t}s')
+    elo('a', 'carry', '1'); t = until(lambda: both('bridge')); result('and on again', t is not None, f'{t}s')
+    elo('a', 'quit'); t = until(lambda: not pr('b', 'Cid')['up'] and not pr('c', 'Bob')['up'], 8); result('the bridge leaves', t is not None, f'{t}s')
+    time.sleep(.8); start('a', keep=True); t = until(lambda: both('bridge'), 40); result('it comes back, still willing', st('a')['carry'] and t is not None and ping_to('b', 'c') == 2, f'{t}s')
+    elo('c', 'quit'); t = until(lambda: pr('b', 'Cid')['hint'] == 'left', 5); result('goodbye over the bridge', t is not None, f'{t}s')
+    time.sleep(.8); start('c', keep=True); t = until(lambda: both('bridge'), 40); result('back again', t is not None, f'{t}s')
+def part_bridge_direct():
+    ip = far()
+    # the way opens: the direct path takes over and nothing breaks
+    q = sp.Popen(f'exec ip netns exec pb ping -i.1 -w25 {ip}', shell=True, text=True, stdout=sp.PIPE); time.sleep(2)
+    for x in 'bc': ns('r' + x, 'nft delete table inet wall')
+    t = until(lambda: both('IPv4'), 60); out = q.communicate()[0]; lost = int(re.search(r'(\d+) packets transmitted, (\d+)', out).group(1)) - out.count('bytes from')
+    result('a direct path takes over', t is not None and both('IPv4') and ping_to('b', 'c') == 2, f"{t}s, {lost} pings lost"); result('without a gap', lost < 12, str(lost))
 def part_lossy():
     # one packet in seven gets lost: the lists and what each Elo can do arrive all the same
     three()

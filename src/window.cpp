@@ -362,6 +362,14 @@ static QString why(const QString &h)
     return T("Offline", "Offline");
 }
 
+// how a connected friend is reached, in a word or two
+static QString way(const QJsonObject &p)
+{
+    QString v = p["via"].toString();
+    return v == "bridge" ? T("through ", "por ") + p["bridge"].toString() : v == "LAN" ? T("local network", "rede local") : v;
+}
+static QString ask_help() { return T("A friend connected to both can join them: Settings, Network, Help friends connect.", "Um amigo conectado aos dois pode fazer a ponte: Configurações, Rede, Ajudar amigos a se conectar."); }
+
 // ---------------------------------------------------------------- widgets
 #include "photo_ui.h"
 
@@ -594,7 +602,7 @@ public:
             int tw = QFontMetrics(o.font).horizontalAdvance(t), w = right - x - tw - (tw ? 10 : 0), h = o.fontMetrics.height(), y = r.center().y() - h + 1;
             put(QRect(right - tw, r.top(), tw + 1, r.height()), o.font, look::soft, t);
             put(QRect(x, y - 1, w, h), up ? bold : o.font, up ? look::text : look::soft, nm);
-            put(QRect(x, y + h, w, h), small, !up && hint == "both_hard" ? look::trouble : look::faint, up ? d["ip"].toString() + "  ·  " + d["via"].toString() : why(hint));
+            put(QRect(x, y + h, w, h), small, !up && hint == "both_hard" ? look::trouble : look::faint, up ? d["ip"].toString() + "  ·  " + way(d) : why(hint));
         } else
             put(QRect(r.left() + 20, r.top(), r.width() - 38 - d["room"].toInt(), r.height()), o.font, k == KAsk ? look::text : look::faint, d["text"].toString());
         g->restore();
@@ -971,7 +979,7 @@ public:
         auto *a = new Card, *b = new Card, *c = new Card;
         for (Card *x : {a, b, c}) x->in->setSpacing(3), v->addWidget(x);
         row(a, "ip", T("IPv4 address", "Endereço IPv4"), true), row(a, "ip6", T("IPv6 address", "Endereço IPv6"), true), row(a, "nets", T("Networks", "Redes"));
-        row(b, "via", T("Connection", "Conexão")), row(b, "addr", T("Real address", "Endereço real"), true), row(b, "inet", T("Internet", "Internet")), row(b, "ms", T("Delay", "Atraso"));
+        row(b, "via", T("Connection", "Conexão")), row(b, "path", T("Path", "Caminho")), row(b, "inet", T("Internet", "Internet")), row(b, "carry", T("Helps connect", "Ajuda a conectar")), row(b, "ms", T("Delay", "Atraso"));
         row(b, "speed", T("Right now", "Agora")), row(b, "total", T("Total", "Total"));
         row(c, "ver", T("Elo version", "Versão do Elo")), row(c, "mac", T("MAC address", "Endereço MAC"), true), row(c, "key", T("Public key", "Chave pública"), true), row(c, "shake", T("Keys renewed", "Chaves trocadas"));
         connect(ping, &QPushButton::clicked, this, [this] {
@@ -989,7 +997,7 @@ public:
             return;
         }
         bool up = p["up"].toBool(), on = s->now["on"].toBool();
-        QString none = "—", ver = p["ver"].toString(), addr = p["addr"].toString(), nat = p["nat"].toString();
+        QString none = "—", ver = p["ver"].toString(), nat = p["nat"].toString();
         QLocale l;
         avatar->showPeer(s, p);
         title->setText(called(p)), ping->setEnabled(up);
@@ -1002,8 +1010,11 @@ public:
         for (const auto &x : s->now["nets"].toArray()) if (x.toObject()["members"].toArray().contains(id)) in << x.toObject()["name"].toString();
         put("nets", in.isEmpty() ? none : in.join(", "));
         QString via = p["via"].toString();
-        put("via", !up ? none : via == "LAN" ? T("Direct, same local network", "Direta, na mesma rede local") : T("Direct, over ", "Direta, por ") + via);
-        put("addr", addr.isEmpty() ? none : addr, addr);
+        // the public address of a friend is not shown: windows end up in pictures
+        put("via", !up ? none : via == "bridge" ? T("Through ", "Por meio de ") + p["bridge"].toString() : T("Direct, PC to PC", "Direta, de PC a PC"));
+        put("path", !up ? p["hint"] == "both_hard" ? ask_help() : none : via == "bridge" ? T("Your friend carries it and cannot read it. Elo keeps looking for a direct path.", "Esse amigo leva os dados e não consegue ler. O Elo continua procurando um caminho direto.")
+            : via == "LAN" ? T("Same local network", "Mesma rede local") : via == "TCP" ? T("Internet, over TCP", "Internet, por TCP") : T("Internet, over ", "Internet, por ") + via);
+        put("carry", !p["carry"].isBool() ? !up ? none : T("needs Elo 0.11.1 there", "precisa do Elo 0.11.1 lá") : p["carry"].toBool() ? T("Yes, carries for others", "Sim, leva dados de outros") : T("No", "Não"));
         put("inet", nat.isEmpty() ? none : QStringList{p["net6"].toBool() ? T("IPv4 and IPv6", "IPv4 e IPv6") : T("no IPv6", "sem IPv6"),
             nat == "noudp" ? T("UDP blocked", "UDP bloqueado") : nat == "hard" ? T("hard NAT", "NAT difícil") : T("easy NAT", "NAT fácil")}.join("  ·  "));
         int ms = p["ms"].toInt(-1);
@@ -1445,7 +1456,8 @@ public:
     enum { General, Network, About };
     Service *s;
     QLineEdit *name = new QLineEdit, *port = new QLineEdit;
-    Switch *guard = new Switch, *lan = new Switch;
+    Switch *guard = new Switch, *lan = new Switch, *help = new Switch;
+    QLabel *helping = nullptr;
     Pick *proto = new Pick({"TCP + UDP", "TCP", "UDP"});
     QListWidget *list = new QListWidget;
     QLabel *msg = label("", look::trouble), *net = label("", look::faint, .92);
@@ -1470,6 +1482,11 @@ public:
     {
         static const QRegularExpression dash("\\s*[-\u2013]\\s*"), gap("[\\s,;]+");
         return t.replace(dash, "-").split(gap, Qt::SkipEmptyParts).join(',');
+    }
+    static QString helps(int n)
+    {
+        return n ? T("Friends using this PC now: ", "Amigos usando este PC agora: ") + QString::number(n)
+                 : T("Be the bridge of two who cannot connect.", "Ser a ponte de dois que não se conectam.");
     }
     static QHBoxLayout *option(const QString &t, const QString &sub, QWidget *w)
     {
@@ -1505,12 +1522,16 @@ public:
         auto *ph = new QHBoxLayout;
         ph->setSpacing(8), port->setPlaceholderText("25565, 7777-7780"), port->setMaxLength(300);
         ph->addWidget(port, 1), ph->addWidget(add);
-        list->setFixedHeight(92);
+        list->setFixedHeight(74);
         auto *pl = new QHBoxLayout;
         pl->setSpacing(8), pl->addWidget(list, 1), pl->addWidget(del, 0, Qt::AlignTop);
         pv->addWidget(proto), pv->addLayout(ph), pv->addWidget(msg), msg->hide(), pv->addLayout(pl);
         b->in->addWidget(ports);
         c->in->addLayout(option(T("Games on the network", "Jogos na rede"), T("Games find matches of friends by themselves.", "Os jogos acham sozinhos as partidas dos amigos."), lan));
+        auto *hl = option(T("Help friends connect", "Ajudar amigos a se conectar"), helps(0), help);
+        helping = qobject_cast<QLabel *>(hl->itemAt(0)->layout()->itemAt(1)->widget());
+        c->in->addSpacing(4), c->in->addLayout(hl), help->setAccessibleName(T("Help friends connect", "Ajudar amigos a se conectar"));
+        help->setToolTip(T("What they send each other uses your Internet, encrypted. You cannot read it.", "O que eles mandam um ao outro usa a sua internet, criptografado. Você não consegue ler."));
         auto *d = new Card;
         d->in->addLayout(option(T("Updates", "Atualizações"), T("Look for a new version when Elo opens.", "Procurar versão nova quando o Elo abre."), autoup));
         auto *uh = new QHBoxLayout;
@@ -1536,7 +1557,7 @@ public:
         auto *g = new Card, *h = new Card;
         auto *what = new QHBoxLayout, *sites = new QHBoxLayout;
         auto *what_is = new QVBoxLayout;
-        what_is->setSpacing(2), what_is->addStretch(), what_is->addWidget(label("Elo", look::text, 1.4, true)), what_is->addWidget(label(T("A private network between friends, with nobody in the middle.", "Uma rede privada entre amigos, sem ninguém no meio."), look::soft, .93)), what_is->addStretch();
+        what_is->setSpacing(2), what_is->addStretch(), what_is->addWidget(label("Elo", look::text, 1.4, true)), what_is->addWidget(label(T("A private network between friends, with no company in the middle.", "Uma rede privada entre amigos, sem empresa no meio."), look::soft, .93)), what_is->addStretch();
         what->setSpacing(14), what->addWidget(new Logo(52), 0, Qt::AlignVCenter), what->addLayout(what_is, 1), g->in->addLayout(what);
         auto *who = new QVBoxLayout;
         who->setSpacing(2), who->addWidget(label("Kxinha", look::text, 1, true)), who->addWidget(label(T("Creator and owner of the project", "Criador e dono do projeto"), look::soft, .93));
@@ -1560,6 +1581,7 @@ public:
         });
         connect(guard, &QAbstractButton::clicked, this, [this] { go(guard->isChecked() ? "open 1" : "open 0"); });
         connect(lan, &QAbstractButton::clicked, this, [this] { go(lan->isChecked() ? "lan 0" : "lan 1"); });
+        connect(help, &QAbstractButton::clicked, this, [this] { go(help->isChecked() ? "carry 0" : "carry 1"); });
         auto allow = [this] {
             QString t = ports_of(port->text());
             port->setFocus();
@@ -1632,6 +1654,8 @@ public:
         const QJsonObject &o = s->now;
         picture->setEnabled(o.contains("photo"));
         guard->set(!o["open"].toBool()), ports->setEnabled(guard->isChecked()), lan->set(o["lan"].toBool());
+        help->set(o["carry"].toBool()), help->setEnabled(o.contains("carry"));
+        if (QString t = helps(o["carrying"].toInt()); t != helping->text()) helping->setText(t), isVisible() ? fit() : void();
         QStringList l;
         for (const auto &a : o["allow"].toArray()) l << a.toString();
         if (l != list->property("have").toStringList() || !list->property("have").isValid()) {
@@ -1855,10 +1879,9 @@ public:
     {
         if (!p["up"].toBool()) return p["hint"] == "both_hard"
             ? T("Both routers change ports for every connection and there is no IPv6 on both sides.\nTurn IPv6 on in both routers, or ask one provider for a public IP address.",
-                "Os dois roteadores trocam a porta a cada conexão e não há IPv6 dos dois lados.\nAtive o IPv6 nos dois roteadores, ou peça um IP público a um dos provedores.") : QString();
+                "Os dois roteadores trocam a porta a cada conexão e não há IPv6 dos dois lados.\nAtive o IPv6 nos dois roteadores, ou peça um IP público a um dos provedores.") + "\n" + ask_help() : QString();
         QLocale l;
-        QString t = T("Direct and encrypted from end to end", "Direto e criptografado de ponta a ponta");
-        if (!p["addr"].toString().isEmpty()) t += "\n" + p["addr"].toString();
+        QString t = p["via"] == "bridge" ? T("Through ", "Por meio de ") + p["bridge"].toString() + T(", encrypted from end to end", ", criptografado de ponta a ponta") : T("Direct and encrypted from end to end", "Direto e criptografado de ponta a ponta");
         return t + "\n" + T("Received ", "Recebido ") + l.formattedDataSize(qint64(p["rx"].toDouble())) + ", " + T("sent ", "enviado ") + l.formattedDataSize(qint64(p["tx"].toDouble()));
     }
     void fill()

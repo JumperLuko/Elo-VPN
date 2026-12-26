@@ -683,7 +683,7 @@ public:
         QString nm = p.isEmpty() ? title->property("full").toString() : called(p);
         int ms = p["ms"].toInt(-1);
         title->setProperty("full", nm), title->setText(title->fontMetrics().elidedText(nm, Qt::ElideRight, qMax(80, width() - 158))), setWindowTitle(nm);
-        sub->setText(!up ? why(s->now["on"].toBool() ? p["hint"].toString() : "off") : T("Online", "Online") + "  ·  " + p["via"].toString() + (ms < 0 ? QString() : "  ·  " + (ms ? QString::number(ms) + " ms" : QString("< 1 ms"))));
+        sub->setText(!up ? why(s->now["on"].toBool() ? p["hint"].toString() : "off") : T("Online", "Online") + "  ·  " + way(p) + (ms < 0 ? QString() : "  ·  " + (ms ? QString::number(ms) + " ms" : QString("< 1 ms"))));
         none->setText(T("Only the two of you can read this.\nIt is gone when Elo closes.", "Só vocês dois leem isto.\nSome quando o Elo fecha."));
         pen->setPlaceholderText(can ? T("Message", "Mensagem") : up ? T("Your friend needs Elo 0.6.0", "Seu amigo precisa do Elo 0.6.0") : T("Your friend is offline", "Seu amigo está offline"));
         if (pen->isEnabled() != can) {

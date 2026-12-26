@@ -152,6 +152,11 @@ int main(int argc, char **argv)
         ok("the window grows when the line of the network does", st->net->height() > st->net->fontMetrics().height() * 3 / 2 && static_cast<QScrollArea *>(st->tabs->currentWidget())->verticalScrollBar()->maximum() == 0);
         a.s->now = was, emit a.s->changed();
     }
+    ok("helping friends is off until I say so", !st->help->isChecked() && !a.s->now["carry"].toBool());
+    st->help->click();
+    ok("the switch turns it on, and the friend knows", until([&] { return st->help->isChecked() && b.s->now["peers"].toArray()[0].toObject()["carry"].toBool(); }));
+    st->help->click();
+    ok("and off", until([&] { return !st->help->isChecked() && !b.s->now["peers"].toArray()[0].toObject()["carry"].toBool(); }));
     st->port->setText("25565"), st->add->click();
     ok("port allowed", until([&] { return st->list->count() == 1; }));
     auto row = [&](const char *t) { return until([&] { return st->list->count() == 1 && st->list->item(0)->text() == t; }); };

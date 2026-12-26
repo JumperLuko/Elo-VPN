@@ -192,6 +192,27 @@ def back():
         elo('b', 'off'); elo('b', 'on'); t0 = time.time(); r = wait_up(25); t.append(r and round(r[0], 1)); time.sleep(.5)
     result('off and on again', None not in t and max(t) < 6 and st('b')['port'] == port, f"{t} port {port} {st('b')['port']}")
     n = net('a'); elo('a', 'kick', n['id'], st('a')['peers'][0]['id']); time.sleep(1.5); result('removed friend is out', check_ping() == 0 and not st('b')['peers'] and net('b')['state'] == 'out')
+def bridge():
+    # three homes, and two of them cannot reach each other: Windows at the end of a bridge, and then as the bridge
+    pr = lambda s, n: next((p for p in st(s)['peers'] if p['name'] == n), {'up': False, 'via': '', 'bridge': ''})
+    def until(f, t):
+        t0 = time.time()
+        while time.time() - t0 < t:
+            if f(): return round(time.time() - t0, 1)
+            time.sleep(.3)
+    def wall(x, y):
+        for i, j in ((x, y), (y, x)): nft('r' + i, f"table inet wall {{ chain f {{ type filter hook forward priority -5; ip daddr {WAN[j]} drop\n}}\n}}")
+    def speed(frm, to): return ns('p' + frm, f"ping -c5 -i.1 -W2 -s1200 {st(to)['ip']}", ok=False).count('bytes from')
+    topo(E_, E_, E_); wall('b', 'c'); start('a', name='Ana'); start('b', name='Bob'); start('c', name='Cid')
+    for s in 'abc': ready(s)
+    elo('a', 'carry', '1'); elo('a', 'create', 'Ponte'); join('b'); join('c')
+    t = until(lambda: pr('b', 'Cid')['via'] == 'bridge' == pr('c', 'Bob')['via'], 40); result('Windows is reached over a bridge', t is not None and pr('b', 'Cid')['bridge'] == 'Ana', f"{t}s {pr('b', 'Cid')}")
+    n, w = speed('c', 'b'), win(f"ping -n 3 -w 2000 -l 1200 {st('c')['ip']}", ok=False).count('TTL='); result('ping both ways, large packets', n == 5 and w == 3, f'{n}/5 {w}/3')
+    for r_ in 'bc': ns('r' + r_, 'nft delete table inet wall')
+    t = until(lambda: pr('b', 'Cid')['via'] == 'IPv4' == pr('c', 'Bob')['via'], 40); result('a direct path takes over', t is not None and speed('c', 'b') == 5, f'{t}s')
+    elo('a', 'carry', '0'); elo('b', 'carry', '1'); elo('c', 'quit'); time.sleep(1); wall('a', 'c'); start('c', keep=True)
+    t = until(lambda: pr('a', 'Cid')['via'] == 'bridge' == pr('c', 'Ana')['via'], 45); n = speed('c', 'a'); result('Windows is the bridge', t is not None and pr('a', 'Cid')['bridge'] == 'Bob' and n == 5, f"{t}s ping {n}/5 {pr('a', 'Cid')}")
+    result('and knows it', st('b')['carrying'] == 2 and st('b')['carry'])
 def knock():
     # somebody calls all the time, also while the network card is being made; Windows Firewall would keep that away
     up(); port, t = st('b')['port'], []; win('Set-NetFirewallProfile -All -Enabled False')

@@ -18,7 +18,9 @@
  *      same time, from the very port WireGuard uses. That opens the way in
  *      both routers. The first address that answers becomes the path.
  * Harder networks get more: the IKE port on IPv6, many ports against guesses
- * when one NAT keeps changing ports, and TCP when UDP is blocked.
+ * when one NAT keeps changing ports, and TCP when UDP is blocked. When nothing
+ * opens, a friend that both are connected to can carry the packets, if that
+ * person turned it on: see "the bridge".
  */
 #include "os.h"
 #include "elo.h"
@@ -64,12 +66,13 @@
 #define COOKIE 0x2112A442u
 #define PROBE_LEN 56
 #define KEEPALIVE 25
+#define BRIDGE_HALF 1200 /* what one message of the bridge carries */
 
 enum { S_SEARCH, S_TRY, S_UP };
 #ifndef _WIN32
 enum { T_RAW4 = 1, T_RAW6, T_LISTEN, T_NL, T_SIG, T_HELPER, T_CTL, T_CLIENT, T_ALT, T_TLISTEN, T_TCP, T_RELAY, T_TUNNEL };
 #endif
-enum { V_RAW, V_ALT, V_TCP };
+enum { V_RAW, V_ALT, V_TCP, V_BRIDGE };
 
 struct cand { uint8_t kind; struct ep e; int64_t ok, bad; };
 /* Only the window ever decodes an image file. The service and friends see
@@ -81,6 +84,7 @@ struct photo {
     char hex[33];
 };
 static struct photo *mine_photo;
+struct half { uint16_t seq; uint8_t have, pad; uint16_t n[2]; uint8_t b[2][BRIDGE_HALF]; };
 struct peer {
     int used, state, nc, cur_kind, ms, bye, over_tcp;
     struct card card;
@@ -106,7 +110,13 @@ struct peer {
     uint16_t alt;        /* hard NAT: the local port that got through */
     struct ep alt_ep;
     int *alts, alt_at, list_at;
-    int relay, tc;       /* TCP mode: local socket towards WireGuard, connection */
+    int relay, tc;       /* TCP mode and bridge: local socket towards WireGuard, connection */
+    int carry, bridged;  /* it carries packets for others; it understands packets that come that way (0.11.1) */
+    int bridge, seen;    /* 1 + place of the friend that carries mine to this one, and of who brought the last */
+    int moving, had;     /* changing to a better path; a bridge worked before */
+    int64_t next_bridge, quiet, gone_at, carry_at;
+    uint16_t seq;
+    struct half *halves;
 };
 struct tconn { int fd, peer, up; int64_t born; int inlen, outlen, outat; uint8_t *in, *out; };
 struct echo { uint64_t token; int64_t at; long seq; };
@@ -138,7 +148,7 @@ static struct rule rules[MAX_RULES];
 static struct door doors[16];
 static char show_id[9];
 static int64_t show_at;
-static int nrules, fw_open, lan_on = 1, want_on = 1, is_on;
+static int nrules, fw_open, lan_on = 1, carry_on, want_on = 1, is_on;
 static uint8_t key[32], pub[32], my_id[4], my_mac[6];
 static uint32_t my_ip, my_under;
 static int in6_on; /* elo0 has its IPv6 address */
@@ -323,7 +333,7 @@ static int save_state(void)
     }
     fputs("key ", f);
     for (int i = 0; i < 32; i++) fprintf(f, "%02x", key[i]);
-    fprintf(f, "\nport %d\non %d\nopen %d\nlan %d\nname %s\n", port, want_on, fw_open, lan_on, my_name);
+    fprintf(f, "\nport %d\non %d\nopen %d\nlan %d\ncarry %d\nname %s\n", port, want_on, fw_open, lan_on, carry_on, my_name);
     if (mine_photo) fputs(photo_line(mine_photo), f);
     for (int i = 0; i < nrules; i++)
         for (int p = R_TCP; p <= R_UDP; p++) if (rules[i].proto & p) fprintf(f, "allow %s %d %d\n", p == R_TCP ? "tcp" : "udp", rules[i].lo, rules[i].hi);
@@ -365,6 +375,7 @@ static void load_state(void)
         else if (!strncmp(l, "on ", 3)) want_on = l[3] == '1';
         else if (!strncmp(l, "open ", 5)) fw_open = l[5] == '1';
         else if (!strncmp(l, "lan ", 4)) lan_on = l[4] == '1';
+        else if (!strncmp(l, "carry ", 6)) carry_on = l[6] == '1';
         else if (!strncmp(l, "name ", 5)) snprintf(my_name, sizeof my_name, "%.32s", l + 5), name_clean(my_name);
         else if (!strncmp(l, "pic ", 4) && !mine_photo) mine_photo = photo_read(l + 4);
         else if (!strncmp(l, "allow ", 6) && strlen(l) > 10) {
@@ -603,6 +614,8 @@ static int raw_send(const struct ep *to, const void *data, size_t len)
 }
 #endif
 static int tcp_frame(struct tconn *t, const void *p, int n);
+static void bridge_out(struct peer *b, struct peer *p, const uint8_t *d, int n);
+static void echo(struct peer *p);
 
 static void probe(struct peer *p, int type, const uint8_t txid[8], int via, int arg, const struct ep *to)
 {
@@ -615,6 +628,7 @@ static void probe(struct peer *p, int type, const uint8_t txid[8], int via, int 
     crypto_blake2b_keyed(b + 40, 16, p->kp, 32, b, 40);
     if (via == V_RAW) raw_send(to, b, sizeof b);
     else if (via == V_TCP) tcp_frame(&tcps[arg], b, sizeof b);
+    else if (via == V_BRIDGE) bridge_out(&peers[arg], p, b, sizeof b);
     else {
         struct sockaddr_storage d;
         socklen_t n = ep_sa(to, &d);
@@ -670,14 +684,42 @@ static void tcp_close_peer(struct peer *p)
 {
     for (int i = 0; i < MAX_TCP; i++) if (tcps[i].fd >= 0 && tcps[i].peer == (int)(p - peers)) tcp_close(i);
     if (p->relay >= 0) close(p->relay), p->relay = -1;
-    p->tc = -1, p->over_tcp = 0;
+    free(p->halves), p->halves = 0;
+    p->tc = -1, p->over_tcp = 0, p->bridge = p->seen = 0;
 }
+/* The local socket that WireGuard takes for the friend, when the packets go
+ * inside something else. */
+static int relay_open(struct peer *p, struct ep *l)
+{
+    struct sockaddr_in a = {.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
+    socklen_t al = sizeof a;
+    if (p->relay < 0) {
+        int big = 1 << 20;
+        p->relay = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
+        if (p->relay < 0) return -1;
+        bind(p->relay, (void *)&a, sizeof a);
+        setsockopt(p->relay, SOL_SOCKET, SO_RCVBUF, (void *)&big, sizeof big);
+        watch_fd(p->relay, T_RELAY, (unsigned)(p - peers), 0);
+    }
+    if (getsockname(p->relay, (void *)&a, &al)) return -1;
+    return ep_from_sa(l, &a);
+}
+static void relay_in(struct peer *p, const uint8_t *b, int n)
+{
+    struct sockaddr_in a = {.sin_family = AF_INET, .sin_port = htons(port), .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
+    if (p->relay >= 0) sendto(p->relay, (const void *)b, (size_t)n, MSG_DONTWAIT, (void *)&a, sizeof a);
+}
+/* connected, or only changing to a better path */
+static int online(const struct peer *p) { return p->state == S_UP || (p->state == S_TRY && p->moving); }
+/* still without a direct path: every method goes on, also while a bridge works */
+static int wants_path(const struct peer *p) { return p->state == S_SEARCH || (p->state == S_UP && p->bridge); }
 static void search(struct peer *p, int64_t burst)
 {
     /* without an address WireGuard does not try by itself: an attempt with no
      * path yet would make the real one wait 5 seconds */
     if (p->state != S_SEARCH) nl_wg_peer(if_wg, p->card.pub, 0, NL_NO_ADDR, 0), p->since = now;
-    if (p->state == S_UP) dirty = 1;
+    if (p->state == S_UP || p->moving) dirty = 1;
+    p->moving = 0, p->next_bridge = 0;
     p->state = S_SEARCH, p->first_ok = 0, p->ms = -1;
     for (int i = 0; i < p->nc; i++) p->cand[i].ok = p->cand[i].bad = 0;
     rnd(p->txid, 8);
@@ -695,11 +737,14 @@ static void wg_path(struct peer *p, const struct ep *e, int kind)
 {
     int r = nl_wg_peer(if_wg, p->card.pub, e, 0, 0);
     dbg("%s: trying %s (%d)", p->card.name, eps(e), r);
+    p->moving = p->state == S_UP; /* the friend does not go away meanwhile */
+    if (!p->bridge) p->quiet = now + 3000; /* what still comes over the bridge must not pull WireGuard back to it */
     p->cur = *e, p->cur_kind = kind, p->state = S_TRY, p->set_at = now, p->rx_set = p->rx;
     /* two handshakes that cross cancel each other: one side starts, the other
      * only does it when nothing came */
     p->kick = now + 2500;
-    if (memcmp(my_id, p->id, 4) < 0) wg_kick(p);
+    if (p->moving) p->kick = 0, echo(p); /* the keys are there already: one answer shows that the path works */
+    else if (memcmp(my_id, p->id, 4) < 0) wg_kick(p);
     next_wg = now + 150;
 }
 static int rank(const struct cand *c)
@@ -718,7 +763,7 @@ static void choose(struct peer *p)
         return;
     }
     if (p->alt) p->alt = 0, firewall();
-    if (p->over_tcp) tcp_close_peer(p);
+    if (p->over_tcp || p->bridge) tcp_close_peer(p);
     wg_path(p, &p->cand[best].e, p->cand[best].kind);
 }
 
@@ -743,17 +788,18 @@ static void on_probe(const uint8_t *b, int n, const struct ep *from, int via, in
     if (b[4] == 1) {
         probe(p, 2, b + 12, via, arg, from);
         p->bye = 0;
-        if (p->state == S_UP) return;
+        if (p->state == S_UP && !(p->bridge && via == V_RAW)) return;
         if (now + 20000 > p->burst) p->burst = now + 20000;
         if (p->next_ping > now + 500) p->next_ping = now + 500;
         if (via == V_RAW) {
             cand_add(p, K_SEEN, from);
             if (now - p->ping_back > 100) p->ping_back = now, ping(p, from);
         } else if (via == V_ALT) probe(p, 1, p->txid, V_ALT, arg, from);
+        else if (via == V_BRIDGE && p->state == S_SEARCH) probe(p, 1, p->txid, V_BRIDGE, arg, 0);
         return;
     }
     if (b[4] != 2 || memcmp(b + 12, p->txid, 8)) return;
-    if (p->state == S_UP && !p->over_tcp) return;
+    if (p->state == S_UP && !p->over_tcp && !p->bridge) return;
     if (via == V_RAW) {
         cand_add(p, K_SEEN, from);
         for (int i = 0; i < p->nc; i++) if (ep_eq(&p->cand[i].e, from)) {
@@ -761,7 +807,7 @@ static void on_probe(const uint8_t *b, int n, const struct ep *from, int via, in
             p->cand[i].ok = now;
         }
         if (!p->first_ok) p->first_ok = now;
-    } else if (via == V_ALT && p->state == S_SEARCH) {
+    } else if (via == V_ALT && wants_path(p)) {
         struct sockaddr_storage s;
         socklen_t sl = sizeof s;
         struct ep l;
@@ -777,21 +823,18 @@ static void on_probe(const uint8_t *b, int n, const struct ep *from, int via, in
 #endif
         p->alt = l.port;
         firewall();
+        if (p->bridge) tcp_close_peer(p);
         wg_path(p, &p->alt_ep, K_SEEN);
-    } else if (via == V_TCP && p->state == S_SEARCH) {
-        struct sockaddr_in a = {.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
-        socklen_t al = sizeof a;
+    } else if (via == V_TCP && wants_path(p)) {
         struct ep l;
-        if (p->relay < 0) {
-            p->relay = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
-            if (p->relay < 0) return;
-            bind(p->relay, (void *)&a, sizeof a);
-            watch_fd(p->relay, T_RELAY, (unsigned)(p - peers), 0);
-        }
-        if (getsockname(p->relay, (void *)&a, &al)) return;
-        a.sin_port = htons(ntohs(a.sin_port));
-        ep_from_sa(&l, &a);
-        tcps[arg].up = 1, p->tc = arg, p->over_tcp = 1;
+        if (relay_open(p, &l)) return;
+        tcps[arg].up = 1, p->tc = arg, p->over_tcp = 1, p->bridge = 0;
+        wg_path(p, &l, K_SEEN);
+    } else if (via == V_BRIDGE && p->state == S_SEARCH) {
+        struct ep l;
+        if (relay_open(p, &l)) return;
+        p->bridge = arg + 1;
+        dbg("%s: through %s", p->card.name, peers[arg].card.name);
         wg_path(p, &l, K_SEEN);
     }
 }
@@ -875,10 +918,7 @@ static void on_tcp(int i, uint32_t ev)
             on_probe(b, len, 0, V_TCP, i);
             if (t->peer < 0) goto gone;
             if (fresh) tcp_hello(i);
-        } else if (t->peer >= 0 && peers[t->peer].relay >= 0) {
-            struct sockaddr_in a = {.sin_family = AF_INET, .sin_port = htons(port), .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
-            sendto(peers[t->peer].relay, b, (size_t)len, MSG_DONTWAIT, (void *)&a, sizeof a);
-        }
+        } else if (t->peer >= 0) relay_in(&peers[t->peer], b, len);
         at += len + 2;
     }
     if (at) memmove(t->in, t->in + at, (size_t)(t->inlen - at)), t->inlen -= at;
@@ -1163,7 +1203,7 @@ static void on_helper(void)
 static int anyone(int up)
 {
     int n = 0;
-    for (int i = 0; i < MAX_PEERS; i++) if (peers[i].used && (peers[i].state == S_UP) == up) n++;
+    for (int i = 0; i < MAX_PEERS; i++) if (peers[i].used && online(&peers[i]) == up) n++;
     return n;
 }
 static int watched(void)
@@ -1363,17 +1403,105 @@ static void photo_tick(struct peer *p)
         p->send_at = now + 40;
     }
 }
+/* -------------------------------------------------------------- the bridge */
+/* Two friends that cannot reach each other, and a third one that both are
+ * connected to and that agreed to help. What goes over the bridge is what
+ * would go over the Internet: probes, and packets that WireGuard already
+ * encrypted for the other end. The one in the middle has no key to them. It
+ * sees who talks to whom and how much, and it can only lose them.
+ *   'X' to[4] seq[2] part data...    carry this
+ *   'Y' from[4] seq[2] part data...  this was carried
+ *   'x' to[4]                        I cannot
+ * part: 0 whole, 1 and 2 the halves of a packet that does not fit in one
+ * message of the tunnel. There is never a second bridge on the way. */
+#define BRIDGE_FIT (WG_MTU - 28 - 8)
+static struct peer *by_id(const uint8_t id[4])
+{
+    for (int i = 0; i < MAX_PEERS; i++) if (peers[i].used && !memcmp(peers[i].id, id, 4)) return &peers[i];
+    return 0;
+}
+static int beside_me(const struct peer *p) { return p->used && p->admitted && online(p) && !p->bridge; }
+static void bridge_out(struct peer *b, struct peer *p, const uint8_t *d, int n)
+{
+    uint8_t m[8 + BRIDGE_FIT] = {'X'};
+    if (!beside_me(b) || n < 1 || n > 2 * BRIDGE_HALF) return;
+    memcpy(m + 1, p->id, 4), p->seq++, m[5] = (uint8_t)(p->seq >> 8), m[6] = (uint8_t)p->seq;
+    int all = n > BRIDGE_FIT ? 2 : 1, a = all == 2 ? (n + 1) / 2 : n;
+    m[7] = all == 2, memcpy(m + 8, d, (size_t)a), ctl_send(b, m, (size_t)a + 8);
+    if (all == 2) m[7] = 2, memcpy(m + 8, d + a, (size_t)(n - a)), ctl_send(b, m, (size_t)(n - a) + 8);
+}
+static void bridge_carry(struct peer *p, uint8_t *b, int n)
+{
+    struct peer *d = by_id(b + 1);
+    if (carry_on && d && d != p && d->bridged && beside_me(p) && beside_me(d) && together(p, d)) {
+        b[0] = 'Y', memcpy(b + 1, p->id, 4), ctl_send(d, b, (size_t)n);
+        p->carry_at = d->carry_at = now;
+    } else if (now - p->gone_at > 500) {
+        b[0] = 'x', p->gone_at = now, ctl_send(p, b, 5);
+    }
+}
+static void bridge_search(struct peer *p)
+{
+    tcp_close_peer(p), search(p, 60000);
+}
+/* this friend carries nothing any more */
+static void bridge_lost(const struct peer *b)
+{
+    int at = (int)(b - peers) + 1;
+    for (int i = 0; i < MAX_PEERS; i++) if (peers[i].used && peers[i].bridge == at) bridge_search(&peers[i]);
+}
+static void bridge_in(struct peer *b, const uint8_t *m, int n)
+{
+    struct peer *p = by_id(m + 1);
+    const uint8_t *d = m + 8;
+    uint8_t whole[2 * BRIDGE_HALF];
+    int part = m[7];
+    if (!p || p == b || !p->admitted || !beside_me(b) || !together(p, b) || part > 2) return;
+    n -= 8;
+    if (part) {
+        uint16_t seq = (uint16_t)(m[5] << 8 | m[6]);
+        if (n > BRIDGE_HALF || (!p->halves && !(p->halves = calloc(8, sizeof *p->halves)))) return;
+        struct half *h = &p->halves[seq & 7];
+        if (h->seq != seq) h->have = 0, h->seq = seq;
+        memcpy(h->b[part - 1], d, (size_t)n), h->n[part - 1] = (uint16_t)n, h->have |= (uint8_t)part;
+        if (h->have != 3) return;
+        memcpy(whole, h->b[0], h->n[0]), memcpy(whole + h->n[0], h->b[1], h->n[1]);
+        d = whole, n = h->n[0] + h->n[1], h->have = 0;
+    }
+    if (n == PROBE_LEN && d[0] == MAGIC >> 24) { /* no packet of WireGuard starts like this */
+        on_probe(d, n, 0, V_BRIDGE, (int)(b - peers));
+        return;
+    }
+    struct ep l;
+    if (p->over_tcp || now < p->quiet || relay_open(p, &l)) return;
+    p->seen = (int)(b - peers) + 1;
+    relay_in(p, d, n);
+}
+/* asks up to four friends at a time to carry a probe; the first answer wins */
+static void bridge_try(struct peer *p)
+{
+    static int turn;
+    int n = 0;
+    for (int i = 0; i < MAX_PEERS && n < 4; i++) {
+        int at = (i + turn) % MAX_PEERS;
+        struct peer *b = &peers[at];
+        if (b == p || !b->carry || !beside_me(b) || !together(b, p)) continue;
+        probe(p, 1, p->txid, V_BRIDGE, at, 0);
+        if (++n == 4) turn = at + 1;
+    }
+}
+
 /* What this Elo is and has, how new the lists are that I share with this friend,
  * and how old the addresses of the members that I am still looking for. All of
  * it can get lost on the way: it is asked for until an answer shows that there
  * is nothing left to tell.
  *   'F' features how nets (id[8] version[4])... (member[4] stamp[4])... */
-enum { CHAT = 1, PHOTOS = 2, PHOTO_ID = 4, VOICE = 8, SCREEN = 16 };
+enum { CHAT = 1, PHOTOS = 2, PHOTO_ID = 4, VOICE = 8, SCREEN = 16, /* 32 is taken */ CARRY = 64, BRIDGED = 128 };
 enum { ASK = 1, MORE = 2 }; /* answer me; I just sent you something, ask again */
 static void about(struct peer *p, int how)
 {
     char v[] = "V?" ELO_VERSION;
-    uint8_t b[1150 + 16] = {'F', CHAT | PHOTOS | VOICE | SCREEN, (uint8_t)how};
+    uint8_t b[1150 + 16] = {'F', (uint8_t)(CHAT | PHOTOS | VOICE | SCREEN | BRIDGED | (carry_on ? CARRY : 0)), (uint8_t)how};
     int n = 4;
     v[1] = in6_on ? '6' : '4';
     ctl_send(p, v, sizeof v - 1);
@@ -1405,6 +1533,12 @@ static void on_about(struct peer *p, const uint8_t *b, int n)
     if (p->chat != (b[0] & CHAT)) p->chat = b[0] & CHAT, dirty = 1;
     if (p->voice != (b[0] & VOICE)) p->voice = b[0] & VOICE, dirty = 1;
     if (p->screen != (b[0] & SCREEN)) p->screen = b[0] & SCREEN, dirty = 1;
+    p->bridged = b[0] & BRIDGED;
+    if (p->carry != (b[0] & CARRY)) {
+        p->carry = b[0] & CARRY;
+        if (!p->carry) bridge_lost(p);
+        else for (int i = 0; i < MAX_PEERS; i++) peers[i].next_bridge = 0;
+    }
     int first = !p->photos && (b[0] & PHOTOS), changed = 0;
     p->photos = b[0] & PHOTOS;
     if (!p->photos) photo_forget(p), p->sending = 0;
@@ -1471,11 +1605,25 @@ static void client_send(struct client *c, const char *s);
 static struct peer *peer_find(const char *who);
 #include "voice.h"
 
+/* what WireGuard has for a friend that is not reached over UDP */
+static void relay_pump(struct peer *p)
+{
+    uint8_t d[2048];
+    struct sockaddr_in s;
+    socklen_t sl = sizeof s;
+    for (int m = 0; m < 64 && p->relay >= 0; m++) {
+        ssize_t r = recvfrom(p->relay, d, sizeof d, MSG_DONTWAIT, (void *)&s, &sl);
+        if (r <= 0) break;
+        if (s.sin_port != htons(port) || r > 2000) continue;
+        if (p->bridge) bridge_out(&peers[p->bridge - 1], p, d, (int)r);
+        else if (p->tc >= 0) tcp_frame(&tcps[p->tc], d, (int)r);
+    }
+}
 static void peer_drop(struct peer *p)
 {
     if (voice.peer == p) voice_end("lost", 'H');
-    photo_forget(p), chat_forget(p->id);
-    if (p->state == S_UP) ctl_send(p, "B", 1), usleep(30000);
+    photo_forget(p), chat_forget(p->id), bridge_lost(p);
+    if (p->state == S_UP) ctl_send(p, "B", 1), usleep(30000), relay_pump(p);
     alts_close(p, -1), tcp_close_peer(p);
     peer_kernel(p, 0);
     int had = p->alt;
@@ -1817,6 +1965,13 @@ static void ctl_in(uint32_t under, uint8_t *b, int n)
         photo_in(p, b, n);
     } else if (b[0] == 'F' && n >= 2) {
         on_about(p, b + 1, n - 1);
+    } else if (b[0] == 'X' && n > 8) {
+        bridge_carry(p, b, n);
+    } else if (b[0] == 'Y' && n > 8) {
+        bridge_in(p, b, n);
+    } else if (b[0] == 'x' && n == 5) {
+        struct peer *x = by_id(b + 1);
+        if (x && x->bridge == (int)(p - peers) + 1) bridge_search(x);
     } else if (b[0] == 'V') {
         on_version(p, b + 1, n - 1);
     } else if (b[0] == 'R' && n == 9 && on_echo(b + 1)) {
@@ -1845,6 +2000,7 @@ static void ctl_in(uint32_t under, uint8_t *b, int n)
         if (voice.peer == p) voice_end("lost", 0);
         p->bye = 1;
         chat_left(p->id);
+        bridge_lost(p);
         tcp_close_peer(p);
         search(p, 0);
         p->burst = now, p->next_ping = now + 15000;
@@ -1892,10 +2048,13 @@ static void wg_news(struct peer *p)
     if (p->state == S_TRY) {
         if (rx > p->rx_set && age < 185) {
             char l[80];
-            p->state = S_UP, p->up_at = now, p->hello_at = now + 2000, dirty = 1, p->bye = 0;
+            int moved = p->moving;
+            if (!moved) p->up_at = now;
+            p->state = S_UP, p->hello_at = now + 2000, dirty = 1, p->bye = p->moving = 0, p->had = !!p->bridge;
             alts_close(p, -1);
             if (p->kick) p->kick = 0, nl_wg_peer(if_wg, p->card.pub, 0, p->under, KEEPALIVE);
-            say("%s: connected, %s%s", p->card.name, p->over_tcp ? "TCP " : "", eps(&p->cur));
+            say("%s: connected, %s%s", p->card.name, p->bridge ? "bridge " : p->over_tcp ? "TCP " : "", p->bridge ? peers[p->bridge - 1].card.name : eps(&p->cur));
+            if (moved) return;
             sync_with(p), ask_soon(p);
             snprintf(l, sizeof l, "up %s\n", p->card.name);
             clients_event(l);
@@ -1909,7 +2068,12 @@ static void wg_news(struct peer *p)
             for (int i = 0; i < p->nc; i++) p->cand[i].bad = bad[i];
         }
     } else if (p->state == S_UP) {
-        if (e->port && !p->over_tcp && !ep_eq(e, &p->cur)) p->cur = *e, dirty = 1; /* WireGuard followed the friend */
+        if (e->port && !p->over_tcp && !ep_eq(e, &p->cur)) { /* WireGuard followed the friend */
+            int home = !e->v6 && e->a[0] == 127;
+            if (p->bridge && !home) say("%s: direct again, %s", p->card.name, eps(e)), tcp_close_peer(p), alts_close(p, -1), p->quiet = now + 3000, p->had = 0;
+            else if (home && !p->bridge) p->bridge = p->seen;
+            p->cur = *e, dirty = 1;
+        }
         /* Both sides count 25 seconds of silence again with every packet, so with
          * nothing to say it can be always the same one that speaks, and the
          * other hears nothing. An answer proves that the friend is there. */
@@ -1917,6 +2081,7 @@ static void wg_news(struct peer *p)
         if (now - p->rx_at > 70000) {
             say("%s: connection lost", p->card.name);
             if (p->alt) p->alt = 0, firewall();
+            bridge_lost(p);
             tcp_close_peer(p);
             search(p, 120000);
             for (int i = 0; i < MAX_PEERS; i++) /* another friend may know where it is now */
@@ -1985,6 +2150,7 @@ static int64_t peer_tick(struct peer *p)
         }
         if (p->ask_at && now >= p->ask_at) about(p, ASK), p->ask_gap *= 2, p->ask_at = p->ask_gap < 60000 ? now + p->ask_gap : 0;
         if (p->ask_at) SOON(p->ask_at);
+        if (p->bridge) goto look;
         if (!p->over_tcp || udp_dead || p->card.flags & F_NOUDP) return next;
         /* on TCP only because UDP was slow to open: look for a better path */
         if (now >= p->next_ping) {
@@ -2000,6 +2166,7 @@ static int64_t peer_tick(struct peer *p)
         if (p->kick) SOON(p->kick);
         return next;
     }
+look:
     if (p->first_ok) {
         if (now - p->first_ok >= 350) {
             choose(p);
@@ -2051,6 +2218,15 @@ static int64_t peer_tick(struct peer *p)
             p->next_tcp = now + step - wall() % step;
         }
         SOON(p->next_tcp);
+    }
+    /* A bridge takes the time of a friend: first a moment for a direct path,
+     * longer when there is hope for one. The search for it goes on after. */
+    if (ready && p->state == S_SEARCH && p->admitted && !p->bye) {
+        int64_t from = p->since + (p->had ? 0 : !udp || (hard && his) ? 3000 : 10000);
+        if (from < now) from = now;
+        if (p->next_bridge < from) p->next_bridge = from;
+        if (now >= p->next_bridge) bridge_try(p), p->next_bridge = now + (long_try ? 1500 : 30000);
+        SOON(p->next_bridge);
     }
     return next;
 }
@@ -2136,7 +2312,11 @@ static void net_down(void)
 {
     voice_end("lost", 'H');
     int told = 0; /* also who is just connecting: over there it may already be up */
-    for (int i = 0; i < MAX_PEERS; i++) if (peers[i].used && peers[i].state != S_SEARCH) ctl_send(&peers[i], "B", 1), told = 1;
+    for (int last = 0; last < 2; last++) { /* first who hears it over a bridge, while the bridge still listens */
+        for (int i = 0; i < MAX_PEERS; i++) if (peers[i].used && peers[i].state != S_SEARCH && (peers[i].bridge == 0) == last) ctl_send(&peers[i], "B", 1), told |= 1 << last;
+        if (is_on && told & 1 << last) usleep(20000);
+        for (int i = 0; i < MAX_PEERS; i++) if (peers[i].used) relay_pump(&peers[i]);
+    }
     if (is_on && told) usleep(60000); /* let the goodbye out */
     for (int i = 0; i < MAX_PEERS; i++) if (peers[i].used) {
         struct peer *p = &peers[i];
@@ -2259,7 +2439,7 @@ static void jstr(char *b, size_t cap, size_t *n, const char *s)
 }
 static const char *hint(const struct peer *p)
 {
-    if (p->state == S_UP) return "";
+    if (online(p)) return "";
     if (!ready) return "starting";
     if (!have4 && !have6) return "offline";
     if (p->bye) return "left";
@@ -2287,10 +2467,12 @@ static char *status(void)
     jstr(b, cap, &n, my_name);
     ADD("\",\"photo\":\"%s", mine_photo ? mine_photo->hex : "");
     ADD("\",\"ip6\":\"%s", in6_on ? ip6s(my_id) : "");
-    ADD("\",\"ip\":\"%s\",\"v4\":%s,\"v6\":%s,\"udp\":%s,\"nat\":\"%s\",\"map\":\"%s\",\"pin\":%s,\"port\":%d,\"open\":%s,\"lan\":%s,\"allow\":[",
+    int carrying = 0; /* friends that talk through this PC; a silent one says something every 25 s */
+    for (int i = 0; i < MAX_PEERS; i++) carrying += peers[i].used && peers[i].carry_at && now - peers[i].carry_at < 40000;
+    ADD("\",\"ip\":\"%s\",\"v4\":%s,\"v6\":%s,\"udp\":%s,\"nat\":\"%s\",\"map\":\"%s\",\"pin\":%s,\"port\":%d,\"open\":%s,\"lan\":%s,\"carry\":%s,\"carrying\":%d,\"allow\":[",
         ip4s(my_ip), have4 ? "true" : "false", have6 ? "true" : "false", udp_dead ? "false" : "true",
         !ready ? "" : have4 && ep_public(&local4) ? "none" : hard ? "hard" : "easy", map_how, pin_ok ? "true" : "false", port,
-        fw_open ? "true" : "false", lan_on ? "true" : "false");
+        fw_open ? "true" : "false", lan_on ? "true" : "false", carry_on ? "true" : "false", carrying);
     for (int i = 0; i < nrules; i++)
         ADD("%s\"%s/%d%s%.0d\"", i ? "," : "", rules[i].proto == R_BOTH ? "both" : rules[i].proto == R_TCP ? "tcp" : "udp", rules[i].lo, rules[i].hi > rules[i].lo ? "-" : "",
             rules[i].hi > rules[i].lo ? rules[i].hi : 0);
@@ -2326,21 +2508,26 @@ static char *status(void)
     first = 1;
     for (int i = 0; i < MAX_PEERS; i++) if (peers[i].used) {
         struct peer *p = &peers[i];
-        int up = p->state == S_UP;
+        int up = online(p);
         ADD("%s{\"id\":\"%02x%02x%02x%02x\",\"name\":\"", first ? "" : ",", p->id[0], p->id[1], p->id[2], p->id[3]);
         first = 0;
         jstr(b, cap, &n, p->card.name);
         ADD("\",\"photo\":\"%s", p->photo ? p->photo->hex : "");
         ADD("\",\"ip\":\"%s\",\"up\":%s,\"hint\":\"%s\",\"via\":\"%s\",\"ms\":%d,\"rx\":%llu,\"tx\":%llu,\"for\":%lld",
             ip4s(p->ip), up ? "true" : "false", hint(p),
-            !up ? "" : p->over_tcp ? "TCP" : p->cur.v6 ? "IPv6" : !ep_public(&p->cur) ? "LAN" : "IPv4",
+            !up ? "" : p->bridge ? "bridge" : p->over_tcp ? "TCP" : p->cur.v6 ? "IPv6" : !ep_public(&p->cur) ? "LAN" : "IPv4",
             up ? p->ms : -1, (unsigned long long)p->rx, (unsigned long long)p->tx, up ? (long long)(now - p->up_at) / 1000 : 0LL);
-        ADD(",\"addr\":\"%s\"", up && !p->over_tcp ? eps(&p->cur) : "");
+        /* The public address of a friend stays here: windows end up in
+         * pictures. One of the local network says nothing to others. */
+        ADD(",\"addr\":\"%s\",\"bridge\":\"", up && !p->over_tcp && !p->bridge && !ep_public(&p->cur) ? eps(&p->cur) : "");
+        if (up && p->bridge) jstr(b, cap, &n, peers[p->bridge - 1].card.name);
+        ADD("\"");
         /* for the properties of the friend */
         int net6 = 0;
         for (int k = 0; k < p->card.n; k++) if (p->card.c[k].kind == K_V6) net6 = 1;
         ADD(",\"ip6\":\"%s\",\"ver\":\"%s\",\"net6\":%s,\"nat\":\"%s\",\"shake\":%lld", p->in6 ? ip6s(p->id) : "", p->ver, net6 ? "true" : "false",
             !p->card.n ? "" : p->card.flags & F_NOUDP ? "noudp" : p->card.flags & F_HARD ? "hard" : "easy", up && p->w_hs ? (long long)(wall() / 1000 - p->w_hs) : -1LL);
+        ADD(",\"carry\":%s", !*p->ver || !p->bridged ? "null" : p->carry ? "true" : "false"); /* null: too old for that */
         ADD(",\"voice\":%s,\"screen\":%s", p->admitted && p->voice ? "true" : "false", p->chat && p->screen ? "true" : "false");
         ADD(",\"chat\":%s,\"unread\":%d", p->chat ? "true" : "false", chat_unread(p->id));
         ADD(",\"mac\":\"%02x:%02x:%02x:%02x:%02x:%02x\",\"key\":\"", p->mac[0], p->mac[1], p->mac[2], p->mac[3], p->mac[4], p->mac[5]);
@@ -2633,6 +2820,9 @@ static void command(struct client *c, char *l)
         *(*l == 'o' ? &fw_open : &lan_on) = v;
         save_state();
         if (is_on && firewall()) err = "firewall";
+    } else if (!strcmp(l, "carry")) {
+        carry_on = *arg == '1', save_state();
+        for (int i = 0; i < MAX_PEERS; i++) if (peers[i].used && peers[i].state == S_UP) about(&peers[i], 0), ask_soon(&peers[i]);
     } else if (!strcmp(l, "allow") || !strcmp(l, "deny")) {
         struct rule r[MAX_RULES], old[MAX_RULES];
         int k = parse_rules(arg, r), n = nrules;
@@ -2747,7 +2937,7 @@ static int64_t tick(void)
         for (int i = 0; i < MAX_PEERS; i++) if (peers[i].used) {
             int64_t t = peer_tick(&peers[i]);
             if (peers[i].state == S_TRY) trying = 1;
-            else if (peers[i].state == S_UP) up = 1;
+            else if (peers[i].state == S_UP) up = 1, searching |= !!peers[i].bridge;
             else searching = 1;
             SOON(t);
         }
@@ -2946,7 +3136,7 @@ int main(int argc, char **argv)
             fprintf(stderr, "usage: elod [--stay] [-v]           run the service\n"
                             "       elod status | on | off | name TEXT | open 0|1 | lan 0|1 | create NAME | paste CODE\n"
                             "            leave NET | rename NET NAME | reinvite NET | kick NET ID | admit NET ID | refuse NET ID\n"
-                            "            allow 25565 | allow tcp/80,8000-8010 | deny udp/7777 | retry | watch | quit\n"
+                            "            allow 25565 | allow tcp/80,8000-8010 | deny udp/7777 | carry 1 | retry | watch | quit\n"
                             "            ping NAME, or an address or id | say WHO TEXT\n"
                             "            verify SHA256SUMS SHA256SUMS.sig\n");
             return 2;
@@ -3048,15 +3238,7 @@ int main(int argc, char **argv)
                 break;
             }
             case T_RELAY: {
-                struct peer *p = &peers[a];
-                uint8_t d[2048];
-                struct sockaddr_in s;
-                socklen_t sl = sizeof s;
-                for (int m = 0; m < 64 && p->relay >= 0; m++) {
-                    ssize_t r = recvfrom(p->relay, d, sizeof d, MSG_DONTWAIT, (void *)&s, &sl);
-                    if (r <= 0) break;
-                    if (s.sin_port == htons(port) && p->tc >= 0 && r <= 2000) tcp_frame(&tcps[p->tc], d, (int)r);
-                }
+                relay_pump(&peers[a]);
                 break;
             }
             }
