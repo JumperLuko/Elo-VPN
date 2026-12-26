@@ -85,7 +85,7 @@ private:
 class Pace {
 public:
     int kbit, most;
-    Pace(int height, int fps) { most = int(height * qint64(height) * 16 / 9 * fps / 1000 / 8) + 2000, most = qBound(3000, most, 40000), kbit = qMin(4000, most); }
+    Pace(int height, int fps) { most = int(height * qint64(height) * 16 / 9 * fps / 1000 / 8) + 2000, most = qBound(3000, most, 40000), kbit = qMin(qMax(4000, most / 4), most); }
     void sent() { std::lock_guard<std::mutex> g(lock); flying.push_back(ticks()); }
     void answered()
     {
@@ -192,15 +192,16 @@ static Job::End watch_screen(const std::shared_ptr<ScreenJob> &job, int door, qu
     int shown = 0;
     qint64 sum = 0;
     QSize drawn;
+    QImage spare; // the one before, to be painted over
     Job::End r = Job::Broken;
     auto draw = [&] {
         int w, h;
         fit_picture(dec.width(), dec.height(), j.view_w, j.view_h, w, h);
         if (w < 2 || h < 2) return;
-        QImage i(w, h, QImage::Format_RGB32);
-        if (i.isNull() || !dec.draw(i.bits(), int(i.bytesPerLine()), w, h)) return;
+        if (spare.size() != QSize(w, h)) spare = QImage(w, h, QImage::Format_RGB32);
+        if (spare.isNull() || !dec.draw(spare.bits(), int(spare.bytesPerLine()), w, h)) return;
         drawn = QSize(j.view_w, j.view_h), j.w = dec.width(), j.h = dec.height();
-        { std::lock_guard<std::mutex> g(j.lock); j.image.swap(i); }
+        { std::lock_guard<std::mutex> g(j.lock); j.image.swap(spare); }
         if (!j.told.exchange(true)) QMetaObject::invokeMethod(qApp, [w = std::weak_ptr<ScreenJob>(job)] {
             if (auto k = w.lock()) { k->told = false; if (k->view) k->view->update(); }
         }, Qt::QueuedConnection);
@@ -365,7 +366,9 @@ public:
 class ShareDialog : public QDialog {
 public:
     std::function<void(Capture::Want, int height)> go;
-    Pick *size = new Pick({"720p", "1080p", T("Original", "Original")}), *speed = new Pick({"30 fps", "60 fps"});
+    static constexpr int Heights[] = {720, 1080, 4320}, Speeds[] = {15, 30, 60, 120};
+    Pick *size = new Pick({"720p", "1080p", T("Native", "Nativa")}), *speed = new Pick({"15 fps", "30 fps", "60 fps", "120 fps"});
+    QLabel *use = label("", look::soft, .93);
     QPushButton *yes = button("", true);
 #ifdef Q_OS_WIN
     QListWidget *list = new QListWidget;
@@ -383,7 +386,7 @@ public:
         v->setContentsMargins(18, 18, 18, 18), v->setSpacing(12);
         v->addWidget(label(T("%1 sees it after accepting. Everything goes straight to that PC, encrypted.", "%1 vê depois de aceitar. Tudo vai direto para esse PC, criptografado.").arg(who), look::soft, .95));
 #ifdef Q_OS_WIN
-        list->setViewMode(QListView::IconMode), list->setIconSize({168, 95}), list->setGridSize({188, 132}), list->setResizeMode(QListView::Adjust), list->setMovement(QListView::Static), list->setUniformItemSizes(true), list->setWordWrap(false), list->setTextElideMode(Qt::ElideRight), list->setMinimumHeight(286);
+        list->setViewMode(QListView::IconMode), list->setIconSize({168, 95}), list->setGridSize({188, 132}), list->setResizeMode(QListView::Adjust), list->setMovement(QListView::Static), list->setUniformItemSizes(true), list->setWordWrap(false), list->setTextElideMode(Qt::ElideRight), list->setMinimumHeight(146);
         all = Capture::targets();
         for (const auto &t : all) {
             QPixmap m(168, 95);
@@ -402,12 +405,12 @@ public:
         if (list->count()) list->setCurrentRow(0);
 #endif
         auto *c = new Card;
-        auto *row = new QHBoxLayout;
-        c->in->addWidget(label(T("Picture", "Imagem"), look::text, 1, true));
-        row->setSpacing(8), row->addWidget(size, 3), row->addWidget(speed, 2), c->in->addLayout(row);
+        c->in->addWidget(label(T("Picture", "Imagem"), look::text, 1, true)), c->in->addWidget(size), c->in->addWidget(speed), c->in->addWidget(use);
         c->in->addSpacing(4), v->addWidget(c);
         size->g->button(qBound(0, file().value("screen/size", 1).toInt(), 2))->setChecked(true);
-        speed->g->button(qBound(0, file().value("screen/speed", 0).toInt(), 1))->setChecked(true);
+        int fps = file().value("screen/fps", file().value("screen/speed", 0).toInt() ? 60 : 30).toInt(); // screen/speed is from before 0.11.0
+        speed->g->button(qMax(0, int(std::find(std::begin(Speeds), std::end(Speeds), fps) - Speeds) % 4))->setChecked(true);
+        connect(speed->g, &QButtonGroup::idClicked, this, &ShareDialog::fill);
         bool with = file().value("screen/sound", true).toBool();
 #ifdef Q_OS_WIN
         auto *h = new QHBoxLayout;
@@ -416,7 +419,7 @@ public:
         h->setSpacing(14), h->addLayout(l, 1), h->addWidget(sound, 0, Qt::AlignVCenter), c->in->addLayout(h);
         sound->set(with);
         connect(sound, &QAbstractButton::clicked, this, [this] { sound->set(!sound->isChecked()); });
-        resize(620, 560);
+        resize(620, fits(this, 617));
 #else
         c->in->addWidget(label(T("Sound", "Som"), look::text, 1, true)), c->in->addWidget(sound);
         sound->setAccessibleName(T("Sound", "Som")), sound->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
@@ -435,6 +438,9 @@ public:
     }
     void fill()
     {
+        const QString uses[] = {T("Light, for texts and slides.", "Leve, para textos e apresentações."), T("Good for almost everything.", "Bom para quase tudo."), T("Smooth, for videos and games.", "Fluido, para vídeos e jogos."),
+                                T("For games, on a screen of 120 Hz or more.", "Para jogos, em tela de 120 Hz ou mais.")};
+        use->setText(uses[speed->g->checkedId()]);
 #ifdef Q_OS_WIN
         int at = list->currentRow();
         yes->setText(T("Share", "Compartilhar")), yes->setEnabled(at >= 0 && !list->selectedItems().isEmpty());
@@ -452,7 +458,7 @@ public:
     void done_()
     {
         Capture::Want w;
-        w.fps = speed->g->checkedId() ? 60 : 30;
+        w.fps = Speeds[speed->g->checkedId()];
 #ifdef Q_OS_WIN
         if (!yes->isEnabled()) return;
         const auto &t = all[size_t(list->currentRow())];
@@ -462,9 +468,9 @@ public:
         w.sound = sound->currentData().toString();
         file().setValue("screen/sound", !w.sound.isEmpty());
 #endif
-        file().setValue("screen/size", size->g->checkedId()), file().setValue("screen/speed", speed->g->checkedId());
+        file().setValue("screen/size", size->g->checkedId()), file().setValue("screen/fps", w.fps);
         auto f = go;
-        int height = QList<int>{720, 1080, 4320}[size->g->checkedId()];
+        int height = Heights[size->g->checkedId()];
         accept();
         if (f) f(w, height);
     }

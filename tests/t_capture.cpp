@@ -1,4 +1,5 @@
-// What Capture brings on a real desktop: t_capture SECONDS SOUND PICTURE.png
+// What Capture brings on a real desktop: t_capture SECONDS SOUND PICTURE.png [TARGET]
+// FPS=120 asks for that many pictures a second.
 // Prints what came. Run it on a desktop of its own, such as one that exists only
 // inside a container.
 #include "../src/capture.h"
@@ -12,7 +13,7 @@ int main(int argc, char **argv)
     int seconds = argc > 1 ? atoi(argv[1]) : 3;
     std::unique_ptr<Capture> c(Capture::make());
     Capture::Want w;
-    w.fps = 60, w.sound = argc > 2 ? argv[2] : "";
+    w.fps = qEnvironmentVariableIsSet("FPS") ? qEnvironmentVariableIntValue("FPS") : 60, w.sound = argc > 2 ? argv[2] : "";
 #ifdef Q_OS_WIN
     for (const auto &t : Capture::targets()) printf("target %s \"%s\" %d x %d\n", t.window ? "window" : "screen", t.name.toUtf8().constData(), t.picture.width(), t.picture.height());
     auto all = Capture::targets();
@@ -33,7 +34,7 @@ int main(int argc, char **argv)
         printf("programs: %s\n", p.join(", ").toUtf8().constData()), fflush(stdout);
         QTimer::singleShot(seconds * 1000, &app, [&] { app.exit(0); });
         auto *t = new QTimer(&app);
-        QObject::connect(t, &QTimer::timeout, [&] { while (c->take(f, 0)) frames++; }), t->start(4);
+        QObject::connect(t, &QTimer::timeout, [&] { while (c->take(f, 0)) frames++; }), t->setTimerType(Qt::PreciseTimer), t->start(1);
     };
     QTimer::singleShot(seconds * 1000 + 30000, &app, [&] { printf("nothing happened\n"), app.exit(4); });
     c->start(w);

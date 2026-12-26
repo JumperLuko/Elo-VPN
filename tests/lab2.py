@@ -390,16 +390,17 @@ def part_talk():
     os.symlink(f'{d}/bob/got', f'{d}/ana/got')
     for p in reversed(q): print(p.communicate(timeout=100)[0], end='', flush=True); result('window ends well', p.returncode == 0)
     sh(f'rm -rf {d}')
-def part_screen(narrow=False):
+def part_screen(narrow=False, fast=False):
     # one shows the screen, the other watches it and reads how late it is
     up(); d = os.environ.get('TMPDIR', '/tmp') + f'/elo-screen.{os.getpid()}'; q = []
     if narrow: # a poor connection: 6 Mbit/s up, 25 ms each way, one packet in a hundred lost
         for r in ('ra', 'rb'): ns(r, 'tc qdisc add dev wan root netem rate 6mbit delay 25ms loss 1% limit 60')
     for s, who in (('b', 'bob'), ('a', 'ana')):
-        os.makedirs(f'{d}/{who}'); q.append(sp.Popen(f'exec ip netns exec p{s} env -u DISPLAY -u WAYLAND_DISPLAY {"NARROW=1" if narrow else ""} ASAN_OPTIONS=detect_leaks=0 LANG=en_US.UTF-8 HOME={d}/{who} XDG_CONFIG_HOME={d}/{who} QT_QPA_PLATFORM=offscreen {os.path.dirname(ELOD)}/t_screen {T}/{s}.sock {who} {d}/{who}', shell=True, text=True, stdout=sp.PIPE, stderr=sp.STDOUT))
+        os.makedirs(f'{d}/{who}'); q.append(sp.Popen(f'exec ip netns exec p{s} env -u DISPLAY -u WAYLAND_DISPLAY {"NARROW=1" if narrow else "FAST=1" if fast else ""} ASAN_OPTIONS=detect_leaks=0 LANG=en_US.UTF-8 HOME={d}/{who} XDG_CONFIG_HOME={d}/{who} QT_QPA_PLATFORM=offscreen {os.path.dirname(ELOD)}/t_screen {T}/{s}.sock {who} {d}/{who}', shell=True, text=True, stdout=sp.PIPE, stderr=sp.STDOUT))
     for p in reversed(q): print(p.communicate(timeout=100)[0], end='', flush=True); result('screen window ends well', p.returncode == 0)
     sh(f'rm -rf {d}')
 def part_slow(): part_screen(True)
+def part_fast(): part_screen(fast=True)
 def part_moved():
     # a new local address: the router keeps the old port for the old one, so
     # this PC gets another public port and the friend still calls the old one

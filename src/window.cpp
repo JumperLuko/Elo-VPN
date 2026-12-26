@@ -1534,15 +1534,12 @@ public:
             });
         }
         auto *g = new Card, *h = new Card;
-        auto *what = new QHBoxLayout, *who = new QHBoxLayout, *sites = new QHBoxLayout;
+        auto *what = new QHBoxLayout, *sites = new QHBoxLayout;
         auto *what_is = new QVBoxLayout;
         what_is->setSpacing(2), what_is->addStretch(), what_is->addWidget(label("Elo", look::text, 1.4, true)), what_is->addWidget(label(T("A private network between friends, with nobody in the middle.", "Uma rede privada entre amigos, sem ninguém no meio."), look::soft, .93)), what_is->addStretch();
         what->setSpacing(14), what->addWidget(new Logo(52), 0, Qt::AlignVCenter), what->addLayout(what_is, 1), g->in->addLayout(what);
-        auto *face = new Avatar(40);
-        face->name = "Kxinha";
-        auto *who_is = new QVBoxLayout;
-        who_is->setSpacing(2), who_is->addStretch(), who_is->addWidget(label("Kxinha", look::text, 1, true)), who_is->addWidget(label(T("Creator and owner of the project", "Criador e dono do projeto"), look::soft, .93)), who_is->addStretch();
-        who->setSpacing(12), who->addWidget(face, 0, Qt::AlignVCenter), who->addLayout(who_is, 1);
+        auto *who = new QVBoxLayout;
+        who->setSpacing(2), who->addWidget(label("Kxinha", look::text, 1, true)), who->addWidget(label(T("Creator and owner of the project", "Criador e dono do projeto"), look::soft, .93));
         sites->setSpacing(8), sites->addWidget(github, 1), sites->addWidget(gitlab, 1);
         h->in->addLayout(who), h->in->addSpacing(4), h->in->addLayout(sites);
         for (auto [w, to] : {std::pair{github, "https://github.com/Kxinha"}, std::pair{gitlab, "https://gitlab.com/kxinha"}}) {

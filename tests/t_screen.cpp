@@ -34,18 +34,33 @@ public:
             QImage i(made_w, made_h, QImage::Format_RGB32);
             QPainter g(&i);
             int16_t pcm[960];
+            QImage world; // FAST: as costly as a game, a rough ground that moves all the time
+            if (qEnvironmentVariableIsSet("FAST")) {
+                world = QImage(made_w * 2, made_h * 2, QImage::Format_RGB32);
+                std::vector<int> seed(64 * 64);
+                QRandomGenerator r(1);
+                for (int &x : seed) x = int(r.bounded(256));
+                for (int y = 0; y < world.height(); y++) for (int x = 0; x < world.width(); x++) {
+                    int v = 0;
+                    for (int s = 6, k = 1; s > 1; s--, k++) v += seed[size_t((y >> s) % 64 * 64 + (x >> s) % 64)] >> k;
+                    v = qMin(255, v + int(r.bounded(9)));
+                    world.setPixel(x, y, qRgb(v * 3 / 4, v, v / 2));
+                }
+            }
+            qint64 begin = ticks(), heard = 0;
             for (int n = 0; !stop; n++) {
                 qint64 now = ticks();
                 if (!frozen) {
-                    g.fillRect(i.rect(), QColor(30, 60, 90));
+                    if (world.isNull()) g.fillRect(i.rect(), QColor(30, 60, 90));
+                    else g.drawImage(0, 0, world, int(made_w / 2 * (1 + std::sin(n * .011))), int(made_h / 2 * (1 + std::cos(n * .0075))), made_w, made_h);
                     for (int k = 0; k < 40; k++) g.fillRect((k * 97 + n * 7) % made_w, 200 + (k * 53) % (made_h - 260), 60, 40, QColor::fromHsv(k * 9, 200, 220));
                     for (int b = 0; b < 32; b++) g.fillRect(b * made_w / 32, 0, made_w / 32, made_h / 10, (quint32(now) >> b) & 1 ? Qt::white : Qt::black);
                     put(i.constBits(), i.width(), i.height(), int(i.bytesPerLine()), false);
                 }
                 if (!n) QMetaObject::invokeMethod(qApp, [this] { ready(false); }, Qt::QueuedConnection);
                 for (int k = 0; k < 480; k++) pcm[k * 2] = pcm[k * 2 + 1] = int16_t(8000 * std::sin(.06 * (n * 480 + k)));
-                for (int k = 0; k < 1000 / w.fps / 10 && !w.sound.isEmpty(); k++) sound(pcm, 480);
-                QThread::msleep(ulong(qMax<qint64>(1, 1000 / w.fps - (ticks() - now))));
+                for (; heard < (ticks() - begin) / 10 && !w.sound.isEmpty(); heard++) sound(pcm, 480);
+                if (auto left = begin * 1000 + (n + 1) * 1000000ll / w.fps - ticks() * 1000; left > 0) QThread::usleep(ulong(left));
             }
         });
     }
@@ -58,7 +73,7 @@ std::vector<QString> Capture::programs() { return {"Firefox"}; }
 int main(int argc, char **argv)
 {
     QApplication app(argc, argv);
-    bool ana = !strcmp(argv[2], "ana"), narrow = qEnvironmentVariableIsSet("NARROW");
+    bool ana = !strcmp(argv[2], "ana"), narrow = qEnvironmentVariableIsSet("NARROW"), quick_ = qEnvironmentVariableIsSet("FAST");
     QStandardPaths::setTestModeEnabled(true), qputenv("ELO_SOCK", argv[1]);
     look::dress(app);
     Window w;
@@ -75,13 +90,42 @@ int main(int argc, char **argv)
     auto said = [&](const QString &t) { for (const ItemP &i : c.all[id]) if (!i->mine && i->text == t) return true; return false; };
     auto shot = [&](QWidget *x, const char *n) { if (qEnvironmentVariableIsSet("ELO_SCREEN_SHOT")) x->grab().save(qEnvironmentVariable("ELO_SCREEN_SHOT") + "/" + n + ".png"); };
     Capture::Want want;
-    want.fps = 30, want.sound = "*";
+    want.fps = quick_ ? 120 : 30, want.sound = "*";
+    if (ana && quick_) { // 1080p at 120 fps, for as long as the friend measures
+        c.share(id, want, 1080);
+        OK("offered at 120 fps", until([&] { return is("wait"); }));
+        OK("live", until([&] { return is("going") && c.mine && c.mine->job->kbit > 0; }, 15000));
+        until([&] { return said("measured"); }, 40000);
+        int fps = c.mine ? c.mine->job->rate.load() : 0;
+        OK("120 pictures a second go out", fps >= 108, QString("%1 fps, %2 kbit/s, %3 x %4").arg(fps).arg(c.mine ? c.mine->job->kbit.load() : 0).arg(c.mine ? c.mine->job->w.load() : 0).arg(c.mine ? c.mine->job->h.load() : 0));
+        k->live->findChild<QPushButton *>("halt")->click(), until([&] { return !alive; });
+        return bad;
+    }
     if (ana) {
         auto start = [&](int h = 1080) { c.share(id, want, h); return until([&] { return is("wait"); }) && c.mine; };
         k->screen_->click();
         ShareDialog *d = nullptr;
         for (auto *x : k->findChildren<QDialog *>()) if (auto *y = dynamic_cast<ShareDialog *>(x)) d = y;
         OK("the button asks what to share", d && d->isVisible() && d->sound->findText("Firefox", Qt::MatchContains) > 0);
+        auto names = [](Pick *p) { QStringList l; for (auto *b : p->g->buttons()) l << b->text(); return l.join(", "); };
+        OK("sizes and speeds", d && names(d->size) == "720p, 1080p, Native" && names(d->speed) == "15 fps, 30 fps, 60 fps, 120 fps", d ? names(d->size) + "; " + names(d->speed) : QString());
+        OK("1080p at 30 fps at first", d && d->size->g->checkedId() == 1 && d->speed->g->checkedId() == 1);
+        if (d) { // each one reaches the capture, and stays for the next time
+            auto real = d->go;
+            QList<int> asked;
+            bool stays = true;
+            for (int i : {0, 2, 3, 1}) {
+                ShareDialog one(k, "Bob");
+                one.go = [&](Capture::Want w, int) { asked << w.fps; };
+                one.speed->g->button(i)->click(), one.yes->click();
+                ShareDialog two(k, "Bob");
+                stays = stays && two.speed->g->checkedId() == i;
+            }
+            OK("what is chosen is what is asked for", asked == QList<int>({15, 60, 120, 30}) && stays);
+            ShareDialog::file().remove("screen/fps"), ShareDialog::file().setValue("screen/speed", 1);
+            OK("the choice from before 0.11.0 is kept", ShareDialog(k, "Bob").speed->g->checkedId() == 2);
+            ShareDialog::file().remove("screen/speed");
+        }
         if (d) shot(d, "share"), d->yes->click();
         OK("offered", until([&] { return is("wait"); }) && item()->mine && item()->screen == "screen sound");
         OK("nothing goes out before the yes", c.sharing() < 0 && !item()->job && k->live->isVisible());
@@ -141,6 +185,15 @@ int main(int argc, char **argv)
         std::sort(l.begin(), l.end());
         return l;
     };
+    if (quick_) {
+        view()->resize(1920, 1080), measure(9000); // the picture gets better step by step
+        auto l = measure(3000);
+        int fps = view() ? view()->j->rate.load() : 0;
+        OK("120 pictures a second arrive", fps >= 108, QString("%1 fps").arg(fps));
+        OK("and in time", l.size() > 50 && l[l.size() / 2] < 80, l.isEmpty() ? QString() : QString("half under %1 ms, 9 of 10 under %2 ms").arg(l[l.size() / 2]).arg(l[l.size() * 9 / 10]));
+        say("measured"), until([&] { return !view(); }, 8000);
+        return bad;
+    }
     if (narrow) {
         measure(4000);
         auto l = measure(12000);

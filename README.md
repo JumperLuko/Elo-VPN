@@ -33,7 +33,7 @@ There is no account, no company server that knows your network, and no relay tha
 
 ### Windows 10 and 11
 
-**[Download Elo for Windows (.zip)](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.10.1/elo-vpn-0.10.1-windows.zip)** or [get the installer directly (.exe)](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.10.1/elo-vpn-0.10.1-windows-setup.exe). Both downloads contain the same installer. You can also get them from [GitLab](https://gitlab.com/kxinha/Elo-VPN/-/tree/updates/v0.10.1).
+**[Download Elo for Windows (.zip)](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.11.0/elo-vpn-0.11.0-windows.zip)** or [get the installer directly (.exe)](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.11.0/elo-vpn-0.11.0-windows-setup.exe). Both downloads contain the same installer. You can also get them from [GitLab](https://gitlab.com/kxinha/Elo-VPN/-/tree/updates/v0.11.0).
 
 | System | Version installed |
 |---|---|
@@ -41,13 +41,13 @@ There is no account, no company server that knows your network, and no relay tha
 | Windows 10, version 1809 or later, 64-bit | x64 |
 | Windows 11, 64-bit | x64 |
 
-1. If you downloaded the ZIP, extract it first. Open `elo-vpn-0.10.1-windows-setup.exe`.
+1. If you downloaded the ZIP, extract it first. Open `elo-vpn-0.11.0-windows-setup.exe`.
 2. Confirm the administrator prompt to install the service and virtual network adapter. The installer chooses the right version automatically.
 3. Open Elo from the Start menu or the icon next to the clock. You can use it as a regular user. Leave Windows Firewall on.
 
 The installer has no Authenticode signature, so Windows SmartScreen may warn you about an unknown publisher. Check the file against the project's [signed release checksums](#updates) before continuing.
 
-To install silently, run `elo-vpn-0.10.1-windows-setup.exe /S` as administrator. To remove Elo, open **Settings → Apps → Elo → Uninstall**. The uninstaller lets you choose whether to delete your networks, friends and keys.
+To install silently, run `elo-vpn-0.11.0-windows-setup.exe /S` as administrator. To remove Elo, open **Settings → Apps → Elo → Uninstall**. The uninstaller lets you choose whether to delete your networks, friends and keys.
 
 <p align="center"><img src="docs/images/windows.png" width="640" alt="Elo on Windows 11 with a Linux friend, a chat and the offer to watch a screen"></p>
 
@@ -59,11 +59,11 @@ We tested Windows 10 22H2 (32-bit and 64-bit) and Windows 11 x64 against Linux. 
 |---|---|
 | Install or update | `curl -fsSL https://raw.githubusercontent.com/Kxinha/Elo-VPN/main/install.sh \| sh` |
 | Download from GitLab | `curl -fsSL https://gitlab.com/kxinha/Elo-VPN/-/raw/main/install.sh \| ELO_MIRROR=gitlab sh` |
-| A certain version | `curl -fsSL https://raw.githubusercontent.com/Kxinha/Elo-VPN/main/install.sh \| ELO_VERSION=0.10.1 sh` |
+| A certain version | `curl -fsSL https://raw.githubusercontent.com/Kxinha/Elo-VPN/main/install.sh \| ELO_VERSION=0.11.0 sh` |
 | Remove, keep networks and keys | `curl -fsSL https://raw.githubusercontent.com/Kxinha/Elo-VPN/main/install.sh \| sh -s -- uninstall` |
 | Remove everything | `curl -fsSL https://raw.githubusercontent.com/Kxinha/Elo-VPN/main/install.sh \| sh -s -- uninstall --purge` |
 
-The installer picks the package of your system, checks its SHA256, checks the signature of the release when OpenSSL 3 is present, and hands the package to your package manager. The packages are also in the updates folders on [GitHub](https://github.com/Kxinha/Elo-VPN/tree/updates/v0.10.1) and [GitLab](https://gitlab.com/kxinha/Elo-VPN/-/tree/updates/v0.10.1).
+The installer picks the package of your system, checks its SHA256, checks the signature of the release when OpenSSL 3 is present, and hands the package to your package manager. The packages are also in the updates folders on [GitHub](https://github.com/Kxinha/Elo-VPN/tree/updates/v0.11.0) and [GitLab](https://gitlab.com/kxinha/Elo-VPN/-/tree/updates/v0.11.0).
 
 | Package | Tested on |
 |---|---|
@@ -146,7 +146,7 @@ Show a friend your whole screen or a single program, with its sound. Open the ch
 
 <p align="center"><img src="docs/images/share.png" width="520" alt="Share screen dialog on Windows with the screen and an open program to choose from, the size of the picture and the sound switch"></p>
 
-1. Choose the size of the picture (720p, 1080p or the original one), 30 or 60 frames per second, and the sound.
+1. Choose the size of the picture (720p, 1080p or native), the frames per second (15, 30, 60 or 120) and the sound.
 2. On Windows, pick a screen or a program from the list. On Linux your desktop shows its own list after you press **Choose…**.
 3. Your friend gets the offer and clicks **Watch**. Nothing leaves your PC before that.
 
@@ -155,7 +155,8 @@ A red **Stop** button stays in the chat, and the main window shows that you are 
 Your friend watches in a window of its own. A double click, `F` or `F11` switches to full screen, `Esc` leaves it, `M` mutes the sound.
 
 - **Sound**: with a whole screen your friend hears everything the PC plays except Elo, so nobody hears their own voice back during a call. With one program on Windows, only that program. On Linux you choose between the whole PC, one program that is playing, or none.
-- **Quality**: Elo sends VP9 video and stereo Opus audio. It measures how far behind your friend is and adjusts the picture to the connection. A still screen uses almost no data. In the lab, 1080p at 30 frames per second arrived about 40 ms late.
+- **Quality**: Elo sends VP9 video and stereo Opus audio. It measures how far behind your friend is and adjusts the picture to the connection. A still screen uses almost no data. In the lab, 1080p arrived about 35 ms late at 30 frames per second, and about 11 ms late at 120 with a picture as busy as a game.
+- **120 frames per second**: made for games. The screen that is shown, and the one of your friend, need 120 Hz or more to make a difference. 1080p uses up to 33 Mbit/s of upload, and less when the connection does not have it. A PC that cannot keep up sends fewer frames instead of getting late. On Windows 11 24H2 or later Elo asks Windows for the full rate. On older versions it depends on how many frames Windows delivers.
 - **What it needs**: the picture is compressed by the processor, so it takes part of it on slow PCs. Windows 10 version 1903 or later, or Linux with Wayland, PipeWire and the screen sharing portal of the desktop. It was tested on KDE Plasma, GNOME and labwc. Sharing from X11 is not supported. Watching works everywhere.
 
 You can share with one friend at a time, and watch while you share.
@@ -311,7 +312,7 @@ Every update has a list of its files signed with a key that is only on the maint
 
 Elo checks GitHub and GitLab in parallel when you open the window. Either site can provide the update. Versions through 0.8.0 find 0.9.0 on the releases pages. Starting with 0.9.0, Elo checks the `updates` branch on both sites. To check manually, turn off automatic checks and use **Check now**.
 
-For manual verification, download [SHA256SUMS](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.10.1/SHA256SUMS) and [SHA256SUMS.sig](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.10.1/SHA256SUMS.sig) beside the package and run these commands on Linux.
+For manual verification, download [SHA256SUMS](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.11.0/SHA256SUMS) and [SHA256SUMS.sig](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.11.0/SHA256SUMS.sig) beside the package and run these commands on Linux.
 
 ```sh
 printf -- '-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEACCNkvNoRlGDDMkC3THKO9n6DkgBsJ7RmFPY1xqDcV5M=\n-----END PUBLIC KEY-----\n' > elo.pem
@@ -413,7 +414,7 @@ for arch in i686 x86_64; do
     "$arch-w64-mingw32-gcc" -O2 -s -static -o "build/win/$arch/wintool.exe" tests/wintool.c -lws2_32
 done
 export WINVMS=/path/to/Windows
-export WINSETUP="$PWD/dist/elo-vpn-0.10.1-windows-setup.exe"
+export WINSETUP="$PWD/dist/elo-vpn-0.11.0-windows-setup.exe"
 tests/winlab.sh win11 build easy ipv6 chat photo voice games protect inside6 back
 ```
 

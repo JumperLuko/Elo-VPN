@@ -49,7 +49,9 @@ struct VideoEncoder::State {
         cfg.g_w = unsigned(small.w), cfg.g_h = unsigned(small.h);
         cfg.g_timebase = {1, 1000};
         cfg.g_lag_in_frames = 0, cfg.g_error_resilient = 0, cfg.g_pass = VPX_RC_ONE_PASS;
-        cfg.g_threads = unsigned(std::clamp(cores() / 2, 1, 4));
+        // a large or fast picture may use more of the processor: at 120 fps there are 8 ms for each one
+        const bool heavy = int64_t(small.w) * small.h * fps > 100000000;
+        cfg.g_threads = unsigned(std::clamp(cores() / 2, 1, heavy ? 8 : 4));
         cfg.rc_end_usage = VPX_CBR, cfg.rc_target_bitrate = unsigned(kbit);
         cfg.rc_min_quantizer = 2, cfg.rc_max_quantizer = 54;
         cfg.rc_undershoot_pct = 50, cfg.rc_overshoot_pct = 50;
@@ -58,7 +60,7 @@ struct VideoEncoder::State {
         cfg.kf_mode = VPX_KF_DISABLED;
         if (vpx_codec_enc_init(&codec, vpx_codec_vp9_cx(), &cfg, 0)) return false;
         open = full = true;
-        int tiles = small.w >= 1900 ? 2 : small.w >= 900 ? 1 : 0;
+        int tiles = small.w >= 2500 && cfg.g_threads > 4 ? 3 : small.w >= 1900 ? 2 : small.w >= 900 ? 1 : 0;
         vpx_codec_control(&codec, VP8E_SET_CPUUSED, 9);
         vpx_codec_control(&codec, VP9E_SET_ROW_MT, 1);
         vpx_codec_control(&codec, VP9E_SET_TILE_COLUMNS, tiles);

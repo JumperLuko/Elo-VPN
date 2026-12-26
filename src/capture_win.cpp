@@ -27,6 +27,12 @@ struct DECLSPEC_UUID("A9B3D012-3DF2-4EE3-B8D1-8695F457D3C1") DxgiAccess : public
     virtual HRESULT STDMETHODCALLTYPE GetInterface(REFIID iid, void **p) = 0;
 };
 static const IID DxgiAccessId = {0xA9B3D012, 0x3DF2, 0x4EE3, {0xB8, 0xD1, 0x86, 0x95, 0xF4, 0x57, 0xD3, 0xC1}};
+// from newer headers: Windows 11 24H2 brings at most 60 pictures a second unless it is asked for more
+struct DECLSPEC_UUID("67C0EA62-1F85-5061-925A-239BE0AC09CB") CaptureInterval : public IInspectable {
+    virtual HRESULT STDMETHODCALLTYPE get_MinUpdateInterval(INT64 *) = 0; // in units of 100 ns
+    virtual HRESULT STDMETHODCALLTYPE put_MinUpdateInterval(INT64) = 0;
+};
+static const IID CaptureIntervalId = {0x67C0EA62, 0x1F85, 0x5061, {0x92, 0x5A, 0x23, 0x9B, 0xE0, 0xAC, 0x09, 0xCB}};
 static bool portuguese()
 {
     QByteArray l = qgetenv("LANG");
@@ -193,6 +199,8 @@ private:
         if (SUCCEEDED(r)) {
             ComPtr<cap::IGraphicsCaptureSession3> three; // Windows 11 can leave the yellow border out
             if (SUCCEEDED(session.As(&three))) three->put_IsBorderRequired(FALSE);
+            ComPtr<CaptureInterval> five; // half of the time between two pictures, so that none is missed
+            if (SUCCEEDED(session.Get()->QueryInterface(CaptureIntervalId, reinterpret_cast<void **>(five.GetAddressOf())))) five->put_MinUpdateInterval(qMax(10000, 5000000 / want.fps));
             r = session->StartCapture();
         }
         if (FAILED(r)) {
@@ -219,14 +227,17 @@ private:
         while (!stop) {
             qint64 now = clock.nsecsElapsed() / 1000;
             if (now < due) { Sleep(DWORD(std::clamp<qint64>((due - now) / 1000, 1, 15))); continue; }
-            due = qMax(due + gap, now - gap);
             if (window ? !IsWindow(window) : !GetMonitorInfoW(reinterpret_cast<HMONITOR>(want.target), &mi)) {
                 tell([this] { if (over) over(); });
                 break;
             }
             ComPtr<cap::IDirect3D11CaptureFrame> frame, next;
             while (SUCCEEDED(pool->TryGetNextFrame(&next)) && next) shut(frame.Get()), frame = next, next.Reset(); // the newest one
-            if (!frame) continue;
+            if (!frame) { // nothing new yet: look again soon, or a picture would wait for a whole turn
+                Sleep(want.fps > 60 ? 1 : 4);
+                continue;
+            }
+            due = qMax(due + gap, now - gap);
             ComPtr<dx::Direct3D11::IDirect3DSurface> surface;
             ComPtr<DxgiAccess> access;
             ComPtr<ID3D11Texture2D> texture;
@@ -263,8 +274,16 @@ private:
         ComPtr<ABI::Windows::Foundation::IClosable> c;
         if (u && SUCCEEDED(u->QueryInterface(__uuidof(ABI::Windows::Foundation::IClosable), reinterpret_cast<void **>(c.GetAddressOf())))) c->Close();
     }
-    // Sleep in steps of a millisecond instead of 16, only meanwhile
-    static void timeBegin() { if (auto f = look_up<UINT(WINAPI *)(UINT)>(L"winmm.dll", "timeBeginPeriod")) f(1); }
-    static void timeEnd() { if (auto f = look_up<UINT(WINAPI *)(UINT)>(L"winmm.dll", "timeEndPeriod")) f(1); }
+    // Sleep in steps of a millisecond instead of 16, only meanwhile. Windows 11
+    // forgets that, and slows a program down, when its windows are behind a
+    // game or minimized, which is how one shares a game.
+    static void timeBegin() { if (auto f = look_up<UINT(WINAPI *)(UINT)>(L"winmm.dll", "timeBeginPeriod")) f(1); awake(true); }
+    static void timeEnd() { if (auto f = look_up<UINT(WINAPI *)(UINT)>(L"winmm.dll", "timeEndPeriod")) f(1); awake(false); }
+    static void awake(bool on)
+    {
+        struct { ULONG version, control, state; } s{1, on ? 5u : 0u, 0}; // PROCESS_POWER_THROTTLING_STATE: execution speed 1, timer resolution 4
+        auto f = look_up<BOOL(WINAPI *)(HANDLE, int, LPVOID, DWORD)>(L"kernel32.dll", "SetProcessInformation");
+        if (f && !f(GetCurrentProcess(), 4 /* ProcessPowerThrottling */, &s, sizeof s) && on) s.control = 1, f(GetCurrentProcess(), 4, &s, sizeof s); // Windows 10 only knows the first
+    }
 };
 Capture *Capture::make() { return new WinCapture; }
