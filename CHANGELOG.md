@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.12.0
+
+- Every network has a group: a chat for all, a voice call for up to 8 people, and a shared screen that up to 8 friends can watch. The balloon and the phone are beside the name of the network. Everybody needs Elo 0.12.0.
+- A group call rings for who is online. Each one joins or declines, and can still come in later. It goes on when the one who started it leaves.
+- The sound of a shared screen can leave out the talk apps (Discord, Vesktop, Fluxer, Element and others like them), so that nobody there hears their own voice. This is the new default. It needs Windows 10 version 2004, or PipeWire on Linux.
+- A shared screen in a group is compressed once. A friend with a slow connection gets a lighter picture, and the others keep the full one.
+
 ## 0.11.1
 
 - A friend can now be a bridge. When two networks refuse every direct connection, another member connected to both carries the traffic, encrypted from end to end. Turn on Help friends connect in Settings, Network. It is off until you do, and the three PCs need Elo 0.11.1.

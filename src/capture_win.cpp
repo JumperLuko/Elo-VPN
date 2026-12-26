@@ -212,7 +212,9 @@ private:
             if (window) GetWindowThreadProcessId(window, &pid);
             listener = std::make_unique<ScreenSound>();
             listener->raw = [this](const int16_t *pcm, unsigned n) { sound(pcm, n); };
-            listener->listen(pid, !window);
+            if (window || want.sound != NoTalk) listener->listen(pid, !window);
+            else if (!listener->listen_quiet())
+                return tell([this] { if (failed) failed(T("Leaving out the talk apps needs Windows 10 version 2004 or later. Choose another sound.", "Deixar de fora os apps de conversa precisa do Windows 10 versão 2004 ou mais novo. Escolha outra opção de som.")); });
         }
         tell([this] { if (ready) ready(want.window); });
         ComPtr<ID3D11Texture2D> copy;

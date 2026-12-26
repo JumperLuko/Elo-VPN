@@ -151,6 +151,7 @@ public:
         waiting.push_back(done);
     }
     void speech(const QByteArray &tag, const QByteArray &frame) { put("audio " + tag + " " + frame.toHex() + "\n"); }
+    void group_speech(const QByteArray &frame) { put("gaudio " + frame.toHex() + "\n"); }
 signals:
     void phone(const QByteArray &line);
     void sound(const QByteArray &tag, const QByteArray &data);
@@ -159,6 +160,10 @@ signals:
     void pong(int seq, double ms);
     void chat(const QJsonObject &o);       // a message or a file, new or changed
     void wanted(const QString &peer);      // the person clicked the notice of a message
+    void group(const QJsonObject &o);      // a message to a whole network
+    void group_sound(const QString &peer, const QByteArray &data);
+    void group_watch(const QString &peer, quint16 port, const QByteArray &token); // wants to see my screen
+    void group_end(const QString &what, const QString &why);
 private:
     QByteArray in;
     QTimer retry;
@@ -318,6 +323,10 @@ private:
             else if (l.startsWith("chat {")) emit chat(QJsonDocument::fromJson(l.mid(5)).object());
             else if (l.startsWith("voice ")) emit phone(l);
             else if (l.startsWith("audio ") && l.size() > 31 && l[22] == ' ') emit sound(l.mid(6, 16), QByteArray::fromHex(l.mid(23)));
+            else if (l.startsWith("gaudio ") && l.size() > 16) emit group_sound(QString::fromLatin1(l.mid(7, 8)), QByteArray::fromHex(l.mid(16)));
+            else if (l.startsWith("group {")) emit group(QJsonDocument::fromJson(l.mid(6)).object());
+            else if (l.startsWith("gwatch ")) { auto w = l.split(' '); if (w.size() == 4) emit group_watch(QString::fromLatin1(w[1]), quint16(w[2].toInt()), QByteArray::fromHex(w[3])); }
+            else if (l.startsWith("gend ")) { auto w = l.split(' '); if (w.size() == 3) emit group_end(QString::fromLatin1(w[1]), QString::fromLatin1(w[2])); }
             else if (l.startsWith("open ")) emit wanted(QString::fromUtf8(l.mid(5)));
             else if (l.startsWith("pong ")) emit pong(l.split(' ').value(1).toInt(), l.split(' ').value(2).toDouble() / 1000);
             else if (!waiting.empty()) {
@@ -345,6 +354,10 @@ static QString problem(const QString &e)
     if (e == "firewall") return T("The system firewall refused the change.", "O firewall do sistema recusou a mudança.");
     if (e == "no_voice") return T("Voice calls need Elo 0.9.0 on both PCs.", "Chamadas precisam do Elo 0.9.0 nos dois PCs.");
     if (e == "no_screen") return T("Screen sharing needs Elo 0.10.0 on both PCs.", "Compartilhar a tela precisa do Elo 0.10.0 nos dois PCs.");
+    if (e == "nobody") return T("Nobody else is online with Elo 0.12.0 or later.", "Ninguém mais está online com o Elo 0.12.0 ou mais novo.");
+    if (e == "busy") return T("You are already in a call or sharing.", "Você já está em uma chamada ou compartilhando.");
+    if (e == "sharing") return T("Somebody is already showing the screen.", "Alguém já está mostrando a tela.");
+    if (e == "off") return T("You are disconnected", "Você está desconectado");
     if (e == "no_chat") return T("Your friend needs Elo 0.6.0 for this.", "Para isso, seu amigo precisa do Elo 0.6.0.");
     if (e == "gone") return T("This is no longer offered.", "Isto não está mais disponível.");
     if (e == "not_up") return T("This friend is not connected now.", "Este amigo não está conectado agora.");
@@ -381,6 +394,14 @@ public:
     {
         setFixedSize(30, 30), setToolTip(tip), setAccessibleName(tip), setCursor(Qt::PointingHandCursor);
     }
+    static void handset(QPainter &g)
+    {
+        QPainterPath p;
+        p.moveTo(-7, -8), p.lineTo(-3, -8), p.lineTo(-1.5, -3.5), p.lineTo(-4, -1.5);
+        p.quadTo(-2, 2, 1.5, 4), p.lineTo(3.5, 1.5), p.lineTo(8, 3), p.lineTo(8, 7);
+        p.cubicTo(7, 11, -11, -1, -7, -8);
+        g.drawPath(p);
+    }
     static void monitor(QPainter &g)
     {
         g.drawRoundedRect(QRectF(-8, -7, 16, 11), 2, 2), g.drawLine(QPointF(-3.5, 7.5), QPointF(3.5, 7.5)), g.drawLine(QPointF(0, 4), QPointF(0, 7.5));
@@ -394,14 +415,7 @@ public:
         g.translate(width() / 2., height() / 2.);
         g.setBrush(Qt::NoBrush), g.setPen(QPen(!isEnabled() ? look::faint : underMouse() ? look::text : look::soft, 1.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
         switch (what) {
-        case Phone: {
-            QPainterPath p;
-            p.moveTo(-7, -8), p.lineTo(-3, -8), p.lineTo(-1.5, -3.5), p.lineTo(-4, -1.5);
-            p.quadTo(-2, 2, 1.5, 4), p.lineTo(3.5, 1.5), p.lineTo(8, 3), p.lineTo(8, 7);
-            p.cubicTo(7, 11, -11, -1, -7, -8);
-            g.drawPath(p);
-            break;
-        }
+        case Phone: handset(g); break;
         case Mic:
             g.drawRoundedRect(QRectF(-3, -8, 6, 10), 3, 3);
             g.drawArc(QRectF(-6, -7, 12, 12), 180 * 16, 180 * 16);
@@ -538,18 +552,40 @@ public:
     static constexpr int Side = 14, Gap = 12, Foot = 8;
     using QStyledItemDelegate::QStyledItemDelegate;
     Service *service = nullptr;
-    std::function<void(QString)> chat;
+    QPointer<QTreeWidget> tree;
+    std::function<void(QString)> chat, call;
     mutable QElapsedTimer pressed;
+    // of a network: whether it has a group to talk with, and a call going on
+    static bool gathers(const QJsonObject &d) { return d["state"] == "member" && (d["group"].toObject()["can"].toInt() || news(d) || calls(d)); }
+    static int calls(const QJsonObject &d) { QJsonObject g = d["group"].toObject(); return int(g["who"].toArray().size()) + g["in"].toBool(); }
+    static int plus(const QJsonObject &d) { return d["mine"].toBool() ? 46 : 16; } // from the right edge to what is left of the plus
+    static constexpr int Spot = 32;
     static int news(const QJsonObject &d) { return d["unread"].toInt(); }
     static bool talks(const QJsonObject &d) { return (d["up"].toBool() && d["chat"].toBool()) || news(d); }
     bool editorEvent(QEvent *e, QAbstractItemModel *, const QStyleOptionViewItem &o, const QModelIndex &i) override
     {
-        if (e->type() != QEvent::MouseButtonRelease || i.data(Kind).toInt() != KPeer || !chat) return false;
+        if (e->type() != QEvent::MouseButtonRelease || !chat) return false;
         auto *m = static_cast<QMouseEvent *>(e);
         QJsonObject d = i.data(Data).toJsonObject();
+        if (i.data(Kind).toInt() != KPeer) return false;
         if (m->button() != Qt::LeftButton || !talks(d) || m->position().x() < o.rect.right() - Side - 48 || m->position().x() > o.rect.right() - Side) return false;
         pressed.start(), chat(d["id"].toString());
         return true;
+    }
+    // The icons of a network. Its line may have a widget over it (the plus), and
+    // then the list does not ask the delegate: so this looks at the list itself.
+    bool eventFilter(QObject *o, QEvent *e) override
+    {
+        if (e->type() != QEvent::MouseButtonRelease || !tree || o != tree->viewport()) return QStyledItemDelegate::eventFilter(o, e);
+        auto *m = static_cast<QMouseEvent *>(e);
+        QModelIndex i = tree->indexAt(m->position().toPoint());
+        if (!i.isValid() || i.data(Kind).toInt() != KNet || m->button() != Qt::LeftButton) return false;
+        QJsonObject d = i.data(Data).toJsonObject();
+        QRect r = tree->visualRect(i);
+        double x = r.right() - Side - plus(d) + 6 - m->position().x(); // the phone is the last one
+        if (!gathers(d) || x < 0 || x >= 2 * Spot || m->position().y() < r.top() + (i.row() ? Gap : 2)) return false;
+        pressed.start(), (x < Spot && d["group"].toObject()["can"].toInt() && call ? call : chat)(d["id"].toString());
+        return false; // the list goes on, and sees that this was not a click to close the network
     }
     static bool last(const QModelIndex &i) { return i.row() == i.model()->rowCount(i.parent()) - 1; }
     QSize sizeHint(const QStyleOptionViewItem &, const QModelIndex &i) const override
@@ -580,7 +616,15 @@ public:
             if (open) g->drawPolyline(QPolygonF{c + QPointF(-3.5, -1.75), c + QPointF(0, 1.75), c + QPointF(3.5, -1.75)});
             else g->drawPolyline(QPolygonF{c + QPointF(-1.75, -3.5), c + QPointF(1.75, 0), c + QPointF(-1.75, 3.5)});
             QString n = d["count"].toString();
-            int nw = QFontMetrics(small).horizontalAdvance(n), right = r.right() - (d["mine"].toBool() ? 46 : 16);
+            int nw = QFontMetrics(small).horizontalAdvance(n), right = r.right() - plus(d);
+            if (gathers(d)) {
+                double end = r.right() - plus(d) + 6;
+                bool busy = calls(d);
+                g->setBrush(Qt::NoBrush), g->setPen(QPen(busy ? look::online : hot ? look::text : look::soft, 1.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+                g->save(), g->translate(end - Spot / 2., r.center().y() + .5), Glyph::handset(*g), g->restore();
+                draw_chat(g, QPointF(end - Spot * 1.5, r.center().y() + .5), hot ? look::text : look::soft, news(d), o.font);
+                right -= 2 * Spot;
+            }
             put(QRect(right - nw, r.top(), nw + 1, r.height()), small, look::faint, n);
             put(QRect(r.left() + 34, r.top(), right - nw - 10 - r.left() - 34, r.height()), bold, look::text, d["name"].toString());
         } else if (k == KPeer) {
@@ -837,6 +881,11 @@ static QJsonObject friend_of(const Service *s, const QString &id)
     for (const auto &x : s->now["peers"].toArray()) if (x.toObject()["id"].toString() == id) return x.toObject();
     return {};
 }
+static QJsonObject net_of(const Service *s, const QString &id)
+{
+    for (const auto &x : s->now["nets"].toArray()) if (x.toObject()["id"] == id) return x.toObject();
+    return {};
+}
 static QString called(const QJsonObject &p) { return p["name"].toString().isEmpty() ? p["ip"].toString() : p["name"].toString(); }
 static QString millis(double ms) { return ms < 0 ? QString("—") : QLocale().toString(ms, 'f', ms < 10 ? 1 : 0) + " ms"; }
 
@@ -1065,9 +1114,12 @@ class VoiceCall : public QObject {
     QElapsedTimer since;
     bool held = false;
     std::unique_ptr<Chime> calling; // what I hear until the friend answers
+    QSet<QString> here;             // the others in the call of a group
+    QString rings;                  // the group that is ringing
     static QSettings &settings() { static QSettings f("elo", "elo"); return f; }
 public:
     QString peer, phase;
+    bool group = false; // the call of a whole network: peer is the id of the network
     bool muted = false, deaf = false, push = false, inputOk = false, outputOk = false;
     int volume = 100;
     std::unique_ptr<VoiceAudio> audio;
@@ -1080,11 +1132,12 @@ public:
                 QByteArray frame(4, '\0');
                 qToBigEndian<quint32>(p.seq, frame.data());
                 frame.append(reinterpret_cast<const char *>(p.data), p.size);
-                s->speech(tag, frame);
+                group ? s->group_speech(frame) : s->speech(tag, frame);
             }
         });
         connect(&clock, &QTimer::timeout, this, [this] {
             if (!audio) return;
+            if (group && calling && since.elapsed() > 30000) calling.reset(); // it does not ring over there any more
 #ifndef ELO_TEST
             inputOk = audio->running(true), outputOk = audio->running(false);
 #endif
@@ -1101,7 +1154,17 @@ public:
         connect(s, &Service::phone, this, &VoiceCall::eventFromService);
         connect(s, &Service::changed, this, [this] {
             if (!s->alive && busy()) finish("lost");
+            groups();
         });
+        connect(s, &Service::group_sound, this, [this](const QString &who, const QByteArray &data) {
+            if (!audio || !group || data.size() <= 4 || data.size() > VOICE_MAX + 4 || !here.contains(who)) return;
+            VoiceAudio::Packet packet;
+            packet.seq = qFromBigEndian<quint32>(data.constData());
+            packet.size = int(data.size()) - 4;
+            memcpy(packet.data, data.constData() + 4, packet.size);
+            audio->receive(packet, who.toUInt(nullptr, 16));
+        });
+        connect(s, &Service::group_end, this, [this](const QString &what, const QString &why) { if (what == "call" && group) finish(why); });
         connect(qApp, &QCoreApplication::aboutToQuit, this, [this] { if (busy()) end(); });
     }
     bool busy() const { return !peer.isEmpty(); }
@@ -1112,7 +1175,25 @@ public:
         if (incoming()) return T("Incoming call", "Chamada recebida");
         if (!live()) return T("Calling…", "Chamando…");
         qint64 t = since.elapsed() / 1000;
-        return QString("%1:%2").arg(t / 60, 2, 10, QChar('0')).arg(t % 60, 2, 10, QChar('0'));
+        QString clock_ = QString("%1:%2").arg(t / 60, 2, 10, QChar('0')).arg(t % 60, 2, 10, QChar('0'));
+        return !group ? clock_ : here.isEmpty() ? T("Waiting for the others", "Esperando os outros") : clock_;
+    }
+    bool speaking(const QString &who) const { return audio && group && audio->speaking(who.toUInt(nullptr, 16)); }
+    bool speaking() const { return audio && audio->speaking(); }
+    // the call of a network: starts it, or comes into the one that is there
+    void join(const QString &net)
+    {
+        if (busy()) return emit notice(net, problem("busy"));
+        s->send("gcall " + net, [this, net](const QString &e) {
+            if (!e.isEmpty()) return void(emit notice(net, e == "full" ? T("The call is full: 8 people", "A chamada está cheia: 8 pessoas") : problem(e)));
+            if (busy()) return;
+            group = true, peer = net, here.clear();
+            open_audio();
+#ifndef ELO_TEST
+            if (net_of(s, net)["group"].toObject()["who"].toArray().isEmpty() && sounds::on(Chime::Calling)) calling = std::make_unique<Chime>(), calling->start(Chime::Calling, true, sounds::device());
+#endif
+            groups(), emit changed();
+        });
     }
     void dial(const QString &who)
     {
@@ -1126,7 +1207,7 @@ public:
     {
         if (!busy()) return;
         if (audio) audio->microphone(false);
-        s->send("voice end " + QString::fromLatin1(tag));
+        s->send(group ? QString("gleave") : "voice end " + QString::fromLatin1(tag));
         finish("ended");
     }
     void levels()
@@ -1171,9 +1252,9 @@ private:
     {
         QString id = peer;
         pump.stop(), clock.stop(), audio.reset(), calling.reset();
-        peer.clear(), phase.clear(), tag.clear();
+        peer.clear(), phase.clear(), tag.clear(), here.clear(), group = false;
         if (why != "ended") emit notice(id, why == "declined" ? T("Call declined", "Chamada recusada")
-            : why == "busy" ? T("Busy", "Em outra chamada") : why == "missed" ? T("No answer", "Sem resposta")
+            : why == "full" ? T("The call is full: 8 people", "A chamada está cheia: 8 pessoas") : why == "busy" ? T("Busy", "Em outra chamada") : why == "missed" ? T("No answer", "Sem resposta")
             : T("Call disconnected", "Chamada desconectada"));
         emit changed();
     }
@@ -1195,7 +1276,28 @@ private:
         if (parts[3] != tag || id != peer) return;
         if (op != "live") return finish(op);
         if (live()) return;
-        phase = op;
+        open_audio();
+        emit changed();
+    }
+    // who is in the call of the group, and whether one rings
+    void groups()
+    {
+        QString ringing;
+        for (const auto &x : s->now["nets"].toArray()) if (QJsonObject n = x.toObject(); n["group"].toObject()["ring"].toBool()) ringing = n["id"].toString();
+        if (ringing != rings) {
+            rings = ringing;
+            if (!rings.isEmpty()) emit ring(rings);
+        }
+        if (!group) return;
+        QSet<QString> now;
+        for (const auto &x : net_of(s, peer)["group"].toObject()["who"].toArray()) now << x.toString();
+        for (const QString &w : here) if (!now.contains(w) && audio) audio->forget(w.toUInt(nullptr, 16));
+        if (here.isEmpty() && !now.isEmpty()) calling.reset(), since.start();
+        if (now != here) here = now, emit changed();
+    }
+    void open_audio()
+    {
+        phase = "live";
         calling.reset(), since.start();
         muted = deaf = held = false;
         push = settings().value("voice/hold", false).toBool();
@@ -1209,7 +1311,6 @@ private:
 #endif
         levels();
         clock.start(1000);
-        emit changed();
     }
 };
 
@@ -1735,7 +1836,7 @@ public:
         connect(voice, &VoiceCall::changed, this, [this, callBar, voice] {
             callBar->setVisible(voice->busy());
             if (!voice->busy()) return;
-            QString who = called(friend_of(s, voice->peer));
+            QString who = chats->named(voice->peer);
             QString text = voice->live() ? T("Return to call", "Voltar à chamada") + "  " + voice->summary() : voice->summary();
             QString caption = text + "  ·  " + callBar->fontMetrics().elidedText(who, Qt::ElideRight,
                 qMax(46, width() - 90 - callBar->fontMetrics().horizontalAdvance(text)));
@@ -1750,14 +1851,14 @@ public:
             shareBar->setVisible(!!chats->mine);
             if (!chats->mine) return;
             QString text = T("Sharing your screen", "Compartilhando sua tela") + "  ·  ";
-            shareBar->setText(text.replace("&", "&&") + shareBar->fontMetrics().elidedText(called(friend_of(s, chats->mine->peer)), Qt::ElideRight, qMax(46, width() - 60 - shareBar->fontMetrics().horizontalAdvance(text))).replace("&", "&&"));
+            shareBar->setText(text.replace("&", "&&") + shareBar->fontMetrics().elidedText(chats->named(chats->mine->peer), Qt::ElideRight, qMax(46, width() - 60 - shareBar->fontMetrics().horizontalAdvance(text))).replace("&", "&&"));
         });
         connect(shareBar, &QAbstractButton::clicked, this, [this] { if (chats->mine) chats->show(chats->mine->peer); });
         tree->setHeaderHidden(true), tree->setRootIsDecorated(false), tree->setIndentation(0), tree->setFrameShape(QFrame::NoFrame);
         auto *look_of = new Lines(tree);
-        look_of->service = s;
+        look_of->service = s, look_of->tree = tree;
         look_of->chat = [this](const QString &id) { chats->show(id); };
-        tree->setItemDelegate(look_of), tree->setMouseTracking(true), tree->setExpandsOnDoubleClick(false);
+        tree->viewport()->installEventFilter(look_of), tree->setItemDelegate(look_of), tree->setMouseTracking(true), tree->setExpandsOnDoubleClick(false);
         tree->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff), tree->setContextMenuPolicy(Qt::CustomContextMenu);
         tree->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
         tree->viewport()->setAutoFillBackground(false);
@@ -1792,7 +1893,8 @@ public:
         connect(gear, &QAbstractButton::clicked, this, [this] { show_dialog(new Settings(s, u, this)); });
         connect(create, &QPushButton::clicked, this, &Window::new_net);
         connect(join, &QPushButton::clicked, this, [this] { show_dialog(new JoinDialog(s, this)); });
-        connect(tree, &QTreeWidget::itemClicked, this, [](QTreeWidgetItem *i) { if (i->data(0, Kind) == KNet) i->setExpanded(!i->isExpanded()); });
+        look_of->call = [this](const QString &id) { chats->show(id); if (!chats->voice->busy()) chats->voice->join(id); };
+        connect(tree, &QTreeWidget::itemClicked, this, [look_of](QTreeWidgetItem *i) { if (i->data(0, Kind) == KNet && !(look_of->pressed.isValid() && look_of->pressed.elapsed() < 600)) i->setExpanded(!i->isExpanded()); });
         connect(tree, &QTreeWidget::itemDoubleClicked, this, [this, look_of](QTreeWidgetItem *i) { if (i->data(0, Kind) == KPeer && !(look_of->pressed.isValid() && look_of->pressed.elapsed() < 600)) chats->show(i->data(0, Data).toJsonObject()["id"].toString()); });
         connect(tree, &QTreeWidget::itemCollapsed, this, [this](QTreeWidgetItem *i) { closed << i->data(0, Data).toJsonObject()["id"].toString(); });
         connect(tree, &QTreeWidget::itemExpanded, this, [this](QTreeWidgetItem *i) { closed.remove(i->data(0, Data).toJsonObject()["id"].toString()); });
@@ -1839,6 +1941,11 @@ public:
         QString id = d["id"].toString(), nm = d["name"].toString();
         auto act = [&](const QString &t, std::function<void()> f) { connect(m.addAction(t), &QAction::triggered, this, f); };
         if (i->data(0, Kind) == KNet) {
+            if (Lines::gathers(d)) {
+                act(T("Group chat…", "Conversa do grupo…"), [=, this] { chats->show(id); });
+                if (!chats->voice->busy() && d["group"].toObject()["can"].toInt()) act(Lines::calls(d) ? T("Join the call", "Entrar na chamada") : T("Call the group", "Ligar para o grupo"), [=, this] { chats->show(id), chats->voice->join(id); });
+                m.addSeparator();
+            }
             if (d["mine"].toBool()) {
                 act(T("Invite friends…", "Convidar amigos…"), [=, this] { show_dialog(new InviteDialog(s, this, id)); });
                 act(T("Rename…", "Renomear…"), [=, this] { show_dialog(new NameDialog(this, T("Rename network", "Renomear rede"), T("The new name reaches all members.", "O nome novo chega a todos os membros."), nm, T("Rename", "Renomear"), [=, this](const QString &t) { order("rename " + id + " " + t); })); });

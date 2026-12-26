@@ -34,7 +34,7 @@ MOC := $(firstword $(wildcard $(shell pkg-config --variable=libexecdir Qt6Core 2
 # The sound, and the screen: the parts of the window that are compiled apart.
 AUDIO = build/audio.o build/video.o build/capture.o build/video/libelovideo.a
 SOUND_LIBS = -lopus $(PW_LIBS) -ldl -pthread -Wl,--gc-sections
-UI = src/window.cpp src/voice_ui.h src/audio.h src/capture.h src/video.h src/chat_ui.h src/screen_ui.h src/photo_ui.h src/elo.h build/window.moc
+UI = src/window.cpp src/voice_ui.h src/audio.h src/capture.h src/video.h src/chat_ui.h src/screen_ui.h src/group_ui.h src/photo_ui.h src/elo.h build/window.moc
 PART = $(CXX) $(CPPFLAGS) -O2 $(CXXFLAGS) -std=c++17 -fPIC -ffunction-sections -fdata-sections -Ibuild -Ibuild/video/include
 build/video/libelovideo.a: packaging/video.sh
 	packaging/video.sh
@@ -44,12 +44,12 @@ build/video.o: src/video.cpp src/video.h src/capture.h build/video/libelovideo.a
 build/capture_linux.moc: src/capture_linux.cpp
 	@mkdir -p build
 	$(MOC) $< -o $@
-build/capture.o: src/capture_linux.cpp src/capture.h src/audio.h src/video.h build/capture_linux.moc
+build/capture.o: src/capture_linux.cpp src/talk_apps.h src/capture.h src/audio.h src/video.h build/capture_linux.moc
 	$(PART) $(WARN) $(QT_CFLAGS) $(PW_CFLAGS) -c $< -o $@
 build/miniaudio.h: packaging/audio.sh
 	packaging/audio.sh
 	@touch $@
-build/audio.o: src/audio.cpp src/audio.h src/elo.h build/miniaudio.h assets/sounds/message.opus assets/sounds/calling.opus assets/sounds/ringing.opus
+build/audio.o: src/audio.cpp src/talk_apps.h src/audio.h src/elo.h build/miniaudio.h assets/sounds/message.opus assets/sounds/calling.opus assets/sounds/ringing.opus
 	$(PART) -DELO_ASSETS='"$(CURDIR)/assets"' -c $< -o $@
 .DEFAULT_GOAL := all
 all: build/elod build/elo $(if $(QT_LIBS),build/elo-window)
@@ -61,13 +61,13 @@ build/elo-window: src/window.cpp $(AUDIO) $(UI)
 build/elo: src/elo.c src/rt.h src/dbus.h
 	@mkdir -p build
 	$(CC) $(TRAY_CFLAGS) -o $@ src/elo.c $(TRAY_LDFLAGS)
-build/elod: $(SVC) src/elo.h src/voice.h src/chat.h src/update_key.h vendor/monocypher.h
+build/elod: $(SVC) src/elo.h src/voice.h src/group.h src/chat.h src/update_key.h vendor/monocypher.h
 	@mkdir -p build
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(SVC_CFLAGS) -o $@ $(SVC) $(LDFLAGS) -pie -Wl,--gc-sections -Wl,-z,relro,-z,now -s
 # the service as on Windows, with the traffic in tunnel.c, to test it here against the kernel
 USER = src/elod.c src/chat.c src/tunnel.c src/wg.c src/filter.c src/code.c src/helper.c vendor/monocypher.c vendor/monocypher-ed25519.c
 USER_FLAGS ?= -O2
-build/elod-user: $(USER) src/elo.h src/voice.h src/chat.h src/os.h src/wg.h src/filter.h src/tunnel.h src/thread.h
+build/elod-user: $(USER) src/elo.h src/voice.h src/group.h src/chat.h src/os.h src/wg.h src/filter.h src/tunnel.h src/thread.h
 	@mkdir -p build
 	$(CC) -D_GNU_SOURCE -DUSER_NET -std=gnu11 $(WARN) $(USER_FLAGS) -o $@ $(USER) -lpthread
 build/t_window: tests/t_window.cpp $(AUDIO) $(UI)
@@ -78,20 +78,30 @@ build/t_chat: tests/t_chat.cpp $(AUDIO) $(UI)
 	$(CXX) -O1 -g -fsanitize=address,undefined -std=c++17 -fPIC -Ibuild $(QT_CFLAGS) -o $@ $< $(QT_LIBS) $(AUDIO) $(SOUND_LIBS) $(shell pkg-config --cflags --libs Qt6Test)
 build/t_screen: tests/t_screen.cpp $(AUDIO) $(UI)
 	$(CXX) -O1 -g -fsanitize=address,undefined -std=c++17 -fPIC -Ibuild $(QT_CFLAGS) -o $@ $< $(QT_LIBS) $(filter-out build/capture.o,$(AUDIO)) $(SOUND_LIBS) $(shell pkg-config --cflags --libs Qt6Test)
+build/t_group: tests/t_group.cpp tests/t_screen.cpp $(AUDIO) $(UI)
+	$(CXX) -O1 -g -fsanitize=address,undefined -std=c++17 -fPIC -Ibuild $(QT_CFLAGS) -o $@ $< $(QT_LIBS) $(filter-out build/capture.o,$(AUDIO)) $(SOUND_LIBS) $(shell pkg-config --cflags --libs Qt6Test)
 build/t_capture: tests/t_capture.cpp $(AUDIO)
 	$(CXX) -O1 -g -std=c++17 -fPIC -Ibuild $(QT_CFLAGS) -o $@ $< $(AUDIO) $(QT_LIBS) $(SOUND_LIBS)
+build/t_talk: tests/t_talk.cpp src/talk_apps.h
+	@mkdir -p build
+	$(CXX) -std=c++17 $(WARN) -o $@ $<
 build/fuzz_chat: tests/fuzz_chat.c src/chat.c src/chat.h src/code.c
 	$(CC) -g -O1 -D_GNU_SOURCE $(WARN) -fsanitize=address,undefined -fno-sanitize-recover=all -o $@ tests/fuzz_chat.c src/chat.c src/code.c vendor/monocypher.c
+build/fuzz_group: tests/fuzz_group.c $(SVC) src/group.h src/voice.h src/elo.h
+	@mkdir -p build
+	$(CC) -g -O1 -D_GNU_SOURCE -std=gnu11 -fsanitize=address,undefined -fno-sanitize-recover=all -o $@ $< $(filter-out src/elod.c,$(SVC))
 build/t_wg: tests/t_wg.c src/wg.c src/filter.c src/code.c src/wg.h src/filter.h
 	@mkdir -p build
 	$(CC) -g -O1 $(WARN) -fsanitize=address,undefined -o $@ tests/t_wg.c src/wg.c src/filter.c src/code.c vendor/monocypher.c
-check: build/elod build/elod-user build/t_window build/t_chat build/t_voice build/t_screen build/fuzz_chat build/t_wg
+check: build/elod build/elod-user build/t_window build/t_chat build/t_voice build/t_screen build/t_group build/fuzz_chat build/fuzz_group build/t_wg build/t_talk
+	build/t_talk
 	build/fuzz_chat
+	build/fuzz_group
 	build/t_wg
 	tests/run.sh $(CURDIR)/build/elod "both easy" "8 s apart" "ipv6 both" "ipv6 one side" "blocked, tcp" "blocked one side" "both hard"
 	# Rewriting ports with nftables requires real root. Test the Windows engine here and the kernel in tests/root.sh.
 	USER_NET=ab tests/run.sh $(CURDIR)/build/elod "hard nat A" "hard nat B"
-	LAB=lab2.py tests/run.sh $(CURDIR)/build/elod voice voices photo screen slow fast chat crowd lossy inside6 firewall return again rejoin net two_nets reach fraud window talk router pcp
+	LAB=lab2.py tests/run.sh $(CURDIR)/build/elod voice voices group groups photo screen slow fast chat crowd lossy inside6 firewall return again rejoin net two_nets reach fraud window talk router pcp
 clean:
 	rm -rf build
 .PHONY: all check clean

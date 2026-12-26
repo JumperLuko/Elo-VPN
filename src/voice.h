@@ -78,7 +78,7 @@ static void voice_receive(struct peer *p, const uint8_t *b, int n)
         }
         if (p->last_call_until > now && !memcmp(p->last_call, token, 8))
             return voice_signal(p, 'H', token);
-        if (voice.peer) return voice_signal(p, 'B', token);
+        if (voice.peer || group_busy()) return voice_signal(p, 'B', token);
         if (p->ring_at > now) return;
         p->ring_at = now + 1500;
         voice_begin(p, NULL, token);
@@ -127,7 +127,7 @@ static const char *voice_command(struct client *c, const char *arg)
     if (!c->watch) return "command";
     if (!strncmp(arg, "dial ", 5)) {
         struct peer *p = peer_find(arg + 5);
-        if (voice.peer) return "busy";
+        if (voice.peer || group_busy()) return "busy";
         if (!p || !p->admitted || p->state != S_UP) return "not_up";
         if (!p->voice) return "no_voice";
         voice_begin(p, c, NULL);

@@ -94,6 +94,11 @@ struct peer {
     int in6;             /* and whether it has the IPv6 address of the network */
     int chat, lists;     /* and whether it has the chat, and tells what it has (0.7.0) */
     int voice, screen;   /* calls (0.9.0), and the screen (0.10.0) */
+    int group;           /* the chat and the calls of a network (0.12.0), and what it does there: see group.h */
+    int seat_flags, seat_what, voice_n;
+    uint8_t seat_net[8], seat_call[8], seat_key[8], seat_told[8], watch_token[16];
+    int64_t seat_until, seat_tell, voice_at, group_at;
+    double group_budget;
     uint8_t last_call[8];
     int64_t last_call_until, ring_at;
     int admitted, photos; /* at least one shared network, photo support */
@@ -1496,12 +1501,12 @@ static void bridge_try(struct peer *p)
  * it can get lost on the way: it is asked for until an answer shows that there
  * is nothing left to tell.
  *   'F' features how nets (id[8] version[4])... (member[4] stamp[4])... */
-enum { CHAT = 1, PHOTOS = 2, PHOTO_ID = 4, VOICE = 8, SCREEN = 16, /* 32 is taken */ CARRY = 64, BRIDGED = 128 };
+enum { CHAT = 1, PHOTOS = 2, PHOTO_ID = 4, VOICE = 8, SCREEN = 16, GATHER = 32, CARRY = 64, BRIDGED = 128 };
 enum { ASK = 1, MORE = 2 }; /* answer me; I just sent you something, ask again */
 static void about(struct peer *p, int how)
 {
     char v[] = "V?" ELO_VERSION;
-    uint8_t b[1150 + 16] = {'F', (uint8_t)(CHAT | PHOTOS | VOICE | SCREEN | BRIDGED | (carry_on ? CARRY : 0)), (uint8_t)how};
+    uint8_t b[1150 + 16] = {'F', (uint8_t)(CHAT | PHOTOS | VOICE | SCREEN | GATHER | BRIDGED | (carry_on ? CARRY : 0)), (uint8_t)how};
     int n = 4;
     v[1] = in6_on ? '6' : '4';
     ctl_send(p, v, sizeof v - 1);
@@ -1532,6 +1537,7 @@ static void on_about(struct peer *p, const uint8_t *b, int n)
     uint8_t seen[MAX_PEERS / 8 + 1] = {0};
     if (p->chat != (b[0] & CHAT)) p->chat = b[0] & CHAT, dirty = 1;
     if (p->voice != (b[0] & VOICE)) p->voice = b[0] & VOICE, dirty = 1;
+    if (p->group != (b[0] & GATHER)) p->group = b[0] & GATHER, dirty = 1;
     if (p->screen != (b[0] & SCREEN)) p->screen = b[0] & SCREEN, dirty = 1;
     p->bridged = b[0] & BRIDGED;
     if (p->carry != (b[0] & CARRY)) {
@@ -1603,7 +1609,13 @@ static int card_news(struct peer *x, const struct card *c, const struct peer *fr
 static int peer_new(const uint8_t k[32], int admitted);
 static void client_send(struct client *c, const char *s);
 static struct peer *peer_find(const char *who);
+static int group_busy(void);
 #include "voice.h"
+static void group_in(struct peer *p, const uint8_t *b, int n);
+static void group_end(int flags, const char *why);
+static void group_peer_gone(struct peer *p);
+static void group_client_gone(struct client *c);
+static int group_status(const struct net *t, char *b, size_t cap);
 
 /* what WireGuard has for a friend that is not reached over UDP */
 static void relay_pump(struct peer *p)
@@ -1622,6 +1634,7 @@ static void relay_pump(struct peer *p)
 static void peer_drop(struct peer *p)
 {
     if (voice.peer == p) voice_end("lost", 'H');
+    group_peer_gone(p);
     photo_forget(p), chat_forget(p->id), bridge_lost(p);
     if (p->state == S_UP) ctl_send(p, "B", 1), usleep(30000), relay_pump(p);
     alts_close(p, -1), tcp_close_peer(p);
@@ -1957,6 +1970,7 @@ static void ctl_in(uint32_t under, uint8_t *b, int n)
     for (int i = 0; i < MAX_PEERS; i++) if (peers[i].used && peers[i].under == under) p = &peers[i];
     if (!p || n < 1) return;
     if (b[0] == 'T') voice_receive(p, b, n);
+    else if (b[0] == 'G') group_in(p, b, n);
     else if (b[0] == 'E' && n == 9) {
         b[0] = 'R', ctl_send(p, b, 9);
     } else if (b[0] == 'C' || b[0] == 'c') {
@@ -1999,6 +2013,7 @@ static void ctl_in(uint32_t under, uint8_t *b, int n)
     } else if (b[0] == 'B') {
         if (voice.peer == p) voice_end("lost", 0);
         p->bye = 1;
+        group_peer_gone(p);
         chat_left(p->id);
         bridge_lost(p);
         tcp_close_peer(p);
@@ -2311,6 +2326,7 @@ static void peer_kernel(struct peer *p, int add)
 static void net_down(void)
 {
     voice_end("lost", 'H');
+    group_end(~0, "lost");
     int told = 0; /* also who is just connecting: over there it may already be up */
     for (int last = 0; last < 2; last++) { /* first who hears it over a bridge, while the bridge still listens */
         for (int i = 0; i < MAX_PEERS; i++) if (peers[i].used && peers[i].state != S_SEARCH && (peers[i].bridge == 0) == last) ctl_send(&peers[i], "B", 1), told |= 1 << last;
@@ -2502,7 +2518,13 @@ static char *status(void)
             jstr(b, cap, &n, t->ask[k].card.name);
             ADD("\"}");
         }
-        ADD("]}");
+        ADD("]");
+        if (t->state == N_MEMBER) {
+            char g[600];
+            group_status(t, g, sizeof g);
+            ADD("%s", g);
+        }
+        ADD("}");
     }
     ADD("],\"peers\":[");
     first = 1;
@@ -2554,6 +2576,7 @@ static void client_close(struct client *c)
     free(c->in), c->in = 0;
     idle_since = now;
     if (voice.owner == c) voice_end("ended", 'H');
+    group_client_gone(c);
     chat_client_gone(at);
 }
 static void client_send(struct client *c, const char *s)
@@ -2636,6 +2659,8 @@ int chat_send(const uint8_t id[4], const void *b, size_t n)
     }
     return -1;
 }
+static struct net *net_by_id(const char *h);
+#include "group.h"
 /* "WHO TEXT", for say, offer, share, take, drop and filed */
 static const char *chat_order(struct client *c, const char *what, char *arg)
 {
@@ -2736,13 +2761,14 @@ static void command(struct client *c, char *l)
     }
     if (!strcmp(l, "watch") || !strcmp(l, "tray")) {
         if (*l == 'w') {
-            c->watch = 1, client_send(c, status()), next_push = now, chat_all((int)(c - clients)), show_chat();
+            c->watch = 1, client_send(c, status()), next_push = now, chat_all((int)(c - clients)), group_all((int)(c - clients)), show_chat();
             if (c->fd >= 0 && voice.peer && voice.state == VOICE_IN) voice_event(c, "incoming");
         }
         else c->tray = 1, tray_line(c);
         return;
     }
     if (!strcmp(l, "audio")) return voice_frame(c, arg);
+    if (!strcmp(l, "gaudio")) return group_frame(c, arg);
     if (!strcmp(l, "voice")) {
         err = voice_command(c, arg);
         if (err) snprintf(out, sizeof out, "err %s\n", err);
@@ -2846,8 +2872,11 @@ static void command(struct client *c, char *l)
     } else if (!strcmp(l, "reading")) {
         struct peer *p = *arg ? peer_find(arg) : 0;
         chat_reading((int)(c - clients), p ? p->id : 0);
+        group_reading((int)(c - clients), !p && *arg ? net_by_id(arg) : 0);
     } else if (!strcmp(l, "show")) {
         snprintf(show_id, sizeof show_id, "%.8s", arg), show_at = now, show_chat();
+    } else if (*l == 'g') {
+        err = group_command(c, l, arg);
     } else if (!strcmp(l, "ping")) {
         err = echo_send(c, arg);
         if (!err) { /* nothing changed: no news for the others */
@@ -2968,6 +2997,8 @@ static int64_t tick(void)
     SOON(call_next);
     int64_t chat_next = chat_tick(now);
     SOON(chat_next);
+    int64_t group_next = group_tick();
+    SOON(group_next);
     if (dirty) push();
     if (!stay && !has_client) { /* the app is closed: nothing keeps running */
         if (now - idle_since > 60000) quitting = 1;

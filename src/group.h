@@ -1,0 +1,474 @@
+/* Included by elod.c: the chat, the calls and the screens of a whole network.
+ *
+ * There is no centre: everybody sends to everybody else, inside the tunnel of
+ * each pair, so nobody has to stay for the others to go on and no PC passes on
+ * what another one said. A message counts only from a friend that is in the
+ * signed list of that network. Nothing is written to the disk.
+ *
+ *   'G' op net[8] ...
+ *     'T' key[8] text       a message; comes again until 't' key[8]
+ *     'P' flags call[8] key[8] what   I am in this call, I show this screen.
+ *                           Every two seconds; without flags: no longer
+ *     'M' call[8] sequence[4] Opus    voice, only between those in the call
+ *     'A' key[8] port[2] token[16]    let me see the screen: call this port,
+ *                           say this; comes again until 'a' key[8] token[16]
+ *
+ * Whoever starts a call picks its number. When two people start one at the
+ * same time, the smaller number stays and both are in it. */
+enum { G_CALL = 1, G_RING = 2, G_SHARE = 4 };
+enum { GROUP_KEEP = 500, GROUP_TRIES = 20, GROUP_SEATS = 8, GROUP_LOST = 10000, GROUP_RINGS = 30000, GROUP_OUTS = 200 };
+enum { G_SENDING, G_SENT, G_PART, G_NONE };
+struct gitem { struct gitem *next; uint8_t key[8], from[4], state; int mine; int64_t at; char name[NAME_MAX_LEN + 1], text[]; };
+struct gout {                /* a message on its way, and who still has to say that it came */
+    struct gout *next;
+    uint8_t wait[MAX_PEERS / 8 + 1], who[MAX_PEERS][4];
+    int left, got, missed, tries, len;
+    int64_t again;
+    uint8_t b[];
+};
+struct gtalk { struct gtalk *next; uint8_t net[8]; struct gitem *first, *last; struct gout *out; int count, outs, unread, untold; int64_t told; };
+static struct gtalk *gtalks;
+static struct {
+    int flags, what;
+    uint8_t net[8], call[8], key[8];
+    struct client *owner;    /* the window that has the microphone and the screen */
+    int64_t next, joined, ring_until;
+} here;
+static struct { uint8_t net[8], call[8]; int64_t until, next; } bell; /* rings here */
+static uint8_t bell_last[8];                                          /* never twice for the same call */
+static struct { int on; uint8_t net[8]; } greading[MAX_CLIENTS];
+static struct { struct peer *to; int64_t again; int tries; uint8_t b[36]; } gtake;
+
+static struct net *group_net(const uint8_t id[8])
+{
+    for (int i = 0; i < MAX_NETS; i++) if (nets[i].used && nets[i].state == N_MEMBER && !memcmp(nets[i].id, id, 8)) return &nets[i];
+    return 0;
+}
+static int in_group(const struct net *t, const struct peer *p) { return p->used && p->group && online(p) && member(t, p->card.pub) >= 0; }
+static int seated(const struct peer *p, const uint8_t net[8], int flag) { return p->used && p->seat_until > now && p->seat_flags & flag && !memcmp(p->seat_net, net, 8); }
+static struct gtalk *gtalk_of(const uint8_t net[8], int make)
+{
+    struct gtalk *t = gtalks;
+    while (t && memcmp(t->net, net, 8)) t = t->next;
+    if (!t && make && (t = calloc(1, sizeof *t))) memcpy(t->net, net, 8), t->next = gtalks, gtalks = t;
+    return t;
+}
+static int group_busy(void) { return !!(here.flags & G_CALL); }
+
+/* ------------------------------------------------------------- messages */
+static void group_show(int client, const struct gtalk *t, const struct gitem *i)
+{
+    static const char *const names[] = {"sending", "sent", "part", "lost"};
+    char l[2 * CHAT_TEXT + 600];
+    int n = snprintf(l, sizeof l, "group {\"net\":\"%02x%02x%02x%02x\",\"key\":\"", t->net[0], t->net[1], t->net[2], t->net[3]);
+    for (int k = 0; k < 8; k++) n += snprintf(l + n, sizeof l - (size_t)n, "%02x", i->key[k]);
+    n += snprintf(l + n, sizeof l - (size_t)n, "\",\"peer\":\"%02x%02x%02x%02x\",\"mine\":%s,\"at\":%lld,\"state\":\"%s\"", i->from[0], i->from[1], i->from[2], i->from[3],
+                  i->mine ? "true" : "false", (long long)i->at, names[i->state]);
+    for (int part = 0; part < 2; part++) {
+        n += snprintf(l + n, sizeof l - (size_t)n, part ? "\",\"text\":\"" : ",\"name\":\"");
+        for (const char *c = part ? i->text : i->name; *c && n < (int)sizeof l - 32; c++) {
+            if (*c == '"' || *c == '\\' || *c == '\n') l[n++] = '\\';
+            l[n++] = *c == '\n' ? 'n' : *c;
+        }
+    }
+    strcpy(l + n, "\"}\n");
+    chat_tell(client, l);
+}
+static void group_all(int client) { for (struct gtalk *t = gtalks; t; t = t->next) for (struct gitem *i = t->first; i; i = i->next) group_show(client, t, i); }
+static struct gitem *group_add(struct gtalk *t, const uint8_t k8[8], const uint8_t from[4], const char *name, const char *text, int mine)
+{
+    struct gitem *i = calloc(1, sizeof *i + strlen(text) + 1);
+    if (!i) return 0;
+    memcpy(i->key, k8, 8), memcpy(i->from, from, 4), strcpy(i->text, text);
+    snprintf(i->name, sizeof i->name, "%s", name);
+    i->mine = mine, i->at = wall(), i->state = mine ? G_SENDING : G_SENT;
+    if (t->last) t->last->next = i;
+    else t->first = i;
+    t->last = i;
+    if (++t->count > GROUP_KEEP) {
+        struct gitem *o = t->first;
+        t->first = o->next, t->count--, free(o);
+    }
+    return i;
+}
+static struct gitem *group_item(struct gtalk *t, const uint8_t k8[8], const uint8_t from[4])
+{
+    struct gitem *i = t->first;
+    while (i && (memcmp(i->key, k8, 8) || memcmp(i->from, from, 4))) i = i->next;
+    return i;
+}
+static void group_done(struct gtalk *t, struct gout **at)
+{
+    struct gout *o = *at;
+    struct gitem *i = group_item(t, o->b + 10, my_id);
+    if (i) i->state = !o->got ? G_NONE : o->left || o->missed ? G_PART : G_SENT, group_show(-1, t, i);
+    *at = o->next, t->outs--, free(o);
+}
+/* the oldest message that each friend still misses, so that they come in order */
+static int64_t group_push(struct gtalk *t)
+{
+    int64_t next = now + 3600000;
+    uint8_t busy[MAX_PEERS / 8 + 1] = {0};
+    for (struct gout **at = &t->out; *at;) {
+        struct gout *o = *at;
+        int due = now >= o->again, turn = 0;
+        for (int k = 0; k < MAX_PEERS && o->left; k++) if (o->wait[k / 8] >> k % 8 & 1) {
+            struct peer *p = &peers[k];
+            int gone = !p->used || memcmp(p->id, o->who[k], 4);
+            if (gone || (!online(p) && o->tries >= 6)) { /* the others do not wait for who left */
+                o->wait[k / 8] &= (uint8_t)~(1 << k % 8), o->left--, o->missed++;
+                continue;
+            }
+            if (busy[k / 8] >> k % 8 & 1) continue;
+            busy[k / 8] |= (uint8_t)(1 << k % 8), turn = 1;
+            if (due && online(p)) ctl_send(p, o->b, (size_t)o->len);
+        }
+        if (due) o->tries += turn, o->again = now + (o->tries < 3 ? 250 : o->tries < 6 ? 500 : 900);
+        if (!o->left || o->tries >= GROUP_TRIES) { group_done(t, at); continue; }
+        if (o->again < next) next = o->again;
+        at = &o->next;
+    }
+    return next;
+}
+static const char *group_say(struct net *n, char *arg)
+{
+    struct gtalk *t = gtalk_of(n->id, 1);
+    char *w = arg;
+    uint8_t k8[8];
+    if (!t) return "memory";
+    for (char *r = arg; *r; r++) *w++ = *r == '\\' && r[1] ? *++r == 'n' ? '\n' : *r : *r;
+    *w = 0;
+    text_clean(arg, CHAT_TEXT, 1);
+    if (!arg[strspn(arg, " \n")]) return "empty";
+    if (t->outs >= GROUP_OUTS) return "full";
+    size_t len = strlen(arg);
+    struct gout *o = calloc(1, sizeof *o + 18 + len), **at = &t->out;
+    if (!o) return "memory";
+    for (int k = 0; k < MAX_PEERS; k++) if (in_group(n, &peers[k])) o->wait[k / 8] |= (uint8_t)(1 << k % 8), memcpy(o->who[k], peers[k].id, 4), o->left++;
+    if (!o->left) return free(o), "nobody";
+    rnd(k8, 8);
+    o->b[0] = 'G', o->b[1] = 'T', memcpy(o->b + 2, n->id, 8), memcpy(o->b + 10, k8, 8), memcpy(o->b + 18, arg, len), o->len = 18 + (int)len;
+    while (*at) at = &(*at)->next;
+    *at = o, t->outs++;
+    struct gitem *i = group_add(t, k8, my_id, my_name, arg, 1);
+    if (i) group_show(-1, t, i);
+    group_push(t);
+    return 0;
+}
+static void group_tell(struct gtalk *t)
+{
+    struct net *n = group_net(t->net);
+    char l[400], s[121];
+    if (!t->untold || !t->last || !n || now < t->told) return;
+    snprintf(s, sizeof s, "%s: %.*s", t->last->name, 60, t->last->text), text_clean(s, sizeof s - 1, 1);
+    for (char *c = s; *c; c++) if (*c == '\n') *c = ' ';
+    snprintf(l, sizeof l, "msg %02x%02x%02x%02x\t%s\t%s\n", t->net[0], t->net[1], t->net[2], t->net[3], n->name, s);
+    clients_event(l);
+    t->untold = 0, t->told = now + 1000;
+}
+static void group_text(struct net *n, struct peer *p, const uint8_t *b, int len)
+{
+    struct gtalk *t = gtalk_of(n->id, 1);
+    uint8_t ack[18] = {'G', 't'};
+    char s[CHAT_TEXT + 1];
+    if (!t || len < 19 || len > 18 + CHAT_TEXT) return;
+    int again = !!group_item(t, b + 10, p->id);
+    if (!again) { /* a program gone wild on the other side does not fill the memory here */
+        p->group_budget += (double)(now - p->group_at) / 50, p->group_at = now;
+        if (p->group_budget > 50) p->group_budget = 50;
+        if (p->group_budget < 1) return;
+        p->group_budget--;
+    }
+    memcpy(ack + 2, b + 2, 16), ctl_send(p, ack, sizeof ack);
+    if (again) return;
+    memcpy(s, b + 18, (size_t)len - 18), s[len - 18] = 0, text_clean(s, CHAT_TEXT, 1);
+    if (!s[strspn(s, " \n")]) return;
+    struct gitem *i = group_add(t, b + 10, p->id, p->card.name, s, 0);
+    if (!i) return;
+    group_show(-1, t, i);
+    for (int k = 0; k < MAX_CLIENTS; k++) if (greading[k].on && !memcmp(greading[k].net, t->net, 8)) return;
+    t->unread++, t->untold = 1, dirty = 1;
+    group_tell(t);
+}
+
+/* ------------------------------------------------- who is in the call */
+static int group_seats(const uint8_t net[8])
+{
+    int n = 0;
+    for (int i = 0; i < MAX_PEERS; i++) n += seated(&peers[i], net, G_CALL);
+    return n;
+}
+static void group_presence(const uint8_t net[8], int flags, struct peer *only)
+{
+    struct net *t = group_net(net);
+    uint8_t b[28] = {'G', 'P'};
+    memcpy(b + 2, net, 8), b[10] = (uint8_t)flags, memcpy(b + 11, here.call, 8), memcpy(b + 19, here.key, 8), b[27] = (uint8_t)here.what;
+    for (int i = 0; t && i < MAX_PEERS; i++) if ((!only || only == &peers[i]) && in_group(t, &peers[i])) ctl_send(&peers[i], b, sizeof b);
+}
+static void group_now(void)
+{
+    int f = here.flags | (here.flags & G_CALL && now < here.ring_until ? G_RING : 0);
+    group_presence(here.net, f, 0), here.next = now + 2000, dirty = 1;
+}
+static void group_hush(void) { if (bell.until) bell.until = 0, clients_event("hush\n"), dirty = 1; }
+/* flags: what ends. Without them the friends notice after ten seconds. */
+static void group_end(int flags, const char *why)
+{
+    int had = here.flags & flags;
+    struct client *c = here.owner;
+    if (!had) return;
+    here.flags &= ~had;
+    if (had & G_CALL) memset(here.call, 0, 8), here.ring_until = 0;
+    if (had & G_SHARE) memset(here.key, 0, 8), here.what = 0;
+    for (int i = 0; i < 3; i++) group_presence(here.net, here.flags, 0);
+    dirty = 1;
+    if (!here.flags) here.owner = 0;
+    if (c && why && *why) {
+        char l[64];
+        snprintf(l, sizeof l, "gend %s %s\n", had & G_CALL ? "call" : "share", why);
+        client_send(c, l);
+    }
+}
+static void group_presence_in(struct net *t, struct peer *p, const uint8_t *b, int n)
+{
+    if (n < 28) return;
+    int flags = b[10] & (G_CALL | G_RING | G_SHARE), mine = here.flags & G_CALL && !memcmp(here.net, t->id, 8);
+    if (!(flags & G_CALL)) flags &= ~G_RING;
+    /* what it says of one network does not end what it does in another one */
+    if (!flags && memcmp(p->seat_net, t->id, 8)) return;
+    if (flags != p->seat_flags || memcmp(p->seat_net, t->id, 8) || memcmp(p->seat_key, b + 19, 8) || p->seat_until <= now) dirty = 1;
+    if (flags & G_SHARE && memcmp(p->seat_key, b + 19, 8) && memcmp(p->seat_told, b + 19, 8)) { /* a new screen */
+        char l[160];
+        int seen = 0;
+        memcpy(p->seat_told, b + 19, 8);
+        for (int k = 0; k < MAX_CLIENTS; k++) seen |= greading[k].on && !memcmp(greading[k].net, t->id, 8);
+        static const char *const names[] = {"screen", "window", "screen sound", "window sound"};
+        snprintf(l, sizeof l, "screen %02x%02x%02x%02x\t%s\t%s\n", t->id[0], t->id[1], t->id[2], t->id[3], t->name, names[b[27] & 3]);
+        if (!seen && now >= p->seat_tell) clients_event(l), p->seat_tell = now + 3000;
+    }
+    p->seat_flags = flags, p->seat_until = now + GROUP_LOST, p->seat_what = b[27];
+    memcpy(p->seat_net, t->id, 8), memcpy(p->seat_call, b + 11, 8), memcpy(p->seat_key, b + 19, 8);
+    if (!(flags & G_CALL)) return;
+    if (mine) {
+        if (memcmp(b + 11, here.call, 8) < 0) memcpy(here.call, b + 11, 8), group_now();
+        /* the last chair was taken by two at the same time */
+        if (now - here.joined < 5000 && group_seats(here.net) >= GROUP_SEATS) group_end(G_CALL, "full");
+        return;
+    }
+    if (flags & G_RING && memcmp(bell_last, b + 11, 8) && !bell.until && now >= bell.next && !group_busy() && !voice.peer) {
+        char l[96];
+        memcpy(bell_last, b + 11, 8), memcpy(bell.net, t->id, 8), memcpy(bell.call, b + 11, 8);
+        bell.until = now + GROUP_RINGS + 5000, bell.next = now + 5000, dirty = 1;
+        snprintf(l, sizeof l, "ring %02x%02x%02x%02x\t%s\n", t->id[0], t->id[1], t->id[2], t->id[3], t->name);
+        clients_event(l);
+    }
+}
+static const char *group_call(struct client *c, struct net *t)
+{
+    if (!c->watch) return "command";
+    if (voice.peer || here.flags & G_CALL || (here.flags && memcmp(here.net, t->id, 8))) return "busy";
+    int up = 0;
+    const struct peer *in = 0;
+    for (int i = 0; i < MAX_PEERS; i++) {
+        up += in_group(t, &peers[i]);
+        if (seated(&peers[i], t->id, G_CALL) && (!in || memcmp(peers[i].seat_call, in->seat_call, 8) < 0)) in = &peers[i];
+    }
+    if (!up) return "nobody";
+    if (group_seats(t->id) >= GROUP_SEATS) return "full";
+    memcpy(here.net, t->id, 8), here.flags |= G_CALL, here.owner = c, here.joined = now;
+    if (in) memcpy(here.call, in->seat_call, 8), here.ring_until = 0;
+    else rnd(here.call, 8), here.ring_until = now + GROUP_RINGS;
+    memcpy(bell_last, here.call, 8);
+    group_hush(), group_now();
+    return 0;
+}
+
+/* ---------------------------------------------------- voice and screens */
+static void group_voice(struct peer *p, const uint8_t *b, int n)
+{
+    if (!(here.flags & G_CALL) || memcmp(here.net, b + 2, 8) || !seated(p, here.net, G_CALL) || memcmp(b + 10, p->seat_call, 8) || n <= 22 || n > 22 + VOICE_MAX || !here.owner) return;
+    if (now >= p->voice_at) p->voice_at = now + 1000, p->voice_n = 0;
+    if (p->voice_n++ >= 80) return;
+    char l[64 + 2 * VOICE_MAX];
+    int off = snprintf(l, sizeof l, "gaudio %02x%02x%02x%02x ", p->id[0], p->id[1], p->id[2], p->id[3]);
+    static const char digits[] = "0123456789abcdef";
+    for (int i = 18; i < n; i++) l[off++] = digits[b[i] >> 4], l[off++] = digits[b[i] & 15];
+    l[off++] = '\n', l[off] = 0;
+    client_send(here.owner, l);
+}
+static void group_frame(struct client *c, const char *s)
+{
+    uint8_t b[22 + VOICE_MAX] = {'G', 'M'};
+    if (here.owner != c || !(here.flags & G_CALL)) return;
+    memcpy(b + 2, here.net, 8), memcpy(b + 10, here.call, 8);
+    int n = unhex(&s, b + 18, 4 + VOICE_MAX);
+    if (n <= 4 || *s) return;
+    for (int i = 0; i < MAX_PEERS; i++) if (seated(&peers[i], here.net, G_CALL) && online(&peers[i])) ctl_send(&peers[i], b, 18 + (size_t)n);
+}
+static void group_in(struct peer *p, const uint8_t *b, int n)
+{
+    struct net *t = n >= 18 ? group_net(b + 2) : 0;
+    if (!t || !p->group || !online(p) || member(t, p->card.pub) < 0) return;
+    if (b[1] == 'M') group_voice(p, b, n);
+    else if (b[1] == 'P') group_presence_in(t, p, b, n);
+    else if (b[1] == 'T') group_text(t, p, b, n);
+    else if (b[1] == 't' && n == 18) {
+        struct gtalk *g = gtalk_of(t->id, 0);
+        int k = (int)(p - peers);
+        for (struct gout *o = g ? g->out : 0; o; o = o->next) if (!memcmp(o->b + 10, b + 10, 8) && o->wait[k / 8] >> k % 8 & 1 && !memcmp(o->who[k], p->id, 4)) {
+            o->wait[k / 8] &= (uint8_t)~(1 << k % 8), o->left--, o->got++, o->again = o->left ? o->again : now;
+            group_push(g); /* the next one for this friend */
+            break;
+        }
+    } else if (b[1] == 'A' && n == 36) {
+        if (!(here.flags & G_SHARE) || memcmp(here.net, t->id, 8) || memcmp(here.key, b + 10, 8) || !here.owner) return group_presence(t->id, memcmp(here.net, t->id, 8) ? 0 : here.flags, p);
+        uint8_t ack[34] = {'G', 'a'};
+        memcpy(ack + 2, b + 2, 16), memcpy(ack + 18, b + 20, 16), ctl_send(p, ack, sizeof ack);
+        if (!memcmp(p->watch_token, b + 20, 16)) return;
+        memcpy(p->watch_token, b + 20, 16);
+        char l[96];
+        int off = snprintf(l, sizeof l, "gwatch %02x%02x%02x%02x %d ", p->id[0], p->id[1], p->id[2], p->id[3], b[18] << 8 | b[19]);
+        for (int i = 20; i < 36; i++) off += snprintf(l + off, sizeof l - (size_t)off, "%02x", b[i]);
+        l[off++] = '\n', l[off] = 0;
+        client_send(here.owner, l);
+    } else if (b[1] == 'a' && n == 34 && gtake.to == p && !memcmp(gtake.b + 20, b + 18, 16)) gtake.to = 0;
+}
+/* gsay NET TEXT | gcall NET | gdecline NET | gleave | gshare NET KEY WHAT | gunshare | gtake NET PEER KEY PORT TOKEN */
+static const char *group_command(struct client *c, const char *what, char *arg)
+{
+    if (!strcmp(what, "gleave")) {
+        if (here.owner == c) group_end(G_CALL, 0);
+        return 0;
+    }
+    if (!strcmp(what, "gunshare")) {
+        if (here.owner == c) group_end(G_SHARE, 0);
+        return 0;
+    }
+    struct net *t = net_by_id(arg);
+    char *rest = strchr(arg, ' ');
+    rest = rest ? rest + 1 : arg + strlen(arg);
+    if (!t || t->state != N_MEMBER) return "unknown";
+    if (!is_on) return "off";
+    if (!strcmp(what, "gsay")) return group_say(t, rest);
+    if (!strcmp(what, "gcall")) return group_call(c, t);
+    if (!strcmp(what, "gdecline")) {
+        if (!memcmp(bell.net, t->id, 8)) group_hush();
+        return 0;
+    }
+    const char *s = rest;
+    if (!strcmp(what, "gshare")) {
+        uint8_t k8[8];
+        if (!c->watch || strlen(s) != 18 || unhex(&s, k8, 8) != 8 || *s != ' ' || s[1] < '0' || s[1] > '3') return "command";
+        if (here.flags & G_SHARE || (here.flags && (memcmp(here.net, t->id, 8) || here.owner != c))) return "busy";
+        for (int i = 0; i < MAX_PEERS; i++) if (seated(&peers[i], t->id, G_SHARE)) return "sharing";
+        memcpy(here.net, t->id, 8), memcpy(here.key, k8, 8), here.what = s[1] - '0', here.flags |= G_SHARE, here.owner = c;
+        for (int i = 0; i < MAX_PEERS; i++) memset(peers[i].watch_token, 0, 16);
+        group_now();
+        return 0;
+    }
+    if (!strcmp(what, "gtake")) {
+        char *e;
+        char *k = strchr(rest, ' ');
+        if (!k) return "command";
+        *k++ = 0;
+        struct peer *p = peer_find(rest);
+        uint8_t b[36] = {'G', 'A'};
+        s = k;
+        if (!p || !seated(p, t->id, G_SHARE)) return "gone";
+        if (unhex(&s, b + 10, 8) != 8 || *s != ' ') return "command";
+        long to = strtol(s + 1, &e, 10);
+        s = e + (*e == ' ');
+        if (to < 1 || to > 65535 || unhex(&s, b + 20, 16) != 16 || *s) return "command";
+        if (memcmp(b + 10, p->seat_key, 8)) return "gone";
+        if (chat_door(p->id, (uint16_t)to)) return "firewall";
+        memcpy(b + 2, t->id, 8), b[18] = (uint8_t)(to >> 8), b[19] = (uint8_t)to;
+        memcpy(gtake.b, b, sizeof b), gtake.to = p, gtake.tries = 1, gtake.again = now + 300, ctl_send(p, b, sizeof b);
+        return 0;
+    }
+    return "command";
+}
+static void group_reading(int client, const struct net *t)
+{
+    greading[client].on = !!t;
+    if (!t) return;
+    memcpy(greading[client].net, t->id, 8);
+    struct gtalk *g = gtalk_of(t->id, 0);
+    if (g && g->unread) g->unread = g->untold = 0, dirty = 1;
+}
+static void group_client_gone(struct client *c)
+{
+    greading[c - clients].on = 0;
+    if (here.owner == c) here.owner = 0, group_end(G_CALL | G_SHARE, 0);
+}
+static void group_peer_gone(struct peer *p)
+{
+    if (p->seat_flags) p->seat_flags = 0, p->seat_until = 0, dirty = 1;
+    if (gtake.to == p) gtake.to = 0;
+}
+static void gtalk_free(struct gtalk **at)
+{
+    struct gtalk *t = *at;
+    *at = t->next;
+    for (struct gitem *i = t->first, *n; i; i = n) n = i->next, free(i);
+    for (struct gout *o = t->out, *n; o; o = n) n = o->next, free(o);
+    free(t);
+}
+/* what the state says of the group of a network; b has room */
+static int group_status(const struct net *t, char *b, size_t cap)
+{
+    struct gtalk *g = gtalk_of(t->id, 0);
+    int in = here.flags & G_CALL && !memcmp(here.net, t->id, 8), can = 0, first = 1, n;
+    for (int i = 0; i < MAX_PEERS; i++) can += in_group(t, &peers[i]);
+    n = snprintf(b, cap, ",\"unread\":%d,\"group\":{\"can\":%d,\"in\":%s,\"ring\":%s,\"for\":%lld,\"who\":[", g ? g->unread : 0, can, in ? "true" : "false",
+                 bell.until && !memcmp(bell.net, t->id, 8) ? "true" : "false", in ? (long long)(now - here.joined) / 1000 : 0LL);
+    for (int i = 0; i < MAX_PEERS && n < (int)cap - 200; i++) if (seated(&peers[i], t->id, G_CALL))
+        n += snprintf(b + n, cap - (size_t)n, "%s\"%02x%02x%02x%02x\"", first ? "" : ",", peers[i].id[0], peers[i].id[1], peers[i].id[2], peers[i].id[3]), first = 0;
+    n += snprintf(b + n, cap - (size_t)n, "]");
+    for (int i = 0; i < MAX_PEERS; i++) if (seated(&peers[i], t->id, G_SHARE)) {
+        const struct peer *p = &peers[i];
+        n += snprintf(b + n, cap - (size_t)n, ",\"screen\":{\"peer\":\"%02x%02x%02x%02x\",\"key\":\"", p->id[0], p->id[1], p->id[2], p->id[3]);
+        for (int k = 0; k < 8; k++) n += snprintf(b + n, cap - (size_t)n, "%02x", p->seat_key[k]);
+        n += snprintf(b + n, cap - (size_t)n, "\",\"what\":%d}", p->seat_what & 3);
+        break;
+    }
+    return n + snprintf(b + n, cap - (size_t)n, "}");
+}
+static int64_t group_tick(void)
+{
+    int64_t next = now + 3600000;
+    for (struct gtalk **at = &gtalks; *at;) {
+        struct gtalk *t = *at;
+        int there = 0;
+        for (int i = 0; i < MAX_NETS; i++) there |= nets[i].used && !memcmp(nets[i].id, t->net, 8);
+        if (!there) { gtalk_free(at); continue; }
+        int64_t w = group_push(t);
+        if (w < next) next = w;
+        if (t->untold) {
+            group_tell(t);
+            if (t->untold && t->told < next) next = t->told;
+        }
+        at = &t->next;
+    }
+    int ringing = 0;
+    for (int i = 0; i < MAX_PEERS; i++) if (peers[i].used && peers[i].seat_flags) {
+        struct peer *p = &peers[i];
+        if (p->seat_until <= now) { p->seat_flags = 0, dirty = 1; continue; }
+        if (p->seat_until < next) next = p->seat_until;
+        if (p->seat_flags & G_RING && !memcmp(p->seat_net, bell.net, 8)) ringing = 1;
+    }
+    if (bell.until && (!ringing || now >= bell.until || voice.peer)) group_hush();
+    if (bell.until && bell.until < next) next = bell.until;
+    if (here.flags) {
+        if (!is_on || !group_net(here.net)) group_end(G_CALL | G_SHARE, "lost");
+        else if (now >= here.next) group_now();
+        if (here.flags && here.next < next) next = here.next;
+    }
+    if (gtake.to) {
+        if (gtake.tries >= 15) gtake.to = 0;
+        else {
+            if (now >= gtake.again) ctl_send(gtake.to, gtake.b, sizeof gtake.b), gtake.tries++, gtake.again = now + 400;
+            if (gtake.again < next) next = gtake.again;
+        }
+    }
+    return next;
+}

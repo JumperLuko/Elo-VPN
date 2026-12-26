@@ -1,6 +1,8 @@
 #include "audio.h"
 #include <algorithm>
 #include <cstring>
+#include <map>
+#include <memory>
 #include <mutex>
 #ifdef _WIN32
 #include <opus.h>
@@ -19,9 +21,16 @@
 #define MINIAUDIO_IMPLEMENTATION
 #include <miniaudio.h>
 #ifdef _WIN32
+#include "talk_apps.h"
 #include <audioclient.h>
+#include <audiopolicy.h>
+#include <chrono>
+#include <deque>
 #include <future>
+#include <map>
 #include <mmdeviceapi.h>
+#include <set>
+#include <tlhelp32.h>
 #include <thread>
 #endif
 
@@ -30,21 +39,38 @@ struct VoiceAudio::State {
     ma_device mic{}, speaker{};
     bool opened = false, micOpen = false, speakerOpen = false;
     OpusEncoder *encoder;
-    OpusDecoder *decoder;
     std::mutex in, out;
     bool enabled = false;
     int16_t input[Samples]{}, output[Samples]{};
     unsigned recorded = 0, played = Samples;
-    uint32_t seq = 0, sent = 0, expected = 0;
+    uint32_t seq = 0, sent = 0;
     // At most four pending input frames. The output holds 60 ms before
-    // playing, reorders packets and never lets old speech build up.
-    Packet tx[4], rx[10];
-    int prefill = -1, losses = 0;
+    // playing, reorders packets and never lets old speech build up. Each
+    // person has a decoder and a buffer, and the voices are added up.
+    Packet tx[4];
+    struct Voice {
+        OpusDecoder *decoder;
+        Packet rx[10];
+        uint32_t expected = 0;
+        int prefill = -1, losses = 0, loud = 0;
+        Voice() { int err; decoder = opus_decoder_create(Rate, 1, &err); }
+        ~Voice() { if (decoder) opus_decoder_destroy(decoder); }
+        Voice(const Voice &) = delete;
+        Voice &operator=(const Voice &) = delete;
+    };
+    static constexpr size_t MostVoices = 16;
+    std::map<uint32_t, std::unique_ptr<Voice>> voices;
+    int loud = 0;                // frames since the microphone heard somebody, counted down
+    static bool talks(const int16_t *pcm)
+    {
+        int64_t e = 0;
+        for (unsigned i = 0; i < Samples; i++) e += int32_t(pcm[i]) * pcm[i];
+        return e / Samples > 300 * 300;
+    }
     State()
     {
         int err;
         encoder = opus_encoder_create(Rate, 1, OPUS_APPLICATION_VOIP, &err);
-        decoder = opus_decoder_create(Rate, 1, &err);
         if (encoder) {
             opus_encoder_ctl(encoder, OPUS_SET_BITRATE(24000));
             opus_encoder_ctl(encoder, OPUS_SET_COMPLEXITY(4));
@@ -56,7 +82,6 @@ struct VoiceAudio::State {
         if (speakerOpen) ma_device_uninit(&speaker);
         if (opened) ma_context_uninit(&context);
         if (encoder) opus_encoder_destroy(encoder);
-        if (decoder) opus_decoder_destroy(decoder);
     }
     bool open()
     {
@@ -105,7 +130,7 @@ bool VoiceAudio::start(bool input, const std::string &id)
     auto &dev = input ? s.mic : s.speaker;
     bool &ready = input ? s.micOpen : s.speakerOpen;
     if (ready) ma_device_uninit(&dev), ready = false;
-    if (!s.open() || !s.encoder || !s.decoder) return false;
+    if (!s.open() || !s.encoder) return false;
     ma_device_config config = ma_device_config_init(input ? ma_device_type_capture : ma_device_type_playback);
     config.sampleRate = Rate;
     config.periodSizeInFrames = Samples;
@@ -143,7 +168,7 @@ void VoiceAudio::microphone(bool on)
     std::lock_guard<std::mutex> guard(s.in);
     if (on == s.enabled) return;
     s.enabled = on;
-    s.recorded = 0;
+    s.recorded = 0, s.loud = 0;
     s.sent = s.seq;
     if (!on && s.encoder) opus_encoder_ctl(s.encoder, OPUS_RESET_STATE);
 }
@@ -158,6 +183,7 @@ void VoiceAudio::capture(const int16_t *pcm, unsigned count)
         pcm += n, count -= n, s.recorded += n;
         if (s.recorded != Samples) break;
         s.recorded = 0;
+        s.loud = State::talks(s.input) ? 15 : std::max(0, s.loud - 1);
         Packet &p = s.tx[s.seq % 4];
         p.seq = s.seq;
         p.size = opus_encode(s.encoder, s.input, Samples, p.data, VOICE_MAX);
@@ -173,41 +199,68 @@ bool VoiceAudio::read(Packet &p)
     p = s.tx[s.sent++ % 4];
     return true;
 }
-void VoiceAudio::receive(const Packet &p)
+void VoiceAudio::receive(const Packet &p, uint32_t who)
 {
     if (p.size <= 0 || p.size > VOICE_MAX || opus_packet_get_nb_samples(p.data, p.size, Rate) != Samples) return;
     auto &s = *impl;
     std::lock_guard<std::mutex> guard(s.out);
-    int32_t ahead = int32_t(p.seq - s.expected);
-    if (s.prefill >= 0 && ahead < 0) return;
-    if (s.prefill < 0 || ahead >= 10) {
-        for (auto &slot : s.rx) slot.size = 0;
-        s.expected = p.seq, s.prefill = 3, s.losses = 0;
+    auto &slot = s.voices[who];
+    if (!slot) {
+        if (s.voices.size() > State::MostVoices) return void(s.voices.erase(who));
+        slot = std::make_unique<State::Voice>();
     }
-    s.rx[p.seq % 10] = p;
+    auto &v = *slot;
+    int32_t ahead = int32_t(p.seq - v.expected);
+    if (v.prefill >= 0 && ahead < 0) return;
+    if (v.prefill < 0 || ahead >= 10) {
+        for (auto &x : v.rx) x.size = 0;
+        v.expected = p.seq, v.prefill = 3, v.losses = 0;
+    }
+    v.rx[p.seq % 10] = p;
+}
+void VoiceAudio::forget(uint32_t who)
+{
+    std::lock_guard<std::mutex> guard(impl->out);
+    impl->voices.erase(who);
+}
+bool VoiceAudio::speaking(uint32_t who) const
+{
+    std::lock_guard<std::mutex> guard(impl->out);
+    auto v = impl->voices.find(who);
+    return v != impl->voices.end() && v->second->loud > 0;
+}
+bool VoiceAudio::speaking() const
+{
+    std::lock_guard<std::mutex> guard(impl->in);
+    return impl->enabled && impl->loud > 0;
 }
 void VoiceAudio::play(int16_t *pcm, unsigned count)
 {
     auto &s = *impl;
     while (count) {
         if (s.played == Samples) {
-            Packet p;
-            bool decode = false;
-            {
-                std::lock_guard<std::mutex> guard(s.out);
-                if (s.prefill > 0) s.prefill--;
-                else if (s.prefill == 0) {
-                    Packet &slot = s.rx[s.expected % 10];
-                    if (slot.size && slot.seq == s.expected) p = slot, slot.size = 0, s.losses = 0;
-                    else if (++s.losses >= 3) s.prefill = -1;
-                    s.expected++;
-                    decode = s.prefill == 0;
+            int sum[Samples]{};
+            int16_t one[Samples];
+            std::lock_guard<std::mutex> guard(s.out);
+            for (auto &x : s.voices) {
+                auto &v = *x.second;
+                Packet p;
+                bool decode = false;
+                if (v.prefill > 0) v.prefill--;
+                else if (v.prefill == 0) {
+                    Packet &slot = v.rx[v.expected % 10];
+                    if (slot.size && slot.seq == v.expected) p = slot, slot.size = 0, v.losses = 0;
+                    else if (++v.losses >= 3) v.prefill = -1;
+                    v.expected++;
+                    decode = v.prefill == 0;
                 }
+                // Conceal short gaps with Opus. Longer gaps (including mute)
+                // start a fresh buffer instead of playing stale frames.
+                int n = decode && v.decoder ? opus_decode(v.decoder, p.size ? p.data : nullptr, p.size, one, Samples, 0) : 0;
+                v.loud = n == Samples && State::talks(one) ? 15 : std::max(0, v.loud - 1);
+                if (n == Samples) for (unsigned i = 0; i < Samples; i++) sum[i] += one[i];
             }
-            // Conceal short gaps with Opus. Longer gaps (including mute)
-            // start a fresh buffer instead of playing stale frames.
-            int n = decode && s.decoder ? opus_decode(s.decoder, p.size ? p.data : nullptr, p.size, s.output, Samples, 0) : 0;
-            if (n != Samples) std::fill_n(s.output, Samples, 0);
+            for (unsigned i = 0; i < Samples; i++) s.output[i] = int16_t(std::clamp(sum[i], -32768, 32767));
             s.played = 0;
         }
         unsigned n = std::min(Samples - s.played, count);
@@ -422,11 +475,168 @@ public:
         return answer.get();
     }
 };
+// All that plays, but Elo and the programs people talk with. Windows can only
+// leave out one program, so this listens to each of the others and adds them up.
+class Quiet {
+    struct Source {
+        std::mutex lock;
+        std::deque<int16_t> held;
+        bool on = false, playing = false;
+        Programs from; // the last one, so that it stops before the rest goes
+    };
+    struct Process { DWORD parent; std::wstring name; ULONGLONG born; };
+    using Processes = std::map<DWORD, Process>;
+    std::map<DWORD, std::unique_ptr<Source>> sources; // only the thread touches it
+    std::thread work;
+    std::atomic<bool> stop{false};
+    static std::string plain(const std::wstring &w) { std::string s; for (wchar_t c : w) s += c < 128 ? char(c) : '?'; return s; }
+    static Processes processes()
+    {
+        Processes all;
+        HANDLE h = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        PROCESSENTRY32W e{};
+        e.dwSize = sizeof e;
+        for (BOOL ok = h != INVALID_HANDLE_VALUE && Process32FirstW(h, &e); ok; ok = Process32NextW(h, &e)) {
+            ULONGLONG born = 0;
+            if (HANDLE p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, e.th32ProcessID)) {
+                FILETIME c, x, k, u;
+                if (GetProcessTimes(p, &c, &x, &k, &u)) born = ULONGLONG(c.dwHighDateTime) << 32 | c.dwLowDateTime;
+                CloseHandle(p);
+            }
+            all[e.th32ProcessID] = {e.th32ParentProcessID, e.szExeFile, born};
+        }
+        if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
+        return all;
+    }
+    // who started it, who started that one... A number is used again after a
+    // program ends, so a "parent" that is younger is somebody else.
+    static std::vector<DWORD> above(const Processes &all, DWORD id)
+    {
+        std::vector<DWORD> up;
+        for (auto p = all.find(id); p != all.end() && up.size() < 32;) {
+            auto q = all.find(p->second.parent);
+            if (q == all.end() || q->first == p->first || (p->second.born && q->second.born > p->second.born)) break;
+            up.push_back(q->first), p = q;
+        }
+        return up;
+    }
+    static bool talks(const Processes &all, DWORD id)
+    {
+        auto p = all.find(id);
+        if (p == all.end()) return true; // nobody is heard before it is known who it is
+        if (talk_app(plain(p->second.name))) return true;
+        if (_wcsicmp(p->second.name.c_str(), L"msedgewebview2.exe")) return false; // the pages inside other programs
+        for (DWORD a : above(all, id)) if (talk_app(plain(all.at(a).name))) return true;
+        return false;
+    }
+    static std::set<DWORD> players()
+    {
+        std::set<DWORD> who;
+        IMMDeviceEnumerator *all = nullptr;
+        IMMDeviceCollection *some = nullptr;
+        UINT n = 0;
+        if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, __uuidof(IMMDeviceEnumerator), reinterpret_cast<void **>(&all)))) return who;
+        if (SUCCEEDED(all->EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE, &some))) some->GetCount(&n);
+        for (UINT i = 0; i < n; i++) {
+            IMMDevice *d = nullptr;
+            IAudioSessionManager2 *m = nullptr;
+            IAudioSessionEnumerator *l = nullptr;
+            int k = 0;
+            if (SUCCEEDED(some->Item(i, &d)) && SUCCEEDED(d->Activate(__uuidof(IAudioSessionManager2), CLSCTX_ALL, nullptr, reinterpret_cast<void **>(&m))) && SUCCEEDED(m->GetSessionEnumerator(&l))) l->GetCount(&k);
+            for (int j = 0; j < k; j++) {
+                IAudioSessionControl *c = nullptr;
+                IAudioSessionControl2 *c2 = nullptr;
+                DWORD id = 0;
+                AudioSessionState state = AudioSessionStateExpired;
+                if (SUCCEEDED(l->GetSession(j, &c)) && SUCCEEDED(c->GetState(&state)) && state != AudioSessionStateExpired &&
+                    SUCCEEDED(c->QueryInterface(__uuidof(IAudioSessionControl2), reinterpret_cast<void **>(&c2))) && SUCCEEDED(c2->GetProcessId(&id)) && id) who.insert(id);
+                if (c2) c2->Release();
+                if (c) c->Release();
+            }
+            if (l) l->Release();
+            if (m) m->Release();
+            if (d) d->Release();
+        }
+        if (some) some->Release();
+        all->Release();
+        return who;
+    }
+    void look()
+    {
+        Processes all = processes();
+        std::set<DWORD> who = players(), want, shy; // shy: listening to it would bring somebody who talks, or Elo
+        const DWORD me = GetCurrentProcessId();
+        for (auto &p : all) if (p.first == me || talks(all, p.first)) for (DWORD a : above(all, p.first)) shy.insert(a);
+        for (DWORD id : who) if (id != me && !shy.count(id) && !talks(all, id)) want.insert(id);
+        // what a program starts already comes with it
+        for (auto i = want.begin(); i != want.end();) {
+            auto up = above(all, *i);
+            bool inside = std::any_of(up.begin(), up.end(), [&](DWORD a) { return a == me || want.count(a); });
+            i = inside ? want.erase(i) : std::next(i);
+        }
+        for (auto i = sources.begin(); i != sources.end();) i = want.count(i->first) ? std::next(i) : sources.erase(i);
+        for (DWORD id : want) if (!sources.count(id)) {
+            auto s = std::make_unique<Source>();
+            Source *p = s.get();
+            s->on = s->from.listen(id, false, [p](const int16_t *pcm, unsigned n) {
+                std::lock_guard<std::mutex> g(p->lock);
+                p->held.insert(p->held.end(), pcm, pcm + size_t(n) * 2);
+                if (p->held.size() > 9600 * 2) p->held.erase(p->held.begin(), p->held.end() - 2880 * 2); // clocks differ a little
+            });
+            if (s->on) sources[id] = std::move(s); // else again at the next look
+        }
+    }
+public:
+    ~Quiet() { close(); }
+    void close()
+    {
+        stop = true;
+        if (work.joinable()) work.join();
+        stop = false;
+    }
+    bool listen(std::function<void(const int16_t *, unsigned)> f)
+    {
+        close();
+        Programs can; // this Windows knows how to listen to one program
+        if (!can.listen(GetCurrentProcessId(), false, [](const int16_t *, unsigned) {})) return false;
+        can.close();
+        work = std::thread([this, f = std::move(f)] {
+            HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+            constexpr unsigned Step = 480;
+            std::vector<int> sum(Step * 2);
+            std::vector<int16_t> out(Step * 2);
+            auto due = std::chrono::steady_clock::now(), next = due;
+            while (!stop) {
+                auto now = std::chrono::steady_clock::now();
+                if (now >= next) look(), next = std::chrono::steady_clock::now() + std::chrono::milliseconds(400);
+                if (now < due) { std::this_thread::sleep_for(std::min<std::chrono::steady_clock::duration>(due - now, std::chrono::milliseconds(10))); continue; }
+                if (now - due > std::chrono::milliseconds(300)) due = now; // the PC slept
+                due += std::chrono::milliseconds(10);
+                std::fill(sum.begin(), sum.end(), 0);
+                for (auto &s : sources) {
+                    std::lock_guard<std::mutex> g(s.second->lock);
+                    auto &h = s.second->held;
+                    if (!s.second->playing && h.size() < 1440 * 2) continue; // 30 ms cover a hiccup
+                    s.second->playing = h.size() >= Step * 2;
+                    if (!s.second->playing) continue;
+                    for (unsigned i = 0; i < Step * 2; i++) sum[i] += h[i];
+                    h.erase(h.begin(), h.begin() + Step * 2);
+                }
+                for (unsigned i = 0; i < Step * 2; i++) out[i] = int16_t(std::clamp(sum[i], -32768, 32767));
+                f(out.data(), Step);
+            }
+            sources.clear();
+            if (SUCCEEDED(com)) CoUninitialize();
+        });
+        return true;
+    }
+};
 #endif
 
 struct ScreenSound::State {
 #ifdef _WIN32
     Programs programs;
+    Quiet others;
 #endif
     OpusEncoder *encoder = nullptr;
     OpusDecoder *decoder = nullptr;
@@ -443,7 +653,7 @@ struct ScreenSound::State {
     ~State()
     {
 #ifdef _WIN32
-        programs.close();
+        programs.close(), others.close();
 #endif
         device.close();
         if (encoder) opus_encoder_destroy(encoder);
@@ -492,6 +702,14 @@ bool ScreenSound::listen(unsigned long program, bool all_but)
 #else
     (void)program, (void)all_but;
     return impl->device.open(ma_device_type_capture, "@DEFAULT_MONITOR@");
+#endif
+}
+bool ScreenSound::listen_quiet()
+{
+#ifdef _WIN32
+    return impl->others.listen([this](const int16_t *in, unsigned n) { raw ? raw(in, n) : feed(in, n); });
+#else
+    return false; // PipeWire does it, in capture_linux.cpp
 #endif
 }
 bool ScreenSound::play(const std::string &device)

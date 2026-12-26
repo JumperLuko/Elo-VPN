@@ -436,6 +436,102 @@ def part_voices():
                   f'{os.path.dirname(ELOD)}/t_voice', f'{T}/a.sock', f'{T}/b.sock'])
     result('voice windows end well', run.returncode == 0)
 
+def part_group():
+    # the chat, the call and the screen of a network with three PCs, and a stranger
+    three(); join('b'); meet('ab', 15); join('c'); meet('abc', 20)
+    W = {s: Win(s) for s in 'abc'}; n = net('a')['id']; ids = {p['name']: p['id'] for s in 'abc' for p in st(s)['peers']}
+    g = lambda w: next(x for x in w.now['nets'] if x['id'] == n)['group']
+    says = lambda w: [json.loads(l[6:]) for l in w.said if l.startswith('group {')]
+    def texts(w):
+        seen = {}
+        for m in says(w): seen[m['peer'] + m['key']] = m['text']
+        return list(seen.values())
+    A, B, C = W['a'], W['b'], W['c']
+    result('all three know it', all(w.until(lambda w: g(w)['can'] == 2, 8) for w in W.values()))
+    tray = {}
+    for s in 'bc': tray[s] = socket.socket(socket.AF_UNIX); tray[s].settimeout(3); tray[s].connect(f'{T}/{s}.sock'); tray[s].sendall(b'tray\n'); tray[s].recv(999)
+    odd = 'oi "gente" \\\\ \\n fim 😄'
+    A.ask(f'gsay {n} {odd}'); result('a message reaches both', all(w.until(lambda w: texts(w) == ['oi "gente" \\ \n fim 😄']) for w in (B, C)), str(texts(B)))
+    result('and says from whom', says(B)[0]['name'] == 'Ana' and says(B)[0]['peer'] == ids['Ana'] and not says(B)[0]['mine'])
+    result('and the sender knows', bool(A.until(lambda w: [m for m in says(w) if m['state'] == 'sent'])))
+    r = tray['b'].recv(9999).decode(); result('notice with the name of the network', f'msg {n}\tSexta à noite\tAna: oi' in r, repr(r))
+    unread = lambda w: next(x for x in w.now['nets'] if x['id'] == n)['unread']
+    result('counted until it is read', B.until(lambda w: unread(w) == 1)); B.ask('reading ' + n); result('and then no more', B.until(lambda w: unread(w) == 0)); B.ask('reading ')
+    for r_ in 'abc': nft('r' + r_, 'table inet bad { chain f { type filter hook forward priority -5; meta l4proto udp numgen random mod 100 < 15 drop\n}\n}')
+    many = [f'linha {i}' for i in range(12)]; lines = lambda w: [t for t in texts(w) if t.startswith('linha')]
+    for m in many: A.ask(f'gsay {n} {m}')
+    result('bad line: all, once, in order, for both', all(w.until(lambda w: lines(w) == many, 25) for w in (B, C)), str((texts(B), texts(C), [m['state'] for m in says(A)][-20:])))
+    for r_ in 'abc': ns('r' + r_, 'nft delete table inet bad')
+    result('a new window sees it all', len(texts(Win('b').hear(.5))) == 13)
+    bad = (A.ask(f'gsay {n}  '), A.ask('gsay 00000000 x'), A.ask('gcall 00000000'), A.ask(f'gshare {n} zz 1'), A.ask(f'gtake {n} x'), A.ask('gfoo')); result('bad orders', bad == ('err empty', 'err unknown', 'err unknown', 'err command', 'err command', 'err unknown'), str(bad))
+    # the call
+    heard = lambda w, who: any(l.startswith('gaudio ' + who + ' ') for l in w.said)
+    for t_ in tray.values():
+        t_.settimeout(.3)
+        try: t_.recv(9999)
+        except OSError: pass
+        t_.settimeout(4)
+    result('starts', A.ask('gcall ' + n) == 'ok'); result('rings at both', all(('ring ' + n + '\tSexta') in tray[s].recv(9999).decode() for s in 'bc') and B.until(lambda w: g(w)['ring']) and C.until(lambda w: g(w)['ring']))
+    A.k.sendall(b'gaudio 00000000112233\n'); B.hear(.3); result('nobody hears before the yes', not heard(B, ids['Ana']) and not heard(C.hear(.1), ids['Ana']))
+    C.ask('gdecline ' + n); result('who says no stops ringing', C.until(lambda w: not g(w)['ring']) and 'hush' in tray['c'].recv(999).decode())
+    result('the other joins', B.ask('gcall ' + n) == 'ok' and A.until(lambda w: g(w)['who'] == [ids['Bob']]) and B.until(lambda w: g(w)['who'] == [ids['Ana']]))
+    C.hear(2.5); result('no second ring for the same call', not g(C)['ring'] and sorted(g(C)['who']) == sorted([ids['Ana'], ids['Bob']]))
+    A.said.clear(), B.said.clear(), C.said.clear(); A.k.sendall(b'gaudio 00000001112233\n'); B.k.sendall(b'gaudio 00000001445566\n')
+    result('voice both ways', B.until(lambda w: heard(w, ids['Ana'])) and A.until(lambda w: heard(w, ids['Bob']))); C.hear(.3)
+    result('and not to who is outside', not heard(C, ids['Ana']) and not heard(C, ids['Bob'])); C.k.sendall(b'gaudio 00000001778899\n'); A.hear(.3)
+    result('who is outside cannot speak', not heard(A, ids['Cid'])); extra = Win('a'); extra.k.sendall(b'gaudio 00000002778899\n'); B.said.clear(); B.hear(.3); result('nor another window', not heard(B, ids['Ana'])); extra.k.close()
+    result('no private call meanwhile', A.ask('voice dial ' + ids['Bob']) == 'err busy')
+    C.ask('voice dial ' + ids['Bob']); result('who calls one of them hears busy', bool(C.until(lambda w: any(l.startswith('voice busy') for l in w.said))))
+    result('comes in later', C.ask('gcall ' + n) == 'ok' and all(w.until(lambda w: len(g(w)['who']) == 2) for w in W.values()))
+    A.ask('gleave'); result('goes on without who started it', B.until(lambda w: g(w)['who'] == [ids['Cid']]) and C.until(lambda w: g(w)['who'] == [ids['Bob']]) and not g(A)['in'])
+    B.said.clear(); C.k.sendall(b'gaudio 00000009112233\n'); result('the others still hear each other', bool(B.until(lambda w: heard(w, ids['Cid']))))
+    # the screen, also for who is not in the call
+    result('one shows the screen', B.ask(f'gshare {n} 00000000000000b1 2') == 'ok' and A.until(lambda w: g(w).get('screen') == {'peer': ids['Bob'], 'key': '00000000000000b1', 'what': 2}))
+    C.until(lambda w: 'screen' in g(w)); result('one at a time', C.ask(f'gshare {n} 00000000000000c1 0') == 'err sharing')
+    bg('pa', 'python3 -m http.server 7001', 'h.log'); time.sleep(.5); a = st('a')['ip']; dial = lambda s: ns('p' + s, f"""python3 -c "import socket;s=socket.socket();s.settimeout(1);\ntry: s.connect(('{a}',7001)); print('open')\nexcept Exception: print('shut')" """).strip()
+    result('nothing is open before', dial('b') == 'shut'); result('wrong screen', A.ask(f'gtake {n} {ids["Bob"]} 00000000000000b2 7001 ' + 'ab' * 16) == 'err gone')
+    result('one asks to watch', A.ask(f'gtake {n} {ids["Bob"]} 00000000000000b1 7001 ' + 'ab' * 16) == 'ok' and B.until(lambda w: f'gwatch {ids["Ana"]} 7001 ' + 'ab' * 16 in w.said)); B.hear(1)
+    result('told once', sum(l.startswith('gwatch ') for l in B.said) == 1); result('the port opens for that friend only', (dial('b'), dial('c')) == ('open', 'shut'))
+    B.ask('gunshare'); result('the screen ends, the call does not', A.until(lambda w: 'screen' not in g(w)) and C.until(lambda w: g(w)['who'] == [ids['Bob']]))
+    # two start at the same moment
+    for w in (B, C): w.ask('gleave')
+    result('over for all', all(w.until(lambda w: not g(w)['who'] and not g(w)['in']) for w in W.values()))
+    A.k.sendall(f'gcall {n}\n'.encode()); B.k.sendall(f'gcall {n}\n'.encode()); ok = A.until(lambda w: g(w)['who'] == [ids['Bob']]) and B.until(lambda w: g(w)['who'] == [ids['Ana']]); A.hear(2.2); B.said.clear(); A.k.sendall(b'gaudio 00000003112233\n')
+    result('two calls at once become one', ok and B.until(lambda w: heard(w, ids['Ana'])))
+    B.k.close(); result('a window that closes leaves', A.until(lambda w: not g(w)['who'])); B = W['b'] = Win('b')
+    A.ask('gleave'); A.ask('gcall ' + n); A.hear(.5); procs_c = st('c'); elo('c', 'kick', n, 'x', ok=False)
+    # thrown out: neither hears nor speaks any more
+    C.ask('gcall ' + n); A.until(lambda w: g(w)['who'] == [ids['Cid']]); elo('a', 'kick', n, ids['Cid']); result('kicked: out of the call at once', A.until(lambda w: not g(w)['who']) and C.until(lambda w: any(l.startswith('gend call lost') for l in w.said)))
+    A.said.clear(); C.k.sendall(b'gaudio 00000007112233\n' + f'gsay {n} still here\n'.encode()); A.hear(.5); result('and heard no more', not heard(A, ids['Cid']) and 'still here' not in texts(A))
+    B.ask('gcall ' + n); A.until(lambda w: g(w)['who'] == [ids['Bob']]); elo('b', 'off'); result('disconnecting leaves', A.until(lambda w: not g(w)['who']) and not elo('a', 'gsay', n, 'x', ok=False).startswith('ok'))
+def part_group_bridge():
+    # Bob and Cid only reach each other through Ana; then the way opens in the middle of the call
+    far(); n = net('b')['id']; B, C = Win('b'), Win('c'); ib, ic = pr('c', 'Bob')['id'], pr('b', 'Cid')['id']
+    g = lambda w: next(x for x in w.now['nets'] if x['id'] == n)['group']
+    result('group: all three are there', all(w.until(lambda w: g(w)['can'] == 2, 10) for w in (B, C)))
+    B.ask(f'gsay {n} pela ponte'); result('group: a message over the bridge', bool(C.until(lambda w: 'pela ponte' in ''.join(w.said))) and bool(B.until(lambda w: '"state":"sent"' in ''.join(w.said))))
+    B.ask('gcall ' + n); result('group: rings over the bridge', bool(C.until(lambda w: g(w)['ring']))); C.ask('gcall ' + n)
+    result('group: both in the call', bool(B.until(lambda w: g(w)['who'] == [ic]) and C.until(lambda w: g(w)['who'] == [ib])))
+    result('group: a screen over the bridge', B.ask(f'gshare {n} 00000000000000b1 0') == 'ok' and bool(C.until(lambda w: g(w).get('screen'))) and C.ask(f'gtake {n} {ib} 00000000000000b1 7001 ' + 'cd' * 16) == 'ok' and bool(B.until(lambda w: any(l.startswith(f'gwatch {ic} 7001') for l in w.said))))
+    C.said.clear(); sent, t0, at = 0, time.time(), None; steady = True
+    while time.time() - t0 < 60 and (at is None or time.time() - at < 3):
+        if sent == 100: [ns('r' + x, 'nft delete table inet wall') for x in 'bc']
+        B.k.sendall(b'gaudio %08x112233\n' % sent); sent += 1; time.sleep(.02)
+        if sent % 25 == 0:
+            B.hear(.001), C.hear(.001); steady &= g(B)['who'] == [ic] and g(C)['who'] == [ib]
+            if at is None and both('IPv4'): at = time.time()
+    C.hear(.5); got = len({l.split()[2][:8] for l in C.said if l.startswith(f'gaudio {ib} ')})
+    result('group: the direct path takes over during the call', at is not None and steady, f'{at and round(at - t0, 1)}s'); result('group: and the voice goes on', sent - got < 50, f'{sent - got} of {sent} lost')
+
+def part_groups():
+    # three windows, each in its own PC; the last one has 4 Mbit/s down
+    three(); join('b'); meet('ab', 15); join('c'); meet('abc', 20); ns('rc', 'tc qdisc add dev lan root netem rate 4mbit delay 20ms limit 60')
+    d = os.environ.get('TMPDIR', '/tmp') + f'/elo-group.{os.getpid()}'; q = []
+    for s, who in (('b', 'bob'), ('c', 'cid'), ('a', 'ana')):
+        os.makedirs(f'{d}/{who}'); q.append(sp.Popen(f'exec ip netns exec p{s} env -u DISPLAY -u WAYLAND_DISPLAY ASAN_OPTIONS=detect_leaks=0 {'FAST=1' if who == 'ana' else ''} LANG=en_US.UTF-8 HOME={d}/{who} XDG_CONFIG_HOME={d}/{who} QT_QPA_PLATFORM=offscreen {os.path.dirname(ELOD)}/t_group {T}/{s}.sock {who} {d}/{who}', shell=True, text=True, stdout=sp.PIPE, stderr=sp.STDOUT))
+    for p in reversed(q): print(p.communicate(timeout=85)[0], end='', flush=True); result('group window ends well', p.returncode == 0)
+    sh(f'rm -rf {d}')
+
 def part_window():
     topo({'pcfw': 1}, {'pcfw': 1}); start('a', name='Ana'); start('b', name='Bob')
     run = sp.run(['env', '-u', 'DISPLAY', '-u', 'WAYLAND_DISPLAY', 'LANG=en_US.UTF-8', 'QT_QPA_PLATFORM=offscreen',

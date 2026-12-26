@@ -13,9 +13,10 @@
 // here for the encoder: one that nobody took is replaced, never queued.
 class Capture {
 public:
+    static constexpr const char *NoTalk = "!talk";
     struct Want {
         int fps = 30;
-        QString sound;       // empty: none. "*": the whole PC without Elo. Else one program (Linux)
+        QString sound;       // empty: none. "*": the whole PC without Elo. NoTalk: also without the talk apps. Else one program (Linux)
         quintptr target = 0; // Windows: the monitor or the window
         bool window = false;
     };

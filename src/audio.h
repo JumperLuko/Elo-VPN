@@ -1,6 +1,7 @@
 #pragma once
 #include "elo.h"
 #include <atomic>
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <string>
@@ -23,7 +24,11 @@ public:
     bool start(bool input, const std::string &id);
     bool running(bool input) const;
     bool read(Packet &p);
-    void receive(const Packet &p);
+    // who: in a call with several people, whose voice this is
+    void receive(const Packet &p, uint32_t who = 0);
+    void forget(uint32_t who);      // left the call
+    bool speaking(uint32_t who) const; // heard in the last moments
+    bool speaking() const;          // the microphone here
     void microphone(bool on);
     std::atomic<int> volume{100};
     // The device callbacks, also used in the tests with virtual samples.
@@ -65,6 +70,8 @@ public:
     // On Windows what one program plays, or all but that one. On Linux what the
     // output of the system plays, for when PipeWire does not do the sound.
     bool listen(unsigned long program, bool all_but);
+    // On Windows all but Elo and the talk apps. False when this Windows cannot.
+    bool listen_quiet();
     // who watches
     bool play(const std::string &device);
     void receive(const uint8_t *data, int n);

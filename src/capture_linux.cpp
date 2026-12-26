@@ -5,6 +5,7 @@
 // own voice back. Where PulseAudio does the sound, it listens to the output.
 #include "capture.h"
 #include "audio.h"
+#include "talk_apps.h"
 #include <QtCore>
 #include <QtDBus>
 #include <QtGui/QGuiApplication>
@@ -35,11 +36,13 @@ class Listener {
 public:
     std::function<void(const int16_t *, unsigned)> *out;
     std::string only; // the program, or empty for all
+    bool quiet = false; // all but the programs people talk with
     ~Listener()
     {
         if (!loop) return;
         pw_thread_loop_stop(loop);
         for (auto &l : links) pw_proxy_destroy(l.second);
+        known.clear();
         if (stream) pw_stream_destroy(stream);
         if (registry) pw_proxy_destroy(reinterpret_cast<pw_proxy *>(registry));
         if (core) pw_core_disconnect(core);
@@ -98,6 +101,17 @@ private:
     int asked = 0, sinks = 0;
     bool answered = false;
     uint32_t mine = PW_ID_ANY;
+    // What the list of PipeWire does not say: the real program behind a name.
+    // The voices of Discord, for one, call themselves "WEBRTC VoiceEngine".
+    struct Known {
+        Listener *me = nullptr;
+        pw_proxy *proxy = nullptr;
+        spa_hook hook{};
+        bool told = false, talk = false;
+        uint32_t client = PW_ID_ANY; // of a node
+        ~Known() { if (proxy) spa_hook_remove(&hook), pw_proxy_destroy(proxy); }
+    };
+    std::map<uint32_t, std::unique_ptr<Known>> known; // nodes that play, and the clients
     std::map<uint32_t, std::string> nodes;               // that play something, and which program it is
     std::map<uint32_t, Port> outs, ins;
     std::map<std::pair<uint32_t, uint32_t>, pw_proxy *> links;
@@ -115,15 +129,78 @@ private:
         pw_stream_add_listener(stream, &stream_hook, events, this);
         return !pw_stream_connect(stream, PW_DIRECTION_INPUT, PW_ID_ANY, pw_stream_flags(PW_STREAM_FLAG_MAP_BUFFERS | PW_STREAM_FLAG_RT_PROCESS), params, 1);
     }
+    // Many programs are the same "electron" for the system: the command says which one
+    static bool talk_command(const std::string &pid)
+    {
+        if (pid.empty() || pid.find_first_not_of("0123456789") != std::string::npos) return false;
+        QFile f(QString::fromStdString("/proc/" + pid + "/cmdline"));
+        if (!f.open(QIODevice::ReadOnly)) return false;
+        const QList<QByteArray> args = f.readAll().split('\0');
+        if (!args[0].mid(args[0].lastIndexOf('/') + 1).startsWith("electron")) return false; // a number from inside a sandbox can be anybody's
+        for (QByteArray a : args) {
+            if (a.startsWith("--user-data-dir=")) a = a.mid(16);
+            else if (a.startsWith("--app-path=")) a = a.mid(11);
+            if (!a.startsWith('/')) continue;
+            const QList<QByteArray> parts = a.split('/');
+            for (qsizetype i = qMax<qsizetype>(0, parts.size() - 2); i < parts.size(); i++) if (talk_app(parts[i].toStdString())) return true;
+        }
+        return false;
+    }
+    static bool talks(const spa_dict *p)
+    {
+        for (const char *k : {"application.process.binary", PW_KEY_APP_NAME, PW_KEY_APP_ID, PW_KEY_APP_ICON_NAME, PW_KEY_NODE_NAME, "pipewire.access.portal.app_id"})
+            if (talk_app(value(p, k))) return true;
+        return talk_command(value(p, "application.process.id"));
+    }
+    void ask(uint32_t id, const char *type)
+    {
+        if (!quiet || known.count(id)) return;
+        auto k = std::make_unique<Known>();
+        bool node = !strcmp(type, PW_TYPE_INTERFACE_Node);
+        k->me = this;
+        k->proxy = static_cast<pw_proxy *>(pw_registry_bind(registry, id, type, node ? PW_VERSION_NODE : PW_VERSION_CLIENT, 0));
+        if (!k->proxy) return;
+        static const pw_node_events of_node = [] { pw_node_events e{}; e.version = PW_VERSION_NODE_EVENTS;
+            e.info = [](void *d, const pw_node_info *i) { static_cast<Known *>(d)->me->learn(static_cast<Known *>(d), i->props); }; return e; }();
+        static const pw_client_events of_client = [] { pw_client_events e{}; e.version = PW_VERSION_CLIENT_EVENTS;
+            e.info = [](void *d, const pw_client_info *i) { static_cast<Known *>(d)->me->learn(static_cast<Known *>(d), i->props); }; return e; }();
+        if (node) pw_node_add_listener(reinterpret_cast<pw_node *>(k->proxy), &k->hook, &of_node, k.get());
+        else pw_client_add_listener(reinterpret_cast<pw_client *>(k->proxy), &k->hook, &of_client, k.get());
+        known[id] = std::move(k);
+    }
+    void learn(Known *k, const spa_dict *p)
+    {
+        if (!p) return;
+        std::string c = value(p, PW_KEY_CLIENT_ID);
+        if (!c.empty()) k->client = uint32_t(strtoul(c.c_str(), nullptr, 10));
+        k->told = true, k->talk = k->talk || talks(p);
+        if (k->talk) for (auto l = links.begin(); l != links.end();) { // it said so only later
+            auto o = outs.find(l->first.first);
+            if (o == outs.end() || allowed(o->second.node)) { ++l; continue; }
+            pw_proxy_destroy(l->second), l = links.erase(l);
+        }
+        join();
+    }
+    // nobody is heard before it is known who it is
+    bool allowed(uint32_t node)
+    {
+        if (!quiet) return true;
+        auto n = known.find(node);
+        if (n == known.end() || !n->second->told || n->second->talk) return false;
+        if (n->second->client == PW_ID_ANY) return true;
+        auto c = known.find(n->second->client);
+        return c != known.end() && c->second->told && !c->second->talk;
+    }
     void came(uint32_t id, const char *type, const spa_dict *p)
     {
+        if (!strcmp(type, PW_TYPE_INTERFACE_Client)) return ask(id, type);
         if (!strcmp(type, PW_TYPE_INTERFACE_Node)) {
             std::string what = value(p, PW_KEY_MEDIA_CLASS), who = value(p, PW_KEY_APP_NAME);
             if (what == "Audio/Sink") sinks++;
             if (what != "Stream/Output/Audio") return;
             if (who.empty()) who = value(p, PW_KEY_NODE_DESCRIPTION);
             if (who.empty()) who = value(p, PW_KEY_NODE_NAME);
-            if (who != "Elo") nodes[id] = who, join();
+            if (who != "Elo") nodes[id] = who, ask(id, type), join();
         } else if (!strcmp(type, PW_TYPE_INTERFACE_Port)) {
             uint32_t node = uint32_t(strtoul(value(p, PW_KEY_NODE_ID).c_str(), nullptr, 10));
             if (value(p, PW_KEY_FORMAT_DSP).find("audio") == std::string::npos || value(p, PW_KEY_PORT_MONITOR) == "true") return;
@@ -133,7 +210,7 @@ private:
     }
     void went(uint32_t id)
     {
-        nodes.erase(id), outs.erase(id), ins.erase(id);
+        nodes.erase(id), outs.erase(id), ins.erase(id), known.erase(id);
         for (auto l = links.begin(); l != links.end();) {
             if (l->first.first != id && l->first.second != id) { ++l; continue; }
             pw_proxy_destroy(l->second), l = links.erase(l);
@@ -145,7 +222,7 @@ private:
         if (mine == PW_ID_ANY) return;
         for (auto &o : outs) for (auto &i : ins) {
             auto n = nodes.find(o.second.node);
-            if (i.second.node != mine || n == nodes.end() || (!only.empty() && n->second != only) || links.count({o.first, i.first})) continue;
+            if (i.second.node != mine || n == nodes.end() || (!only.empty() && n->second != only) || !allowed(n->first) || links.count({o.first, i.first})) continue;
             const std::string &c = o.second.channel;
             bool left = !c.empty() && c.back() == 'L', right = !c.empty() && c.back() == 'R', to_left = i.second.channel == "FL";
             if ((left && !to_left) || (right && to_left)) continue;
@@ -282,8 +359,10 @@ private slots:
         if (!fd.isValid() || !fd.value().isValid() || !connect_to(fcntl(fd.value().fileDescriptor(), F_DUPFD_CLOEXEC, 5), node)) return fail(T("PipeWire did not hand over the picture.", "O PipeWire não entregou a imagem."));
         if (!want.sound.isEmpty() && sound) {
             listener = std::make_unique<Listener>();
-            listener->out = &sound, listener->only = want.sound == "*" ? std::string() : want.sound.toStdString();
+            listener->out = &sound, listener->quiet = want.sound == NoTalk, listener->only = want.sound == "*" || listener->quiet ? std::string() : want.sound.toStdString();
             if (!listener->start()) {
+                // the output of PulseAudio has everybody in it: better no sharing than the voices of others by surprise
+                if (want.sound == NoTalk) return fail(T("Leaving out the talk apps needs PipeWire for the sound. Choose another sound.", "Deixar de fora os apps de conversa precisa do PipeWire no som. Escolha outra opção de som."));
                 listener.reset(), monitor = std::make_unique<ScreenSound>();
                 hear_output();
             }
