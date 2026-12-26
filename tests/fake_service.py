@@ -1,6 +1,8 @@
 """Speaks like elod, with made up friends, to look at the window."""
 import json, os, socket, sys, threading
 path, kind = sys.argv[1:]
+docs = kind == 'docs'
+if docs: kind = 'full'
 P = lambda i, n, ip, up=False, hint='', via='', ms=-1, **k: dict(id=i, name=n, ip=ip, up=up, hint=hint, via=via, ms=ms, rx=18_400_000, tx=2_100_000, addr='[2001:db8::1]:24601' if up else '', ip6=f'fd66:e10::{i[:4]}:{i[4:]}' if up else '', ver='0.5.0' if up else '',
     net6=True, chat=up, unread=0, nat='easy', shake=42, mac='02:3f:' + ':'.join(i[k:k + 2] for k in (0, 2, 4, 6)), key=(i * 8), **{'for': 4260}, **k)
 S = dict(version='0.1.0', on=True, ready=True, error='', name='Alice', ip='10.66.83.17', ip6='fd66:e10::7c1e:90ab',
@@ -19,11 +21,39 @@ CHAT = [M(1, False, text='bora um Minecraft? 😄'), M(2, True, text='bora! deix
         M(4, False, text='🔥🔥'), M(5, False, 'done', file='modpack.zip', size=48_200_000), M(6, True, 'refused', file='foto da viagem com um nome bem comprido mesmo.png', size=3_100_000),
         M(7, True, 'going', file='gravação.mkv', size=1_840_000_000), M(8, False, 'wait', file='mapa.tar.gz', size=212_000_000), M(9, True, 'lost', text='chegou?')] if kind == 'full' else []
 if kind == 'full': S['peers'][1]['unread'] = 3
+# Local test images for the list, chat, properties and editor.
+def landscape(cool):
+    import math
+    def color(x, y):
+        if y > 71 + 9 * math.sin(x / 17): return (22, 34, 65)
+        if y > 56 + 14 * math.cos((x + 24) / 15): return (41, 87, 124) if cool else (124, 61, 103)
+        if y > 47 + 11 * math.cos(x / 12): return (70, 130, 148) if cool else (208, 100, 110)
+        if (x - 57)**2 + (y - 30)**2 < 15**2: return (255, 248, 201)
+        return (91 + y * 2, 164 + y, 222) if cool else (240, 115 + y * 2, 116)
+    return bytes(c for y in range(96) for x in range(96) for c in color(x, y)).hex()
+photos = {}
+S['photo'] = ''
+if kind == 'full':
+    S['photo'] = 'a' * 32
+    S['peers'][0]['photo'] = 'b' * 32
+    photos = {S['photo']: landscape(False), S['peers'][0]['photo']: landscape(True)}
+if docs:
+    S['peers'][0]['ver'] = S['version'] = '0.8.0'
+    CHAT = [M(2, True, text='Ready in five minutes!'), M(3, True, text='Can you send me the modpack?'),
+            M(5, False, 'done', file='modpack.zip', size=48_200_000),
+            M(7, True, 'going', file='recording.mkv', size=1_840_000_000), M(8, False, 'wait', file='map.tar.gz', size=212_000_000)]
 if os.path.exists(path): os.unlink(path)
 s = socket.socket(socket.AF_UNIX); s.bind(path); s.listen(5)
 def serve(c):
+    with c:
+        try: respond(c)
+        except ConnectionError: pass
+def respond(c):
     global tray
     for l in c.makefile():
+        if l.startswith('photo get '):
+            c.sendall(('pic ' + photos.get(l.strip()[10:], '') + '\n').encode())
+            continue
         print(l.strip(), flush=True)
         if l == 'tray\n': tray = c
         if l.startswith('! '): tray.sendall(l[2:].encode()); continue  # the test speaks as the service

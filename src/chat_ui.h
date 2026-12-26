@@ -469,6 +469,7 @@ public:
     Service *s;
     Chats *c;
     QString id;
+    Avatar *avatar = new Avatar(36);
     QLabel *title = label("", look::text, 1.12, true), *sub = label("", look::soft, .92), *none = label("", look::faint, .95);
     QScrollArea *area = new QScrollArea;
     QWidget *page = new QWidget;
@@ -489,7 +490,10 @@ public:
         auto *v = new QVBoxLayout(this);
         v->setContentsMargins(0, 14, 0, 12), v->setSpacing(10);
         auto *h = new QVBoxLayout;
-        h->setContentsMargins(20, 0, 20, 0), h->setSpacing(1), h->addWidget(title), h->addWidget(sub), v->addLayout(h);
+        auto *head = new QHBoxLayout;
+        head->setContentsMargins(18, 0, 18, 0), head->setSpacing(10), head->addWidget(avatar), head->addLayout(h, 1);
+        h->setSpacing(1), h->addWidget(title), h->addWidget(sub), v->addLayout(head);
+        connect(s, &Service::photoReady, avatar, [this] { avatar->showPeer(s, friend_of(s, id)); });
         title->setWordWrap(false), sub->setWordWrap(false);
         for (QLabel *l : {title, sub}) l->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
         lines->setContentsMargins(14, 4, 8, 4), lines->setSpacing(5), lines->addStretch();
@@ -588,10 +592,11 @@ public:
     void fill()
     {
         QJsonObject p = friend_of(s, id);
+        avatar->showPeer(s, p);
         bool up = p["up"].toBool(), can = up && p["chat"].toBool();
         QString nm = p.isEmpty() ? title->property("full").toString() : called(p);
         int ms = p["ms"].toInt(-1);
-        title->setProperty("full", nm), title->setText(title->fontMetrics().elidedText(nm, Qt::ElideRight, qMax(80, width() - 40))), setWindowTitle(nm);
+        title->setProperty("full", nm), title->setText(title->fontMetrics().elidedText(nm, Qt::ElideRight, qMax(80, width() - 82))), setWindowTitle(nm);
         sub->setText(!up ? why(s->now["on"].toBool() ? p["hint"].toString() : "off") : T("Online", "Online") + "  ·  " + p["via"].toString() + (ms < 0 ? QString() : "  ·  " + (ms ? QString::number(ms) + " ms" : QString("< 1 ms"))));
         none->setText(T("Only the two of you can read this.\nIt is gone when Elo closes.", "Só vocês dois leem isto.\nSome quando o Elo fecha."));
         pen->setPlaceholderText(can ? T("Message", "Mensagem") : up ? T("Your friend needs Elo 0.6.0", "Seu amigo precisa do Elo 0.6.0") : T("Your friend is offline", "Seu amigo está offline"));

@@ -12,6 +12,8 @@
 #include <dwmapi.h>
 #include <shellapi.h>
 #include <shobjidl.h>
+#include <wincodec.h>
+#include <wrl/client.h>
 #include "win/link.h"
 #include "win/names.h"
 #undef small
@@ -124,6 +126,7 @@ class Service : public QObject {
 public:
     QJsonObject now;
     bool alive = false;
+    QImage photo(const QJsonObject &o) const { return images.value(o["photo"].toString()); }
     explicit Service(QObject *p) : QObject(p)
     {
         retry.setInterval(1500);
@@ -141,6 +144,7 @@ public:
     }
 signals:
     void changed();
+    void photoReady();
     void pong(int seq, double ms);
     void chat(const QJsonObject &o);       // a message or a file, new or changed
     void wanted(const QString &peer);      // the person clicked the notice of a message
@@ -148,6 +152,43 @@ private:
     QByteArray in;
     QTimer retry;
     std::deque<std::function<void(QString)>> waiting;
+    // Status only carries ids. Ask for new images one at a time, even when
+    // opening a window in a network with hundreds of friends.
+    QHash<QString, QImage> images;
+    QStringList todo;
+    QString fetching;
+    void fetch()
+    {
+        if (!fetching.isEmpty() || todo.isEmpty()) return;
+        QString id = todo.takeFirst();
+        fetching = id;
+        send("photo get " + id, [this, id](const QString &line) {
+            fetching.clear();
+            if (line.size() == PHOTO_BYTES * 2 && images.contains(id)) {
+                QByteArray rgb = QByteArray::fromHex(line.toLatin1());
+                if (rgb.size() == PHOTO_BYTES) {
+                    images[id] = QImage(reinterpret_cast<const uchar *>(rgb.constData()), PHOTO_SIDE, PHOTO_SIDE, QImage::Format_RGB888).copy();
+                    emit photoReady();
+                }
+            }
+            QTimer::singleShot(0, this, &Service::fetch);
+        });
+    }
+    void photos()
+    {
+        QHash<QString, QImage> keep;
+        todo.clear();
+        auto add = [&](const QJsonObject &o) {
+            QString id = o["photo"].toString();
+            if (id.size() != 32 || keep.contains(id)) return;
+            keep[id] = images.value(id);
+            if (keep[id].isNull() && fetching != id) todo << id;
+        };
+        add(now);
+        for (const auto &v : now["peers"].toArray()) add(v.toObject());
+        images.swap(keep);
+        fetch();
+    }
 #ifdef Q_OS_WIN
     HANDLE pipe = INVALID_HANDLE_VALUE;
     OVERLAPPED get{};
@@ -252,7 +293,7 @@ private:
     void over() // the service went away
     {
         alive = false, now = {};
-        in.clear(), waiting.clear();
+        in.clear(), waiting.clear(), images.clear(), todo.clear(), fetching.clear();
         retry.start();
         emit changed();
     }
@@ -272,7 +313,7 @@ private:
                 if (f) f(l == "ok" ? QString() : QString::fromUtf8(l.mid(4)));
             }
         }
-        if (news) emit changed();
+        if (news) photos(), emit changed();
     }
 };
 
@@ -307,6 +348,8 @@ static QString why(const QString &h)
 }
 
 // ---------------------------------------------------------------- widgets
+#include "photo_ui.h"
+
 // Small drawn buttons, the same on every desktop.
 class Glyph : public QAbstractButton {
 public:
@@ -439,6 +482,7 @@ class Lines : public QStyledItemDelegate {
 public:
     static constexpr int Side = 14, Gap = 12, Foot = 8;
     using QStyledItemDelegate::QStyledItemDelegate;
+    Service *service = nullptr;
     std::function<void(QString)> chat;
     mutable QElapsedTimer pressed;
     static int news(const QJsonObject &d) { return d["unread"].toInt(); }
@@ -490,8 +534,7 @@ public:
             QString nm = d["name"].toString(), hint = d["hint"].toString();
             if (nm.isEmpty()) nm = d["ip"].toString();
             QRectF av(r.left() + 14, r.center().y() - 15.5, 32, 32);
-            g->setPen(Qt::NoPen), g->setBrush(up ? QColor(0x4a, 0x4e, 0x58) : look::raised), g->drawEllipse(av);
-            put(av.toRect(), bold, up ? look::text : look::faint, nm.left(nm.at(0).isHighSurrogate() ? 2 : 1).toUpper(), Qt::AlignCenter);
+            draw_photo(*g, av, service->photo(d), nm, bold, up);
             if (up) { // a light dot on the edge: here right now
                 QPointF c(av.right() - 3.5, av.bottom() - 3.5);
                 g->setPen(Qt::NoPen), g->setBrush(sel ? look::raised : hot ? look::over : look::card), g->drawEllipse(c, 6.5, 6.5);
@@ -831,6 +874,7 @@ public:
     QHash<QString, QLabel *> val;
     QHash<QString, Glyph *> cp;
     QLabel *title = label("", look::text, 1.25, true), *sub = label("", look::soft, .95);
+    Avatar *avatar = new Avatar(40);
     QPushButton *ping = button("Ping", true);
     QElapsedTimer since;
     double rx = -1, tx = -1;
@@ -872,7 +916,9 @@ public:
         v->setContentsMargins(18, 18, 18, 18), v->setSpacing(12);
         auto *h = new QHBoxLayout;
         auto *l = new QVBoxLayout;
+        h->addWidget(avatar), h->setSpacing(10);
         l->setSpacing(1), l->addWidget(title), l->addWidget(sub), h->addLayout(l, 1), h->addWidget(ping, 0, Qt::AlignVCenter), v->addLayout(h);
+        connect(s, &Service::photoReady, avatar, [this] { avatar->showPeer(s, friend_of(s, id)); });
         auto *a = new Card, *b = new Card, *c = new Card;
         for (Card *x : {a, b, c}) x->in->setSpacing(3), v->addWidget(x);
         row(a, "ip", T("IPv4 address", "Endereço IPv4"), true), row(a, "ip6", T("IPv6 address", "Endereço IPv6"), true), row(a, "nets", T("Networks", "Redes"));
@@ -896,6 +942,7 @@ public:
         bool up = p["up"].toBool(), on = s->now["on"].toBool();
         QString none = "—", ver = p["ver"].toString(), addr = p["addr"].toString(), nat = p["nat"].toString();
         QLocale l;
+        avatar->showPeer(s, p);
         title->setText(called(p)), ping->setEnabled(up);
         sub->setText(up ? T("Online for ", "Online há ") + lasting(qint64(p["for"].toDouble())) : why(on ? p["hint"].toString() : "off"));
         put("ip", p["ip"].toString(), p["ip"].toString());
@@ -1160,6 +1207,7 @@ public:
     QPushButton *add = button(T("Allow", "Liberar")), *del = button(T("Remove", "Remover"));
     QWidget *ports = new QWidget;
     Updater *u;
+    QPushButton *picture = button(T("Profile photo", "Foto do perfil"), false, true);
     Switch *autoup = new Switch;
     QLabel *upstate = label("", look::faint, .93);
     QPushButton *look_now = button(T("Check now", "Verificar"));
@@ -1191,7 +1239,10 @@ public:
         auto *v = new QVBoxLayout(page);
         v->setContentsMargins(18, 18, 18, 18), v->setSpacing(12);
         auto *a = new Card, *b = new Card, *c = new Card;
-        a->in->addWidget(label(T("Your name", "Seu nome"), look::text, 1, true)), a->in->addWidget(name);
+        auto *profile = new QHBoxLayout;
+        profile->addWidget(label(T("Your name", "Seu nome"), look::text, 1, true), 1), profile->addWidget(picture);
+        a->in->addLayout(profile), a->in->addWidget(name);
+        connect(picture, &QPushButton::clicked, this, [this] { PhotoDialog::edit(s, this); });
         name->setMaxLength(32);
         b->in->addLayout(option(T("Protect this PC", "Proteger este PC"), T("Friends reach only the ports in this list. Off, they reach everything.", "Os amigos alcançam só as portas desta lista. Desligado, alcançam tudo."), guard));
         auto *pv = new QVBoxLayout(ports);
@@ -1284,6 +1335,7 @@ public:
     void fill()
     {
         const QJsonObject &o = s->now;
+        picture->setEnabled(o.contains("photo"));
         guard->set(!o["open"].toBool()), ports->setEnabled(guard->isChecked()), lan->set(o["lan"].toBool());
         QStringList l;
         for (const auto &a : o["allow"].toArray()) l << a.toString();
@@ -1311,6 +1363,7 @@ public:
     Updater *u = new Updater(this);
     Chats *chats;
     QPushButton *newer = button("", false);
+    Avatar *avatar = new Avatar(32, true);
     Switch *power = new Switch;
     QLabel *name = label("", look::soft), *ip = label("", look::text, 1.65, true), *ip6 = label("", look::soft, .95), *state = label("", look::faint, .95), *empty_title = label("", look::text, 1.15, true), *empty_text = label("", look::soft);
     Glyph *copyip = new Glyph(Glyph::Copy, T("Copy my address", "Copiar meu endereço")), *copyip6 = new Glyph(Glyph::Copy, T("Copy my IPv6 address", "Copiar meu endereço IPv6")), *gear = new Glyph(Glyph::Tune, T("Settings", "Configurações"));
@@ -1339,7 +1392,12 @@ public:
         ip->setTextInteractionFlags(Qt::TextSelectableByMouse);
         auto *ih = new QHBoxLayout;
         ih->setSpacing(4), ih->addWidget(ip), ih->addWidget(copyip), ih->addStretch();
-        g->addWidget(name, 0, 0), g->addWidget(gear, 0, 1, Qt::AlignRight);
+        auto *profile = new QHBoxLayout;
+        profile->setSpacing(9), profile->addWidget(avatar), profile->addWidget(name, 1);
+        g->addLayout(profile, 0, 0), g->addWidget(gear, 0, 1, Qt::AlignRight);
+        g->setRowMinimumHeight(0, 38);
+        connect(avatar, &QAbstractButton::clicked, this, [this] { PhotoDialog::edit(s, this); });
+        connect(s, &Service::photoReady, this, [this] { avatar->showPeer(s, s->now), tree->viewport()->update(); });
         g->addLayout(ih, 1, 0), g->addWidget(power, 1, 1, Qt::AlignRight | Qt::AlignVCenter);
         ip6->setTextInteractionFlags(Qt::TextSelectableByMouse), copyip6->setFixedSize(26, 22);
         auto *ih6 = new QHBoxLayout;
@@ -1350,6 +1408,7 @@ public:
 
         tree->setHeaderHidden(true), tree->setRootIsDecorated(false), tree->setIndentation(0), tree->setFrameShape(QFrame::NoFrame);
         auto *look_of = new Lines(tree);
+        look_of->service = s;
         look_of->chat = [this](const QString &id) { chats->show(id); };
         tree->setItemDelegate(look_of), tree->setMouseTracking(true), tree->setExpandsOnDoubleClick(false);
         tree->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff), tree->setContextMenuPolicy(Qt::CustomContextMenu);
@@ -1485,6 +1544,7 @@ public:
         QString err = o["error"].toString();
         power->set(on), power->setEnabled(s->alive), power->setToolTip(on ? T("Disconnect", "Desconectar") : T("Connect", "Conectar")), power->setAccessibleName(power->toolTip());
         full_name = s->alive ? o["name"].toString() : "Elo";
+        avatar->setVisible(o.contains("photo")), avatar->showPeer(s, o);
         ip->setText(s->alive ? o["ip"].toString() : "—");
         tint(ip, on ? look::text : look::faint);
         ip6->setText(o["ip6"].toString()), ip6->setVisible(!ip6->text().isEmpty()), copyip6->setVisible(ip6->isVisibleTo(this));
@@ -1671,6 +1731,8 @@ int main(int argc, char **argv)
                 Faces q(k);
                 q.show(), q.grab().save(d + "-faces.png"), k->close();
             }
+            auto *photo = new PhotoDialog(w.s, &w);
+            photo->show(), photo->grab().save(d + "-photo.png"), photo->close();
             auto *b = new Settings(w.s, w.u, &w);
             b->show(), b->grab().save(d + "-settings.png");
             w.u->state = Updater::Found, w.u->version = "0.5.0", w.u->notes = "Connects faster after the PC wakes up.\nThe list of ports can be sorted.\nCorrections in the Portuguese texts.";

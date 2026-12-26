@@ -10,7 +10,7 @@ qt_import_plugins(elo-window INCLUDE Qt6::QWindowsIntegrationPlugin EXCLUDE_BY_T
 target_compile_definitions(elo-window PRIVATE _WIN32_WINNT=0x0A00 WINVER=0x0A00 WIN32_LEAN_AND_MEAN NOMINMAX $<$<COMPILE_LANGUAGE:RC>:WINDOW>)
 target_include_directories(elo-window PRIVATE ${MADE})
 target_compile_options(elo-window PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-Wall -Wextra -ffunction-sections -fstack-protector-strong>)
-target_link_libraries(elo-window PRIVATE Qt6::Widgets dwmapi advapi32 shell32 ole32 ws2_32)
+target_link_libraries(elo-window PRIVATE Qt6::Widgets dwmapi advapi32 shell32 ole32 windowscodecs ws2_32)
 target_link_options(elo-window PRIVATE -static -Wl,--gc-sections,--dynamicbase,--nxcompat,--no-insert-timestamp)
 if(CMAKE_SIZEOF_VOID_P EQUAL 8)
   target_link_options(elo-window PRIVATE -Wl,--high-entropy-va)

@@ -30,10 +30,10 @@ QT_LIBS := $(shell pkg-config --libs Qt6Widgets 2>/dev/null)
 MOC := $(firstword $(wildcard $(shell pkg-config --variable=libexecdir Qt6Core 2>/dev/null)/moc /usr/lib/qt6/moc /usr/lib/qt6/libexec/moc /usr/lib64/qt6/libexec/moc))
 
 all: build/elod build/elo $(if $(QT_LIBS),build/elo-window)
-build/window.moc: src/window.cpp src/chat_ui.h
+build/window.moc: src/window.cpp src/chat_ui.h src/photo_ui.h
 	@mkdir -p build
 	$(MOC) $< -o $@
-build/elo-window: src/window.cpp src/chat_ui.h src/elo.h build/window.moc
+build/elo-window: src/window.cpp src/chat_ui.h src/photo_ui.h src/elo.h build/window.moc
 	$(CXX) $(CPPFLAGS) -O2 $(CXXFLAGS) -std=c++17 -fPIC $(WARN) -Ibuild $(QT_CFLAGS) -o $@ $< $(LDFLAGS) $(QT_LIBS) -s
 build/elo: src/elo.c src/rt.h src/dbus.h
 	@mkdir -p build
@@ -47,9 +47,9 @@ USER_FLAGS ?= -O2
 build/elod-user: $(USER) src/elo.h src/chat.h src/os.h src/wg.h src/filter.h src/tunnel.h src/thread.h
 	@mkdir -p build
 	$(CC) -D_GNU_SOURCE -DUSER_NET -std=gnu11 $(WARN) $(USER_FLAGS) -o $@ $(USER) -lpthread
-build/t_window: tests/t_window.cpp src/window.cpp src/chat_ui.h build/window.moc
+build/t_window: tests/t_window.cpp src/window.cpp src/chat_ui.h src/photo_ui.h build/window.moc
 	$(CXX) -O1 -g -fsanitize=address,undefined -std=c++17 -fPIC -Ibuild $(QT_CFLAGS) -o $@ $< $(QT_LIBS) $(shell pkg-config --cflags --libs Qt6Test)
-build/t_chat: tests/t_chat.cpp src/window.cpp src/chat_ui.h build/window.moc
+build/t_chat: tests/t_chat.cpp src/window.cpp src/chat_ui.h src/photo_ui.h build/window.moc
 	$(CXX) -O1 -g -fsanitize=address,undefined -std=c++17 -fPIC -Ibuild $(QT_CFLAGS) -o $@ $< $(QT_LIBS) $(shell pkg-config --cflags --libs Qt6Test)
 build/fuzz_chat: tests/fuzz_chat.c src/chat.c src/chat.h src/code.c
 	$(CC) -g -O1 -D_GNU_SOURCE $(WARN) -fsanitize=address,undefined -fno-sanitize-recover=all -o $@ tests/fuzz_chat.c src/chat.c src/code.c vendor/monocypher.c
@@ -62,7 +62,7 @@ check: build/elod build/elod-user build/t_window build/t_chat build/fuzz_chat bu
 	tests/run.sh $(CURDIR)/build/elod "both easy" "8 s apart" "ipv6 both" "ipv6 one side" "blocked, tcp" "blocked one side" "both hard"
 	# Rewriting ports with nftables requires real root. Test the Windows engine here and the kernel in tests/root.sh.
 	USER_NET=ab tests/run.sh $(CURDIR)/build/elod "hard nat A" "hard nat B"
-	LAB=lab2.py tests/run.sh $(CURDIR)/build/elod chat crowd lossy inside6 firewall return again rejoin net two_nets reach fraud window talk router pcp
+	LAB=lab2.py tests/run.sh $(CURDIR)/build/elod photo chat crowd lossy inside6 firewall return again rejoin net two_nets reach fraud window talk router pcp
 clean:
 	rm -rf build
 .PHONY: all check clean

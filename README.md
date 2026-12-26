@@ -12,6 +12,7 @@ There is no account, no company server that knows your network, and no relay tha
 
 - [Install](#install)
 - [How to use](#how-to-use)
+- [Profile photos](#profile-photos)
 - [Chat and files](#chat-and-files)
 - [How it works](#how-it-works)
 - [Connection methods](#connection-methods)
@@ -27,7 +28,7 @@ There is no account, no company server that knows your network, and no relay tha
 
 ### Windows 10 and 11
 
-**[Download Elo for Windows (.zip)](https://github.com/Kxinha/Elo-VPN/releases/download/v0.7.0/elo-vpn-0.7.0-windows.zip)** or [get the installer directly (.exe)](https://github.com/Kxinha/Elo-VPN/releases/download/v0.7.0/elo-vpn-0.7.0-windows-setup.exe). Both downloads contain the same installer. You can also get them from [GitLab](https://gitlab.com/kxinha/Elo-VPN/-/releases).
+**[Download Elo for Windows (.zip)](https://github.com/Kxinha/Elo-VPN/releases/download/v0.8.0/elo-vpn-0.8.0-windows.zip)** or [get the installer directly (.exe)](https://github.com/Kxinha/Elo-VPN/releases/download/v0.8.0/elo-vpn-0.8.0-windows-setup.exe). Both downloads contain the same installer. You can also get them from [GitLab](https://gitlab.com/kxinha/Elo-VPN/-/releases).
 
 | System | Version installed |
 |---|---|
@@ -35,13 +36,13 @@ There is no account, no company server that knows your network, and no relay tha
 | Windows 10, version 1809 or later, 64-bit | x64 |
 | Windows 11, 64-bit | x64 |
 
-1. If you downloaded the ZIP, extract it first. Open `elo-vpn-0.7.0-windows-setup.exe`.
+1. If you downloaded the ZIP, extract it first. Open `elo-vpn-0.8.0-windows-setup.exe`.
 2. Confirm the administrator prompt to install the service and virtual network adapter. The installer chooses the right version automatically.
 3. Open Elo from the Start menu or the icon next to the clock. You can use it as a regular user. Leave Windows Firewall on.
 
 The installer has no Authenticode signature, so Windows SmartScreen may warn you about an unknown publisher. Check the file against the project's [signed release checksums](#updates) before continuing.
 
-To install silently, run `elo-vpn-0.7.0-windows-setup.exe /S` as administrator. To remove Elo, open **Settings → Apps → Elo → Uninstall**. The uninstaller lets you choose whether to delete your networks, friends and keys.
+To install silently, run `elo-vpn-0.8.0-windows-setup.exe /S` as administrator. To remove Elo, open **Settings → Apps → Elo → Uninstall**. The uninstaller lets you choose whether to delete your networks, friends and keys.
 
 <p align="center"><img src="docs/images/windows.png" width="640" alt="Elo on Windows 11 with a Linux friend, a chat and a pending file transfer"></p>
 
@@ -53,7 +54,7 @@ We tested Windows 10 22H2 (32-bit and 64-bit) and Windows 11 x64 against Linux. 
 |---|---|
 | Install or update | `curl -fsSL https://raw.githubusercontent.com/Kxinha/Elo-VPN/main/install.sh \| sh` |
 | Download from GitLab | `curl -fsSL https://gitlab.com/kxinha/Elo-VPN/-/raw/main/install.sh \| ELO_MIRROR=gitlab sh` |
-| A certain version | `curl -fsSL https://raw.githubusercontent.com/Kxinha/Elo-VPN/main/install.sh \| ELO_VERSION=0.7.0 sh` |
+| A certain version | `curl -fsSL https://raw.githubusercontent.com/Kxinha/Elo-VPN/main/install.sh \| ELO_VERSION=0.8.0 sh` |
 | Remove, keep networks and keys | `curl -fsSL https://raw.githubusercontent.com/Kxinha/Elo-VPN/main/install.sh \| sh -s -- uninstall` |
 | Remove everything | `curl -fsSL https://raw.githubusercontent.com/Kxinha/Elo-VPN/main/install.sh \| sh -s -- uninstall --purge` |
 
@@ -95,6 +96,14 @@ A right click on a friend has **Ping**, which measures the delay once a second, 
   &nbsp;&nbsp;
   <img src="docs/images/settings.png" width="330" alt="Settings with the list of allowed ports">
 </p>
+
+## Profile photos
+
+Click the circle beside your name or open **Settings → Profile photo**. Choose a JPG, PNG or BMP, drag the photo to position it, adjust the zoom and click **Save**. To go back to your initial, click **Remove** and **Save**.
+
+Your profile photo is shared across all networks on this PC. Friends see it next to your name in the list, in chat and in **Properties**. Both PCs need Elo 0.8.0 or newer to see photos. Older versions can still connect.
+
+Elo saves a 96 × 96 pixel crop on your PC. It sends only the pixels inside the circle directly to members through the encrypted tunnel. The original file, its name and its metadata stay on your PC. Friends’ copies live in memory while the service runs. A change or removal reaches offline friends when they reconnect.
 
 ## Chat and files
 
@@ -347,8 +356,8 @@ for arch in i686 x86_64; do
     "$arch-w64-mingw32-gcc" -O2 -s -static -o "build/win/$arch/wintool.exe" tests/wintool.c -lws2_32
 done
 export WINVMS=/path/to/Windows
-export WINSETUP="$PWD/dist/elo-vpn-0.7.0-windows-setup.exe"
-tests/winlab.sh win11 build easy ipv6 chat games protect inside6 back
+export WINSETUP="$PWD/dist/elo-vpn-0.8.0-windows-setup.exe"
+tests/winlab.sh win11 build easy ipv6 chat photo games protect inside6 back
 ```
 
 Replace `win11` with either Windows 10 test argument to test the same installer there. To check the desktop window and tray icon, enable automatic sign-in for the test account in the guest and add `desk` as the last test.

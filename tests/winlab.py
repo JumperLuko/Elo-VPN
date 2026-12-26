@@ -209,6 +209,36 @@ except Exception as e: print('shut')\"""").strip()
     tool_bg('tcp6', 8000); x = [six_()]; elo('b', 'allow', 'tcp/8000'); x.append(six_()); elo('b', 'deny', 'tcp/8000'); x.append(six_()); result('the protection is the same', x == ['shut', 'open', 'shut'], str(x)); tool_end()
     elo('a', 'allow', '9000'); bg('pa', 'python3 -m http.server --bind :: 9000', 'h6.log'); time.sleep(.6); x = [tool('try6', a6, 9000), tool('try6', a6, 9001)]; result('Windows reaches a port of the friend over IPv6', x == ['open', 'shut'], str(x))
     r = elo('b', 'ping', 'Ana'); result('elod ping on Windows', '4 of 4' in r, r.strip().split('\n')[-1])
+def photo():
+    # Feed the Windows service through the same pipe as the window. A full
+    # photo in hex is longer than the Windows command line.
+    import hashlib
+    up()
+    def change(s, color):
+        if s == 'b':
+            return win('''$p = [IO.Pipes.NamedPipeClientStream]::new(".", "elo", [IO.Pipes.PipeDirection]::InOut)
+$p.Connect(5000)
+$line = [Text.Encoding]::ASCII.GetBytes("photo set " + ("''' + color + '''" * 9216) + [char]10)
+$p.Write($line, 0, $line.Length)
+[IO.StreamReader]::new($p).ReadLine()
+$p.Dispose()''').strip()
+        with socket.socket(socket.AF_UNIX) as c:
+            c.connect(f'{T}/a.sock'); c.sendall(('photo set ' + color * 9216 + '\n').encode())
+            return c.makefile().readline().strip()
+    def sees(s, color):
+        rgb = color * 9216
+        key = hashlib.blake2b(bytes.fromhex(rgb), digest_size=16).hexdigest() if color else ''
+        e = time.time() + 15
+        while time.time() < e:
+            if st(s)['peers'][0]['photo'] == key:
+                return not color or elo(s, 'photo', 'get', key).strip() == 'pic ' + rgb
+            time.sleep(.25)
+        return False
+    result('Windows photo on Linux', change('b', '12abcd') == 'ok' and sees('a', '12abcd'))
+    result('Linux photo on Windows', change('a', 'ff2233') == 'ok' and sees('b', 'ff2233'))
+    start('b', keep=True)
+    result('Windows keeps its photo after restart', bool(wait_up(20)) and st('b')['photo'] == st('a')['peers'][0]['photo'] and sees('b', 'ff2233'))
+    result('remove the photo', elo('b', 'photo', 'clear').strip() == 'ok' and sees('a', ''))
 def chat():
     import json
     a, b = up(); time.sleep(3); k = socket.socket(socket.AF_UNIX); k.connect(f'{T}/a.sock'); k.sendall(b'watch\n'); k.settimeout(.5); d = b''; e = time.time() + 12
@@ -274,7 +304,7 @@ if __name__ == '__main__':
     vm = None; signal.signal(signal.SIGTERM, stop) # by timeout: no more cases, the VM and its disk go too
     try:
         vm = boot(); prepare()
-        for c in PICK or [*CONNECT, 'protect', 'inside6', 'chat', 'games', 'back', 'knock', 'speed']:
+        for c in PICK or [*CONNECT, 'protect', 'inside6', 'chat', 'photo', 'games', 'back', 'knock', 'speed']:
             try: connect(c) if c in CONNECT else globals()[c]()
             except (SystemExit, Exception) as e: result(c, False, f'{type(e).__name__}: {e}')
             finally: clean()

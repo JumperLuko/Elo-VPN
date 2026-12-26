@@ -11,7 +11,9 @@
 #include <sys/socket.h>
 #endif
 
-#define ELO_VERSION "0.7.0"
+#define ELO_VERSION "0.8.0"
+#define PHOTO_SIDE 96
+#define PHOTO_BYTES (3 * PHOTO_SIDE * PHOTO_SIDE) /* RGB, rows from top to bottom */
 #define IF_NET "elo0"    /* the virtual network, what games and programs see */
 #define IF_WG "elowg0"   /* the encrypted tunnel under it */
 #define VX_PORT 47711    /* VXLAN, only ever seen inside the tunnel */

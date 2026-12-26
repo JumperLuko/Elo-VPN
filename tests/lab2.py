@@ -106,6 +106,40 @@ class Win:
         while not (r := f(self)) and time.time() < e: self.hear(.03)
         return r
     def texts(self, mine=False): return [m['text'] for m in self.chat.values() if 'text' in m and m['mine'] == mine]
+def photo_command(s, command):
+    with socket.socket(socket.AF_UNIX) as c:
+        c.settimeout(5); c.connect(f'{T}/{s}.sock')
+        c.sendall((command + '\n').encode())
+        return c.makefile().readline().strip()
+
+def part_photo():
+    import hashlib
+    topo({'pcfw': 1}, {'pcfw': 1})
+    start('a', name='Ana'); start('b', name='Bob')
+    red, blue = 'ee2266' * 96**2, '2255ee' * 96**2
+    key = lambda rgb: hashlib.blake2b(bytes.fromhex(rgb), digest_size=16).hexdigest()
+    def reaches(s, rgb):
+        end = time.time() + 20
+        while time.time() < end:
+            peers = st(s)['peers']
+            if peers and peers[0]['photo'] == (key(rgb) if rgb else ''):
+                return not rgb or photo_command(s, 'photo get ' + key(rgb)) == 'pic ' + rgb
+            time.sleep(.1)
+        return False
+    result('set before connecting', photo_command('a', 'photo set ' + red) == 'ok' and st('a')['photo'] == key(red))
+    result('reject a short or invalid photo', all(photo_command('a', 'photo set ' + x) == 'err photo' for x in [red[:40], red[1:] + 'g']) and st('a')['photo'] == key(red))
+    elo('a', 'quit'); time.sleep(.8); start('a', keep=True)
+    result('kept across a restart', photo_command('a', 'photo get ' + key(red)) == 'pic ' + red)
+    pair(); result('first connection gets the photo', wait_up(15) and reaches('b', red))
+    result('no pixels in status or in saved friend data', len(elo('b', 'status')) < 4096 and red[:100] not in open(f'{T}/b.state').read())
+    nft('ra', 'table inet bad { chain f { type filter hook forward priority -5; meta l4proto udp numgen random mod 100 < 20 drop\n}\n}')
+    result('change with loss in both directions', photo_command('a', 'photo set ' + blue) == 'ok' and reaches('b', blue))
+    ns('ra', 'nft delete table inet bad')
+    result('removed on both sides', photo_command('a', 'photo clear') == 'ok' and reaches('b', '') and photo_command('b', 'photo get ' + key(blue)) == 'err unknown')
+    result('change while receiving', photo_command('b', 'photo set ' + blue) == 'ok' and photo_command('b', 'photo set ' + red) == 'ok' and reaches('a', red))
+    elo('a', 'leave', net('a')['id'])
+    result('last network gone, friend photo gone', photo_command('a', 'photo get ' + key(red)) == 'err unknown')
+
 def part_chat():
     a, b = up(); time.sleep(2.5); A, B = Win('a'), Win('b'); toB, toA = A.now['peers'][0]['id'], B.now['peers'][0]['id']
     result('both know they can talk', A.now['peers'][0]['chat'] and B.now['peers'][0]['chat'])
@@ -300,7 +334,9 @@ def part_fraud():
     result('changed list is refused', 'damaged' in open(f'{T}/b.log').read() and not st('b')['peers'])
 def part_window():
     topo({'pcfw': 1}, {'pcfw': 1}); start('a', name='Ana'); start('b', name='Bob')
-    print(sh(f'env -u DISPLAY -u WAYLAND_DISPLAY LANG=en_US.UTF-8 QT_QPA_PLATFORM=offscreen {os.path.dirname(ELOD)}/t_window {T}/a.sock {T}/b.sock 2>&1', ok=False), flush=True)
+    run = sp.run(['env', '-u', 'DISPLAY', '-u', 'WAYLAND_DISPLAY', 'LANG=en_US.UTF-8', 'QT_QPA_PLATFORM=offscreen',
+                  f'{os.path.dirname(ELOD)}/t_window', f'{T}/a.sock', f'{T}/b.sock'])
+    result('windows end well', run.returncode == 0)
 def part_talk():
     # two windows, each in its own PC: they write to each other and send files
     up(); d = os.environ.get('TMPDIR', '/tmp') + f'/elo-talk.{os.getpid()}'; q = []

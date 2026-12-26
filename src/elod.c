@@ -72,6 +72,15 @@ enum { T_RAW4 = 1, T_RAW6, T_LISTEN, T_NL, T_SIG, T_HELPER, T_CTL, T_CLIENT, T_A
 enum { V_RAW, V_ALT, V_TCP };
 
 struct cand { uint8_t kind; struct ep e; int64_t ok, bad; };
+/* Only the window ever decodes an image file. The service and friends see
+ * one fixed size of pixels, in pieces small enough for a tunnel packet. */
+enum { PHOTO_PART = 1152, PHOTO_PARTS = PHOTO_BYTES / PHOTO_PART, PHOTO_ALL = (1u << PHOTO_PARTS) - 1 };
+_Static_assert(PHOTO_PARTS < 32 && PHOTO_PART * PHOTO_PARTS == PHOTO_BYTES, "photo packet size");
+struct photo {
+    uint8_t id[16], rgb[PHOTO_BYTES];
+    char hex[33];
+};
+static struct photo *mine_photo;
 struct peer {
     int used, state, nc, cur_kind, ms, bye, over_tcp;
     struct card card;
@@ -80,6 +89,11 @@ struct peer {
     char ver[16];        /* the Elo of the friend, as it says; empty before 0.5.0 */
     int in6;             /* and whether it has the IPv6 address of the network */
     int chat, lists;     /* and whether it has the chat, and tells what it has (0.7.0) */
+    int admitted, photos; /* at least one shared network, photo support */
+    struct photo *photo;
+    uint32_t missing, sending;
+    int attempts;
+    int64_t request_at, send_at;
     struct cand cand[MAX_CAND];
     struct ep cur;
     int64_t burst, since, next_ping, first_ok, set_at, rx_at, up_at, hello_at, ask_at, ask_gap, told_at, next_spray, next_alt, next_tcp, ping_back, kick, w_hs;
@@ -225,15 +239,49 @@ static void hex(FILE *f, const uint8_t *b, int n)
     for (int i = 0; i < n; i++) fprintf(f, "%02x", b[i]);
     fputc(' ', f);
 }
+static int digit16(unsigned char c)
+{
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
 /* reads one hex word; returns its length in bytes, moves *s after it */
 static int unhex(const char **s, uint8_t *b, int max)
 {
     int n = 0;
-    unsigned v;
     while (**s == ' ') (*s)++;
     if (**s == '-') return (*s)++, 0;
-    while (n < max && isxdigit((unsigned char)(*s)[0]) && isxdigit((unsigned char)(*s)[1]) && sscanf(*s, "%2x", &v) == 1) b[n++] = (uint8_t)v, *s += 2;
+    while (n < max) {
+        int hi = digit16((unsigned char)**s), lo;
+        if (hi < 0 || (lo = digit16((unsigned char)(*s)[1])) < 0) break;
+        b[n++] = (uint8_t)(hi * 16 + lo), *s += 2;
+    }
     return n;
+}
+static void photo_id(struct photo *a)
+{
+    crypto_blake2b(a->id, 16, a->rgb, PHOTO_BYTES);
+    for (int i = 0; i < 16; i++) snprintf(a->hex + i * 2, 3, "%02x", a->id[i]);
+}
+static struct photo *photo_read(const char *s)
+{
+    if (strlen(s) != 2 * PHOTO_BYTES) return 0;
+    struct photo *a = malloc(sizeof *a);
+    if (!a || unhex(&s, a->rgb, PHOTO_BYTES) != PHOTO_BYTES) return free(a), NULL;
+    photo_id(a);
+    return a;
+}
+static const char *photo_line(const struct photo *a)
+{
+    static const char digits[] = "0123456789abcdef";
+    static char line[4 + 2 * PHOTO_BYTES + 2] = "pic ";
+    for (int i = 0; i < PHOTO_BYTES; i++) {
+        line[4 + 2 * i] = digits[a->rgb[i] >> 4];
+        line[5 + 2 * i] = digits[a->rgb[i] & 15];
+    }
+    line[4 + 2 * PHOTO_BYTES] = '\n';
+    return line;
 }
 /* The same ports for TCP and UDP are one rule. Returns -1 when there is no room. */
 static int rule_add(struct rule r)
@@ -253,7 +301,7 @@ static void rule_del(struct rule r)
 }
 /* for news that come from friends, often many at once: one write for all */
 static void save_soon(void) { if (!save_at) save_at = now + 1000; }
-static void save_state(void)
+static int save_state(void)
 {
     char tmp[520];
     uint8_t b[CARD_MAX];
@@ -268,12 +316,13 @@ static void save_state(void)
 #endif
     if (!f) {
         say("cannot save the settings: %s", strerror(errno));
-        return;
+        return -1;
     }
     fputs("key ", f);
     for (int i = 0; i < 32; i++) fprintf(f, "%02x", key[i]);
     fprintf(f, "\nport %d\non %d\nopen %d\nlan %d\nname %s\n", port, want_on, fw_open, lan_on, my_name);
-    for (int i = 0; i < nrules; i++) 
+    if (mine_photo) fputs(photo_line(mine_photo), f);
+    for (int i = 0; i < nrules; i++)
         for (int p = R_TCP; p <= R_UDP; p++) if (rules[i].proto & p) fprintf(f, "allow %s %d %d\n", p == R_TCP ? "tcp" : "udp", rules[i].lo, rules[i].hi);
     for (int i = 0; i < MAX_NETS; i++) if (nets[i].used) {
         struct net *t = &nets[i];
@@ -285,7 +334,11 @@ static void save_state(void)
     for (int i = 0; i < MAX_PEERS; i++)
         if (peers[i].used && peers[i].card.n) fputs("card ", f), hex(f, b, card_pack(&peers[i].card, b)), fputs("\n", f);
     int bad = fflush(f) || fsync(fileno(f));
-    if (fclose(f) || bad || rename(tmp, state_path)) say("cannot save the settings: %s", strerror(errno));
+    if (fclose(f) || bad || rename(tmp, state_path)) {
+        say("cannot save the settings: %s", strerror(errno));
+        return -1;
+    }
+    return 0;
 }
 static void load_net(const char *l), load_roster(const char *l), load_card(const char *l), peers_sync(void);
 static void load_state(void)
@@ -310,6 +363,7 @@ static void load_state(void)
         else if (!strncmp(l, "open ", 5)) fw_open = l[5] == '1';
         else if (!strncmp(l, "lan ", 4)) lan_on = l[4] == '1';
         else if (!strncmp(l, "name ", 5)) snprintf(my_name, sizeof my_name, "%.32s", l + 5), name_clean(my_name);
+        else if (!strncmp(l, "pic ", 4) && !mine_photo) mine_photo = photo_read(l + 4);
         else if (!strncmp(l, "allow ", 6) && strlen(l) > 10) {
             int lo, hi;
             if (sscanf(l + 10, "%d %d", &lo, &hi) == 2 && lo > 0 && hi >= lo && hi < 65536)
@@ -1243,18 +1297,80 @@ static void send_card(struct peer *to, const struct peer *x)
     uint8_t b[1 + CARD_MAX] = {'M'};
     if (x->card.n && x->card.stamp) ctl_send(to, b, 1 + (size_t)card_pack(&x->card, b + 1));
 }
+static void put32(uint8_t *b, uint32_t v) { b[0] = (uint8_t)(v >> 24), b[1] = (uint8_t)(v >> 16), b[2] = (uint8_t)(v >> 8), b[3] = (uint8_t)v; }
+static uint32_t get32(const uint8_t *b) { return (uint32_t)b[0] << 24 | (uint32_t)b[1] << 16 | (uint32_t)b[2] << 8 | b[3]; }
+static void photo_forget(struct peer *p)
+{
+    if (p->photo) dirty = 1;
+    free(p->photo), p->photo = 0, p->missing = 0, p->request_at = 0;
+}
+/* The first exchange of features tells us whether the other end understands
+ * photos. Only then, and only for a member, append an id to the list. All
+ * zeroes means the owner has no photo or removed it. */
+static const uint8_t no_photo[16];
+static int photo_notice(struct peer *p, const uint8_t id[16])
+{
+    if (p->photo && !memcmp(p->photo->id, id, 16)) return 0;
+    if (!p->photo && !memcmp(id, no_photo, 16)) return 0;
+    photo_forget(p);
+    if (!memcmp(id, no_photo, 16) || !(p->photo = calloc(1, sizeof *p->photo))) return 1;
+    memcpy(p->photo->id, id, 16), p->missing = PHOTO_ALL, p->attempts = 0, p->request_at = now;
+    return 1;
+}
+/* 'A' id[16] missing[4], 'a' id[16] index pixels. Both directions use
+ * the existing encrypted control channel. Never serve another PC's photo. */
+static void photo_in(struct peer *p, const uint8_t *b, int n)
+{
+    if (!p->admitted || !p->photos || p->state != S_UP) return;
+    if (b[0] == 'A') {
+        if (n == 21 && mine_photo && !memcmp(mine_photo->id, b + 1, 16)) p->sending |= get32(b + 17) & PHOTO_ALL;
+        return;
+    }
+    if (n != 18 + PHOTO_PART || b[17] >= PHOTO_PARTS || !(p->missing & (1u << b[17])) || memcmp(p->photo->id, b + 1, 16)) return;
+    memcpy(p->photo->rgb + PHOTO_PART * b[17], b + 18, PHOTO_PART);
+    p->missing &= ~(1u << b[17]);
+    if (!p->missing) {
+        p->request_at = 0;
+        photo_id(p->photo);
+        if (memcmp(p->photo->id, b + 1, 16)) photo_forget(p);
+        else dirty = 1;
+    }
+}
+static void photo_tick(struct peer *p)
+{
+    if (p->request_at && now >= p->request_at) {
+        if (p->attempts >= 12) photo_forget(p);
+        else {
+            uint8_t b[21] = {'A'};
+            memcpy(b + 1, p->photo->id, 16), put32(b + 17, p->missing);
+            ctl_send(p, b, sizeof b);
+            p->request_at = now + 750 + 150 * p->attempts++;
+        }
+    }
+    if (p->sending && now >= p->send_at) { /* leave room for the game */
+        uint8_t b[18 + PHOTO_PART] = {'a'};
+        memcpy(b + 1, mine_photo->id, 16);
+        int left = 3;
+        for (int i = 0; i < PHOTO_PARTS && left; i++) if (p->sending & (1u << i)) {
+            b[17] = (uint8_t)i;
+            memcpy(b + 18, mine_photo->rgb + PHOTO_PART * i, PHOTO_PART);
+            ctl_send(p, b, sizeof b);
+            p->sending &= ~(1u << i), left--;
+        }
+        p->send_at = now + 40;
+    }
+}
 /* What this Elo is and has, how new the lists are that I share with this friend,
  * and how old the addresses of the members that I am still looking for. All of
  * it can get lost on the way: it is asked for until an answer shows that there
  * is nothing left to tell.
  *   'F' features how nets (id[8] version[4])... (member[4] stamp[4])... */
+enum { CHAT = 1, PHOTOS = 2, PHOTO_ID = 4 };
 enum { ASK = 1, MORE = 2 }; /* answer me; I just sent you something, ask again */
-static void put32(uint8_t *b, uint32_t v) { b[0] = (uint8_t)(v >> 24), b[1] = (uint8_t)(v >> 16), b[2] = (uint8_t)(v >> 8), b[3] = (uint8_t)v; }
-static uint32_t get32(const uint8_t *b) { return (uint32_t)b[0] << 24 | (uint32_t)b[1] << 16 | (uint32_t)b[2] << 8 | b[3]; }
 static void about(struct peer *p, int how)
 {
     char v[] = "V?" ELO_VERSION;
-    uint8_t b[1150] = {'F', 1 /* chat and files */, (uint8_t)how};
+    uint8_t b[1150 + 16] = {'F', CHAT | PHOTOS, (uint8_t)how};
     int n = 4;
     v[1] = in6_on ? '6' : '4';
     ctl_send(p, v, sizeof v - 1);
@@ -1265,13 +1381,17 @@ static void about(struct peer *p, int how)
     }
     memcpy(b + n, p->id, 4), put32(b + n + 4, (uint32_t)p->card.stamp), n += 8; /* its own card may have got lost too */
     int k = 0;
-    for (; k < MAX_PEERS && n + 8 <= (int)sizeof b; k++) {
+    for (; k < MAX_PEERS && n + 8 <= (int)sizeof b - 16; k++) {
         struct peer *x = &peers[(k + p->list_at) % MAX_PEERS];
         if (!x->used || x == p || x->state == S_UP || !together(p, x)) continue;
         memcpy(b + n, x->id, 4), put32(b + n + 4, x->card.n ? (uint32_t)x->card.stamp : 0), n += 8;
     }
     if (k < MAX_PEERS) b[2] |= MORE; /* the rest the next time */
     p->list_at = (p->list_at + k) % MAX_PEERS;
+    if (p->admitted && p->photos) {
+        b[1] |= PHOTO_ID;
+        memcpy(b + n, mine_photo ? mine_photo->id : no_photo, 16), n += 16;
+    }
     ctl_send(p, b, (size_t)n);
 }
 static void on_about(struct peer *p, const uint8_t *b, int n)
@@ -1279,7 +1399,15 @@ static void on_about(struct peer *p, const uint8_t *b, int n)
     int same = 1, sent = 0, at = 3;
     uint64_t told = 0; /* each list and each member once, whatever the message repeats */
     uint8_t seen[MAX_PEERS / 8 + 1] = {0};
-    if (p->chat != (b[0] & 1)) p->chat = b[0] & 1, dirty = 1;
+    if (p->chat != (b[0] & CHAT)) p->chat = b[0] & CHAT, dirty = 1;
+    int first = !p->photos && (b[0] & PHOTOS), changed = 0;
+    p->photos = b[0] & PHOTOS;
+    if (!p->photos) photo_forget(p), p->sending = 0;
+    if (b[0] & PHOTO_ID) {
+        if (!p->photos || n < 19 || n - 19 < b[2] * 12) return;
+        n -= 16;
+        if (p->admitted) changed = photo_notice(p, b + n);
+    }
     p->lists = n >= 3;
     if (n < 3) return; /* 0.6.0 says no more than this */
     for (int k = 0; k < b[2] && at + 12 <= n; k++, at += 12) for (int i = 0; i < MAX_NETS; i++) {
@@ -1298,6 +1426,8 @@ static void on_about(struct peer *p, const uint8_t *b, int n)
     if (b[1] & ASK) {
         if (now >= p->told_at) about(p, sent || b[1] & MORE ? MORE : 0), p->told_at = now + 200;
     } else if (same && !sent && !(b[1] & MORE) && *p->ver) p->ask_at = 0;
+    if (first && p->admitted && p->state == S_UP) about(p, ASK), ask_soon(p);
+    else if (changed) ask_soon(p); /* two changes may have crossed on the way */
 }
 static void ask_soon(struct peer *p) { p->ask_gap = 1000, p->ask_at = now + p->ask_gap + p->id[0] * 4; }
 static void tell_roster(const struct net *t, const struct peer *but)
@@ -1331,10 +1461,10 @@ static int card_news(struct peer *x, const struct card *c, const struct peer *fr
         if (peers[i].used && &peers[i] != x && &peers[i] != from && peers[i].state == S_UP && together(&peers[i], x)) send_card(&peers[i], x), ask_soon(&peers[i]);
     return 1;
 }
-static int peer_new(const uint8_t k[32]);
+static int peer_new(const uint8_t k[32], int admitted);
 static void peer_drop(struct peer *p)
 {
-    chat_forget(p->id);
+    photo_forget(p), chat_forget(p->id);
     if (p->state == S_UP) ctl_send(p, "B", 1), usleep(30000);
     alts_close(p, -1), tcp_close_peer(p);
     peer_kernel(p, 0);
@@ -1346,18 +1476,21 @@ static void peer_drop(struct peer *p)
 static void peers_sync(void)
 {
     for (int i = 0; i < MAX_PEERS; i++) if (peers[i].used) {
-        int keep = 0;
+        struct peer *p = &peers[i];
+        int joining = 0;
+        p->admitted = 0;
         for (int k = 0; k < MAX_NETS; k++) if (nets[k].used) {
-            if (nets[k].state == N_MEMBER && member(&nets[k], peers[i].card.pub) >= 0) keep = 1;
-            if (nets[k].state == N_JOIN && !memcmp(nets[k].owner, peers[i].card.pub, 32)) keep = 1;
+            if (nets[k].state == N_MEMBER && member(&nets[k], p->card.pub) >= 0) p->admitted = 1;
+            if (nets[k].state == N_JOIN && !memcmp(nets[k].owner, p->card.pub, 32)) joining = 1;
         }
-        if (!keep) peer_drop(&peers[i]);
+        if (!p->admitted && !joining) peer_drop(p);
+        else if (!p->admitted) photo_forget(p), p->sending = 0;
     }
     for (int k = 0; k < MAX_NETS; k++) if (nets[k].used) {
         struct net *t = &nets[k];
-        if (t->state == N_JOIN && !by_pub(t->owner)) peer_new(t->owner);
+        if (t->state == N_JOIN && !by_pub(t->owner)) peer_new(t->owner, 0);
         for (int i = 0; t->state == N_MEMBER && i < t->n; i++)
-            if (memcmp(t->m[i], pub, 32) && !by_pub(t->m[i])) peer_new(t->m[i]);
+            if (memcmp(t->m[i], pub, 32) && !by_pub(t->m[i])) peer_new(t->m[i], 1);
     }
     dirty = 1;
 }
@@ -1669,6 +1802,8 @@ static void ctl_in(uint32_t under, uint8_t *b, int n)
         b[0] = 'R', ctl_send(p, b, 9);
     } else if (b[0] == 'C' || b[0] == 'c') {
         chat_in(p->id, p->card.name, b, n);
+    } else if (b[0] == 'A' || b[0] == 'a') {
+        photo_in(p, b, n);
     } else if (b[0] == 'F' && n >= 2) {
         on_about(p, b + 1, n - 1);
     } else if (b[0] == 'V') {
@@ -1822,6 +1957,11 @@ static int64_t peer_tick(struct peer *p)
 #define SOON(t) do { if ((t) < next) next = (t); } while (0)
     int burst = now < p->burst;
     if (p->state == S_UP) {
+        if (p->request_at || p->sending) {
+            photo_tick(p);
+            if (p->request_at) SOON(p->request_at);
+            if (p->sending) SOON(p->send_at);
+        }
         if (p->hello_at) {
             /* once more in case it got lost, then every 10 minutes; two that
              * have 0.7.0 only compare what they have */
@@ -2061,9 +2201,9 @@ bad:
     net_down();
     return -1;
 }
-static int peer_new(const uint8_t k[32])
+static int peer_new(const uint8_t k[32], int admitted)
 {
-    struct peer n = {.used = 1, .relay = -1, .tc = -1, .ms = -1, .since = now}, *p;
+    struct peer n = {.used = 1, .admitted = admitted, .relay = -1, .tc = -1, .ms = -1, .since = now}, *p;
     uint8_t shared[32];
     static const uint8_t zero[32];
     memcpy(n.card.pub, k, 32);
@@ -2125,6 +2265,7 @@ static char *status(void)
     jstr(b, cap, &n, run_error);
     ADD("\",\"name\":\"");
     jstr(b, cap, &n, my_name);
+    ADD("\",\"photo\":\"%s", mine_photo ? mine_photo->hex : "");
     ADD("\",\"ip6\":\"%s", in6_on ? ip6s(my_id) : "");
     ADD("\",\"ip\":\"%s\",\"v4\":%s,\"v6\":%s,\"udp\":%s,\"nat\":\"%s\",\"map\":\"%s\",\"pin\":%s,\"port\":%d,\"open\":%s,\"lan\":%s,\"allow\":[",
         ip4s(my_ip), have4 ? "true" : "false", have6 ? "true" : "false", udp_dead ? "false" : "true",
@@ -2169,6 +2310,7 @@ static char *status(void)
         ADD("%s{\"id\":\"%02x%02x%02x%02x\",\"name\":\"", first ? "" : ",", p->id[0], p->id[1], p->id[2], p->id[3]);
         first = 0;
         jstr(b, cap, &n, p->card.name);
+        ADD("\",\"photo\":\"%s", p->photo ? p->photo->hex : "");
         ADD("\",\"ip\":\"%s\",\"up\":%s,\"hint\":\"%s\",\"via\":\"%s\",\"ms\":%d,\"rx\":%llu,\"tx\":%llu,\"for\":%lld",
             ip4s(p->ip), up ? "true" : "false", hint(p),
             !up ? "" : p->over_tcp ? "TCP" : p->cur.v6 ? "IPv6" : !ep_public(&p->cur) ? "LAN" : "IPv4",
@@ -2387,7 +2529,30 @@ static void command(struct client *c, char *l)
         else c->tray = 1, tray_line(c);
         return;
     }
-    if (!strcmp(l, "create")) {
+    if (!strcmp(l, "photo")) {
+        if (!strncmp(arg, "get ", 4) && strlen(arg + 4) == 32) {
+            struct photo *a = mine_photo;
+            if (a && strcmp(a->hex, arg + 4)) a = 0;
+            for (int i = 0; !a && i < MAX_PEERS; i++)
+                if (peers[i].photo && !strcmp(peers[i].photo->hex, arg + 4)) a = peers[i].photo;
+            client_send(c, a ? photo_line(a) : "err unknown\n");
+            return;
+        }
+        struct photo *old = mine_photo, *a = 0;
+        if (strcmp(arg, "clear") && (strncmp(arg, "set ", 4) || !(a = photo_read(arg + 4)))) err = "photo";
+        if (!err) {
+            mine_photo = a;
+            if (save_state()) mine_photo = old, free(a), err = "save";
+            else {
+                free(old);
+                for (int i = 0; i < MAX_PEERS; i++) if (peers[i].used) {
+                    struct peer *p = &peers[i];
+                    p->sending = 0;
+                    if (p->state == S_UP && p->admitted && p->photos) about(p, 0), ask_soon(p);
+                }
+            }
+        }
+    } else if (!strcmp(l, "create")) {
         err = net_create(arg);
     } else if (!strcmp(l, "paste")) {
         err = paste(arg);
@@ -2477,9 +2642,11 @@ static void command(struct client *c, char *l)
     if (err) snprintf(out, sizeof out, "err %s\n", err);
     client_send(c, err ? out : "ok\n");
 }
+/* Only a local photo upload may exceed the normal command limit. */
+#define CLIENT_BUF (2 * PHOTO_BYTES + 16)
 static void on_client(struct client *c)
 {
-    ssize_t n = fd_recv(c->fd, c->in + c->len, (size_t)(4095 - c->len));
+    ssize_t n = fd_recv(c->fd, c->in + c->len, (size_t)(CLIENT_BUF - 1 - c->len));
     if (n < 0 && (errno == EAGAIN || errno == EINTR)) return;
     if (n <= 0) {
         client_close(c);
@@ -2488,21 +2655,23 @@ static void on_client(struct client *c)
     c->len += (int)n, c->in[c->len] = 0;
     char *e;
     while (c->fd >= 0 && (e = strchr(c->in, '\n'))) {
-        char line[4096];
         size_t k = (size_t)(e - c->in);
+        if (k >= 4095 && strncmp(c->in, "photo set ", 10)) return client_close(c);
+        static char line[CLIENT_BUF];
         memcpy(line, c->in, k), line[k] = 0;
         c->len -= (int)k + 1;
         memmove(c->in, e + 1, (size_t)c->len + 1);
         command(c, line);
+        if (c->fd < 0) return;
     }
-    if (c->fd >= 0 && c->len >= 4095) client_close(c); /* one line that never ends */
+    if (c->len >= CLIENT_BUF - 1 || (c->len >= 4095 && strncmp(c->in, "photo set ", 10))) client_close(c); /* one line that never ends */
 }
 #ifdef _WIN32
 static void on_connect(void)
 {
     int c; /* the pipe itself only lets in who is allowed */
     while ((c = pipe_accept()) >= 0) {
-        clients[c] = (struct client){.fd = c, .in = malloc(4096)};
+        clients[c] = (struct client){.fd = c, .in = malloc(CLIENT_BUF)};
         if (!clients[c].in) clients[c].fd = -1, pipe_close(c);
     }
 }
@@ -2512,7 +2681,7 @@ static void on_connect(void)
     int fd = accept4(lsock, 0, 0, SOCK_CLOEXEC | SOCK_NONBLOCK);
     if (fd < 0) return;
     for (int i = 0; i < MAX_CLIENTS && allowed(fd); i++) if (clients[i].fd < 0) {
-        clients[i] = (struct client){.fd = fd, .in = malloc(4096)};
+        clients[i] = (struct client){.fd = fd, .in = malloc(CLIENT_BUF)};
         if (!clients[i].in) break;
         int big = 4 << 20; /* the news of a large network go out at once */
         if (setsockopt(fd, SOL_SOCKET, SO_SNDBUFFORCE, &big, sizeof big)) setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &big, sizeof big);

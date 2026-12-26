@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.8.0
+
+- Profile photos on Windows and Linux. Click the circle beside your name to choose a photo, drag it into place and zoom in.
+- Friends see your photo in the network list, chat and properties. Both PCs need Elo 0.8.0 or later to see photos.
+- Only the circular crop travels to friends through the encrypted tunnel. The original file and its metadata stay on your PC.
+
 ## 0.7.0
 
 - Elo for Windows 10 (version 1809 or newer, 32 and 64 bits) and Windows 11. The same networks, window, chat and files as on Linux, so friends on both systems play together.
