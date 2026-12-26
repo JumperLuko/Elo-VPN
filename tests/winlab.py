@@ -209,6 +209,52 @@ except Exception as e: print('shut')\"""").strip()
     tool_bg('tcp6', 8000); x = [six_()]; elo('b', 'allow', 'tcp/8000'); x.append(six_()); elo('b', 'deny', 'tcp/8000'); x.append(six_()); result('the protection is the same', x == ['shut', 'open', 'shut'], str(x)); tool_end()
     elo('a', 'allow', '9000'); bg('pa', 'python3 -m http.server --bind :: 9000', 'h6.log'); time.sleep(.6); x = [tool('try6', a6, 9000), tool('try6', a6, 9001)]; result('Windows reaches a port of the friend over IPv6', x == ['open', 'shut'], str(x))
     r = elo('b', 'ping', 'Ana'); result('elod ping on Windows', '4 of 4' in r, r.strip().split('\n')[-1])
+def voice():
+    """Answer with the same local pipe as the Windows chat, no hardware required."""
+    up(); time.sleep(1.5)
+    script = r'''$p = [IO.Pipes.NamedPipeClientStream]::new(".", "elo", [IO.Pipes.PipeDirection]::InOut)
+$p.Connect(5000)
+$writer = [IO.StreamWriter]::new($p, [Text.UTF8Encoding]::new($false))
+$writer.NewLine = [string][char]10
+$writer.AutoFlush = $true
+$reader = [IO.StreamReader]::new($p)
+$writer.WriteLine("watch")
+$token = ""
+while ($null -ne ($line = $reader.ReadLine())) {
+    if ($line.StartsWith("voice incoming ")) {
+        $token = $line.Split(" ")[3]
+        $writer.WriteLine("voice answer " + $token)
+    }
+    if ($token -and $line -eq ("audio " + $token + " 00000001f8fffe")) {
+        $writer.WriteLine("audio " + $token + " 00000002f8fffe")
+        Start-Sleep -Milliseconds 350
+        "received"
+        break
+    }
+}
+$p.Dispose()'''
+    from concurrent.futures import ThreadPoolExecutor
+    with socket.socket(socket.AF_UNIX) as k, ThreadPoolExecutor(1) as pool:
+        k.connect(f'{T}/a.sock')
+        k.settimeout(5)
+        f = k.makefile()
+        k.sendall(b'watch\n')
+        p = json.loads(f.readline())['peers'][0]
+        result('both have voice', p['voice'] and st('b')['peers'][0]['voice'])
+        answer = pool.submit(win, script, True, 30)
+        k.sendall(('voice dial '+p['id']+'\n').encode())
+        end = time.time() + 20
+        tag = None
+        while time.time() < end:
+            line = f.readline()
+            if line.startswith('voice live '):
+                tag = line.strip().split()[-1]
+                k.sendall(('audio '+tag+' 00000001f8fffe\n').encode())
+            if tag and line.strip() == 'audio '+tag+' 00000002f8fffe': break
+        result('voice from Windows to Linux', bool(tag and line.strip() == 'audio '+tag+' 00000002f8fffe'))
+        result('voice from Linux to Windows', answer.result().strip() == 'received')
+        result('voice ends with the Windows client', any(l.startswith('voice ended ') for l in iter(f.readline, '')))
+
 def photo():
     # Feed the Windows service through the same pipe as the window. A full
     # photo in hex is longer than the Windows command line.
@@ -304,7 +350,7 @@ if __name__ == '__main__':
     vm = None; signal.signal(signal.SIGTERM, stop) # by timeout: no more cases, the VM and its disk go too
     try:
         vm = boot(); prepare()
-        for c in PICK or [*CONNECT, 'protect', 'inside6', 'chat', 'photo', 'games', 'back', 'knock', 'speed']:
+        for c in PICK or [*CONNECT, 'protect', 'inside6', 'chat', 'photo', 'voice', 'games', 'back', 'knock', 'speed']:
             try: connect(c) if c in CONNECT else globals()[c]()
             except (SystemExit, Exception) as e: result(c, False, f'{type(e).__name__}: {e}')
             finally: clean()

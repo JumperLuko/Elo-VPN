@@ -10,6 +10,7 @@ License:        MIT AND (BSD-2-Clause OR CC0-1.0)
 URL:            https://github.com/Kxinha/Elo-VPN
 ExclusiveArch:  x86_64
 Requires:       systemd
+Requires:       libpulse.so.0()(64bit)
 Requires:       nftables
 Requires:       (iproute or iproute2)
 Requires:       curl

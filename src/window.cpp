@@ -1,6 +1,8 @@
-// The Elo window. It only exists while it is open: everything it shows comes
-// from the service through a local socket, and closing it frees its memory.
+// The Elo window. A voice call or file transfer keeps the process alive
+// when all windows are closed. Quitting the tray ends both.
 #include "elo.h"
+#include "audio.h"
+#include <QtEndian>
 #include <QtWidgets>
 #include <cerrno>
 #include <csignal>
@@ -142,7 +144,10 @@ public:
         }
         waiting.push_back(done);
     }
+    void speech(const QByteArray &tag, const QByteArray &frame) { put("audio " + tag + " " + frame.toHex() + "\n"); }
 signals:
+    void phone(const QByteArray &line);
+    void sound(const QByteArray &tag, const QByteArray &data);
     void changed();
     void photoReady();
     void pong(int seq, double ms);
@@ -305,6 +310,8 @@ private:
             QByteArray l = in.left(e);
             if (l.startsWith('{')) now = QJsonDocument::fromJson(l).object(), alive = true, news = true;
             else if (l.startsWith("chat {")) emit chat(QJsonDocument::fromJson(l.mid(5)).object());
+            else if (l.startsWith("voice ")) emit phone(l);
+            else if (l.startsWith("audio ") && l.size() > 31 && l[22] == ' ') emit sound(l.mid(6, 16), QByteArray::fromHex(l.mid(23)));
             else if (l.startsWith("open ")) emit wanted(QString::fromUtf8(l.mid(5)));
             else if (l.startsWith("pong ")) emit pong(l.split(' ').value(1).toInt(), l.split(' ').value(2).toDouble() / 1000);
             else if (!waiting.empty()) {
@@ -330,6 +337,7 @@ static QString problem(const QString &e)
     if (e == "name") return T("Write a name.", "Escreva um nome.");
     if (e == "port") return T("Write ports from 1 to 65535. A range is like 7777-7780.", "Escreva portas de 1 a 65535. Um intervalo é assim: 7777-7780.");
     if (e == "firewall") return T("The system firewall refused the change.", "O firewall do sistema recusou a mudança.");
+    if (e == "no_voice") return T("Voice calls need Elo 0.9.0 on both PCs.", "Chamadas precisam do Elo 0.9.0 nos dois PCs.");
     if (e == "no_chat") return T("Your friend needs Elo 0.6.0 for this.", "Para isso, seu amigo precisa do Elo 0.6.0.");
     if (e == "gone") return T("This file is no longer offered.", "Este arquivo não está mais disponível.");
     if (e == "not_up") return T("This friend is not connected now.", "Este amigo não está conectado agora.");
@@ -353,7 +361,7 @@ static QString why(const QString &h)
 // Small drawn buttons, the same on every desktop.
 class Glyph : public QAbstractButton {
 public:
-    enum What { Copy, Tune, Plus, Close, Done, Face, Clip, Send } what;
+    enum What { Copy, Tune, Plus, Close, Done, Face, Clip, Send, Phone, Mic, Speaker } what;
     Glyph(What w, const QString &tip, QWidget *p = nullptr) : QAbstractButton(p), what(w)
     {
         setFixedSize(30, 30), setToolTip(tip), setAccessibleName(tip), setCursor(Qt::PointingHandCursor);
@@ -366,6 +374,29 @@ public:
         g.translate(width() / 2., height() / 2.);
         g.setBrush(Qt::NoBrush), g.setPen(QPen(!isEnabled() ? look::faint : underMouse() ? look::text : look::soft, 1.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
         switch (what) {
+        case Phone: {
+            QPainterPath p;
+            p.moveTo(-7, -8), p.lineTo(-3, -8), p.lineTo(-1.5, -3.5), p.lineTo(-4, -1.5);
+            p.quadTo(-2, 2, 1.5, 4), p.lineTo(3.5, 1.5), p.lineTo(8, 3), p.lineTo(8, 7);
+            p.cubicTo(7, 11, -11, -1, -7, -8);
+            g.drawPath(p);
+            break;
+        }
+        case Mic:
+            g.drawRoundedRect(QRectF(-3, -8, 6, 10), 3, 3);
+            g.drawArc(QRectF(-6, -7, 12, 12), 180 * 16, 180 * 16);
+            g.drawLine(QPointF(0, 5), QPointF(0, 8));
+            if (isChecked()) g.setPen(QPen(look::trouble, 2)), g.drawLine(-8, -8, 8, 8);
+            break;
+        case Speaker:
+            g.drawPolygon(QPolygonF{{-8,-3},{-5,-3},{0,-7},{0,7},{-5,3},{-8,3}});
+            if (isChecked()) {
+                g.setPen(QPen(look::trouble, 2)), g.drawLine(4,-2,8,2), g.drawLine(4,2,8,-2);
+            } else {
+                g.drawArc(QRectF(-3,-5,8,10), -55*16, 110*16);
+                g.drawArc(QRectF(-6,-8,14,16), -55*16, 110*16);
+            }
+            break;
         case Copy:
             g.drawRoundedRect(QRectF(-2.5, -2.5, 8.5, 8.5), 2, 2);
             g.drawPolyline(QPolygonF{{-4.5, 2.5}, {-6, 2.5}, {-6, -6}, {2.5, -6}, {2.5, -4.5}});
@@ -977,6 +1008,162 @@ public:
     }
 };
 
+// A call belongs to the application. Chat windows can be destroyed and
+// recreated at any time, just like the ones displaying a file transfer.
+class VoiceCall : public QObject {
+    Q_OBJECT
+    Service *s;
+    QByteArray tag;
+    QTimer pump, clock;
+    QElapsedTimer since;
+    bool held = false;
+    static QSettings &settings() { static QSettings f("elo", "elo"); return f; }
+public:
+    QString peer, phase;
+    bool muted = false, deaf = false, push = false, inputOk = false, outputOk = false;
+    int volume = 100;
+    std::unique_ptr<VoiceAudio> audio;
+    explicit VoiceCall(Service *sv) : QObject(sv), s(sv)
+    {
+        pump.setTimerType(Qt::PreciseTimer);
+        connect(&pump, &QTimer::timeout, this, [this] {
+            VoiceAudio::Packet p;
+            while (audio && audio->read(p)) {
+                QByteArray frame(4, '\0');
+                qToBigEndian<quint32>(p.seq, frame.data());
+                frame.append(reinterpret_cast<const char *>(p.data), p.size);
+                s->speech(tag, frame);
+            }
+        });
+        connect(&clock, &QTimer::timeout, this, [this] {
+            if (!audio) return;
+#ifndef ELO_TEST
+            inputOk = audio->running(true), outputOk = audio->running(false);
+#endif
+            emit changed();
+        });
+        connect(s, &Service::sound, this, [this](const QByteArray &id, const QByteArray &data) {
+            if (!audio || id != tag || data.size() <= 4 || data.size() > VOICE_MAX + 4) return;
+            VoiceAudio::Packet packet;
+            packet.seq = qFromBigEndian<quint32>(data.constData());
+            packet.size = int(data.size()) - 4;
+            memcpy(packet.data, data.constData() + 4, packet.size);
+            audio->receive(packet);
+        });
+        connect(s, &Service::phone, this, &VoiceCall::eventFromService);
+        connect(s, &Service::changed, this, [this] {
+            if (!s->alive && busy()) finish("lost");
+        });
+        connect(qApp, &QCoreApplication::aboutToQuit, this, [this] { if (busy()) end(); });
+    }
+    bool busy() const { return !peer.isEmpty(); }
+    bool live() const { return phase == "live"; }
+    bool incoming() const { return phase == "incoming"; }
+    QString summary() const
+    {
+        if (incoming()) return T("Incoming call", "Chamada recebida");
+        if (!live()) return T("Calling…", "Chamando…");
+        qint64 t = since.elapsed() / 1000;
+        return QString("%1:%2").arg(t / 60, 2, 10, QChar('0')).arg(t % 60, 2, 10, QChar('0'));
+    }
+    void dial(const QString &who)
+    {
+        if (busy()) return;
+        s->send("voice dial " + who, [this, who](const QString &e) {
+            if (!e.isEmpty()) emit notice(who, e == "busy" ? T("Already in a call", "Já tem uma chamada em andamento") : problem(e));
+        });
+    }
+    void answer() { if (incoming()) s->send("voice answer " + QString::fromLatin1(tag)); }
+    void end()
+    {
+        if (!busy()) return;
+        if (audio) audio->microphone(false);
+        s->send("voice end " + QString::fromLatin1(tag));
+        finish("ended");
+    }
+    void levels()
+    {
+        if (!audio) return;
+        bool send = !muted && (!push || held);
+        audio->microphone(send);
+        if (!send) pump.stop();
+        else if (!pump.isActive()) pump.start(10);
+        audio->volume = deaf ? 0 : volume;
+    }
+    void hold(bool on) { held = on; levels(); }
+    void setPush(bool on)
+    {
+        push = on, held = false;
+        settings().setValue("voice/hold", on);
+        levels();
+        emit changed();
+    }
+    void setVolume(int n)
+    {
+        volume = n;
+        settings().setValue("voice/volume", volume);
+        levels();
+    }
+    QByteArray device(bool mic) const { return settings().value(mic ? "voice/input" : "voice/output").toByteArray(); }
+    void select(bool mic, const QByteArray &id)
+    {
+        if (!audio) return;
+        settings().setValue(mic ? "voice/input" : "voice/output", id);
+        if (mic) audio->microphone(false);
+        (mic ? inputOk : outputOk) = audio->start(mic, id.toStdString());
+        levels();
+        emit changed();
+    }
+signals:
+    void changed();
+    void notice(const QString &id, const QString &text);
+    void ring(const QString &id);
+private:
+    void finish(const QString &why)
+    {
+        QString id = peer;
+        pump.stop(), clock.stop(), audio.reset();
+        peer.clear(), phase.clear(), tag.clear();
+        if (why != "ended") emit notice(id, why == "declined" ? T("Call declined", "Chamada recusada")
+            : why == "busy" ? T("Busy", "Em outra chamada") : why == "missed" ? T("No answer", "Sem resposta")
+            : T("Call disconnected", "Chamada desconectada"));
+        emit changed();
+    }
+    void eventFromService(const QByteArray &line)
+    {
+        const auto parts = line.split(' ');
+        if (parts.size() != 4) return;
+        QString op = QString::fromLatin1(parts[1]), id = QString::fromLatin1(parts[2]);
+        if (op == "incoming" || op == "calling") {
+            if (busy()) return;
+            peer = id, tag = parts[3], phase = op;
+            emit changed();
+            if (incoming()) emit ring(peer);
+            return;
+        }
+        if (parts[3] != tag || id != peer) return;
+        if (op != "live") return finish(op);
+        if (live()) return;
+        phase = op;
+        since.start();
+        muted = deaf = held = false;
+        push = settings().value("voice/hold", false).toBool();
+        volume = qBound(0, settings().value("voice/volume", 100).toInt(), 100);
+        audio.reset(new VoiceAudio);
+#ifndef ELO_TEST
+        outputOk = audio->start(false, device(false).toStdString());
+        inputOk = audio->start(true, device(true).toStdString());
+#else
+        inputOk = outputOk = true; // tests feed both callbacks directly
+#endif
+        levels();
+        clock.start(1000);
+        emit changed();
+    }
+};
+
+#include "voice_ui.h"
+
 #include "chat_ui.h"
 
 // ---------------------------------------------------------------- updates
@@ -1079,8 +1266,8 @@ private:
     static QList<QPair<QString, QString>> mirrors()
     {
         if (QString t = qEnvironmentVariable("ELO_UPDATE_URL"); !t.isEmpty()) return {{t, t}}; // tests; the signature is needed all the same
-        return {{"https://github.com/Kxinha/Elo-VPN/releases/latest/download/", "https://github.com/Kxinha/Elo-VPN/releases/download/v%1/"},
-                {"https://gitlab.com/kxinha/Elo-VPN/-/releases/permalink/latest/downloads/", "https://gitlab.com/kxinha/Elo-VPN/-/releases/v%1/downloads/"}};
+        return {{"https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/latest/", "https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v%1/"},
+                {"https://gitlab.com/kxinha/Elo-VPN/-/raw/updates/latest/", "https://gitlab.com/kxinha/Elo-VPN/-/raw/updates/v%1/"}};
     }
     void set(State s, const QString &t = {}) { state = s, step = t; emit changed(); }
     void fail(const QString &t) { trouble = t, set(Failed); }
@@ -1406,6 +1593,22 @@ public:
         g->addWidget(state, 3, 0, 1, 2), g->setColumnStretch(0, 1);
         v->addLayout(g);
 
+        auto *callBar = button("", false, true);
+        auto *row = new QHBoxLayout;
+        row->setContentsMargins(14, 0, 14, 6);
+        row->addWidget(callBar), v->addLayout(row), callBar->hide();
+        callBar->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+        auto *voice = chats->voice;
+        connect(voice, &VoiceCall::changed, this, [this, callBar, voice] {
+            callBar->setVisible(voice->busy());
+            if (!voice->busy()) return;
+            QString who = called(friend_of(s, voice->peer));
+            QString text = voice->live() ? T("Return to call", "Voltar à chamada") + "  " + voice->summary() : voice->summary();
+            QString caption = text + "  ·  " + callBar->fontMetrics().elidedText(who, Qt::ElideRight,
+                qMax(46, width() - 90 - callBar->fontMetrics().horizontalAdvance(text)));
+            callBar->setText(caption.replace("&", "&&"));
+        });
+        connect(callBar, &QAbstractButton::clicked, this, [this, voice] { if (voice->busy()) chats->show(voice->peer); });
         tree->setHeaderHidden(true), tree->setRootIsDecorated(false), tree->setIndentation(0), tree->setFrameShape(QFrame::NoFrame);
         auto *look_of = new Lines(tree);
         look_of->service = s;
@@ -1677,7 +1880,7 @@ int main(int argc, char **argv)
     pt = l.startsWith("pt");
     look::dress(app);
     Window w;
-    // a file on its way goes on when the window closes, and the program ends after it
+    // Calls and transfers keep running when the last window closes.
     QApplication::setQuitOnLastWindowClosed(false);
 #ifdef Q_OS_WIN // the icon says when to come to the front, and when to close
     QWinEventNotifier shown(CreateEventW(nullptr, FALSE, FALSE, ELO_SHOW_EVENT)), ended(CreateEventW(nullptr, FALSE, FALSE, ELO_QUIT_EVENT));

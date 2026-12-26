@@ -14,6 +14,7 @@ There is no account, no company server that knows your network, and no relay tha
 - [How to use](#how-to-use)
 - [Profile photos](#profile-photos)
 - [Chat and files](#chat-and-files)
+- [Voice calls](#voice-calls)
 - [How it works](#how-it-works)
 - [Connection methods](#connection-methods)
 - [Invitations](#invitations)
@@ -26,9 +27,11 @@ There is no account, no company server that knows your network, and no relay tha
 
 ## Install
 
+**Upgrading from 0.8.0 or earlier?** Run the new installer for Windows or repeat the Linux install command once. Your settings stay in place. Those older versions only check the releases pages. Starting with 0.9.0 the app checks signed packages on the `updates` branch of both mirrors.
+
 ### Windows 10 and 11
 
-**[Download Elo for Windows (.zip)](https://github.com/Kxinha/Elo-VPN/releases/download/v0.8.0/elo-vpn-0.8.0-windows.zip)** or [get the installer directly (.exe)](https://github.com/Kxinha/Elo-VPN/releases/download/v0.8.0/elo-vpn-0.8.0-windows-setup.exe). Both downloads contain the same installer. You can also get them from [GitLab](https://gitlab.com/kxinha/Elo-VPN/-/releases).
+**[Download Elo for Windows (.zip)](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.9.0/elo-vpn-0.9.0-windows.zip)** or [get the installer directly (.exe)](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.9.0/elo-vpn-0.9.0-windows-setup.exe). Both downloads contain the same installer. You can also get them from [GitLab](https://gitlab.com/kxinha/Elo-VPN/-/tree/updates/v0.9.0).
 
 | System | Version installed |
 |---|---|
@@ -36,13 +39,13 @@ There is no account, no company server that knows your network, and no relay tha
 | Windows 10, version 1809 or later, 64-bit | x64 |
 | Windows 11, 64-bit | x64 |
 
-1. If you downloaded the ZIP, extract it first. Open `elo-vpn-0.8.0-windows-setup.exe`.
+1. If you downloaded the ZIP, extract it first. Open `elo-vpn-0.9.0-windows-setup.exe`.
 2. Confirm the administrator prompt to install the service and virtual network adapter. The installer chooses the right version automatically.
 3. Open Elo from the Start menu or the icon next to the clock. You can use it as a regular user. Leave Windows Firewall on.
 
 The installer has no Authenticode signature, so Windows SmartScreen may warn you about an unknown publisher. Check the file against the project's [signed release checksums](#updates) before continuing.
 
-To install silently, run `elo-vpn-0.8.0-windows-setup.exe /S` as administrator. To remove Elo, open **Settings → Apps → Elo → Uninstall**. The uninstaller lets you choose whether to delete your networks, friends and keys.
+To install silently, run `elo-vpn-0.9.0-windows-setup.exe /S` as administrator. To remove Elo, open **Settings → Apps → Elo → Uninstall**. The uninstaller lets you choose whether to delete your networks, friends and keys.
 
 <p align="center"><img src="docs/images/windows.png" width="640" alt="Elo on Windows 11 with a Linux friend, a chat and a pending file transfer"></p>
 
@@ -54,11 +57,11 @@ We tested Windows 10 22H2 (32-bit and 64-bit) and Windows 11 x64 against Linux. 
 |---|---|
 | Install or update | `curl -fsSL https://raw.githubusercontent.com/Kxinha/Elo-VPN/main/install.sh \| sh` |
 | Download from GitLab | `curl -fsSL https://gitlab.com/kxinha/Elo-VPN/-/raw/main/install.sh \| ELO_MIRROR=gitlab sh` |
-| A certain version | `curl -fsSL https://raw.githubusercontent.com/Kxinha/Elo-VPN/main/install.sh \| ELO_VERSION=0.8.0 sh` |
+| A certain version | `curl -fsSL https://raw.githubusercontent.com/Kxinha/Elo-VPN/main/install.sh \| ELO_VERSION=0.9.0 sh` |
 | Remove, keep networks and keys | `curl -fsSL https://raw.githubusercontent.com/Kxinha/Elo-VPN/main/install.sh \| sh -s -- uninstall` |
 | Remove everything | `curl -fsSL https://raw.githubusercontent.com/Kxinha/Elo-VPN/main/install.sh \| sh -s -- uninstall --purge` |
 
-The installer picks the package of your system, checks its SHA256, checks the signature of the release when OpenSSL 3 is present, and hands the package to your package manager. The packages are also on the release pages of [GitHub](https://github.com/Kxinha/Elo-VPN/releases) and [GitLab](https://gitlab.com/kxinha/Elo-VPN/-/releases).
+The installer picks the package of your system, checks its SHA256, checks the signature of the release when OpenSSL 3 is present, and hands the package to your package manager. The packages are also in the updates folders on [GitHub](https://github.com/Kxinha/Elo-VPN/tree/updates/v0.9.0) and [GitLab](https://gitlab.com/kxinha/Elo-VPN/-/tree/updates/v0.9.0).
 
 | Package | Tested on |
 |---|---|
@@ -119,6 +122,16 @@ Click the balloon next to a friend. The chat works only while both of you are on
 
 Elo never opens a received file by itself. As with any file from the Internet, open only what you expected.
 
+## Voice calls
+
+Open a friend's chat and click the phone beside their name. Both computers need Elo 0.9.0 or later. When someone calls, click the notification or open Elo from the tray to answer or decline. The microphone only opens after acceptance.
+
+- Use the microphone and speaker buttons to mute either side. Under audio settings, choose input and output devices, adjust the volume or enable **Hold to talk**. Hold the button in the chat while speaking.
+- Closing the chat and main window keeps the call running. Click the tray icon, then **Return to call** to bring back the controls. Click **Hang up** or quit Elo to end it. Disconnecting the VPN or losing the connection for 15 seconds also ends the call.
+- Use headphones to prevent echo. Elo does no echo cancellation, noise suppression or recording. One call at a time, between two people.
+
+Voice uses mono Opus at a target of 24 kbit/s in 20 ms frames. It uses the same direct WireGuard tunnel as chat, with no extra listening port. Audio devices run only during a call. Windows uses WASAPI. On Linux use PipeWire with the PulseAudio service or PulseAudio itself.
+
 ## How it works
 
 ```mermaid
@@ -146,7 +159,7 @@ The diagram above shows the Linux interfaces.
 | `elod` | Service in C. Creates the network, finds a path to each friend, and then sleeps. It runs as a user of its own, never as root, with only two network capabilities. It starts with the app and ends with it. |
 | Linux kernel | Carries all the traffic. WireGuard encrypts it, and VXLAN on top gives you a network with broadcasts, so games find matches of friends by themselves. |
 | `elo` | Tray icon in C, without libraries. |
-| `elo-window` | Qt 6 window. It exists only while it is open. |
+| `elo-window` | Qt 6 window. It stays alive during calls and file transfers even when hidden. |
 
 Since the kernel does the heavy work, the service has nothing to do once friends are connected. In the lab it used about 150 KB of memory of its own and no measurable CPU with 1.6 Gbit/s passing through the network, the tray icon used 64 KB, and Elo added about 0.1 ms of delay.
 
@@ -159,7 +172,7 @@ On Windows, `elod.exe` runs WireGuard and VXLAN in user space so it can use the 
 | `elod.exe` | Service. Creates the network, finds a path to each friend, encrypts and decrypts the traffic. Windows starts it with the app, and it ends with it |
 | `wintun.dll` | The network card, made and signed by the authors of WireGuard. It exists only while Elo is connected |
 | `elo.exe` | Icon next to the clock, in C |
-| `elo-window.exe` | The same window, with Qt 6 inside. It exists only while it is open |
+| `elo-window.exe` | The same window, with Qt 6 inside. It stays alive during calls and file transfers even when hidden |
 
 In a local test with Windows 10 x64 in a virtual machine and a Linux peer, the tunnel carried 439 Mbit/s to Windows and 342 Mbit/s to Linux. The Windows service used about 13 MB of private memory. These figures depend on the CPU and network.
 
@@ -227,6 +240,7 @@ A network can have up to 255 members, and each PC can be in up to 64 networks, w
 | Probes that look for a path | 128 bit keyed BLAKE2b, with a key that only the two PCs can compute |
 | Reply code | XChaCha20-Poly1305, with a key from the invitation |
 | Member list | EdDSA signature (Curve25519, BLAKE2b) of the owner |
+| Voice calls | Opus audio inside the direct WireGuard tunnel |
 | Messages and files | The WireGuard tunnel above, nothing else in between. For each file the receiver opens one port, only for that friend, and expects a random 128 bit password sent through the tunnel |
 | Releases | Ed25519 signature, checked by the app before it installs |
 
@@ -258,11 +272,11 @@ Only the person logged in at the PC, and root or an administrator, can give orde
 
 When a new version comes out, a button shows up in the window. Press **Update**, type the password of the system (on Windows, answer **Yes**), and Elo downloads, installs and opens again by itself. Your networks, keys and ports stay as they are.
 
-**The site is not trusted, the signature is.** Every release has a list of its files signed with a key that is only on the maintainer's computer. The public half is built into Elo. If somebody breaks into GitHub or GitLab and publishes a changed package, Elo refuses it. The check happens in the window and again as root or administrator right before the installation, which also refuses versions that are not newer.
+Every update has a list of its files signed with a key that is only on the maintainer's computer. The public half is built into Elo. If somebody breaks into GitHub or GitLab and publishes a changed package, Elo refuses it. The check happens in the window and again as root or administrator right before the installation, which also refuses versions that are not newer.
 
 GitHub and GitLab are asked at the same time, and one is enough. To check only when you want, turn off **Updates** in the settings.
 
-To check a release by hand, on Linux:
+For manual verification, download [SHA256SUMS](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.9.0/SHA256SUMS) and [SHA256SUMS.sig](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.9.0/SHA256SUMS.sig) beside the package and run these commands on Linux.
 
 ```sh
 printf -- '-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEACCNkvNoRlGDDMkC3THKO9n6DkgBsJ7RmFPY1xqDcV5M=\n-----END PUBLIC KEY-----\n' > elo.pem
@@ -300,7 +314,7 @@ On Windows, `Get-FileHash` in PowerShell shows the SHA256 of the installer, to c
 
 ## Build and test
 
-You need a C and C++ compiler, `make`, `pkg-config` and the Qt 6 development files.
+You need a C and C++ compiler, `make`, `pkg-config`, `curl`, `sha256sum`, Qt 6 Widgets and libopus development files. The first build downloads a pinned [miniaudio](https://github.com/mackron/miniaudio) header (MIT No Attribution) for device I/O. Windows also builds [Opus](https://opus-codec.org/) from a checksum-verified source archive.
 
 ```sh
 make                 # service, tray icon and window
@@ -316,6 +330,7 @@ A copy installed this way does not update itself.
 Install Podman and run the following from the repository root. The first build compiles a static copy of Qt for each architecture. The [build recipe](packaging/windows/qt.sh) checks the downloads of Qt and Wintun.
 
 ```sh
+packaging/audio.sh windows
 podman build -t elo-build-win packaging/windows
 mkdir -p dist
 podman run --rm --network none -e SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)" \
@@ -324,6 +339,10 @@ podman run --rm --network none -e SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
 ```
 
 The installer and ZIP appear in `dist/`. To build the full release with Linux packages as well, use `packaging/build.sh` with Podman, bsdtar, dpkg-deb and rpmbuild installed.
+
+### Signed updates
+
+From a clean commit run `packaging/build.sh` and `packaging/sign.sh` with the maintainer key stored outside the repository. In a separate worktree of the `updates` branch, `packaging/stage-update.sh /path/to/worktree` stages files on disk. Review and commit the new version folder together with both manifest files in `latest/`. Push the same commit to both mirrors. Each version keeps its own download URLs.
 
 ### Tests
 
@@ -356,8 +375,8 @@ for arch in i686 x86_64; do
     "$arch-w64-mingw32-gcc" -O2 -s -static -o "build/win/$arch/wintool.exe" tests/wintool.c -lws2_32
 done
 export WINVMS=/path/to/Windows
-export WINSETUP="$PWD/dist/elo-vpn-0.8.0-windows-setup.exe"
-tests/winlab.sh win11 build easy ipv6 chat photo games protect inside6 back
+export WINSETUP="$PWD/dist/elo-vpn-0.9.0-windows-setup.exe"
+tests/winlab.sh win11 build easy ipv6 chat photo voice games protect inside6 back
 ```
 
 Replace `win11` with either Windows 10 test argument to test the same installer there. To check the desktop window and tray icon, enable automatic sign-in for the test account in the guest and add `desk` as the last test.

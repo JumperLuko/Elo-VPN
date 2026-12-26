@@ -45,18 +45,22 @@ name=elo-vpn-$version
 mv "$work/tree" "$work/$name"
 tar -C "$work" --sort=name --mtime="@$SOURCE_DATE_EPOCH" --owner=0 --group=0 --numeric-owner -cf - "$name" | gzip -9n > "$out/$name.tar.gz"
 
+if [ "${WINDOWS:-1}" = 1 ]; then packaging/audio.sh windows; else packaging/audio.sh; fi
+mkdir -p "$work/$name/build"
+cp build/miniaudio.h "$work/$name/build/"
 # ---- Windows, at the same time as the rest
 if [ "${WINDOWS:-1}" = 1 ]; then
   image=localhost/elo-build-win:$(cat packaging/windows/{Containerfile,qt.sh} | sha256sum | cut -c1-12)
   podman image exists $image || podman build -t $image packaging/windows
   cp -a "$work/$name" "$work/windows"
+  cp build/opus.tar.gz "$work/windows/build/"
   podman run --rm --network none -e SOURCE_DATE_EPOCH -v "$work/windows:/src:Z" -v "$out:/out:Z" $image sh /src/packaging/windows/build.sh /src /out > "$work/windows.log" 2>&1 & windows=$!
 fi
 
-image=localhost/elo-build:22.04
+image=localhost/elo-build-audio:22.04
 podman image exists $image || podman build -q -t $image - <<'D'
 FROM docker.io/library/ubuntu:22.04
-RUN export DEBIAN_FRONTEND=noninteractive; apt-get -qq update && apt-get -qq install -y --no-install-recommends gcc g++ make pkg-config qt6-base-dev libgl-dev binutils && rm -rf /var/lib/apt/lists/*
+RUN export DEBIAN_FRONTEND=noninteractive; apt-get -qq update && apt-get -qq install -y --no-install-recommends gcc g++ make pkg-config libopus-dev qt6-base-dev libgl-dev binutils && rm -rf /var/lib/apt/lists/*
 D
 podman run --rm --network none -v "$work/$name:/src:Z" -w /src $image make -j4 -s all QT_CFLAGS="-I/usr/include/x86_64-linux-gnu/qt6 -I/usr/include/x86_64-linux-gnu/qt6/QtCore -I/usr/include/x86_64-linux-gnu/qt6/QtGui -I/usr/include/x86_64-linux-gnu/qt6/QtWidgets" QT_LIBS="-lQt6Widgets -lQt6Gui -lQt6Core"
 stage=$work/stage
@@ -97,6 +101,8 @@ depend = iproute2
 depend = curl
 depend = polkit
 depend = qt6-base
+depend = opus
+depend = libpulse
 optdepend = qt6-svg: the icon of the window on X11
 optdepend = noto-fonts-emoji: emoji in the chat
 P
@@ -113,7 +119,7 @@ Version: $version-1
 Section: net
 Priority: optional
 Architecture: amd64
-Depends: libc6 (>= $libc), libstdc++6, libqt6widgets6t64 (>= 6.2) | libqt6widgets6 (>= 6.2), qt6-qpa-plugins, systemd, nftables, iproute2, curl, pkexec | policykit-1
+Depends: libopus0, libpulse0, libc6 (>= $libc), libstdc++6, libqt6widgets6t64 (>= 6.2) | libqt6widgets6 (>= 6.2), qt6-qpa-plugins, systemd, nftables, iproute2, curl, pkexec | policykit-1
 Recommends: qt6-wayland, qt6-svg-plugins | libqt6svg6
 Suggests: fonts-noto-color-emoji
 Maintainer: $who

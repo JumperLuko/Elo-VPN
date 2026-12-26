@@ -132,6 +132,9 @@ static void line(char *l)
         notify(l + 3, T(L"Connected directly to you", L"Conectado direto com você"), "");
     } else if (!strncmp(l, "ask ", 4)) {
         notify(l + 4, T(L"Wants to join your network. Open Elo to accept.", L"Quer entrar na sua rede. Abra o Elo para aceitar."), "");
+    } else if (!strncmp(l, "ring ", 5) && strlen(l) >= 14 && l[13] == '\t') {
+        l[13] = 0;
+        notify(l + 14, T(L"Incoming voice call. Click to answer or decline.", L"Chamada de voz. Clique para atender ou recusar."), l + 5);
     } else if (!strncmp(l, "msg ", 4)) {
         notify_chat(l + 4, 0);
     } else if (!strncmp(l, "file ", 5)) {

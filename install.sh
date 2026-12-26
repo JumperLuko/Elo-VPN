@@ -9,7 +9,7 @@
 # removes Elo, "uninstall --purge" also its networks and keys.
 #
 #   ELO_MIRROR=gitlab    download from GitLab
-#   ELO_VERSION=0.8.0    that version instead of the newest one
+#   ELO_VERSION=0.9.0    that version instead of the newest one
 #   ELO_NO_START=1       do not open Elo at the end
 #   ELO_URL=...          another folder with the files of a release
 set -eu
@@ -50,9 +50,17 @@ main() {
   has curl || die "curl is missing"
   v=${ELO_VERSION:-}; v=${v#v}
   case ${ELO_MIRROR:-github} in
-    github) url=https://github.com/Kxinha/Elo-VPN/releases/latest/download; [ -z "$v" ] || url=https://github.com/Kxinha/Elo-VPN/releases/download/v$v ;;
-    gitlab) url=https://gitlab.com/kxinha/Elo-VPN/-/releases/permalink/latest/downloads; [ -z "$v" ] || url=https://gitlab.com/kxinha/Elo-VPN/-/releases/v$v/downloads ;;
+    github) site=https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates
+            legacy=https://github.com/Kxinha/Elo-VPN/releases/download/v$v ;;
+    gitlab) site=https://gitlab.com/kxinha/Elo-VPN/-/raw/updates
+            legacy=https://gitlab.com/kxinha/Elo-VPN/-/releases/v$v/downloads ;;
     *) die "ELO_MIRROR is github or gitlab" ;;
+  esac
+  case $v in
+    '') url=$site/latest ;;
+    0.[4-8].0) url=$legacy ;;
+    *[!0-9.]*) die "invalid version" ;;
+    *) url=$site/v$v ;;
   esac
   url=${ELO_URL:-$url}
   tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT; chmod 755 "$tmp"
@@ -67,6 +75,13 @@ main() {
   case $kind in arch) p='elo-vpn-.*-x86_64\.pkg\.tar\.zst' ;; deb) p='elo-vpn_.*_amd64\.deb' ;; *) p='elo-vpn-.*\.x86_64\.rpm' ;; esac
   f=$(sed -n 's/^[0-9a-f]*  //p' "$tmp/SHA256SUMS" | grep -x "$p" | head -n 1) || die "the release has no package for this system"
   case $f in */*) die "strange file name" ;; esac
+  # latest only contains the signed manifest. Download from the immutable
+  # version directory, even if the next update lands in the meantime.
+  if [ -z "${ELO_URL:-}$v" ]; then
+    version=$(echo "$f" | sed -n 's/^elo-vpn[-_]\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)-.*/\1/p')
+    [ -n "$version" ] || die "invalid version in package name"
+    url=$site/v$version
+  fi
   say "downloading $f"
   curl -fsSL -o "$tmp/$f" "$url/$f" || die "could not download $f"
   (cd "$tmp" && grep -F "  $f" SHA256SUMS | sha256sum -c - >/dev/null 2>&1) || die "$f does not match its SHA256, nothing was installed"

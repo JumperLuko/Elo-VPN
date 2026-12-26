@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.9.0
+
+- Call a friend from chat on Windows or Linux. Both PCs need Elo 0.9.0. Voice goes through the existing encrypted tunnel.
+- Close the windows and keep talking from the tray. Open Elo to return to the call. Hang up or quit Elo to end it.
+- Choose your microphone and speakers, mute either side, adjust volume or hold to talk. Headphones are recommended.
+
 ## 0.8.0
 
 - Profile photos on Windows and Linux. Click the circle beside your name to choose a photo, drag it into place and zoom in.

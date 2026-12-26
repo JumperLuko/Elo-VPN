@@ -8,6 +8,7 @@ set -eu
 src=$1 out=$2; cd "$src"
 v=$(sed -n 's/^#define ELO_VERSION "\(.*\)".*/\1/p' src/elo.h)
 w=$(mktemp -d); made=$w/made
+tar -xzf build/opus.tar.gz -C "$w"
 python3 -I packaging/windows/icons.py "$made"
 printf '#define VERSION "%s"\n#define VERSION_NUMBERS %s,0\n' "$v" "$(echo "$v" | tr . ,)" > "$made/version.h"
 
@@ -20,8 +21,8 @@ programs() { # ARCH
     src/win/port.c src/win/net.c src/win/service.c vendor/monocypher.c vendor/monocypher-ed25519.c "$w/SERVICE-$a.o" \
     $link -lws2_32 -lmswsock -liphlpapi -lfwpuclnt -lbcrypt -ladvapi32 -lshell32 -lole32 -loleaut32 -luuid -lntdll
   $cc $common -Os -DUNICODE -municode -mwindows -o "$o/elo.exe" src/win/tray.c "$w/TRAY-$a.o" $link -lshell32 -ladvapi32 -luser32
-  cmake -S packaging/windows -B "$w/window-$a" -G Ninja -DCMAKE_TOOLCHAIN_FILE=/opt/elo/$a/lib/cmake/Qt6/qt.toolchain.cmake -DCMAKE_BUILD_TYPE=Release -DMADE="$made"
-  cmake --build "$w/window-$a"
+  cmake -S packaging/windows -B "$w/window-$a" -G Ninja -DCMAKE_TOOLCHAIN_FILE=/opt/elo/$a/lib/cmake/Qt6/qt.toolchain.cmake -DCMAKE_BUILD_TYPE=Release -DMADE="$made" -DOPUS_SRC="$w/opus-1.6.1"
+  cmake --build "$w/window-$a" --parallel 6
   mv "$w/window-$a/elo-window.exe" "$o/"
   $a-w64-mingw32-strip "$o"/*.exe # not by the linker: with -s it can leave the icons unsorted
   cp "/opt/elo/wintun/$a.dll" "$o/wintun.dll"
@@ -34,13 +35,14 @@ t() { printf '\n\n======== %s\n\n' "$1"; shift; cat "$@"; }
 { echo "Elo $v, https://github.com/Kxinha/Elo-VPN"
   t "Elo" LICENSE
   t "Monocypher, the cryptography library, inside elod.exe" vendor/LICENCE.md
+  t "Opus, inside elo-window.exe" "$w/opus-1.6.1/COPYING"
   t "Wintun, the network card, wintun.dll" /opt/elo/licenses/wintun
   t "Qt, inside elo-window.exe" /opt/elo/licenses/qt /opt/elo/licenses/qt-parts
   t "GNU Lesser General Public License version 3" /opt/elo/licenses/LGPL-3.0-only.txt
   t "GNU General Public License version 3" /opt/elo/licenses/GPL-3.0-only.txt; } | sed 's/\r$//; s/$/\r/' > "$w/files/licenses.txt"
 find "$w/files" -exec touch -d "@${SOURCE_DATE_EPOCH:-0}" {} +
 setup=elo-vpn-$v-windows-setup.exe
-makensis -V2 -WX -DVERSION="$v" -DFILES="$w/files" -DMADE="$made" -DOUT="$out/$setup" packaging/windows/setup.nsi
+makensis -V2 -WX -DVERSION="$v" -DFILES="$w/files" -DMADE="$made" -DOPUS_SRC="$w/opus-1.6.1" -DOUT="$out/$setup" packaging/windows/setup.nsi
 touch -d "@${SOURCE_DATE_EPOCH:-0}" "$out/$setup"
 (cd "$out" && zip -q -X -9 "elo-vpn-$v-windows.zip" "$setup")
 [ -z "${KEEP:-}" ] || cp -r "$w/files/." "$KEEP/"

@@ -140,6 +140,43 @@ def part_photo():
     elo('a', 'leave', net('a')['id'])
     result('last network gone, friend photo gone', photo_command('a', 'photo get ' + key(red)) == 'err unknown')
 
+def part_voice():
+    up(); time.sleep(1.5)
+    A, B = Win('a'), Win('b')
+    pa, pb = A.now['peers'][0], B.now['peers'][0]
+    result('both have voice', pa.get('voice') and pb.get('voice'))
+    tray = socket.socket(socket.AF_UNIX); tray.settimeout(3); tray.connect(f'{T}/b.sock'); tray.sendall(b'tray\n'); tray.recv(999)
+    def event(w, op):
+        return w.until(lambda x: next((s for s in x.said if s.startswith('voice ' + op + ' ')), None))
+    def dial():
+        assert A.ask('voice dial '+pa['id']) == 'ok'
+        return event(A, 'calling').split()[-1]
+    tag = dial()
+    result('a call rings at the tray', ('ring '+pb['id']+'\t') in tray.recv(999).decode())
+    result('both agree on call', event(B,'incoming').endswith(tag))
+    def audio(w, t): w.k.sendall(('audio '+t+' 00000000112233\n').encode())
+    def heard(w): return any(l.startswith('audio ') for l in w.said)
+    audio(A,tag); B.hear(.18)
+    result('no media before answer', not heard(B))
+    B.ask('voice end '+tag)
+    result('declined', bool(event(A,'declined')))
+    time.sleep(1.6); B.k.close(); tag2 = dial()
+    time.sleep(.2); B=Win('b')
+    result('open from the tray during ringing',event(B,'incoming').endswith(tag2))
+    result('late answer cannot join next call',B.ask('voice answer '+tag)=='err gone')
+    B.ask('voice answer '+tag2)
+    result('both accepted',bool(event(A,'live') and event(B,'live')))
+    extra = Win('b'); audio(extra,tag2); audio(B,tag); A.hear(.25)
+    result('other window and old tokens ignored', not heard(A))
+    result('one call at a time',extra.ask('voice dial '+pb['id'])=='err busy')
+    audio(A,tag2); audio(B,tag2)
+    result('media both ways',bool(A.until(heard) and B.until(heard)))
+    extra.hear(.15)
+    result('audio private to answering window',not heard(extra))
+    B.k.close()
+    result('closing the client hangs up',bool(event(A,'ended')))
+    A.k.close(); extra.k.close(); tray.close()
+
 def part_chat():
     a, b = up(); time.sleep(2.5); A, B = Win('a'), Win('b'); toB, toA = A.now['peers'][0]['id'], B.now['peers'][0]['id']
     result('both know they can talk', A.now['peers'][0]['chat'] and B.now['peers'][0]['chat'])
@@ -332,6 +369,12 @@ def part_fraud():
     ros = next(l for l in txt.split('\n') if l.startswith('roster ')); h = ros.split()[1]; bad = h[:-140] + ('0' if h[-140] != '0' else '1') + h[-139:]
     open(f'{T}/b.state', 'w').write(txt.replace(h, bad)); start('b', keep=True); time.sleep(1)
     result('changed list is refused', 'damaged' in open(f'{T}/b.log').read() and not st('b')['peers'])
+def part_voices():
+    up()
+    run = sp.run(['env', '-u', 'DISPLAY', '-u', 'WAYLAND_DISPLAY', 'QT_QPA_PLATFORM=offscreen',
+                  f'{os.path.dirname(ELOD)}/t_voice', f'{T}/a.sock', f'{T}/b.sock'])
+    result('voice windows end well', run.returncode == 0)
+
 def part_window():
     topo({'pcfw': 1}, {'pcfw': 1}); start('a', name='Ana'); start('b', name='Bob')
     run = sp.run(['env', '-u', 'DISPLAY', '-u', 'WAYLAND_DISPLAY', 'LANG=en_US.UTF-8', 'QT_QPA_PLATFORM=offscreen',

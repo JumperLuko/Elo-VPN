@@ -417,6 +417,7 @@ class ChatWindow;
 class Chats : public QObject {
 public:
     Service *s;
+    VoiceCall *voice;
     QHash<QString, QList<ItemP>> all;
     QHash<QString, ChatWindow *> windows;
     QHash<QString, QString> paths; // the files I offered
@@ -437,6 +438,7 @@ public:
     void no_window() { closed = true, leave(); }
     bool busy() const
     {
+        if (voice->busy()) return true;
         for (const auto &l : all) for (const ItemP &i : l) if (i->open() && (i->mine || i->job)) return true;
         return false;
     }
@@ -470,6 +472,8 @@ public:
     Chats *c;
     QString id;
     Avatar *avatar = new Avatar(36);
+    Glyph *phone = new Glyph(Glyph::Phone, T("Voice call", "Chamada de voz"));
+    CallBar *bar;
     QLabel *title = label("", look::text, 1.12, true), *sub = label("", look::soft, .92), *none = label("", look::faint, .95);
     QScrollArea *area = new QScrollArea;
     QWidget *page = new QWidget;
@@ -492,7 +496,17 @@ public:
         auto *h = new QVBoxLayout;
         auto *head = new QHBoxLayout;
         head->setContentsMargins(18, 0, 18, 0), head->setSpacing(10), head->addWidget(avatar), head->addLayout(h, 1);
-        h->setSpacing(1), h->addWidget(title), h->addWidget(sub), v->addLayout(head);
+        h->setSpacing(1), h->addWidget(title), h->addWidget(sub), head->addWidget(phone), v->addLayout(head);
+        phone->setFocusPolicy(Qt::TabFocus);
+        auto *row = new QHBoxLayout;
+        row->setContentsMargins(12, 0, 12, 0);
+        bar = new CallBar(c->voice, id);
+        row->addWidget(bar), v->addLayout(row);
+        connect(phone, &QAbstractButton::clicked, this, [this] { c->voice->dial(id); });
+        connect(c->voice, &VoiceCall::changed, this, &ChatWindow::fill);
+        connect(c->voice, &VoiceCall::notice, this, [this](const QString &p, const QString &text) {
+            if (id == p) toast->say(text);
+        });
         connect(s, &Service::photoReady, avatar, [this] { avatar->showPeer(s, friend_of(s, id)); });
         title->setWordWrap(false), sub->setWordWrap(false);
         for (QLabel *l : {title, sub}) l->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
@@ -594,9 +608,12 @@ public:
         QJsonObject p = friend_of(s, id);
         avatar->showPeer(s, p);
         bool up = p["up"].toBool(), can = up && p["chat"].toBool();
+        phone->setVisible(!c->voice->busy());
+        phone->setEnabled(up && p["voice"].toBool());
+        phone->setToolTip(up && !p["voice"].toBool() ? problem("no_voice") : T("Voice call", "Chamada de voz"));
         QString nm = p.isEmpty() ? title->property("full").toString() : called(p);
         int ms = p["ms"].toInt(-1);
-        title->setProperty("full", nm), title->setText(title->fontMetrics().elidedText(nm, Qt::ElideRight, qMax(80, width() - 82))), setWindowTitle(nm);
+        title->setProperty("full", nm), title->setText(title->fontMetrics().elidedText(nm, Qt::ElideRight, qMax(80, width() - 122))), setWindowTitle(nm);
         sub->setText(!up ? why(s->now["on"].toBool() ? p["hint"].toString() : "off") : T("Online", "Online") + "  ·  " + p["via"].toString() + (ms < 0 ? QString() : "  ·  " + (ms ? QString::number(ms) + " ms" : QString("< 1 ms"))));
         none->setText(T("Only the two of you can read this.\nIt is gone when Elo closes.", "Só vocês dois leem isto.\nSome quando o Elo fecha."));
         pen->setPlaceholderText(can ? T("Message", "Mensagem") : up ? T("Your friend needs Elo 0.6.0", "Seu amigo precisa do Elo 0.6.0") : T("Your friend is offline", "Seu amigo está offline"));
@@ -622,8 +639,12 @@ public:
     void dropEvent(QDropEvent *e) override { e->acceptProposedAction(), offer(Pen::local(e->mimeData())); }
 };
 
-inline Chats::Chats(Service *sv) : QObject(sv), s(sv)
+inline Chats::Chats(Service *sv) : QObject(sv), s(sv), voice(new VoiceCall(sv))
 {
+    connect(voice, &VoiceCall::changed, this, [this] { if (!voice->busy()) QTimer::singleShot(0, this, &Chats::leave); });
+    connect(voice, &VoiceCall::ring, this, [this](const QString &id) {
+        if (QApplication::activeWindow()) show(id);
+    });
     beat.setInterval(200);
     connect(&beat, &QTimer::timeout, this, &Chats::tick);
     connect(s, &Service::chat, this, &Chats::said);

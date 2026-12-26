@@ -4,7 +4,7 @@ path, kind = sys.argv[1:]
 docs = kind == 'docs'
 if docs: kind = 'full'
 P = lambda i, n, ip, up=False, hint='', via='', ms=-1, **k: dict(id=i, name=n, ip=ip, up=up, hint=hint, via=via, ms=ms, rx=18_400_000, tx=2_100_000, addr='[2001:db8::1]:24601' if up else '', ip6=f'fd66:e10::{i[:4]}:{i[4:]}' if up else '', ver='0.5.0' if up else '',
-    net6=True, chat=up, unread=0, nat='easy', shake=42, mac='02:3f:' + ':'.join(i[k:k + 2] for k in (0, 2, 4, 6)), key=(i * 8), **{'for': 4260}, **k)
+    net6=True, chat=up, voice=up, unread=0, nat='easy', shake=42, mac='02:3f:' + ':'.join(i[k:k + 2] for k in (0, 2, 4, 6)), key=(i * 8), **{'for': 4260}, **k)
 S = dict(version='0.1.0', on=True, ready=True, error='', name='Alice', ip='10.66.83.17', ip6='fd66:e10::7c1e:90ab',
          v4=True, v6=True, udp=True, nat='easy', map='UPnP', pin=False, port=24601, open=False, lan=True, allow=['both/25565', 'udp/16261-16262', 'tcp/8080'], peers=[], nets=[])
 CODE = 'elo-' + 'aebcq7xk2m5wz3nd' * 15
@@ -38,7 +38,7 @@ if kind == 'full':
     S['peers'][0]['photo'] = 'b' * 32
     photos = {S['photo']: landscape(False), S['peers'][0]['photo']: landscape(True)}
 if docs:
-    S['peers'][0]['ver'] = S['version'] = '0.8.0'
+    S['peers'][0]['ver'] = S['version'] = '0.9.0'
     CHAT = [M(2, True, text='Ready in five minutes!'), M(3, True, text='Can you send me the modpack?'),
             M(5, False, 'done', file='modpack.zip', size=48_200_000),
             M(7, True, 'going', file='recording.mkv', size=1_840_000_000), M(8, False, 'wait', file='map.tar.gz', size=212_000_000)]

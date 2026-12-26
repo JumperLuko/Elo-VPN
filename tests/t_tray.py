@@ -33,6 +33,7 @@ import socket; k = socket.socket(socket.AF_UNIX); k.connect(f'{D}/t.sock')
 def say(l): k.sendall(b'! ' + l.encode() + b'\n'); time.sleep(.4); nl.seek(0); return [eval(x) for x in nl.read().split('\n') if x]
 r = say('msg a1b2c3d4\tBob\toi <b>tudo</b> & bem? \U0001f604'); ok('message shows, without its markup', len(r) == 1 and r[0][3:5] == ('Bob', 'oi &lt;b&gt;tudo&lt;/b&gt; &amp; bem? \U0001f604'), r[-1:])
 r = say('msg a1b2c3d4\tBob\toutra'); ok('the next one takes its place', r[-1][1] == 41, r[-1][1]); r = say('file 51b2c3d4\tCarol\tmapa.zip'); ok('a file of somebody else, apart', r[-1][1] == 0 and 'mapa.zip' in r[-1][4], r[-1][4])
+r = say('ring 51b2c3d4\tCarol'); ok('voice call at the tray', r[-1][3] == 'Carol' and ('voice call' in r[-1][4] or 'Chamada de voz' in r[-1][4]))
 r = say('msg a1b2c3d4\tBob\tclica'); log.seek(0); ok('a click asks for that chat', 'show a1b2c3d4' in log.read()); note.terminate(); k.close()
 mem = {l.split(':')[0]: int(l.split()[1]) for l in open(f'/proc/{tray.pid}/smaps_rollup') if 'kB' in l}; print('INFO tray memory', mem['Rss'], 'kB')
 svc.terminate(); svc.wait(); time.sleep(.3); ok('service gone', prop('IconName') == 'elo-vpn-off-symbolic'); 

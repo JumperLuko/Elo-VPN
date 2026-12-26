@@ -10,7 +10,7 @@
 #include "rt.h"
 #include "dbus.h"
 
-#define ELO_VERSION "0.8.0"
+#define ELO_VERSION "0.9.0"
 #define SNI_PATH "/StatusNotifierItem"
 #define MENU_PATH "/MenuBar"
 #define APP_BUS "com.kxinha.Elo"
@@ -236,6 +236,11 @@ static void svc_line(const char *l)
         notify(l + 3, T("Connected directly to you", "Conectado direto com você"));
     } else if (rt_startswith(l, "ask ")) {
         notify(l + 4, T("Wants to join your network. Open Elo to accept.", "Quer entrar na sua rede. Abra o Elo para aceitar."));
+    } else if (rt_startswith(l, "ring ") && rt_strlen(l) >= 14 && l[13] == '\t') {
+        char peer[9];
+        for (int i = 0; i < 8; i++) peer[i] = l[5 + i];
+        peer[8] = 0;
+        notify_chat(peer, l + 14, T("Incoming voice call. Click to answer or decline.", "Chamada de voz. Clique para atender ou recusar."), 0);
     } else if (rt_startswith(l, "msg ") || rt_startswith(l, "file ")) { /* PEER, name and text with tabs between them */
         char b[400], *p[3] = {b, 0, 0};
         int file = *l == 'f', n = 1;
