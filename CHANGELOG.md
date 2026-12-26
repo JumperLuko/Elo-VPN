@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.12.2
+
+- The icon in the tray says more: a green dot while Elo is connected, a small green phone while you are in a call, and a red dot while you are sharing your screen. The text that appears over it says the same, and how many friends are online.
+- The rings of the icon no longer turn into two filled circles in the panels of GNOME, Cinnamon and others that draw it in their own color.
+
 ## 0.12.1
 
 - Help friends connect is now on from the start, also after this update. When two of your friends cannot connect directly, your PC can join them. What passes is encrypted from one to the other, you cannot read it, and it uses your Internet only while they need you. To turn it off, open Settings, Network.

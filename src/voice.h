@@ -55,12 +55,13 @@ static void voice_end(const char *why, char send_op)
     voice.owner = NULL; /* client_send may itself close the window */
     voice_event(NULL, why);
     memset(&voice, 0, sizeof voice);
+    dirty = 1; /* the tray icon shows the call */
 }
 static void voice_live(struct client *owner)
 {
     voice_hush();
     voice.owner = owner;
-    voice.state = VOICE_LIVE;
+    voice.state = VOICE_LIVE, dirty = 1;
     voice.until = now + 15000, voice.next = now;
     voice_event(owner, "live");
 }

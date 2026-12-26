@@ -88,6 +88,7 @@ static void set(struct talk *t, struct item *i, int state)
     if (i->state == state) return;
     i->state = (uint8_t)state;
     show(-1, t, i);
+    if (i->file == 2) chat_changed(); /* the tray icon shows it */
     i->port = 0; /* said once */
 }
 static struct item *item_of(struct talk *t, const uint8_t key[8])
@@ -353,6 +354,12 @@ int chat_unread(const uint8_t id[4])
 {
     struct talk *t = talk_of(id, 0);
     return t ? t->unread : 0;
+}
+int chat_showing(void)
+{
+    for (struct talk *t = talks; t; t = t->next)
+        for (struct item *i = t->first; i; i = i->next) if (i->file == 2 && i->mine && i->state == GOING) return 1;
+    return 0;
 }
 int64_t chat_tick(int64_t t0)
 {

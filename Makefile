@@ -119,7 +119,7 @@ install: all
 	install -Dm644 data/elo.service $(LIBDIR)/systemd/system/elo.service
 	install -Dm644 data/elo-networkmanager.conf $(LIBDIR)/NetworkManager/conf.d/elo.conf
 	install -Dm644 data/elo.desktop $(SHARE)/applications/elo.desktop
-	for i in elo-vpn elo-vpn-off-symbolic elo-vpn-on-symbolic elo-vpn-up-symbolic; do install -Dm644 assets/icons/$$i.svg $(SHARE)/icons/hicolor/scalable/apps/$$i.svg; done
+	for i in elo-vpn elo-vpn-off-symbolic elo-vpn-online-symbolic elo-vpn-call-symbolic elo-vpn-sharing-symbolic elo-vpn-call-sharing-symbolic; do install -Dm644 assets/icons/$$i.svg $(SHARE)/icons/hicolor/scalable/apps/$$i.svg; done
 	install -Dm644 LICENSE $(SHARE)/licenses/elo/LICENSE
 	install -Dm644 vendor/LICENCE.md $(SHARE)/licenses/elo/MONOCYPHER
 	if [ -f build/video/LICENSE.libvpx ]; then install -m644 build/video/LICENSE.libvpx build/video/LICENSE.libyuv $(SHARE)/licenses/elo/; fi

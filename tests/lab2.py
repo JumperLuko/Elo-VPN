@@ -167,7 +167,7 @@ def part_voice():
     result('late answer cannot join next call',B.ask('voice answer '+tag)=='err gone')
     B.ask('voice answer '+tag2)
     result('both accepted',bool(event(A,'live') and event(B,'live')))
-    time.sleep(.2); r = tray.recv(9999).decode(); result('the tray rang again, until the answer', r.count('ring ') == 1 and r.rstrip().endswith('hush'), repr(r))
+    time.sleep(.2); r = tray.recv(9999).decode(); result('the tray rang again, until the answer', [l.split()[0] for l in r.split('\n') if l and not l.startswith('state ')] == ['ring', 'hush'], repr(r))
     extra = Win('b'); audio(extra,tag2); audio(B,tag); A.hear(.25)
     result('other window and old tokens ignored', not heard(A))
     result('one call at a time',extra.ask('voice dial '+pb['id'])=='err busy')
@@ -511,6 +511,26 @@ def part_group():
     C.ask('gcall ' + n); A.until(lambda w: g(w)['who'] == [ids['Cid']]); elo('a', 'kick', n, ids['Cid']); result('kicked: out of the call at once', A.until(lambda w: not g(w)['who']) and C.until(lambda w: any(l.startswith('gend call lost') for l in w.said)))
     A.said.clear(); C.k.sendall(b'gaudio 00000007112233\n' + f'gsay {n} still here\n'.encode()); A.hear(.5); result('and heard no more', not heard(A, ids['Cid']) and 'still here' not in texts(A))
     B.ask('gcall ' + n); A.until(lambda w: g(w)['who'] == [ids['Bob']]); elo('b', 'off'); result('disconnecting leaves', A.until(lambda w: not g(w)['who']) and not elo('a', 'gsay', n, 'x', ok=False).startswith('ok'))
+def part_icon():
+    # what the icon in the tray is told: 1 in a call, 2 this screen is shown
+    up(); A, B = Win('a'), Win('b'); toB, toA = (w.now['peers'][0]['id'] for w in (A, B)); n = net('a')['id']; K = {}; seen = {}
+    for s in 'ab': K[s] = socket.socket(socket.AF_UNIX); K[s].connect(f'{T}/{s}.sock'); K[s].sendall(b'tray\n'); K[s].settimeout(.1)
+    def is_(a, b, t=4):
+        e = time.time() + t
+        while time.time() < e:
+            for s in 'ab':
+                try: got = [l for l in K[s].recv(9999).decode().split('\n') if l.startswith('state ')]
+                except TimeoutError: got = []
+                if got: seen[s] = int(got[-1].split()[4])
+            A.hear(.01), B.hear(.01)
+            if seen == {'a': a, 'b': b}: return True
+    result('icon: nothing yet', is_(0, 0)); A.ask('voice dial ' + toB); tag = B.until(lambda w: next((l.split()[-1] for l in w.said if l.startswith('voice incoming')), None))
+    result('icon: only ringing is no call', not is_(1, 0, 1) and seen == {'a': 0, 'b': 0}, str(seen)); B.ask('voice answer ' + str(tag)); result('icon: a call, on both sides', is_(1, 1), str(seen))
+    k = '00000000000000d1'; A.ask(f'share {toB} {k} 0'); result('icon: only offered, nothing is shown', not is_(3, 1, 1) and seen == {'a': 1, 'b': 1}, str(seen))
+    B.ask(f'take {toA} {k} 7001 ' + 'ab' * 16); result('icon: call and screen, only for who shows it', is_(3, 1), str(seen))
+    A.ask('voice end ' + str(tag)); result('icon: only the screen', is_(2, 0), str(seen)); A.ask(f'drop {toB} {k}'); result('icon: over', is_(0, 0), str(seen))
+    A.ask('gcall ' + n); result('icon: a group call', is_(1, 0), str(seen)); B.ask('gcall ' + n); B.ask(f'gshare {n} 00000000000000d2 0'); result('icon: a screen in the group', is_(1, 3), str(seen))
+    B.k.close(); B = Win('b'); result('icon: the window that shares closes', is_(1, 0), str(seen)); A.ask('gleave'); result('icon: out of the group call', is_(0, 0), str(seen))
 def part_group_bridge():
     # Bob and Cid only reach each other through Ana; then the way opens in the middle of the call
     far(); n = net('b')['id']; B, C = Win('b'), Win('c'); ib, ic = pr('c', 'Bob')['id'], pr('b', 'Cid')['id']

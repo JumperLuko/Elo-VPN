@@ -35,6 +35,7 @@ void chat_client_gone(int client);
 void chat_left(const uint8_t id[4]);               /* the friend closed Elo */
 void chat_forget(const uint8_t id[4]);
 int chat_unread(const uint8_t id[4]);
+int chat_showing(void);                            /* a friend is watching the screen of this PC */
 int64_t chat_tick(int64_t now);                    /* when to call it again */
 
 /* what elod.c does for it */

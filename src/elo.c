@@ -10,7 +10,7 @@
 #include "rt.h"
 #include "dbus.h"
 
-#define ELO_VERSION "0.12.1"
+#define ELO_VERSION "0.12.2"
 #define SNI_PATH "/StatusNotifierItem"
 #define MENU_PATH "/MenuBar"
 #define APP_BUS "com.kxinha.Elo"
@@ -21,7 +21,7 @@ enum { ID_ROOT, ID_STATE, ID_SEP1, ID_OPEN, ID_ON, ID_AUTO, ID_SEP2, ID_QUIT, ID
 static struct db_conn sess;
 static unsigned char rep_buf[8192], sig_buf[2048];
 static char sni_name[64], token[256];
-static int svc = -1, net_on, n_up, n_all, autostart_on, pt, window_pid, ring_pid, quit_wanted;
+static int svc = -1, net_on, n_up, n_all, busy /* 1 in a call, 2 the screen is shown */, autostart_on, pt, window_pid, ring_pid, quit_wanted;
 static long svc_next, quit_at;
 static char svc_in[512];
 static unsigned svc_len, menu_rev = 1;
@@ -111,16 +111,19 @@ static void set_autostart(int on)
 /* ------------------------------------------------------------ the panel */
 static const char *icon_name(void)
 {
-    return svc < 0 || !net_on ? "elo-vpn-off-symbolic" : n_up ? "elo-vpn-up-symbolic" : "elo-vpn-on-symbolic";
+    static const char *const on[] = {"elo-vpn-online-symbolic", "elo-vpn-call-symbolic", "elo-vpn-sharing-symbolic", "elo-vpn-call-sharing-symbolic"};
+    return svc < 0 || !net_on ? "elo-vpn-off-symbolic" : on[busy & 3];
 }
 static const char *state_text(void)
 {
-    static char b[96];
+    static char b[200];
     struct rt_sb s;
     if (svc < 0) return T("Service not running", "Serviço parado");
     if (!net_on) return T("Disconnected", "Desconectado");
     if (!n_all) return T("Connected, no friends yet", "Conectado, nenhum amigo ainda");
     sb_init(&s, b, sizeof b);
+    if (busy & 2) sb_add(&s, T("Sharing your screen", "Compartilhando sua tela")), sb_add(&s, " · ");
+    if (busy & 1) sb_add(&s, T("In a call", "Em chamada")), sb_add(&s, " · ");
     sb_num(&s, (unsigned long)n_up), sb_add(&s, T(" of ", " de ")), sb_num(&s, (unsigned long)n_all);
     sb_add(&s, n_all == 1 ? T(" friend online", " amigo online") : T(" friends online", " amigos online"));
     return b;
@@ -253,7 +256,7 @@ static void svc_line(const char *l)
 {
     if (rt_startswith(l, "state ")) {
         l += 6;
-        net_on = number(&l), n_up = number(&l), n_all = number(&l);
+        net_on = number(&l), n_up = number(&l), n_all = number(&l), busy = number(&l);
         refresh_ui();
     } else if (rt_startswith(l, "up ")) {
         notify(l + 3, T("Connected directly to you", "Conectado direto com você"));
@@ -282,7 +285,7 @@ static void svc_read(void)
     rt_ssize n = rt_recv(svc, svc_in + svc_len, sizeof svc_in - 1 - svc_len, RT_MSG_DONTWAIT);
     if (n == -RT_EAGAIN || n == -RT_EINTR) return;
     if (n <= 0 || svc_len + (unsigned)n >= sizeof svc_in - 1) {
-        rt_close(svc), svc = -1, net_on = n_up = 0;
+        rt_close(svc), svc = -1, net_on = n_up = busy = 0;
         hush();
         svc_next = rt_clock_ms(RT_CLOCK_MONOTONIC) + 3000;
         refresh_ui();

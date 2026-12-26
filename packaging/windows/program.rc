@@ -14,13 +14,17 @@
 
 1 24 "program.manifest"
 IDI_ICON1 ICON "elo.ico"
-#ifdef TRAY /* off, connected, with a friend: for a dark taskbar and for a light one */
+#ifdef TRAY /* off, connected, in a call, sharing the screen, both: for a dark taskbar and for a light one */
 11 ICON "off-dark.ico"
-12 ICON "on-dark.ico"
-13 ICON "up-dark.ico"
+12 ICON "online-dark.ico"
+13 ICON "call-dark.ico"
+14 ICON "sharing-dark.ico"
+15 ICON "call-sharing-dark.ico"
 21 ICON "off-light.ico"
-22 ICON "on-light.ico"
-23 ICON "up-light.ico"
+22 ICON "online-light.ico"
+23 ICON "call-light.ico"
+24 ICON "sharing-light.ico"
+25 ICON "call-sharing-light.ico"
 #endif
 
 1 VERSIONINFO

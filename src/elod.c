@@ -1610,6 +1610,8 @@ static int card_news(struct peer *x, const struct card *c, const struct peer *fr
 static int peer_new(const uint8_t k[32], int admitted);
 static void client_send(struct client *c, const char *s);
 static struct peer *peer_find(const char *who);
+enum { G_CALL = 1, G_RING = 2, G_SHARE = 4 };
+static int group_doing(int flag);
 static int group_busy(void);
 #include "voice.h"
 static void group_in(struct peer *p, const uint8_t *b, int n);
@@ -2593,10 +2595,12 @@ static void tray_line(struct client *c)
 {
     char l[64];
     int up = anyone(1), all = up + anyone(0);
-    unsigned v = 1 | (unsigned)is_on << 1 | (unsigned)up << 2 | (unsigned)all << 12;
+    /* 1 in a call, 2 this screen is being shown */
+    int busy = ((voice.peer && voice.state == VOICE_LIVE) || group_doing(G_CALL)) | (chat_showing() || group_doing(G_SHARE)) << 1;
+    unsigned v = 1 | (unsigned)is_on << 1 | (unsigned)up << 2 | (unsigned)all << 12 | (unsigned)busy << 22;
     if (v == c->told) return; /* nothing that the icon shows */
     c->told = v;
-    snprintf(l, sizeof l, "state %d %d %d\n", is_on, up, all);
+    snprintf(l, sizeof l, "state %d %d %d %d\n", is_on, up, all, busy);
     client_send(c, l);
 }
 /* A ping goes to the Elo of the friend, through the tunnel, the way the games

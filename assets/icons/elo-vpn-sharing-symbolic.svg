@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 22 22" width="22" height="22">
+  <style type="text/css" id="current-color-scheme">.ColorScheme-Text { color: #fcfcfc; }</style>
+  <g class="ColorScheme-Text" fill="currentColor">
+    <path d="M12.87 7.63A5.9 5.9 0 1 0 13.69 9.99L11.91 10.21A4.1 4.1 0 1 1 11.33 8.57Z"/>
+    <path d="M9.13 14.37A5.9 5.9 0 1 0 8.31 12.01L10.09 11.79A4.1 4.1 0 1 1 10.67 13.43Z"/>
+  </g>
+  <circle class="success" fill="#2ecc71" cx="18.3" cy="18.3" r="2.8"/>
+  <circle class="error" fill="#ff3b30" cx="18.3" cy="4.1" r="2.8"/>
+</svg>

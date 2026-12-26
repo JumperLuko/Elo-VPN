@@ -22,7 +22,7 @@ static HWND me;
 static HANDLE svc = INVALID_HANDLE_VALUE, window, ring, show_event, quit_event, one;
 static OVERLAPPED in, out;
 static char buf[1024], text[4096], note_peer[9]; /* whose message is in the notice */
-static int text_len, net_on, n_up, n_all, pt, quitting, light, tries, met, gone;
+static int text_len, net_on, n_up, n_all, busy /* 1 in a call, 2 the screen is shown */, pt, quitting, light, tries, met, gone;
 static ULONGLONG next_try, quit_at;
 static UINT taskbar_again;
 static wchar_t dir[MAX_PATH], exe[MAX_PATH];
@@ -55,16 +55,19 @@ static void set_autostart(int on)
 /* --------------------------------------------------------------- the icon */
 static const wchar_t *state_text(void)
 {
-    static wchar_t b[100];
+    static wchar_t b[120];
+    int n = 0;
     if (svc == INVALID_HANDLE_VALUE) return tries < 20 ? T(L"Starting…", L"Iniciando…") : T(L"Service not running", L"Serviço parado");
     if (!net_on) return T(L"Disconnected", L"Desconectado");
     if (!n_all) return T(L"Connected, no friends yet", L"Conectado, nenhum amigo ainda");
-    _snwprintf(b, 99, n_all == 1 ? T(L"%d of %d friend online", L"%d de %d amigo online") : T(L"%d of %d friends online", L"%d de %d amigos online"), n_up, n_all);
+    if (busy & 2) n += _snwprintf(b + n, 119 - n, L"%ls · ", T(L"Sharing your screen", L"Compartilhando sua tela"));
+    if (busy & 1) n += _snwprintf(b + n, 119 - n, L"%ls · ", T(L"In a call", L"Em chamada"));
+    _snwprintf(b + n, 119 - n, n_all == 1 ? T(L"%d of %d friend online", L"%d de %d amigo online") : T(L"%d of %d friends online", L"%d de %d amigos online"), n_up, n_all);
     return b;
 }
 static void draw(DWORD how)
 {
-    int st = svc == INVALID_HANDLE_VALUE || !net_on ? 0 : n_up ? 2 : 1, size = GetSystemMetricsForDpi(SM_CXSMICON, GetDpiForWindow(me));
+    int st = svc == INVALID_HANDLE_VALUE || !net_on ? 0 : 1 + (busy & 3), size = GetSystemMetricsForDpi(SM_CXSMICON, GetDpiForWindow(me));
     HICON old = icon.hIcon;
     icon.hWnd = me, icon.uID = 1, icon.uCallbackMessage = WM_ICON, icon.uVersion = NOTIFYICON_VERSION_4;
     icon.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP | NIF_SHOWTIP;
@@ -148,7 +151,7 @@ static void notify_chat(char *l, char kind)
 static void line(char *l)
 {
     if (!strncmp(l, "state ", 6)) {
-        sscanf(l + 6, "%d %d %d", &net_on, &n_up, &n_all), draw(NIM_MODIFY);
+        busy = 0, sscanf(l + 6, "%d %d %d %d", &net_on, &n_up, &n_all, &busy), draw(NIM_MODIFY);
     } else if (!strncmp(l, "up ", 3)) {
         notify(l + 3, T(L"Connected directly to you", L"Conectado direto com você"), "");
     } else if (!strncmp(l, "ask ", 4)) {
@@ -173,7 +176,7 @@ static void heard(void)
     if (gone || !GetOverlappedResult(svc, &in, &n, FALSE) || !n) {
         if (!gone && GetLastError() == ERROR_IO_INCOMPLETE) return;
         CloseHandle(svc), svc = INVALID_HANDLE_VALUE, ResetEvent(in.hEvent), hush();
-        gone = net_on = n_up = text_len = 0, tries = 0, next_try = GetTickCount64() + 1000;
+        gone = net_on = n_up = busy = text_len = 0, tries = 0, next_try = GetTickCount64() + 1000;
         draw(NIM_MODIFY);
         return;
     }

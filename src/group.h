@@ -15,7 +15,6 @@
  *
  * Whoever starts a call picks its number. When two people start one at the
  * same time, the smaller number stays and both are in it. */
-enum { G_CALL = 1, G_RING = 2, G_SHARE = 4 };
 enum { GROUP_KEEP = 500, GROUP_TRIES = 20, GROUP_SEATS = 8, GROUP_LOST = 10000, GROUP_RINGS = 30000, GROUP_OUTS = 200 };
 enum { G_SENDING, G_SENT, G_PART, G_NONE };
 struct gitem { struct gitem *next; uint8_t key[8], from[4], state; int mine; int64_t at; char name[NAME_MAX_LEN + 1], text[]; };
@@ -53,7 +52,8 @@ static struct gtalk *gtalk_of(const uint8_t net[8], int make)
     if (!t && make && (t = calloc(1, sizeof *t))) memcpy(t->net, net, 8), t->next = gtalks, gtalks = t;
     return t;
 }
-static int group_busy(void) { return !!(here.flags & G_CALL); }
+static int group_doing(int flag) { return !!(here.flags & flag); }
+static int group_busy(void) { return group_doing(G_CALL); }
 
 /* ------------------------------------------------------------- messages */
 static void group_show(int client, const struct gtalk *t, const struct gitem *i)
