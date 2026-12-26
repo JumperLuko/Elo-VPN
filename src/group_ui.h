@@ -1,5 +1,5 @@
-// The window of a whole network: its chat, its call and the screen that
-// somebody shows to it. The service knows who is there (see group.h).
+// The window of a whole network: its chat, its call and the screens that are
+// shown to it. The service knows who is there (see group.h).
 // Included by chat_ui.h.
 
 // Who is in the call, with a green ring around who speaks.
@@ -60,11 +60,8 @@ public:
     }
 };
 
-class GroupWindow : public QWidget {
+class GroupWindow : public Room {
 public:
-    Service *s;
-    Chats *c;
-    QString id;
     Glyph *phone = new Glyph(Glyph::Phone, {}), *screen_ = new Glyph(Glyph::Screen, {});
     QLabel *title = label("", look::text, 1.12, true), *sub = label("", look::soft, .92), *none = label("", look::faint, .95);
     Faces_ *there;
@@ -73,44 +70,30 @@ public:
     QLabel *ring_text = label("", look::text, .96, true), *live_text = label("", look::text, .96, true), *shown_text = label("", look::text, .96, true);
     QPushButton *yes = button(T("Join", "Entrar"), true, true), *no = button(T("Decline", "Recusar"), false, true), *halt = button(T("Stop", "Parar"), false, true), *see = button(T("Watch", "Assistir"), true, true);
     QTimer clock;
-    QScrollArea *area = new QScrollArea;
-    QWidget *page = new QWidget;
-    QVBoxLayout *lines = new QVBoxLayout(page);
-    QHash<QString, Bubble *> shown;
-    Pen *pen = new Pen;
     Glyph *face = new Glyph(Glyph::Face, "Emoji"), *go = new Glyph(Glyph::Send, T("Send", "Enviar"));
     Faces *faces = nullptr;
-    Toast *toast;
-    bool down = true;
-    GroupWindow(Service *sv, Chats *cs, const QString &net) : s(sv), c(cs), id(net), there(new Faces_(sv, cs->voice, net))
+    bool opened = false;     // the person wants to see the screens
+    GroupWindow(Service *sv, Chats *cs, const QString &net) : Room(sv, cs, net), there(new Faces_(sv, cs->voice, net))
     {
-        setAttribute(Qt::WA_DeleteOnClose);
-#ifndef Q_OS_WIN
-        setWindowIcon(QIcon::fromTheme("elo-vpn"));
-#endif
         setMinimumSize(300, 360), resize(420, fits(this, 600));
-        auto *v = new QVBoxLayout(this);
-        v->setContentsMargins(0, 14, 0, 12), v->setSpacing(10);
         auto *h = new QVBoxLayout;
-        auto *head = new QHBoxLayout;
-        head->setContentsMargins(20, 0, 18, 0), head->setSpacing(6), head->addLayout(h, 1), head->addWidget(phone), head->addWidget(screen_), v->addLayout(head);
+        head->setContentsMargins(20, 0, 18, 0), head->setSpacing(6), head->addLayout(h, 1), head->addWidget(phone), head->addWidget(screen_), head->addWidget(words), head->addWidget(shut);
         h->setSpacing(1), h->addWidget(title), h->addWidget(sub);
         for (QLabel *l : {title, sub}) l->setWordWrap(false), l->setTextFormat(Qt::PlainText), l->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
         phone->setFocusPolicy(Qt::TabFocus), screen_->setFocusPolicy(Qt::TabFocus);
         connect(phone, &QAbstractButton::clicked, this, [this] { c->voice->join(id); });
         connect(screen_, &QAbstractButton::clicked, this, [this] { c->ask_share(id, this); });
-        auto padded = [&](QWidget *w) { auto *r = new QHBoxLayout; r->setContentsMargins(12, 0, 12, 0), r->addWidget(w), v->addLayout(r); };
-        padded(there);
+        under->addWidget(there);
         bar = new CallBar(c->voice, id);
         for (auto *b : bar->findChildren<QPushButton *>()) b->setFocusPolicy(Qt::TabFocus);
-        padded(bar);
+        under->addWidget(bar);
         auto strip = [&](QFrame *f, QLabel *t, QList<QPushButton *> bs) {
-            auto *r = new QHBoxLayout(f);
+            auto *r = new QHBoxLayout(f), *o = new QHBoxLayout;
             f->setObjectName("call"), f->setStyleSheet("QFrame#call { background: #212327; border-radius: 10px; }"), f->hide();
             t->setWordWrap(false), t->setTextFormat(Qt::PlainText), t->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
             r->setContentsMargins(11, 6, 9, 6), r->addWidget(t, 1);
             for (auto *b : bs) r->addWidget(b), b->setFocusPolicy(Qt::TabFocus);
-            padded(f);
+            o->setContentsMargins(12, 0, 12, 0), o->addWidget(f), column->addLayout(o);
         };
         strip(ring, ring_text, {yes, no}), strip(live, live_text, {halt}), strip(shown_, shown_text, {see});
         for (auto *b : {no, halt}) b->setStyleSheet("QPushButton { color: #ffb7b8; background: #4e2c32; padding: 5px 9px; } QPushButton:hover { background: #67343c; }");
@@ -118,17 +101,18 @@ public:
         connect(yes, &QPushButton::clicked, this, [this] { pen->setFocus(), c->voice->join(id); });
         connect(no, &QPushButton::clicked, this, [this] { pen->setFocus(), s->send("gdecline " + id); });
         connect(halt, &QPushButton::clicked, this, [this] { pen->setFocus(), c->unshare(); });
-        connect(see, &QPushButton::clicked, this, [this] { pen->setFocus(), c->watch_group(id, [w = QPointer<GroupWindow>(this)](const QString &e) { if (w) w->toast->say(e, true); }); });
+        connect(see, &QPushButton::clicked, this, [this] { // one starts at once; of several the person picks
+            const QJsonArray l = screens();
+            pen->setFocus(), opened = true, sync();
+            if (l.size() == 1) if (auto *o = dynamic_cast<Offered *>(stage->tile(l[0].toObject()["key"].toString()))) o->yes->click();
+        });
         connect(&clock, &QTimer::timeout, this, &GroupWindow::fill_live), clock.setInterval(1000);
         connect(c->voice, &VoiceCall::changed, this, &GroupWindow::fill);
         connect(c->voice, &VoiceCall::notice, this, [this](const QString &p, const QString &text) { if (id == p) toast->say(text); });
-        lines->setContentsMargins(14, 4, 8, 4), lines->setSpacing(5), lines->addStretch();
-        none->setAlignment(Qt::AlignCenter), lines->addWidget(none), lines->addStretch();
-        area->setWidget(page), area->setWidgetResizable(true), area->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff), area->setFocusPolicy(Qt::NoFocus);
-        area->viewport()->setAutoFillBackground(false), page->setAutoFillBackground(false), v->addWidget(area, 1);
+        none->setAlignment(Qt::AlignCenter), lines->addWidget(none), lines->addStretch(), column->addWidget(area, 1);
         auto *b = new QHBoxLayout;
         b->setContentsMargins(10, 0, 10, 0), b->setSpacing(4);
-        b->addWidget(face, 0, Qt::AlignBottom), b->addWidget(pen, 1), b->addWidget(go, 0, Qt::AlignBottom), v->addLayout(b);
+        b->addWidget(face, 0, Qt::AlignBottom), b->addWidget(pen, 1), b->addWidget(go, 0, Qt::AlignBottom), column->addLayout(b);
         for (Glyph *g : {face, go}) g->setFixedSize(34, 38), g->setFocusPolicy(Qt::TabFocus);
         toast = new Toast(this);
         pen->enter = [this] { send(); };
@@ -137,23 +121,68 @@ public:
         connect(pen, &QPlainTextEdit::textChanged, this, [this] { go->setEnabled(pen->isEnabled() && !pen->toPlainText().trimmed().isEmpty()); });
         connect(face, &QAbstractButton::clicked, this, [this] {
             if (!faces) faces = new Faces(this), faces->pick = [this](const QString &e) { pen->insertPlainText(e); };
-            faces->move(mapToGlobal(QPoint(10, pen->y() - faces->height() - 6))), faces->show();
+            faces->move(side->mapToGlobal(QPoint(10, pen->y() - faces->height() - 6))), faces->show();
         });
-        connect(area->verticalScrollBar(), &QScrollBar::rangeChanged, this, [this](int, int most) { if (down) area->verticalScrollBar()->setValue(most); });
-        connect(area->verticalScrollBar(), &QScrollBar::valueChanged, this, [this](int n) { down = n >= area->verticalScrollBar()->maximum() - 30; });
         connect(s, &Service::changed, this, &GroupWindow::fill);
         for (const ItemP &i : c->groups.value(id)) put(i);
         fill(), pen->setFocus();
     }
     ~GroupWindow() override { c->rooms.remove(id), QTimer::singleShot(0, c, [k = c] { k->look_again(); }); }
-    int most() const { return qMax(200, (area->viewport()->width() - 22) * 4 / 5); }
+    QJsonArray screens() const { return net_of(s, id)["group"].toObject()["screens"].toArray(); }
+    bool sharing() const { return c->mine && c->mine->peer == id && !c->mine->key.isEmpty(); }
+    // every screen that is shown now: watched, or with a button to watch it; and mine
+    void sync() override
+    {
+        const QJsonArray l = screens();
+        int seen = stage->count<ScreenView>();
+        if (!seen && (l.isEmpty() || (l.size() == 1 && had && !asking()))) opened = false; // the last one was closed
+        had = seen;
+        QStringList keys;
+        if (opened) for (const auto &x : l) {
+            QString key = x.toObject()["key"].toString(), peer = x.toObject()["peer"].toString();
+            keys << key;
+            if (stage->tile(key)) continue;
+            Offered *o = new Offered(s, key, peer, [this, peer, key] {
+                pen->setFocus(), c->watch_group(id, peer, key, [w = QPointer<GroupWindow>(this), key](const QString &e) {
+                    if (!w) return;
+                    w->toast->say(e, true);
+                    if (auto *t = dynamic_cast<Offered *>(w->stage->tile(key))) t->waiting(false);
+                });
+            });
+            stage->put(o, int(keys.size()) - 1);
+        }
+        for (Tile *t : QList<Tile *>(stage->tiles)) if (dynamic_cast<Offered *>(t) && !keys.contains(t->key)) stage->drop(t);
+        auto *m = stage->first<MyScreen>();
+        if (m && (!opened || !sharing() || m->j != c->mine->job)) stage->drop(m), m = nullptr;
+        if (opened && sharing() && !m) {
+            m = new MyScreen(s, c->mine->job, [this] { c->unshare(), pen->setFocus(); });
+            m->how = [this] { return watchers(); };
+            stage->put(m);
+        }
+        open(opened);
+        live->setVisible(sharing() && !opened), shown_->setVisible(!l.isEmpty() && !opened);
+    }
+    void close_screens() override
+    {
+        opened = false;
+        while (auto *v = stage->first<ScreenView>()) stage->tiles.removeAll(v), v->hide(), v->close();
+        sync();
+    }
+    int had = 0;
+    bool asking() const { for (Tile *t : stage->tiles) if (auto *o = dynamic_cast<Offered *>(t)) if (!o->yes->isEnabled()) return true; return false; }
+    QString watchers() const
+    {
+        int n = c->mine && c->mine->crowd ? c->mine->crowd->watching.load() : 0;
+        return !n ? T("nobody watches yet", "ninguém assiste ainda") : n == 1 ? T("1 watching", "1 assistindo") : T("%1 watching", "%1 assistindo").arg(n);
+    }
     void put(const ItemP &i)
     {
         if (Bubble *b = shown.value(i->key)) return b->fill(), b->fit(most());
-        Bubble *b = new TextBubble(i);
+        Bubble *b = i->note ? static_cast<Bubble *>(new NoteBubble(i)) : new TextBubble(i);
         if (i->mine) down = true;
+        else if (!i->note) said();
         shown[i->key] = b, none->hide();
-        lines->addWidget(b, 0, i->mine ? Qt::AlignRight : Qt::AlignLeft), b->fit(most());
+        lines->addWidget(b, 0, i->note ? Qt::AlignHCenter : i->mine ? Qt::AlignRight : Qt::AlignLeft), b->fit(most());
         while (shown.size() > 500) {
             auto *o = dynamic_cast<Bubble *>(lines->itemAt(3)->widget());
             if (!o) break;
@@ -171,15 +200,18 @@ public:
             if (w->pen->toPlainText().isEmpty()) w->pen->setPlainText(p);
         });
     }
-    void fill()
+    void fill() override
     {
         QJsonObject n = net_of(s, id), g = n["group"].toObject();
         bool here = n["state"] == "member" && s->now["on"].toBool(), in = g["in"].toBool();
         int others = int(g["who"].toArray().size()), can = here ? g["can"].toInt() : 0;
         QString nm = n.isEmpty() ? title->property("full").toString() : n["name"].toString();
-        title->setProperty("full", nm), title->setText(title->fontMetrics().elidedText(nm, Qt::ElideRight, qMax(80, width() - 120))), setWindowTitle(nm);
+        title->setProperty("full", nm), title->setText(title->fontMetrics().elidedText(nm, Qt::ElideRight, qMax(80, width() - 120 - (stage->isHidden() ? 0 : 72)))), setWindowTitle(nm);
         QString t = !here ? T("You are disconnected", "Você está desconectado") : !can ? T("Nobody else is here now", "Ninguém mais está aqui agora") : can == 1 ? T("1 friend here", "1 amigo aqui") : T("%1 friends here", "%1 amigos aqui").arg(can);
+        const QJsonArray l = screens();
+        int n_screens = int(l.size()) + sharing();
         if (others + in) t += "  ·  " + T("%1 in the call", "%1 na chamada").arg(others + in);
+        if (n_screens) t += "  ·  " + (n_screens == 1 ? T("1 screen", "1 tela") : T("%1 screens", "%1 telas").arg(n_screens));
         sub->setText(t);
         phone->setVisible(!in), phone->setEnabled(can && !c->voice->busy());
         phone->setToolTip(c->voice->busy() ? problem("busy") : others ? T("Join the call", "Entrar na chamada") : T("Call the group", "Ligar para o grupo")), phone->setAccessibleName(phone->toolTip());
@@ -188,13 +220,14 @@ public:
         ring_text->setText(T("The group is calling", "O grupo está ligando")), ring->setVisible(rings || (others && !in));
         if (!rings) ring_text->setText(T("There is a call", "Tem uma chamada"));
         no->setVisible(rings), yes->setEnabled(!c->voice->busy());
-        const QJsonObject o = g["screen"].toObject(); // const: else reading what is not there makes it
-        bool mine = c->mine && c->mine->peer == id, seeing = c->seeing && c->seeing->net == id;
-        shown_->setVisible(!o.isEmpty()), see->setVisible(!seeing);
-        shown_text->setText(T("%1 shows the screen", "%1 mostra a tela").arg(called(friend_of(s, o["peer"].toString()))));
-        screen_->setEnabled(can && !c->mine && o.isEmpty());
-        screen_->setToolTip(c->mine ? T("Already sharing the screen", "A tela já está sendo compartilhada") : !o.isEmpty() ? problem("sharing") : T("Share screen", "Compartilhar tela")), screen_->setAccessibleName(screen_->toolTip());
-        live->setVisible(mine), fill_live();
+        QStringList names;
+        for (const auto &x : l) names << called(friend_of(s, x.toObject()["peer"].toString()));
+        shown_text->setText(l.size() == 1 ? T("%1 shows the screen", "%1 mostra a tela").arg(names[0]) : T("%1 screens live", "%1 telas ao vivo").arg(l.size()) + "  ·  " + names.join(", "));
+        shown_text->setToolTip(names.join("\n")), see->setText(l.size() == 1 ? T("Watch", "Assistir") : T("View", "Ver"));
+        bool mine = c->mine && c->mine->peer == id;
+        screen_->setEnabled(can && !c->mine);
+        screen_->setToolTip(c->mine ? T("Already sharing the screen", "A tela já está sendo compartilhada") : T("Share screen", "Compartilhar tela")), screen_->setAccessibleName(screen_->toolTip());
+        fill_live();
         if (mine != clock.isActive()) mine ? clock.start() : clock.stop();
         none->setText(T("Only who is in this network can read this.\nIt is gone when Elo closes.", "Só quem está nesta rede lê isto.\nSome quando o Elo fecha."));
         pen->setPlaceholderText(can ? T("Message to the group", "Mensagem para o grupo") : T("Nobody else is here now", "Ninguém mais está aqui agora"));
@@ -203,28 +236,16 @@ public:
             if (can && isActiveWindow()) pen->setFocus();
         }
         face->setEnabled(can), go->setEnabled(can && !pen->toPlainText().trimmed().isEmpty());
+        sync();
     }
     void fill_live()
     {
         if (!c->mine || c->mine->peer != id) return;
         const auto &j = *c->mine->job;
         int n = c->mine->crowd ? c->mine->crowd->watching.load() : 0;
-        QString what = c->mine->window ? T("Your window", "Sua janela") : T("Your screen", "Sua tela");
-        live_text->setText(what + "  ·  " + (!n ? T("nobody watches yet", "ninguém assiste ainda") : n == 1 ? T("1 watching", "1 assistindo") : T("%1 watching", "%1 assistindo").arg(n)));
+        live_text->setText((c->mine->window ? T("Your window", "Sua janela") : T("Your screen", "Sua tela")) + "  ·  " + watchers());
         live->setToolTip(!n || !j.w ? QString() : QString("%1 × %2  ·  %3 fps  ·  %4 Mbit/s").arg(j.w.load()).arg(j.h.load()).arg(j.rate.load()).arg(j.kbit * n / 1000., 0, 'f', 1));
     }
-    void changeEvent(QEvent *e) override
-    {
-        if (e->type() == QEvent::ActivationChange) QTimer::singleShot(0, c, [k = c] { k->look_again(); });
-        QWidget::changeEvent(e);
-    }
-    void showEvent(QShowEvent *) override { for (Bubble *b : shown) b->fit(most()); }
-    void resizeEvent(QResizeEvent *) override
-    {
-        for (Bubble *b : shown) b->fit(most());
-        fill();
-    }
-    void keyPressEvent(QKeyEvent *e) override { if (e->key() == Qt::Key_Escape) close(); }
 };
 
 inline void Chats::show_group(const QString &net)
@@ -250,16 +271,32 @@ inline void Chats::group_said(const QJsonObject &o)
     if (auto *w = static_cast<GroupWindow *>(rooms.value(net))) w->put(i);
 }
 inline void Chats::group_complain(const QString &net, const QString &e) { static_cast<GroupWindow *>(rooms.value(net))->toast->say(e, true); }
-// the screen that I watch ends when it is not shown any more
+// who came into the call that I am in, as a line in the chat
+inline void Chats::group_joined(const QString &net, const QString &peer)
+{
+    static int count;
+    QList<ItemP> &l = groups[net];
+    l << std::make_shared<Item>();
+    ItemP i = l.last();
+    i->key = "joined" + QString::number(++count), i->note = true, i->who = called(friend_of(s, peer)), i->at = QDateTime::currentMSecsSinceEpoch(), i->state = "sent";
+    i->text = T("%1 joined the call", "%1 entrou na chamada").arg(i->who);
+    if (l.size() > 500) l.removeFirst();
+    if (auto *w = static_cast<GroupWindow *>(rooms.value(net))) w->put(i);
+}
+// a screen that I watch ends when it is not shown any more
 inline void Chats::group_state()
 {
-    if (!seeing) return;
-    bool on = net_of(s, seeing->net)["group"].toObject()["screen"].toObject()["key"] == seeing->key;
-    if (on && !seeing->job->end && (seeing->view || !seeing->opened)) return;
-    auto was = std::move(seeing);
-    was->job->stop = true;
-    if (was->view) static_cast<ScreenView *>(was->view.data())->over();
-    for (QWidget *w : rooms) static_cast<GroupWindow *>(w)->fill();
+    bool news = false;
+    for (size_t k = seeing.size(); k-- > 0;) {
+        auto w = seeing[k];
+        bool on = false;
+        for (const auto &x : net_of(s, w->net)["group"].toObject()["screens"].toArray()) on |= x.toObject()["key"] == w->key;
+        if (on && !w->job->end && (w->view || !w->opened)) continue;
+        seeing.erase(seeing.begin() + qsizetype(k)), news = true;
+        w->job->stop = true;
+        if (w->view) static_cast<ScreenView *>(w->view.data())->over();
+    }
+    if (news) for (QWidget *w : rooms) static_cast<GroupWindow *>(w)->fill();
 }
 inline void Chats::group_watcher(const QString &peer, quint16 port, const QByteArray &token)
 {
@@ -267,12 +304,13 @@ inline void Chats::group_watcher(const QString &peer, quint16 port, const QByteA
     std::lock_guard<std::mutex> g(mine->crowd->lock);
     mine->crowd->asks.push_back({inet_addr(friend_of(s, peer)["ip"].toString().toLatin1().constData()), port, token});
 }
-inline void Chats::watch_group(const QString &net, std::function<void(QString)> bad)
+inline void Chats::watch_group(const QString &net, const QString &peer, const QString &key, std::function<void(QString)> bad)
 {
-    QJsonObject o = net_of(s, net)["group"].toObject()["screen"].toObject();
-    QString peer = o["peer"].toString(), key = o["key"].toString();
+    QJsonObject o;
+    for (const auto &x : net_of(s, net)["group"].toObject()["screens"].toArray()) if (x.toObject()["key"] == key && x.toObject()["peer"] == peer) o = x.toObject();
     if (o.isEmpty()) return bad(problem("gone"));
-    if (seeing) return bad(T("You are already watching a screen", "Você já está assistindo a uma tela"));
+    if (sees(key)) return;
+    if (seeing.size() >= ScreensMost) return bad(T("You are already watching 8 screens", "Você já está assistindo a 8 telas"));
     sockaddr_in a{};
     size_of_address n = sizeof a;
     a.sin_family = AF_INET, a.sin_addr.s_addr = inet_addr(s->now["ip"].toString().toLatin1().constData());
@@ -280,26 +318,27 @@ inline void Chats::watch_group(const QString &net, std::function<void(QString)> 
     if (::bind(door, reinterpret_cast<sockaddr *>(&a), sizeof a) || ::listen(door, 4) || ::getsockname(door, reinterpret_cast<sockaddr *>(&a), &n)) return hang_up(door), bad(T("Could not open a port for your friend", "Não deu para abrir uma porta para o seu amigo"));
     QByteArray t(16, 0);
     QRandomGenerator::system()->generate(reinterpret_cast<quint32 *>(t.data()), reinterpret_cast<quint32 *>(t.data() + 16));
-    auto job = std::make_shared<ScreenJob>();
-    job->token = t;
-    seeing = std::make_unique<Watching>(), seeing->net = net, seeing->key = key, seeing->job = job;
+    auto one = std::make_shared<Watching>();
+    one->net = net, one->key = key, one->job = std::make_shared<ScreenJob>(), one->job->token = t;
+    seeing.push_back(one);
     quint32 from = inet_addr(friend_of(s, peer)["ip"].toString().toLatin1().constData());
     bool sound = o["what"].toInt() & 2;
-    QString who = called(friend_of(s, peer));
-    s->send(QString("gtake %1 %2 %3 %4 ").arg(net, peer, key).arg(ntohs(a.sin_port)) + t.toHex(), [this, job, door, from, sound, who, bad](const QString &e) {
-        if (!e.isEmpty() || !seeing || seeing->job != job) {
-            hang_up(door);
-            if (seeing && seeing->job == job) seeing.reset();
+    s->send(QString("gtake %1 %2 %3 %4 ").arg(net, peer, key).arg(ntohs(a.sin_port)) + t.toHex(), [this, one, door, from, sound, peer, bad](const QString &e) {
+        auto at = std::find(seeing.begin(), seeing.end(), one);
+        auto *w = static_cast<GroupWindow *>(rooms.value(one->net));
+        if (!e.isEmpty() || at == seeing.end() || !w) { // refused, over, or the window was closed meanwhile
+            hang_up(door), one->job->stop = true;
+            if (at != seeing.end()) seeing.erase(at);
             return bad(problem(e.isEmpty() ? QString("gone") : e));
         }
+        auto job = one->job;
         std::thread([job, door, from] { job->end = watch_screen(job, door, from); }).detach();
         if (sound) job->sound.play(file().value("voice/output").toByteArray().toStdString());
-        auto *v = new ScreenView(job, who, sound);
-        seeing->view = v, seeing->opened = true;
+        auto *v = new ScreenView(s, one->key, peer, job, sound);
+        one->view = v, one->opened = true;
         v->bye = [this] { QTimer::singleShot(0, this, [this] { group_state(), leave(); }); };
         auto *look = new QTimer(v); // it ended without the service knowing: the connection fell
         connect(look, &QTimer::timeout, this, &Chats::group_state), look->start(500);
-        v->show();
-        for (QWidget *w : rooms) static_cast<GroupWindow *>(w)->fill();
+        w->seat(v), w->fill();
     });
 }

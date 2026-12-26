@@ -326,12 +326,14 @@ struct Stereo {
 INSIDE(elo_message, "message.opus")
 INSIDE(elo_calling, "calling.opus")
 INSIDE(elo_ringing, "ringing.opus")
+INSIDE(elo_joined, "joined.opus")
+INSIDE(elo_online, "online.opus")
 
 // An Ogg file made by assets/sounds/make.py, never one from outside.
 std::vector<int16_t> Chime::samples(What w)
 {
-    const unsigned char *p = w == Message ? elo_message : w == Calling ? elo_calling : elo_ringing,
-                        *end = w == Message ? elo_message_end : w == Calling ? elo_calling_end : elo_ringing_end;
+    static const unsigned char *const files[][2] = {{elo_message, elo_message_end}, {elo_calling, elo_calling_end}, {elo_ringing, elo_ringing_end}, {elo_joined, elo_joined_end}, {elo_online, elo_online_end}};
+    const unsigned char *p = files[w][0], *end = files[w][1];
     std::vector<int16_t> all;
     std::vector<unsigned char> one;
     int err, count = 0;

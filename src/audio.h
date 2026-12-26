@@ -43,7 +43,7 @@ private:
 // program (assets/sounds). One plays until it ends, or again and again.
 class Chime {
 public:
-    enum What { Message, Calling, Ringing };
+    enum What { Message, Calling, Ringing, Joined, Online };
     Chime();
     ~Chime();
     bool start(What w, bool again, const std::string &device = {});

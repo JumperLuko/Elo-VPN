@@ -40,6 +40,12 @@ r = say('ring 51b2c3d4\tCarol'); ok('voice call at the tray', r[-1][3] == 'Carol
 ring = lambda: sp.run(['pgrep', '-fx', 'sleep 31.5'], capture_output=True).returncode == 0
 played = lambda: open(f'{D}/window.log').read().split('\n'); ok('it plays the sounds, and tells the desktop to play none', played().count('--play message') == 3 and played().count('--play ringing') == 1 and all(x[6].get('suppress-sound') for x in r), played())
 ok('rings until somebody answers', ring()); say('hush'); ok('and then no more', not ring())
+r = say('online 1 1 a1b2c3d4\tBob\tSexta <à> noite'); ok('a friend online', r[-1][3].startswith('Bob ') and 'online' in r[-1][3] and 'Sexta &lt;à&gt; noite' in r[-1][4] and r[-1][6].get('suppress-sound'), r[-1][3:5])
+r = say('online 1 3 a1b2c3d4\tBob, Ana, Cid\t'); ok('several at once: one notice', r[-1][3].startswith('3 ') and r[-1][4] == 'Bob, Ana, Cid', r[-1][3:5])
+n = len(r); r = say('online 0 1 a1b2c3d4\tBob\tx'); ok('without a notice, only the sound', len(r) == n and played().count('--play online') == 3)
+r = say('joined 1 0a0b0c0d\tAna\tSexta\t3'); ok('somebody joined the call', r[-1][3].startswith('Ana ') and 'Sexta' in r[-1][4] and '3 ' in r[-1][4], r[-1][3:5]); r = say('joined 0 0a0b0c0d\tAna\tSexta\t3'); ok('in front of the chat only the sound', len(r) == n + 1 and played().count('--play joined') == 2)
+for x in ('online', 'online 1', 'online 1 1 zz', 'online 1 1 a1b2c3d4\tBob', 'joined 1 0a0b0c0d\tAna', 'joined'): r = say(x)
+ok('half a line says nothing', len(r) == n + 1)
 r = say('screen a1b2c3d4\tBob\tscreen sound'); ok('a screen to watch', 'screen' in r[-1][4] or 'tela' in r[-1][4], r[-1][4])
 r = say('msg a1b2c3d4\tBob\tclica'); log.seek(0); ok('a click asks for that chat', 'show a1b2c3d4' in log.read()); note.terminate(); k.close()
 mem = {l.split(':')[0]: int(l.split()[1]) for l in open(f'/proc/{tray.pid}/smaps_rollup') if 'kB' in l}; print('INFO tray memory', mem['Rss'], 'kB')

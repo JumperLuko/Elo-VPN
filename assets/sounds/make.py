@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """The sounds of Elo, put together from recordings of real instruments.
 
-  make.py FOLDER_WITH_THE_RECORDINGS      writes message, calling and ringing.opus
+  make.py FOLDER_WITH_THE_RECORDINGS      writes message, calling, ringing, joined and online.opus
 
 Every note is somebody playing: a kalimba from Tanzania, hand chimes, a marimba,
 a small shaker and a wooden block, from the Versilian Community Sample Library
 (https://github.com/sgossner/VCSL, CC0 1.0). Nothing here is synthesized; a
-note is only moved to the right pitch, as a tape would do it. The three share one
+note is only moved to the right pitch, as a tape would do it. They all share one
 idea: two notes that join, D and A, a fifth apart.
 
 The recordings go in FOLDER with their path in the library as the name, "__"
@@ -58,3 +58,10 @@ tune = 'D5 A5 F#5 A5 B5 A5 F#5 D5 E5 A5 F#5 A5 D6 A5'.split()
 low = [(0, 'D3'), (3, 'A3'), (4, 'G3'), (7, 'D3'), (8, 'A3'), (11, 'E3'), (12, 'D3')]
 save('ringing', mix(4.6, [(i * b, kalimba(n), 1 if i % 4 == 0 else .74, .18 * (-1) ** i) for i, n in enumerate(tune)] + [(i * b, marimba(n), .62, 0) for i, n in low]
      + [(i * b, shake[i % 4], .26 if i % 4 == 2 else .13, .35) for i in range(14)] + [(12 * b, chime('D6'), .3, -.2), (12 * b, chime('F#6'), .16, .25)], 1.0), -5)
+
+# somebody came into the call: a knock on wood and the two notes on a marimba, low and
+# short, under the voices of who is talking
+save('joined', mix(.8, [(0, tap, .3, 0), (.02, marimba('D4'), .8, -.12), (.13, marimba('A4'), 1, .12), (.13, kalimba('A4'), .35, .12)], .4), -13)
+
+# a friend came online: the same two notes far above, only chimes, soft
+save('online', mix(1.5, [(0, chime('A5'), .55, -.2), (.16, chime('D6'), .75, .2), (.16, kalimba('D6'), .22, .2)], .9), -13)

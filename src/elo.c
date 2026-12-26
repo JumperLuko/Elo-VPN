@@ -10,7 +10,7 @@
 #include "rt.h"
 #include "dbus.h"
 
-#define ELO_VERSION "0.13.0"
+#define ELO_VERSION "0.14.0"
 #define SNI_PATH "/StatusNotifierItem"
 #define MENU_PATH "/MenuBar"
 #define APP_BUS "com.kxinha.Elo"
@@ -142,11 +142,22 @@ static void refresh_ui(void)
     if (icon_name() != shown) shown = icon_name(), emit(SNI_PATH, "org.kde.StatusNotifierItem", "NewIcon", "", 0);
     emit(SNI_PATH, "org.kde.StatusNotifierItem", "NewToolTip", "", 0);
 }
+/* the text of a notice may have markup, and names come from somebody else */
+static void add_plain(struct rt_sb *s, const char *t)
+{
+    for (; *t; t++) {
+        char one[2] = {*t, 0};
+        sb_add(s, *t == '<' ? "&lt;" : *t == '>' ? "&gt;" : *t == '&' ? "&amp;" : one);
+    }
+}
 static void notify(const char *summary, const char *text)
 {
     struct db_w w;
+    char b[500];
+    struct rt_sb s;
+    sb_init(&s, b, sizeof b), add_plain(&s, text);
     dw_init(&w, sig_buf, sizeof sig_buf);
-    dw_str(&w, "Elo"), dw_u32(&w, 0), dw_str(&w, "elo-vpn"), dw_str(&w, summary), dw_str(&w, text);
+    dw_str(&w, "Elo"), dw_u32(&w, 0), dw_str(&w, "elo-vpn"), dw_str(&w, summary), dw_str(&w, b);
     unsigned a = dw_abegin(&w, 4);
     dw_aend(&w, a, 4);
     a = dw_abegin(&w, 8);
@@ -170,10 +181,7 @@ static void notify_chat(const char *peer, const char *name, const char *text, ch
     sb_init(&s, b, sizeof b);
     if (kind == 'f') sb_add(&s, T("Wants to send you a file: ", "Quer mandar um arquivo: "));
     if (kind == 's') text = T("Wants to show you their screen. Click to watch.", "Quer mostrar a tela para você. Clique para assistir.");
-    for (const char *c = text; *c; c++) { /* the text of a notice may have markup, and this one comes from somebody else */
-        char one[2] = {*c, 0};
-        sb_add(&s, *c == '<' ? "&lt;" : *c == '>' ? "&gt;" : *c == '&' ? "&amp;" : one);
-    }
+    add_plain(&s, text);
     dw_init(&w, sig_buf, sizeof sig_buf);
     dw_str(&w, "Elo"), dw_u32(&w, notes[at].id), dw_str(&w, "elo-vpn"), dw_str(&w, name), dw_str(&w, b);
     unsigned a = dw_abegin(&w, 4);
@@ -252,14 +260,62 @@ static int number(const char **p)
     while (**p >= '0' && **p <= '9' && v < 1000000) v = v * 10 + (*(*p)++ - '0');
     return v;
 }
+/* the parts of a line with tabs between them; returns how many there are */
+static int parts(char *b, char **p, int most)
+{
+    int n = 1;
+    p[0] = b;
+    for (char *c = b; *c && n < most; c++) if (*c == '\t') *c = 0, p[n++] = c + 1;
+    return n;
+}
+/* "SHOW N PEER, names, network": friends that came online */
+static void friends_online(const char *l)
+{
+    char b[400], t[200], x[300], *p[3];
+    struct rt_sb s, y;
+    int show = number(&l), n = number(&l);
+    if (*l == ' ') l++;
+    path_join(b, sizeof b, l, "");
+    if (parts(b, p, 3) != 3 || rt_strlen(p[0]) != 8 || n < 1) return;
+    if (show) {
+        sb_init(&s, t, sizeof t), sb_init(&y, x, sizeof x);
+        if (n > 1) sb_num(&s, (unsigned long)n), sb_add(&s, T(" friends online", " amigos online")), sb_add(&y, p[1]);
+        else {
+            sb_add(&s, p[1]), sb_add(&s, T(" is online", " está online"));
+            sb_add(&y, *p[2] ? T("Just connected to ", "Conectou agora na rede ") : T("Connected directly to you", "Conectado direto com você")), sb_add(&y, p[2]);
+        }
+        if (n > 1) notify(t, x);
+        else notify_chat(p[0], t, x, 0);
+    }
+    play("online"); /* the window program knows whether the person wants to hear it */
+}
+/* "SHOW NETWORK, name, name of the network, how many": somebody came into the call */
+static void friend_joined(const char *l)
+{
+    char b[400], t[100], x[200], *p[4];
+    struct rt_sb s, y;
+    int show = number(&l);
+    if (*l == ' ') l++;
+    path_join(b, sizeof b, l, "");
+    if (parts(b, p, 4) != 4 || rt_strlen(p[0]) != 8) return;
+    if (show) {
+        sb_init(&s, t, sizeof t), sb_init(&y, x, sizeof x);
+        sb_add(&s, p[1]), sb_add(&s, T(" joined the call", " entrou na chamada"));
+        sb_add(&y, p[2]), sb_add(&y, "  ·  "), sb_add(&y, p[3]), sb_add(&y, T(" in the call", " na chamada"));
+        notify_chat(p[0], t, x, 0);
+    }
+    play("joined");
+}
 static void svc_line(const char *l)
 {
     if (rt_startswith(l, "state ")) {
         l += 6;
         net_on = number(&l), n_up = number(&l), n_all = number(&l), busy = number(&l);
         refresh_ui();
-    } else if (rt_startswith(l, "up ")) {
-        notify(l + 3, T("Connected directly to you", "Conectado direto com você"));
+    } else if (rt_startswith(l, "online ")) {
+        friends_online(l + 7);
+    } else if (rt_startswith(l, "joined ")) {
+        friend_joined(l + 7);
     } else if (rt_startswith(l, "ask ")) {
         notify(l + 4, T("Wants to join your network. Open Elo to accept.", "Quer entrar na sua rede. Abra o Elo para aceitar."));
     } else if (rt_startswith(l, "ring ") && rt_strlen(l) >= 14 && l[13] == '\t') {
@@ -271,11 +327,9 @@ static void svc_line(const char *l)
     } else if (rt_streq(l, "hush")) {
         hush();
     } else if (rt_startswith(l, "msg ") || rt_startswith(l, "file ") || rt_startswith(l, "screen ")) { /* PEER, name and text with tabs between them */
-        char b[400], *p[3] = {b, 0, 0};
-        int n = 1;
+        char b[400], *p[3];
         path_join(b, sizeof b, l + (*l == 's' ? 7 : *l == 'f' ? 5 : 4), "");
-        for (char *c = b; *c && n < 3; c++) if (*c == '\t') *c = 0, p[n++] = c + 1;
-        if (n == 3 && rt_strlen(p[0]) == 8) notify_chat(p[0], p[1], p[2], *l), play("message");
+        if (parts(b, p, 3) == 3 && rt_strlen(p[0]) == 8) notify_chat(p[0], p[1], p[2], *l), play("message");
     } else if (rt_streq(l, "err denied")) {
         notify("Elo", T("Only the person using this computer can control Elo", "Só quem está usando este computador controla o Elo"));
     }

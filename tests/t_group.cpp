@@ -1,6 +1,6 @@
 // The windows of three friends in one network: t_group SOCKET ROLE FOLDER.
 // "ana" calls and shows a made up screen, "bob" joins at once, "cid" says no
-// and comes in later, behind a poor connection.
+// and comes in later, behind a poor connection. Then Ana and Bob both show one.
 #define main t_screen_main
 #include "t_screen.cpp"
 #undef main
@@ -60,7 +60,7 @@ int main(int argc, char **argv)
     real.start(), audio.start(5);
     auto notes = [&] { heard.clear(), until([&] { return heard.size() >= 16000; }, 3000); return QList<int>{int(strength(heard, 400)), int(strength(heard, 700)), int(strength(heard, 1100))}; };
     auto text = [](const QList<int> &l) { return QString("Ana %1, Bob %2, Cid %3").arg(l[0]).arg(l[1]).arg(l[2]); };
-    auto view = [&]() -> ScreenView * { for (QWidget *x : app.topLevelWidgets()) if (auto *q = dynamic_cast<ScreenView *>(x)) if (!q->ended) return q; return nullptr; };
+    auto view = [&]() -> ScreenView * { for (Tile *x : k->stage->tiles) if (auto *q = dynamic_cast<ScreenView *>(x)) if (!q->ended) return q; return nullptr; };
     auto age = [&]() -> qint64 {
         auto *q = view();
         if (!q) return -1;
@@ -73,9 +73,9 @@ int main(int argc, char **argv)
     };
 
     say("oi de " + me);
-    DO("everybody reads everybody", until([&] { return msgs.size() >= 3; }) && std::all_of(msgs.begin(), msgs.end(), [](const ItemP &i) { return i->mine == i->who.isEmpty(); }), QString::number(msgs.size()));
+    DO("everybody reads everybody", until([&] { return msgs.size() >= 3; }) && std::all_of(msgs.begin(), msgs.end(), [](const ItemP &i) { return i->mine == i->who.isEmpty() && !i->note; }), QString::number(msgs.size()));
     if (ana) {
-        until([&] { return both("ready"); });
+        until([&] { return both("ready"); }), QTest::qWait(3000); // who joins right after connecting was there before
         k->phone->click();
         DO("the call starts", until([&] { return v.live() && v.group; }) && !k->phone->isVisible() && k->bar->isVisible(), k->bar->state->text());
     } else {
@@ -92,6 +92,9 @@ int main(int argc, char **argv)
         if (who() == 1) DO("only who is in the call is heard", n[ana ? 1 : 0] > 1500 && n[2] < 300, text(n));
     }
     DO("all three in the call", until([&] { return who() == 2 && v.live(); }) && k->there->who.size() == 3);
+    auto notes_of = [&] { QStringList l; for (const ItemP &i : msgs) if (i->note) l << i->text; return l; };
+    until([&] { return notes_of().size() >= (ana ? 2 : bob ? 1 : 0); }, 3000);
+    DO("the chat says who joined after me", notes_of() == (ana ? QStringList{"Bob joined the call", "Cid joined the call"} : bob ? QStringList{"Cid joined the call"} : QStringList{}), notes_of().join(", "));
     QTest::qWait(500);
     auto n = notes();
     DO("two voices at once, not my own", (n[0] > 1200) == !ana && (n[1] > 1200) == !bob && (n[2] > 1200) == (ana || bob), text(n));
@@ -134,13 +137,65 @@ int main(int argc, char **argv)
         n = notes(); DO("and the voices go on", n[0] > 1200, text(n));
         say("measured"), until([&] { return said("Ana", "still"); }, 30000);
         if (bob) {
-            view()->close();
-            DO("closed here, can be watched again", until([&] { return !c.seeing && k->see->isVisible(); }));
+            view()->leave->click();
+            DO("closed here, can be watched again", until([&] { return c.seeing.empty() && k->see->isVisible() && k->stage->isHidden(); }));
             k->see->click(); DO("a still screen comes whole", until([&] { return age() > 0; }, 10000));
             say("back");
         }
-        DO("the screen ends for who watches", until([&] { return !view() && !c.seeing && !k->shown_->isVisible(); }, 20000));
+        DO("the screen ends for who watches", until([&] { return !view() && c.seeing.empty() && !k->shown_->isVisible() && k->stage->isHidden(); }, 20000));
     }
+    // two at the same time, everything in one window
+    say("next"), until([&] { return both("next"); }, 20000), frozen = false;
+    auto views = [&] { QList<ScreenView *> l; for (Tile *t : k->stage->tiles) if (auto *q = dynamic_cast<ScreenView *>(t)) l << q; return l; };
+    auto has = [](const std::shared_ptr<ScreenJob> &j) { std::lock_guard<std::mutex> g(j->lock); return !j->image.isNull(); };
+    auto windows = [&] { int n_ = 0; for (QWidget *x : app.topLevelWidgets()) n_ += x->isVisible(); return n_; };
+    int opened = windows();
+    if (me != "cid") {
+        if (bob) until([&] { return !group()["screens"].toArray().isEmpty(); }); // one after the other, so that the names have an order
+        c.share(id, want, 720);
+        DO("both show theirs", until([&] { return c.mine && c.mine->crowd && group()["screens"].toArray().size() == 1; }), c.mine ? QString() : QString("mine ended"));
+        until([&] { return k->see->isVisible(); }), k->see->click();
+        DO("the one of the other and mine in the window", until([&] { auto *m = k->stage->first<MyScreen>(); return views().size() == 1 && has(views()[0]->j) && m && has(m->j) && !k->live->isVisible(); }, 15000), QString::number(k->stage->tiles.size()));
+        DO("two watch mine", until([&] { return c.mine && c.mine->crowd->watching == 2; }, 20000));
+        QTest::qWait(600), shot(k, "two");
+        say("saw"), until([&] { return said("Cid", "enough"); }, 40000);
+        if (bob) {
+            k->stage->first<MyScreen>()->halt->click();
+            DO("mine stops from its tile", until([&] { return !c.mine && !k->stage->first<MyScreen>() && views().size() == 1; }));
+        } else {
+            DO("the other one ends, mine goes on", until([&] { return views().isEmpty() && c.mine && k->stage->isHidden() && k->live->isVisible(); }, 15000));
+            QTest::qWait(2500), c.unshare(); // long enough for Cid to see one alone
+        }
+    } else {
+        DO("says that there are two", until([&] { return k->see->isVisible() && k->shown_text->text() == "2 screens live  ·  Ana, Bob"; }, 15000), k->shown_text->text());
+        shot(k, "several"), k->see->click(), QCoreApplication::processEvents();
+        DO("a tile for each, none starts by itself", k->stage->isVisible() && k->stage->count<Offered>() == 2 && views().isEmpty() && c.seeing.empty() && k->width() >= Room::Beside);
+        shot(k, "offers");
+        for (Tile *t : QList<Tile *>(k->stage->tiles)) if (auto *o = dynamic_cast<Offered *>(t)) o->yes->click();
+        DO("both at once in this window, over a poor connection", until([&] { return views().size() == 2 && has(views()[0]->j) && has(views()[1]->j); }, 25000) && windows() == opened, QString("%1 windows, %2 screens").arg(windows()).arg(views().size()));
+        QTest::qWait(1000), shot(k, "grid");
+        if (views().size() == 2) {
+            auto *a_ = views()[0], *b_ = views()[1];
+            DO("side by side, the same size", a_->size() == b_->size() && !a_->geometry().intersects(b_->geometry()));
+            QTest::mouseClick(b_, Qt::LeftButton);
+            DO("a click makes one large", k->stage->large() == b_ && b_->width() > a_->width() * 2 && !a_->geometry().intersects(b_->geometry()));
+            QTest::qWait(700), shot(k, "large");
+            QTest::mouseClick(b_, Qt::LeftButton);
+            DO("and another one brings them back", !k->stage->large() && a_->size() == b_->size());
+            QTest::mouseClick(b_, Qt::LeftButton), QTest::mouseDClick(b_, Qt::LeftButton), QTest::qWait(100);
+            DO("two clicks: the whole screen", k->isFullScreen() && b_->geometry() == k->rect() && !a_->isVisible());
+            QTest::keyClick(k, Qt::Key_Escape), QTest::qWait(100);
+            DO("and back", !k->isFullScreen() && a_->isVisible() && k->pen->isVisible());
+            a_->speaker->click();
+            DO("each one has its own volume", !a_->j->sound.volume && b_->j->sound.volume == 100);
+            say("typed while watching");
+            DO("and the chat goes on", until([&] { return !msgs.isEmpty() && msgs.last()->state == "sent"; }));
+        }
+        until([&] { return said("Ana", "saw") && said("Bob", "saw"); }, 20000), say("enough");
+        DO("when one ends the other stays", until([&] { return views().size() == 1 && views()[0]->peer == group()["screens"].toArray().at(0).toObject()["peer"].toString(); }, 15000));
+        DO("and then the chat is alone again", until([&] { return k->stage->isHidden() && c.seeing.empty() && k->width() < Room::Beside; }, 20000), QString::number(k->width()));
+    }
+    say("over"), until([&] { return both("over"); }, 20000);
     if (ana) { k->bar->end->click(); DO("leaves", until([&] { return !v.busy() && !group()["in"].toBool() && k->phone->isVisible(); })); }
     else {
         DO("the call goes on for the other two", until([&] { return who() == 1 && v.live(); }));

@@ -9,6 +9,7 @@
 #include <shellapi.h>
 #include <shlobj.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "link.h"
 #include "names.h"
@@ -83,11 +84,11 @@ static void look(void)
     RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize", L"SystemUsesLightTheme", RRF_RT_REG_DWORD, 0, &v, &n);
     light = v != 0;
 }
-static void notify(const char *who, const wchar_t *what, const char *peer) /* with a peer Elo plays its own sound */
+static void notify(const char *who, const wchar_t *what, const char *peer, int own) /* a click opens the chat with peer; own: Elo plays its own sound */
 {
     NOTIFYICONDATAW n = icon;
     lstrcpynA(note_peer, peer, sizeof note_peer);
-    n.uFlags = NIF_INFO, n.dwInfoFlags = NIIF_USER | NIIF_LARGE_ICON | NIIF_RESPECT_QUIET_TIME | (*peer ? NIIF_NOSOUND : 0);
+    n.uFlags = NIF_INFO, n.dwInfoFlags = NIIF_USER | NIIF_LARGE_ICON | NIIF_RESPECT_QUIET_TIME | (own ? NIIF_NOSOUND : 0);
     n.hBalloonIcon = LoadImageW(GetModuleHandleW(0), L"IDI_ICON1", IMAGE_ICON, GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON), LR_SHARED);
     *n.szInfoTitle = 0;
     MultiByteToWideChar(CP_UTF8, 0, who, -1, n.szInfoTitle, 63), n.szInfoTitle[63] = 0;
@@ -144,21 +145,70 @@ static void notify_chat(char *l, char kind)
     int at = lstrlenW(w);
     if (kind == 's') lstrcpyW(w, T(L"Wants to show you their screen. Click to watch.", L"Quer mostrar a tela para você. Clique para assistir."));
     else if (!MultiByteToWideChar(CP_UTF8, 0, p[2], -1, w + at, 1024 - at)) return;
-    notify(p[1], w, l);
+    notify(p[1], w, l, 1);
     HANDLE h = play(L"message");
     if (h) CloseHandle(h);
+}
+/* the parts of a line with tabs between them; returns how many there are */
+static int parts(char *b, char **p, int most)
+{
+    int n = 1;
+    p[0] = b;
+    for (char *c = b; *c && n < most; c++) if (*c == '\t') *c = 0, p[n++] = c + 1;
+    return n;
+}
+static void sound(const wchar_t *what)
+{
+    HANDLE h = play(what);
+    if (h) CloseHandle(h);
+}
+/* "SHOW N PEER, names, network": friends that came online */
+static void friends_online(char *l)
+{
+    int show = 0, n = 0, at = 0;
+    char *p[3], t[200];
+    wchar_t x[300] = L"";
+    if (sscanf(l, "%d %d %n", &show, &n, &at) < 2 || !at || n < 1 || parts(l + at, p, 3) != 3 || strlen(p[0]) != 8) return;
+    if (show && n > 1) {
+        snprintf(t, sizeof t, pt ? "%d amigos online" : "%d friends online", n);
+        MultiByteToWideChar(CP_UTF8, 0, p[1], -1, x, 299), notify(t, x, "", 1);
+    } else if (show) {
+        snprintf(t, sizeof t, pt ? "%s está online" : "%s is online", p[1]);
+        lstrcpyW(x, *p[2] ? T(L"Just connected to ", L"Conectou agora na rede ") : T(L"Connected directly to you", L"Conectado direto com você"));
+        int k = lstrlenW(x);
+        MultiByteToWideChar(CP_UTF8, 0, p[2], -1, x + k, 299 - k), notify(t, x, p[0], 1);
+    }
+    sound(L"online"); /* the window program knows whether the person wants to hear it */
+}
+/* "SHOW NETWORK, name, name of the network, how many": somebody came into the call */
+static void friend_joined(char *l)
+{
+    int show = 0, at = 0;
+    char *p[4], t[200];
+    wchar_t x[300] = L"";
+    if (sscanf(l, "%d %n", &show, &at) < 1 || !at || parts(l + at, p, 4) != 4 || strlen(p[0]) != 8) return;
+    if (show) {
+        snprintf(t, sizeof t, pt ? "%s entrou na chamada" : "%s joined the call", p[1]);
+        MultiByteToWideChar(CP_UTF8, 0, p[2], -1, x, 200);
+        int k = lstrlenW(x);
+        _snwprintf(x + k, 299 - k, T(L"  ·  %d in the call", L"  ·  %d na chamada"), atoi(p[3]));
+        notify(t, x, p[0], 1);
+    }
+    sound(L"joined");
 }
 static void line(char *l)
 {
     if (!strncmp(l, "state ", 6)) {
         busy = 0, sscanf(l + 6, "%d %d %d %d", &net_on, &n_up, &n_all, &busy), draw(NIM_MODIFY);
-    } else if (!strncmp(l, "up ", 3)) {
-        notify(l + 3, T(L"Connected directly to you", L"Conectado direto com você"), "");
+    } else if (!strncmp(l, "online ", 7)) {
+        friends_online(l + 7);
+    } else if (!strncmp(l, "joined ", 7)) {
+        friend_joined(l + 7);
     } else if (!strncmp(l, "ask ", 4)) {
-        notify(l + 4, T(L"Wants to join your network. Open Elo to accept.", L"Quer entrar na sua rede. Abra o Elo para aceitar."), "");
+        notify(l + 4, T(L"Wants to join your network. Open Elo to accept.", L"Quer entrar na sua rede. Abra o Elo para aceitar."), "", 0);
     } else if (!strncmp(l, "ring ", 5) && strlen(l) >= 14 && l[13] == '\t') {
         l[13] = 0;
-        notify(l + 14, T(L"Incoming voice call. Click to answer or decline.", L"Chamada de voz. Clique para atender ou recusar."), l + 5);
+        notify(l + 14, T(L"Incoming voice call. Click to answer or decline.", L"Chamada de voz. Clique para atender ou recusar."), l + 5, 1);
         hush(), ring = play(L"ringing");
     } else if (!strcmp(l, "hush")) {
         hush();

@@ -142,13 +142,19 @@ int main(int argc, char **argv)
         QTabBar *bar = st->tabs->tabBar();
         QSet<int> tall;
         bool whole = true;
-        for (int i = 0; i < 3; i++) {
+        for (int i = 0; i < 4; i++) {
             st->tabs->setCurrentIndex(i), QCoreApplication::processEvents(), tall << st->height();
             auto *roll = static_cast<QScrollArea *>(st->tabs->widget(i));
             whole = whole && roll->verticalScrollBar()->maximum() == 0;
         }
-        ok("three tabs of the same height, short enough for a small notebook", st->tabs->count() == 3 && tall.size() == 1 && st->height() <= 500);
+        ok("four tabs of the same height, short enough for a small notebook", st->tabs->count() == 4 && tall.size() == 1 && st->height() <= 500);
         ok("nothing is cut in any tab", whole);
+        auto told = [&](const char *k) { return a.s->now["tell"].toObject()[k].toBool(); };
+        ok("the notices are on from the start", st->arrives->isChecked() && st->joins->isChecked() && st->arrival->isChecked());
+        st->arrives->click(), st->joins->click(), st->arrival->click();
+        ok("each one can be turned off", until([&] { return !told("online") && !told("joined") && !st->arrives->isChecked() && !st->joins->isChecked(); }) && !sounds::on(Chime::Online) && sounds::on(Chime::Message) && sounds::on(Chime::Ringing));
+        st->arrives->click(), st->joins->click(), st->arrival->click();
+        ok("and on again", until([&] { return told("online") && told("joined"); }) && sounds::on(Chime::Online));
         struct Browser : QTextBrowser {
             QStringList seen;
             void doSetSource(const QUrl &u, QTextDocument::ResourceType) override { seen << u.toString(); }

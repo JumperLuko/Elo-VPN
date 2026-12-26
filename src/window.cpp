@@ -165,6 +165,7 @@ signals:
     void group_sound(const QString &peer, const QByteArray &data);
     void group_watch(const QString &peer, quint16 port, const QByteArray &token); // wants to see my screen
     void group_end(const QString &what, const QString &why);
+    void group_joined(const QString &net, const QString &peer); // came into the call that I am in
 private:
     QByteArray in;
     QTimer retry;
@@ -329,6 +330,7 @@ private:
             else if (l.startsWith("group {")) emit group(QJsonDocument::fromJson(l.mid(6)).object());
             else if (l.startsWith("gwatch ")) { auto w = l.split(' '); if (w.size() == 4) emit group_watch(QString::fromLatin1(w[1]), quint16(w[2].toInt()), QByteArray::fromHex(w[3])); }
             else if (l.startsWith("gend ")) { auto w = l.split(' '); if (w.size() == 3) emit group_end(QString::fromLatin1(w[1]), QString::fromLatin1(w[2])); }
+            else if (l.startsWith("joined ")) { auto w = l.split(' '); if (w.size() == 3) emit group_joined(QString::fromLatin1(w[1]), QString::fromLatin1(w[2])); }
             else if (l.startsWith("open ")) emit wanted(QString::fromUtf8(l.mid(5)));
             else if (l.startsWith("pong ")) emit pong(l.split(' ').value(1).toInt(), l.split(' ').value(2).toDouble() / 1000);
             else if (!waiting.empty()) {
@@ -364,7 +366,6 @@ static QString problem(const QString &e)
     if (e == "no_screen") return T("Screen sharing needs Elo 0.10.0 on both PCs.", "Compartilhar a tela precisa do Elo 0.10.0 nos dois PCs.");
     if (e == "nobody") return T("Nobody else is online with Elo 0.12.0 or later.", "Ninguém mais está online com o Elo 0.12.0 ou mais novo.");
     if (e == "busy") return T("You are already in a call or sharing.", "Você já está em uma chamada ou compartilhando.");
-    if (e == "sharing") return T("Somebody is already showing the screen.", "Alguém já está mostrando a tela.");
     if (e == "off") return T("You are disconnected", "Você está desconectado");
     if (e == "no_chat") return T("Your friend needs Elo 0.6.0 for this.", "Para isso, seu amigo precisa do Elo 0.6.0.");
     if (e == "gone") return T("This is no longer offered.", "Isto não está mais disponível.");
@@ -397,7 +398,8 @@ static QString ask_help() { return T("A friend connected to both can join them, 
 // Small drawn buttons, the same on every desktop.
 class Glyph : public QAbstractButton {
 public:
-    enum What { Copy, Tune, Plus, Close, Done, Face, Clip, Send, Phone, Mic, Speaker, Screen, Full, Why } what;
+    enum What { Copy, Tune, Plus, Close, Done, Face, Clip, Send, Phone, Mic, Speaker, Screen, Full, Grid, Chat, Why } what;
+    int news = 0; // of the chat, while it is out of sight
     Glyph(What w, const QString &tip, QWidget *p = nullptr) : QAbstractButton(p), what(w)
     {
         setFixedSize(30, 30), setToolTip(tip), setAccessibleName(tip), setCursor(Qt::PointingHandCursor);
@@ -419,7 +421,7 @@ public:
     {
         QPainter g(this);
         g.setRenderHint(QPainter::Antialiasing);
-        if (underMouse() || hasFocus()) g.setPen(Qt::NoPen), g.setBrush(isDown() ? look::over : look::raised), g.drawRoundedRect(rect(), 8, 8);
+        if (underMouse() || hasFocus() || (what == Chat && isChecked())) g.setPen(Qt::NoPen), g.setBrush(isDown() ? look::over : look::raised), g.drawRoundedRect(rect(), 8, 8);
         g.translate(width() / 2., height() / 2.);
         g.setBrush(Qt::NoBrush), g.setPen(QPen(!isEnabled() ? look::faint : underMouse() ? look::text : look::soft, 1.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
         switch (what) {
@@ -443,6 +445,16 @@ public:
         case Full:
             for (int i = 0; i < 4; i++) g.drawPolyline(QPolygonF{{-6.5, -2.5}, {-6.5, -6.5}, {-2.5, -6.5}}), g.rotate(90);
             break;
+        case Grid:
+            for (double x : {-6.5, 1.2}) for (double y : {-6., 1.2}) g.drawRoundedRect(QRectF(x, y, 5.3, 4.8), 1.2, 1.2);
+            break;
+        case Chat: {
+            QPainterPath p, t(QPointF(-4, 3));
+            p.addRoundedRect(QRectF(-7, -6.5, 14, 10.5), 3.5, 3.5);
+            t.lineTo(-4, 7), t.lineTo(.5, 3), t.closeSubpath(), g.drawPath(p.united(t));
+            if (news) g.setPen(QPen(look::back, 2)), g.setBrush(QColor(0xec, 0xec, 0xef)), g.drawEllipse(QPointF(7, -6.5), 4.5, 4.5);
+            break;
+        }
         case Copy:
             g.drawRoundedRect(QRectF(-2.5, -2.5, 8.5, 8.5), 2, 2);
             g.drawPolyline(QPolygonF{{-4.5, 2.5}, {-6, 2.5}, {-6, -6}, {2.5, -6}, {2.5, -4.5}});
@@ -1205,13 +1217,13 @@ public:
 // The person can turn each kind off in the settings.
 namespace sounds {
 static QSettings &file() { static QSettings f("elo", "elo"); return f; }
-static const char *key(Chime::What w) { return w == Chime::Message ? "sound/messages" : "sound/calls"; }
-static bool on(Chime::What w) { return file().value(key(w), true).toBool(); }
+static const char *key(Chime::What w) { return w == Chime::Message ? "sound/messages" : w == Chime::Online ? "sound/online" : "sound/calls"; }
+static bool on(Chime::What w) { return w == Chime::Joined || file().value(key(w), true).toBool(); } // the service only tells who joined when it is wanted
 static std::string device() { return file().value("voice/output").toByteArray().toStdString(); }
 // "elo-window --play message": how the icon near the clock plays them
 static int play(const char *what)
 {
-    auto w = !strcmp(what, "ringing") ? Chime::Ringing : !strcmp(what, "calling") ? Chime::Calling : Chime::Message;
+    auto w = !strcmp(what, "ringing") ? Chime::Ringing : !strcmp(what, "calling") ? Chime::Calling : !strcmp(what, "joined") ? Chime::Joined : !strcmp(what, "online") ? Chime::Online : Chime::Message;
     Chime c;
     if (!on(w) || !c.start(w, w == Chime::Ringing, device())) return 0;
     QElapsedTimer t; // the icon ends the ringing; this is only for when it cannot
@@ -1670,7 +1682,7 @@ public:
 
 class Settings : public QDialog {
 public:
-    enum { General, Network, About };
+    enum { General, Alerts, Network, About };
     Service *s;
     QLineEdit *name = new QLineEdit, *port = new QLineEdit;
     Switch *guard = new Switch, *lan = new Switch, *help = new Switch;
@@ -1689,12 +1701,12 @@ public:
     Switch *asks = new Switch;
     QLabel *where = label("", look::faint, .93);
     QPushButton *move_it = button(T("Change…", "Mudar…"));
-    Switch *ding = new Switch, *rings = new Switch;
+    Switch *ding = new Switch, *rings = new Switch, *arrives = new Switch, *arrival = new Switch, *joins = new Switch;
     std::unique_ptr<Chime> sample;
     QLabel *unnamed = label("", look::trouble);
     QPushButton *github = button("GitHub"), *gitlab = button("GitLab");
     QTabWidget *tabs = new QTabWidget;
-    QWidget *pages[3] = {new QWidget, new QWidget, new QWidget};
+    QWidget *pages[4] = {new QWidget, new QWidget, new QWidget, new QWidget};
     // "25565 7777 - 7780; 80" as the service wants it: "25565,7777-7780,80"
     static QString ports_of(QString t)
     {
@@ -1731,9 +1743,9 @@ public:
         setWindowTitle(T("Settings", "Configurações"));
         auto *all = new QVBoxLayout(this);
         all->setContentsMargins(0, 0, 0, 0), all->addWidget(tabs), tabs->tabBar()->setDrawBase(false), tabs->setUsesScrollButtons(false);
-        QVBoxLayout *v[3];
-        const QString titles[] = {T("General", "Geral"), T("Network", "Rede"), T("About", "Sobre")};
-        for (int i = 0; i < 3; i++) {
+        QVBoxLayout *v[4];
+        const QString titles[] = {T("General", "Geral"), T("Alerts", "Avisos"), T("Network", "Rede"), T("About", "Sobre")};
+        for (int i = 0; i < 4; i++) {
             auto *roll = new QScrollArea; // only rolls on a very small screen
             roll->setWidget(pages[i]), roll->setWidgetResizable(true), roll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff), roll->setFocusPolicy(Qt::NoFocus);
             roll->viewport()->setAutoFillBackground(false), pages[i]->setAutoFillBackground(false);
@@ -1773,11 +1785,23 @@ public:
         auto *fh = new QHBoxLayout;
         fh->setSpacing(8), fh->addWidget(where, 1), fh->addWidget(move_it), e->in->addLayout(fh);
         where->setWordWrap(false), where->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-        auto *f = new Card;
-        f->in->addLayout(option(T("Message sound", "Som de mensagem"), T("When a friend writes, or offers a file or the screen.", "Quando um amigo escreve, ou oferece um arquivo ou a tela."), ding));
-        f->in->addSpacing(4), f->in->addLayout(option(T("Call sound", "Som de chamada"), T("While somebody calls you, and while you call.", "Enquanto alguém liga para você, e enquanto você liga."), rings));
-        for (auto [w, what] : {std::pair{ding, Chime::Message}, std::pair{rings, Chime::Ringing}}) {
-            w->set(sounds::on(what)), w->setAccessibleName(what == Chime::Message ? T("Message sound", "Som de mensagem") : T("Call sound", "Som de chamada"));
+        auto *f = new Card, *f2 = new Card, *f3 = new Card;
+        auto alert = [](Card *k, const QString &t, const QString &sub, Switch *w) { if (k->in->count()) k->in->addSpacing(4); k->in->addLayout(option(t, sub, w)), w->setAccessibleName(t); };
+        alert(f, T("Friend online", "Amigo online"), T("A notice when somebody of the network connects.", "Mostra um aviso quando alguém da rede se conecta."), arrives);
+        alert(f, T("Friend online sound", "Som de amigo online"), T("Something short, together with the notice.", "Um toque curto, junto com o aviso."), arrival);
+        alert(f2, T("Somebody joined the call", "Alguém entrou na chamada"), T("Sound and notice with the name of who joined the group.", "Som e aviso com o nome de quem entrou no grupo."), joins);
+        alert(f2, T("Call sound", "Som de chamada"), T("While somebody calls you, and while you call.", "Enquanto alguém liga para você, e enquanto você liga."), rings);
+        alert(f3, T("Message sound", "Som de mensagem"), T("When a friend writes, or offers a file or the screen.", "Quando um amigo escreve, ou oferece um arquivo ou a tela."), ding);
+        connect(arrives, &QAbstractButton::clicked, this, [this] { go(arrives->isChecked() ? "tell online 0" : "tell online 1"); });
+        connect(joins, &QAbstractButton::clicked, this, [this] {
+            bool on = !joins->isChecked();
+            go(on ? "tell joined 1" : "tell joined 0"), sample.reset();
+#ifndef ELO_TEST
+            if (on) sample = std::make_unique<Chime>(), sample->start(Chime::Joined, false, sounds::device());
+#endif
+        });
+        for (auto [w, what] : {std::pair{ding, Chime::Message}, std::pair{rings, Chime::Ringing}, std::pair{arrival, Chime::Online}}) {
+            w->set(sounds::on(what));
             connect(w, &QAbstractButton::clicked, this, [this, w = w, what = what] { // turned on, it is heard once
                 bool on = !w->isChecked();
                 sounds::file().setValue(sounds::key(what), on), w->set(on), sample.reset();
@@ -1803,7 +1827,8 @@ public:
         const QString link = "<a style='color:#a6a8b0' href='https://github.com/Kxinha/Elo-VPN%1'>%2</a>";
         more->setTextFormat(Qt::RichText), more->setTextInteractionFlags(Qt::TextBrowserInteraction), more->setOpenExternalLinks(true), more->setAlignment(Qt::AlignHCenter);
         more->setText(link.arg("", T("Source code", "Código fonte")) + "&nbsp; · &nbsp;" + link.arg("/issues", T("Report a problem", "Relatar um problema")) + "&nbsp; · &nbsp;" + link.arg("/blob/main/LICENSE", T("MIT license", "Licença MIT")));
-        for (QWidget *w : {a, e, f}) v[General]->addWidget(w);
+        for (QWidget *w : {a, e}) v[General]->addWidget(w);
+        for (QWidget *w : {f, f2, f3}) v[Alerts]->addWidget(w);
         for (QWidget *w : std::initializer_list<QWidget *>{b, c, net}) v[Network]->addWidget(w);
         for (QWidget *w : std::initializer_list<QWidget *>{g, h, d, more}) v[About]->addWidget(w);
         for (auto *l : v) l->addStretch();
@@ -1887,6 +1912,8 @@ public:
         picture->setEnabled(o.contains("photo"));
         guard->set(!o["open"].toBool()), ports->setEnabled(guard->isChecked()), lan->set(o["lan"].toBool());
         help->set(o["carry"].toBool()), help->setEnabled(o.contains("carry"));
+        const QJsonObject tell = o["tell"].toObject();
+        arrives->set(tell["online"].toBool()), joins->set(tell["joined"].toBool()), arrives->setEnabled(o.contains("tell")), joins->setEnabled(o.contains("tell"));
         if (QString t = helps(o["carrying"].toInt()); t != helping->text()) helping->setText(t), isVisible() ? fit() : void();
         QStringList l;
         for (const auto &a : o["allow"].toArray()) l << a.toString();
@@ -2335,7 +2362,7 @@ int main(int argc, char **argv)
             photo->show(), photo->grab().save(d + "-photo.png"), photo->close();
             auto *b = new Settings(w.s, w.u, &w);
             b->show();
-            for (int i = 0; i < 3; i++) b->tabs->setCurrentIndex(i), QApplication::processEvents(), b->grab().save(d + QStringList{"-settings", "-network", "-about"}[i] + ".png");
+            for (int i = 0; i < 4; i++) b->tabs->setCurrentIndex(i), QApplication::processEvents(), b->grab().save(d + QStringList{"-settings", "-alerts", "-network", "-about"}[i] + ".png");
             b->close();
             w.u->state = Updater::Found, w.u->version = "0.5.0", w.u->notes = "Connects faster after the PC wakes up.\nThe list of ports can be sorted.\nCorrections in the Portuguese texts.";
             auto *c = new UpdateDialog(w.u, &w);

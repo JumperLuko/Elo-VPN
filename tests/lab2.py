@@ -4,6 +4,7 @@ import re, socket, sys
 sys.argv = [sys.argv[0], sys.argv[1], *sys.argv[2:]]
 from lab import *
 part = ONLY[0]
+SCREEN = f'offscreen:configfile={HERE}/screen.json' # the size of a real one, not 800 x 800
 def udp_try(ip, port):
     return ns('pa', f'''python3 -c "import socket;s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM);s.settimeout(1);s.sendto(b'x',('{ip}',{port}))
 try: s.recv(9); print('open')
@@ -237,9 +238,13 @@ def part_crowd():
     x, y = W[who[1]], W[who[-1]]; y1 = next(p for p in x.now['peers'] if p['name'] == 'PC-' + who[-1]); result('two members far apart talk', x.ask(f'say {y1["id"]} oi') == 'ok' and y.until(lambda w: w.texts() == ['oi']))
     result('and ping', ns('p' + who[1], f"ping -c2 -i.2 -W2 {y1['ip']}", ok=False).count('bytes from') == 2)
     m = [int(l.split()[1]) for p in procs[1:] for l in open(f'/proc/{p.pid}/smaps_rollup') if l.startswith('Private_Dirty')]; print(f'INFO own memory of the service with {n - 1} friends: {max(m)} kB')
+def befriend():
+    # as that version does it; returns the invitation of before 0.13.0, which anybody could open
+    if st('a').get('code'): elo('a', 'create', 'Antiga'); join('b'); return None
+    elo('a', 'create', 'Antiga'); l = net('a')['code']; elo('b', 'paste', l); elo('a', 'paste', net('b')['code']); return l
 def part_older():
     # a friend that did not update: OLD=path of its elod
-    old = os.environ['OLD']; topo({'pcfw': 1}, {'pcfw': 1}); start('a', name='Ana', elod=old); start('b', name='Bob', elod=old); ready('a'), ready('b'); elo('a', 'create', 'Antiga'); elo('b', 'paste', net('a')['code']); elo('a', 'paste', net('b')['code']); wait_up(15); elo('a', 'quit'); time.sleep(.8); start('a', keep=True); r = wait_up(20); time.sleep(3)
+    old = os.environ['OLD']; topo({'pcfw': 1}, {'pcfw': 1}); start('a', name='Ana', elod=old); start('b', name='Bob', elod=old); ready('a'), ready('b'); befriend(); wait_up(15); elo('a', 'quit'); time.sleep(.8); start('a', keep=True); r = wait_up(20); time.sleep(3)
     p = st('a')['peers'][0]; result('connects to an older Elo', bool(r) and check_ping() == 3, st('b')['version'])
     v = st('b')['version']; result('what it says about itself', (p['ver'], bool(p['ip6'])) == (('', False) if v == '0.4.0' else (v, True)))
     if v in ('0.4.0', '0.5.0'): result('no chat with it, and it says why', not p['chat'] and elo('a', 'say', p['id'], 'oi', ok=False) == 'err no_chat\n')
@@ -462,10 +467,11 @@ def part_secret():
     elo('a', 'admit', net('a')['id'], net('a')['asks'][0]['id']); result('and gets in', bool(meet('ab', 15)))
 def part_update():
     # two that are friends since before, and one updates, then the other: OLD=path of the elod of before
-    old = os.environ['OLD']; topo({'pcfw': 1}, {'pcfw': 1}); start('a', name='Ana', elod=old); start('b', name='Bob', elod=old); ready('a'), ready('b'); elo('a', 'create', 'Antiga')
-    elo('b', 'paste', net('a')['code']); elo('a', 'paste', net('b')['code']); result('friends with the old one', bool(wait_up(20))); leaked = net('a')['code']; was = [(st(s)['ip'], net(s)['id'], net(s)['members']) for s in 'ab']
+    old = os.environ['OLD']; topo({'pcfw': 1}, {'pcfw': 1}); start('a', name='Ana', elod=old); start('b', name='Bob', elod=old); ready('a'), ready('b'); leaked = befriend()
+    result('friends with the old one', bool(wait_up(20))); was = [(st(s)['ip'], net(s)['id'], net(s)['members']) for s in 'ab']
     for s in 'ab':
         elo(s, 'quit'); time.sleep(.8); start(s, keep=True); r_ = wait_up(25); result(f'{s} updates and nothing changes', bool(r_) and check_ping() == 3 and [(st(x)['ip'], net(x)['id'], net(x)['members']) for x in 'ab'] == was, f'{r_ and round(r_[0], 1)}s')
+    if not leaked: return
     elo('b', 'leave', net('b')['id']); time.sleep(1); elo('b', 'paste', leaked); result('an old invitation that leaked lets nobody in', elo('a', 'paste', net('b')['code'], ok=False) == 'err old\n' and not net('a')['asks'])
 def part_fraud():
     three(); join('b'); meet('ab', 15); w = time.time()
@@ -481,7 +487,7 @@ def part_fraud():
     result('changed list is refused', 'damaged' in open(f'{T}/b.log').read() and not st('b')['peers'])
 def part_voices():
     up()
-    run = sp.run(['env', '-u', 'DISPLAY', '-u', 'WAYLAND_DISPLAY', 'QT_QPA_PLATFORM=offscreen',
+    run = sp.run(['env', '-u', 'DISPLAY', '-u', 'WAYLAND_DISPLAY', 'QT_QPA_PLATFORM=' + SCREEN,
                   f'{os.path.dirname(ELOD)}/t_voice', f'{T}/a.sock', f'{T}/b.sock'])
     result('voice windows end well', run.returncode == 0)
 
@@ -531,17 +537,38 @@ def part_group():
     result('who is outside cannot speak', not heard(A, ids['Cid'])); extra = Win('a'); extra.k.sendall(b'gaudio 00000002778899\n'); B.said.clear(); B.hear(.3); result('nor another window', not heard(B, ids['Ana'])); extra.k.close()
     result('no private call meanwhile', A.ask('voice dial ' + ids['Bob']) == 'err busy')
     C.ask('voice dial ' + ids['Bob']); result('who calls one of them hears busy', bool(C.until(lambda w: any(l.startswith('voice busy') for l in w.said))))
-    result('comes in later', C.ask('gcall ' + n) == 'ok' and all(w.until(lambda w: len(g(w)['who']) == 2) for w in W.values()))
+    for t_ in tray.values():
+        t_.settimeout(.2)
+        try: t_.recv(9999)
+        except OSError: pass
+        t_.settimeout(3)
+    B.ask('reading ' + n); result('comes in later', C.ask('gcall ' + n) == 'ok' and all(w.until(lambda w: len(g(w)['who']) == 2) for w in W.values()))
+    came = lambda w, who: f'joined {n} {ids[who]}' in w.said
+    result('who is in the call hears that he came, once', came(A, 'Cid') and came(B, 'Cid') and B.hear(2.3).said.count(f'joined {n} {ids["Cid"]}') == 1, str([l for l in B.said if l.startswith('joined')]))
+    result('and he hears of nobody: they were there', not any(l.startswith('joined') for l in C.said)); r = tray['b'].recv(9999).decode()
+    result('the icon plays it, without a notice in front of that chat', f'joined 0 {n}\tCid\tSexta à noite\t3\n' in r, repr(r)); B.ask('reading ')
+    B.ask('tell joined 0'); C.ask('gleave'); B.until(lambda w: len(g(w)['who']) == 1); C.ask('gcall ' + n); B.until(lambda w: len(g(w)['who']) == 2); B.hear(.3)
+    try: r = tray['b'].recv(9999).decode()
+    except OSError: r = ''
+    result('turned off: the icon stays silent, the chat still says it', 'joined' not in r and came(B, 'Cid') and B.now['tell'] == {'online': True, 'joined': False}, repr(r))
+    B.ask('tell joined 1'); C.ask('gleave'); B.until(lambda w: len(g(w)['who']) == 1); C.ask('gcall ' + n); B.until(lambda w: len(g(w)['who']) == 2); r = tray['b'].recv(9999).decode() + (B.hear(.3), '')[1]
+    result('with another window in front: also the notice', f'joined 1 {n}\tCid\tSexta à noite\t3\n' in r, repr(r)); A.until(lambda w: len(g(w)['who']) == 2)
+    result('bad orders for the notices', B.ask('tell x 1') == 'err command' and B.ask('tell online 2') == 'err command')
     A.ask('gleave'); result('goes on without who started it', B.until(lambda w: g(w)['who'] == [ids['Cid']]) and C.until(lambda w: g(w)['who'] == [ids['Bob']]) and not g(A)['in'])
     B.said.clear(); C.k.sendall(b'gaudio 00000009112233\n'); result('the others still hear each other', bool(B.until(lambda w: heard(w, ids['Cid']))))
     # the screen, also for who is not in the call
-    result('one shows the screen', B.ask(f'gshare {n} 00000000000000b1 2') == 'ok' and A.until(lambda w: g(w).get('screen') == {'peer': ids['Bob'], 'key': '00000000000000b1', 'what': 2}))
-    C.until(lambda w: 'screen' in g(w)); result('one at a time', C.ask(f'gshare {n} 00000000000000c1 0') == 'err sharing')
+    result('one shows the screen', B.ask(f'gshare {n} 00000000000000b1 2') == 'ok' and A.until(lambda w: g(w)['screens'] == [{'peer': ids['Bob'], 'key': '00000000000000b1', 'what': 2}]))
+    C.until(lambda w: g(w)['screens']); keys = lambda w: sorted(x['key'][-2:] for x in g(w)['screens'])
+    result('another one at the same time', C.ask(f'gshare {n} 00000000000000c1 0') == 'ok' and A.until(lambda w: keys(w) == ['b1', 'c1']) and B.until(lambda w: keys(w) == ['c1']) and keys(C) == ['b1'], str((keys(A), keys(B), keys(C))))
+    result('one each', C.ask(f'gshare {n} 00000000000000c2 0') == 'err busy')
+    A.k.sendall((f'gtake {n} {ids["Bob"]} 00000000000000b1 7003 ' + 'cd' * 16 + f'\ngtake {n} {ids["Cid"]} 00000000000000c1 7004 ' + 'ef' * 16 + '\n').encode())
+    result('both asked for in one breath, both hear of it', bool(B.until(lambda w: f'gwatch {ids["Ana"]} 7003 ' + 'cd' * 16 in w.said)) and bool(C.until(lambda w: f'gwatch {ids["Ana"]} 7004 ' + 'ef' * 16 in w.said)))
+    C.ask('gunshare'); result('one ends, the other goes on', A.until(lambda w: keys(w) == ['b1']))
     bg('pa', 'python3 -m http.server 7001', 'h.log'); time.sleep(.5); a = st('a')['ip']; dial = lambda s: ns('p' + s, f"""python3 -c "import socket;s=socket.socket();s.settimeout(1);\ntry: s.connect(('{a}',7001)); print('open')\nexcept Exception: print('shut')" """).strip()
     result('nothing is open before', dial('b') == 'shut'); result('wrong screen', A.ask(f'gtake {n} {ids["Bob"]} 00000000000000b2 7001 ' + 'ab' * 16) == 'err gone')
     result('one asks to watch', A.ask(f'gtake {n} {ids["Bob"]} 00000000000000b1 7001 ' + 'ab' * 16) == 'ok' and B.until(lambda w: f'gwatch {ids["Ana"]} 7001 ' + 'ab' * 16 in w.said)); B.hear(1)
-    result('told once', sum(l.startswith('gwatch ') for l in B.said) == 1); result('the port opens for that friend only', (dial('b'), dial('c')) == ('open', 'shut'))
-    B.ask('gunshare'); result('the screen ends, the call does not', A.until(lambda w: 'screen' not in g(w)) and C.until(lambda w: g(w)['who'] == [ids['Bob']]))
+    result('told once', sum(l.startswith(f'gwatch {ids["Ana"]} 7001 ') for l in B.said) == 1); result('the port opens for that friend only', (dial('b'), dial('c')) == ('open', 'shut'))
+    B.ask('gunshare'); result('the screen ends, the call does not', A.until(lambda w: not g(w)['screens']) and C.until(lambda w: g(w)['who'] == [ids['Bob']]))
     # two start at the same moment
     for w in (B, C): w.ask('gleave')
     result('over for all', all(w.until(lambda w: not g(w)['who'] and not g(w)['in']) for w in W.values()))
@@ -566,7 +593,7 @@ def part_icon():
                 if got: seen[s] = int(got[-1].split()[4])
             A.hear(.01), B.hear(.01)
             if seen == {'a': a, 'b': b}: return True
-    result('icon: nothing yet', is_(0, 0)); A.ask('voice dial ' + toB); tag = B.until(lambda w: next((l.split()[-1] for l in w.said if l.startswith('voice incoming')), None))
+    result('icon: nothing yet', is_(0, 0)); A.until(lambda w: w.now['peers'][0]['voice']); A.ask('voice dial ' + toB); tag = B.until(lambda w: next((l.split()[-1] for l in w.said if l.startswith('voice incoming')), None))
     result('icon: only ringing is no call', not is_(1, 0, 1) and seen == {'a': 0, 'b': 0}, str(seen)); B.ask('voice answer ' + str(tag)); result('icon: a call, on both sides', is_(1, 1), str(seen))
     k = '00000000000000d1'; A.ask(f'share {toB} {k} 0'); result('icon: only offered, nothing is shown', not is_(3, 1, 1) and seen == {'a': 1, 'b': 1}, str(seen))
     B.ask(f'take {toA} {k} 7001 ' + 'ab' * 16); result('icon: call and screen, only for who shows it', is_(3, 1), str(seen))
@@ -581,7 +608,7 @@ def part_group_bridge():
     B.ask(f'gsay {n} pela ponte'); result('group: a message over the bridge', bool(C.until(lambda w: 'pela ponte' in ''.join(w.said))) and bool(B.until(lambda w: '"state":"sent"' in ''.join(w.said))))
     B.ask('gcall ' + n); result('group: rings over the bridge', bool(C.until(lambda w: g(w)['ring']))); C.ask('gcall ' + n)
     result('group: both in the call', bool(B.until(lambda w: g(w)['who'] == [ic]) and C.until(lambda w: g(w)['who'] == [ib])))
-    result('group: a screen over the bridge', B.ask(f'gshare {n} 00000000000000b1 0') == 'ok' and bool(C.until(lambda w: g(w).get('screen'))) and C.ask(f'gtake {n} {ib} 00000000000000b1 7001 ' + 'cd' * 16) == 'ok' and bool(B.until(lambda w: any(l.startswith(f'gwatch {ic} 7001') for l in w.said))))
+    result('group: a screen over the bridge', B.ask(f'gshare {n} 00000000000000b1 0') == 'ok' and bool(C.until(lambda w: g(w)['screens'])) and C.ask(f'gtake {n} {ib} 00000000000000b1 7001 ' + 'cd' * 16) == 'ok' and bool(B.until(lambda w: any(l.startswith(f'gwatch {ic} 7001') for l in w.said))))
     C.said.clear(); sent, t0, at = 0, time.time(), None; steady = True
     while time.time() - t0 < 60 and (at is None or time.time() - at < 3):
         if sent == 100: [ns('r' + x, 'nft delete table inet wall') for x in 'bc']
@@ -592,25 +619,42 @@ def part_group_bridge():
     C.hear(.5); got = len({l.split()[2][:8] for l in C.said if l.startswith(f'gaudio {ib} ')})
     result('group: the direct path takes over during the call', at is not None and steady, f'{at and round(at - t0, 1)}s'); result('group: and the voice goes on', sent - got < 50, f'{sent - got} of {sent} lost')
 
+def part_online():
+    # a friend comes online: one notice, but none for who was there when this PC connected
+    three(); t0 = time.time(); k = socket.socket(socket.AF_UNIX); k.connect(f'{T}/a.sock'); k.sendall(b'tray\n'); k.settimeout(.2); got = []
+    def hear(t):
+        e = time.time() + t
+        while time.time() < e:
+            try: got.extend(l for l in k.recv(9999).decode().split('\n') if l.startswith(('online', 'up ')))
+            except OSError: pass
+        return got
+    join('b'); meet('ab', 15); result('nothing while this PC just connected', not hear(3), str(got)); hear(max(0, 63 - (time.time() - t0)))
+    join('c'); meet('abc', 20); hear(4); i = pr('a', 'Cid')['id']; result('one that comes later is announced', got == [f'online 1 1 {i}\tCid\tSexta à noite'], str(got))
+    elo('c', 'off'); until(lambda: not pr('a', 'Cid')['up']); elo('c', 'on'); until(lambda: pr('a', 'Cid')['up']); hear(3); result('not again when it was only gone for a moment', len(got) == 1, str(got))
+
 def part_groups():
     # three windows, each in its own PC; the last one has 4 Mbit/s down
     three(); join('b'); meet('ab', 15); join('c'); meet('abc', 20); ns('rc', 'tc qdisc add dev lan root netem rate 4mbit delay 20ms limit 60')
     d = os.environ.get('TMPDIR', '/tmp') + f'/elo-group.{os.getpid()}'; q = []
     for s, who in (('b', 'bob'), ('c', 'cid'), ('a', 'ana')):
-        os.makedirs(f'{d}/{who}'); q.append(sp.Popen(f'exec ip netns exec p{s} env -u DISPLAY -u WAYLAND_DISPLAY ASAN_OPTIONS=detect_leaks=0 {'FAST=1' if who == 'ana' else ''} LANG=en_US.UTF-8 HOME={d}/{who} XDG_CONFIG_HOME={d}/{who} QT_QPA_PLATFORM=offscreen {os.path.dirname(ELOD)}/t_group {T}/{s}.sock {who} {d}/{who}', shell=True, text=True, stdout=sp.PIPE, stderr=sp.STDOUT))
-    for p in reversed(q): print(p.communicate(timeout=85)[0], end='', flush=True); result('group window ends well', p.returncode == 0)
+        os.makedirs(f'{d}/{who}'); q.append(sp.Popen(f'exec ip netns exec p{s} env -u DISPLAY -u WAYLAND_DISPLAY ASAN_OPTIONS=detect_leaks=0 {'FAST=1' if who == 'ana' else ''} LANG=en_US.UTF-8 HOME={d}/{who} XDG_CONFIG_HOME={d}/{who} QT_QPA_PLATFORM={SCREEN} {os.path.dirname(ELOD)}/t_group {T}/{s}.sock {who} {d}/{who}', shell=True, text=True, stdout=sp.PIPE, stderr=sp.STDOUT))
+    end = time.time() + 100
+    for p in reversed(q):
+        try: said = p.communicate(timeout=max(1, end - time.time()))[0]
+        except sp.TimeoutExpired: p.kill(); said = p.communicate()[0] + 'took too long\n'
+        print(said, end='', flush=True); result('group window ends well', p.returncode == 0)
     sh(f'rm -rf {d}')
 
 def part_window():
     topo({'pcfw': 1}, {'pcfw': 1}); start('a', name='Ana'); start('b', name='Bob')
-    run = sp.run(['env', '-u', 'DISPLAY', '-u', 'WAYLAND_DISPLAY', 'LANG=en_US.UTF-8', 'QT_QPA_PLATFORM=offscreen',
+    run = sp.run(['env', '-u', 'DISPLAY', '-u', 'WAYLAND_DISPLAY', 'LANG=en_US.UTF-8', 'QT_QPA_PLATFORM=' + SCREEN,
                   f'{os.path.dirname(ELOD)}/t_window', f'{T}/a.sock', f'{T}/b.sock'])
     result('windows end well', run.returncode == 0)
 def part_talk():
     # two windows, each in its own PC: they write to each other and send files
     up(); d = os.environ.get('TMPDIR', '/tmp') + f'/elo-talk.{os.getpid()}'; q = []
     for s, who in (('b', 'bob'), ('a', 'ana')):
-        os.makedirs(f'{d}/{who}'); q.append(sp.Popen(f'exec ip netns exec p{s} env -u DISPLAY -u WAYLAND_DISPLAY ASAN_OPTIONS=detect_leaks=0 LANG=en_US.UTF-8 HOME={d}/{who} XDG_CONFIG_HOME={d}/{who} QT_QPA_PLATFORM=offscreen {os.path.dirname(ELOD)}/t_chat {T}/{s}.sock {who} {d}/{who}', shell=True, text=True, stdout=sp.PIPE, stderr=sp.STDOUT))
+        os.makedirs(f'{d}/{who}'); q.append(sp.Popen(f'exec ip netns exec p{s} env -u DISPLAY -u WAYLAND_DISPLAY ASAN_OPTIONS=detect_leaks=0 LANG=en_US.UTF-8 HOME={d}/{who} XDG_CONFIG_HOME={d}/{who} QT_QPA_PLATFORM={SCREEN} {os.path.dirname(ELOD)}/t_chat {T}/{s}.sock {who} {d}/{who}', shell=True, text=True, stdout=sp.PIPE, stderr=sp.STDOUT))
     os.symlink(f'{d}/bob/got', f'{d}/ana/got')
     for p in reversed(q): print(p.communicate(timeout=100)[0], end='', flush=True); result('window ends well', p.returncode == 0)
     sh(f'rm -rf {d}')
@@ -620,7 +664,7 @@ def part_screen(narrow=False, fast=False):
     if narrow: # a poor connection: 6 Mbit/s up, 25 ms each way, one packet in a hundred lost
         for r in ('ra', 'rb'): ns(r, 'tc qdisc add dev wan root netem rate 6mbit delay 25ms loss 1% limit 60')
     for s, who in (('b', 'bob'), ('a', 'ana')):
-        os.makedirs(f'{d}/{who}'); q.append(sp.Popen(f'exec ip netns exec p{s} env -u DISPLAY -u WAYLAND_DISPLAY {"NARROW=1" if narrow else "FAST=1" if fast else ""} ASAN_OPTIONS=detect_leaks=0 LANG=en_US.UTF-8 HOME={d}/{who} XDG_CONFIG_HOME={d}/{who} QT_QPA_PLATFORM=offscreen {os.path.dirname(ELOD)}/t_screen {T}/{s}.sock {who} {d}/{who}', shell=True, text=True, stdout=sp.PIPE, stderr=sp.STDOUT))
+        os.makedirs(f'{d}/{who}'); q.append(sp.Popen(f'exec ip netns exec p{s} env -u DISPLAY -u WAYLAND_DISPLAY {"NARROW=1" if narrow else "FAST=1" if fast else ""} ASAN_OPTIONS=detect_leaks=0 LANG=en_US.UTF-8 HOME={d}/{who} XDG_CONFIG_HOME={d}/{who} QT_QPA_PLATFORM={SCREEN} {os.path.dirname(ELOD)}/t_screen {T}/{s}.sock {who} {d}/{who}', shell=True, text=True, stdout=sp.PIPE, stderr=sp.STDOUT))
     for p in reversed(q): print(p.communicate(timeout=100)[0], end='', flush=True); result('screen window ends well', p.returncode == 0)
     sh(f'rm -rf {d}')
 def part_slow(): part_screen(True)

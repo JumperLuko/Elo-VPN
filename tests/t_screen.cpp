@@ -14,7 +14,7 @@ static bool until(std::function<bool()> f, int ms = 8000)
     QElapsedTimer t;
     for (t.start(); t.elapsed() < ms;) {
         if (f()) return true;
-        QCoreApplication::processEvents(QEventLoop::AllEvents, 10), QThread::msleep(1);
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 10), QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete), QThread::msleep(1);
     }
     return f();
 }
@@ -84,7 +84,8 @@ int main(int argc, char **argv)
     QString id = peer()["id"].toString();
     c.show(id);
     QPointer<ChatWindow> k = c.windows[id];
-    auto item = [&] { ItemP r; for (const ItemP &i : c.all[id]) if (!i->screen.isEmpty()) r = i; return r; };
+    auto last_one = [&](bool mine) { ItemP r; for (const ItemP &i : c.all[id]) if (!i->screen.isEmpty() && i->mine == mine) r = i; return r; };
+    auto item = [&] { return last_one(ana); }; // the one that goes from Ana to Bob
     auto is = [&](const char *st) { ItemP i = item(); return i && i->state == st; };
     auto say = [&](const QString &t) { w.s->send("say " + id + " " + t); };
     auto said = [&](const QString &t) { for (const ItemP &i : c.all[id]) if (!i->mine && i->text == t) return true; return false; };
@@ -152,6 +153,18 @@ int main(int argc, char **argv)
         OK("the window that was shown closes", until([&] { return is("cancelled"); }) && !c.mine);
         start(), say("yes");
         OK("again", until([&] { return is("going"); }));
+        // now Bob shows his too: both in the window of the chat
+        OK("the friend offers a screen back", until([&] { return last_one(false) && last_one(false)->state == "wait"; }, 15000));
+        OK("only mine goes out: the chat alone", k->stage->isHidden() && k->live->isVisible() && k->width() < Room::Beside);
+        if (auto *b = dynamic_cast<FileBubble *>(k->shown.value(last_one(false)->key))) b->yes->click();
+        auto *v = k->stage->first<ScreenView>();
+        auto has = [](const std::shared_ptr<ScreenJob> &j) { std::lock_guard<std::mutex> g(j->lock); return !j->image.isNull(); };
+        OK("it opens in the same window", v && v->window() == k && k->stage->isVisible() && !v->isWindow());
+        OK("his picture and mine, side by side", until([&] { auto *m = k->stage->first<MyScreen>(); return m && v && has(v->j) && has(m->j); }, 15000) && k->stage->tiles.size() == 2 && !k->live->isVisible());
+        QTest::qWait(400), shot(k, "both");
+        OK("the friend saw both", until([&] { return said("both"); }, 15000));
+        if (v) v->leave->click();
+        OK("closed: the chat alone again, and mine goes on", until([&] { return k->stage->isHidden(); }) && k->live->isVisible() && is("going") && until([&] { return last_one(false)->state != "going"; }));
         QTest::qWait(700), k->close(), w.close(), QTest::qWait(150);
         OK("goes on without a window", c.mine && c.busy() && is("going"));
         c.show(id), k = c.windows[id];
@@ -162,7 +175,8 @@ int main(int argc, char **argv)
         return bad;
     }
     // bob
-    auto view = [&]() -> ScreenView * { for (QWidget *x : app.topLevelWidgets()) if (auto *v = dynamic_cast<ScreenView *>(x)) return v; return nullptr; };
+    auto view = [&]() -> ScreenView * { return k ? k->stage->first<ScreenView>() : nullptr; };
+    auto alone = [&] { k->fills(view()), QTest::qWait(100); };
     auto press = [&](bool yes) { auto *b = dynamic_cast<FileBubble *>(k->shown.value(item()->key)); if (b) (yes ? b->yes : b->no)->click(); return !!b; };
     auto age = [&]() -> qint64 { // how old the picture on the screen is, from its blocks
         auto *v = view();
@@ -186,7 +200,7 @@ int main(int argc, char **argv)
         return l;
     };
     if (quick_) {
-        view()->resize(1920, 1080), measure(9000); // the picture gets better step by step
+        alone(), measure(9000); // the picture gets better step by step
         auto l = measure(3000);
         int fps = view() ? view()->j->rate.load() : 0;
         OK("120 pictures a second arrive", fps >= 108, QString("%1 fps").arg(fps));
@@ -209,12 +223,21 @@ int main(int argc, char **argv)
     for (int i = 0; i < 100; i++) { view()->j->sound.fill(pcm, 480), QTest::qWait(10); if (i > 30) for (int16_t s : pcm) loud += double(s) * s, zero += !s; }
     loud = std::sqrt(loud / (69 * 960));
     OK("with its sound", loud > 3500 && loud < 6500, QString("%1, %2 empty").arg(loud).arg(zero));
-    view()->resize(640, 480);
-    OK("as large as the window", until([&] { std::lock_guard<std::mutex> g(view()->j->lock); return view()->j->image.size() == QSize(640, 360); }));
-    view()->flip(), QTest::qWait(150), shot(view(), "view");
+    OK("inside the window of the chat, with the chat beside it", view()->window() == k && k->stage->isVisible() && k->pen->isVisible() && k->width() >= Room::Beside && k->side->x() > k->stage->x());
+    OK("and a place for my own", k->stage->first<Invited>() && k->stage->large() == view());
+    k->words->click(), QCoreApplication::processEvents();
+    OK("the chat can go away", !k->side->isVisible() && view()->isVisible());
+    k->words->click(), k->resize(400, 700), QCoreApplication::processEvents();
+    OK("a narrow window: the screen above the chat", k->side->isVisible() && k->side->y() > k->stage->y() && view()->width() > 300);
+    OK("the picture comes in the size of its place", until([&] { std::lock_guard<std::mutex> g(view()->j->lock); return std::abs(view()->j->image.width() - view()->width()) < 3; }), QString::number(view()->width()));
+    alone();
+    OK("alone on the whole screen", k->isFullScreen() && view()->size() == QSize(1920, 1080) && !k->side->isVisible() && !k->top->isVisible(), QString("%1 x %2 in %3 x %4").arg(view()->width()).arg(view()->height()).arg(k->width()).arg(k->height()));
+    OK("as large as the window", until([&] { std::lock_guard<std::mutex> g(view()->j->lock); return view()->j->image.size() == QSize(1920, 1080); }));
+    QTest::keyClick(k, Qt::Key_Escape), QTest::qWait(150), shot(k, "view");
+    OK("and back", !k->isFullScreen() && k->side->isVisible() && k->isVisible());
     view()->speaker->click();
     OK("muted", !view()->j->sound.volume);
-    view()->close();
+    view()->leave->click();
     OK("closing it ends it", until([&] { return !view() && !item()->open(); }), item()->state);
     if (!until([&] { return is("wait"); }, 15000)) return ok("the second offer", false), 1;
     press(true);
@@ -226,6 +249,15 @@ int main(int argc, char **argv)
     until([&] { return said("yes") && is("wait"); }, 15000);
     press(true);
     OK("watching once more", until([&] { return age() >= 0; }));
+    k->stage->first<Invited>()->pressed();
+    ShareDialog *d = nullptr;
+    until([&] { for (auto *x : k->findChildren<QDialog *>()) if (auto *y = dynamic_cast<ShareDialog *>(x)) d = y; return !!d; }, 3000);
+    OK("my own beside it: asks what to share", !!d);
+    if (d) d->yes->click();
+    OK("mine is there, waiting for the friend", until([&] { return k->stage->first<MyScreen>() && !k->stage->first<Invited>(); }) && c.sharing() < 0);
+    OK("both at the same time", until([&] { ItemP i = last_one(true); return i && i->state == "going" && c.mine && c.mine->job->kbit > 0 && age() >= 0; }, 15000) && !k->stage->large());
+    QTest::qWait(1200), shot(k, "both"), say("both");
+    OK("the friend closes mine, his goes on", until([&] { return !c.mine && k->stage->first<Invited>() && !k->stage->first<MyScreen>(); }, 15000) && view() && !view()->ended);
     until([&] { return said("off"); }, 15000), w.order("off");
     OK("the window closes when the connection is gone", until([&] { return !view(); }, 20000));
     return bad;

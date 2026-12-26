@@ -110,7 +110,8 @@ struct peer {
     int64_t request_at, send_at;
     struct cand cand[MAX_CAND];
     struct ep cur;
-    int64_t burst, since, next_ping, first_ok, set_at, rx_at, up_at, hello_at, ask_at, ask_gap, told_at, next_spray, next_alt, next_tcp, ping_back, kick, w_hs;
+    int64_t burst, since, next_ping, first_ok, set_at, rx_at, up_at, hello_at, ask_at, ask_gap, told_at, next_spray, next_alt, next_tcp, ping_back, kick, w_hs, seen_up; /* seen_up: heard for the last time while connected */
+    int news;                /* came online, and nobody was told yet */
     struct ep w_ep;      /* last reading of the tunnel */
     uint64_t rx, tx, rx_set, w_rx, w_tx;
     int w_ok;
@@ -166,7 +167,7 @@ static struct rule rules[MAX_RULES];
 static struct door doors[16];
 static char show_id[9];
 static int64_t show_at;
-static int nrules, fw_open, lan_on = 1, carry_on = 1, want_on = 1, is_on;
+static int nrules, fw_open, lan_on = 1, carry_on = 1, want_on = 1, is_on, tell_online = 1, tell_joined = 1; /* tell_*: which notices the person wants */
 static uint8_t key[32], pub[32], my_id[4], my_mac[6];
 static uint8_t once[32], once_pub[32]; /* the code to be invited: new each time Elo opens, never saved */
 static uint32_t my_ip, my_under;
@@ -352,7 +353,7 @@ static int save_state(void)
     }
     fputs("key ", f);
     for (int i = 0; i < 32; i++) fprintf(f, "%02x", key[i]);
-    fprintf(f, "\nport %d\non %d\nopen %d\nlan %d\nbridge %d\nname %s\n", port, want_on, fw_open, lan_on, carry_on, my_name);
+    fprintf(f, "\nport %d\non %d\nopen %d\nlan %d\nbridge %d\ntell_online %d\ntell_joined %d\nname %s\n", port, want_on, fw_open, lan_on, carry_on, tell_online, tell_joined, my_name);
     if (mine_photo) fputs(photo_line(mine_photo), f);
     for (int i = 0; i < nrules; i++)
         for (int p = R_TCP; p <= R_UDP; p++) if (rules[i].proto & p) fprintf(f, "allow %s %d %d\n", p == R_TCP ? "tcp" : "udp", rules[i].lo, rules[i].hi);
@@ -397,6 +398,8 @@ static void load_state(void)
         else if (!strncmp(l, "lan ", 4)) lan_on = l[4] == '1';
         /* 0.11.1 and 0.12.0 wrote "carry 0" for everybody, also who never chose: not read */
         else if (!strncmp(l, "bridge ", 7)) carry_on = l[7] == '1';
+        else if (!strncmp(l, "tell_online ", 12)) tell_online = l[12] == '1';
+        else if (!strncmp(l, "tell_joined ", 12)) tell_joined = l[12] == '1';
         else if (!strncmp(l, "name ", 5)) snprintf(my_name, sizeof my_name, "%.32s", l + 5), name_clean(my_name);
         else if (!strncmp(l, "pic ", 4) && !mine_photo) mine_photo = photo_read(l + 4);
         else if (!strncmp(l, "allow ", 6) && strlen(l) > 10) {
@@ -2299,6 +2302,47 @@ static void echo(struct peer *p)
     memcpy(e + 1, &t, 8);
     ctl_send(p, e, 9);
 }
+/* A friend came online: one notice, also when several come at once. None for
+ * who was already there when this PC connected, got its Internet back or woke
+ * up, and none for a friend that only lost the way for a moment. */
+enum { ONLINE_QUIET = 60000, ONLINE_BACK = 120000, ONLINE_GATHER = 1500 };
+static int64_t quiet_until, online_at;
+static void friend_up(struct peer *p)
+{
+    int back = p->seen_up && now - p->seen_up < ONLINE_BACK;
+    p->seen_up = now;
+    if (back || now < quiet_until) return;
+    p->news = 1;
+    if (!online_at) online_at = now + ONLINE_GATHER;
+}
+static int64_t online_tick(void)
+{
+    static int had;
+    static int64_t last;
+    int has = is_on && (have4 || have6), n = 0, at = 0, some = 0;
+    for (int i = 0; i < MAX_PEERS && !some; i++) some = peers[i].used;
+    int64_t later = now + (is_on && some ? 30000 : 3600000);
+    if (has && (!had || (some && now - last > 50000))) quiet_until = now + ONLINE_QUIET; /* so long without a turn: this PC slept */
+    had = has, last = now;
+    if (!online_at) return later;
+    if (now < online_at) return online_at;
+    online_at = 0;
+    char l[320], names[160] = "";
+    const struct peer *one = 0;
+    const struct net *t = 0;
+    for (int i = 0; i < MAX_PEERS; i++) if (peers[i].used && peers[i].news) {
+        peers[i].news = 0;
+        if (!online(&peers[i])) continue;
+        one = &peers[i];
+        if (n++ < 3) at += snprintf(names + at, sizeof names - (size_t)at, "%s%s", at ? ", " : "", one->card.name);
+    }
+    if (!n) return later;
+    if (n > 3) snprintf(names + at, sizeof names - (size_t)at, "…");
+    for (int i = 0; n == 1 && !t && i < MAX_NETS; i++) if (nets[i].used && nets[i].state == N_MEMBER && member(&nets[i], one->card.pub) >= 0) t = &nets[i];
+    snprintf(l, sizeof l, "online %d %d %02x%02x%02x%02x\t%s\t%s\n", tell_online, n, one->id[0], one->id[1], one->id[2], one->id[3], names, t ? t->name : "");
+    clients_event(l);
+    return later;
+}
 static void wg_news(struct peer *p)
 {
     const struct ep *e = &p->w_ep;
@@ -2310,7 +2354,6 @@ static void wg_news(struct peer *p)
     p->rx = rx, p->tx = tx;
     if (p->state == S_TRY) {
         if (rx > p->rx_set && age < 185) {
-            char l[80];
             int moved = p->moving;
             if (!moved) p->up_at = now;
             p->state = S_UP, p->hello_at = now + 2000, dirty = 1, p->bye = p->moving = 0, p->had = !!p->bridge;
@@ -2318,9 +2361,7 @@ static void wg_news(struct peer *p)
             if (p->kick) p->kick = 0, nl_wg_peer(if_wg, p->card.pub, 0, p->under, KEEPALIVE);
             say("%s: connected, %s%s", p->card.name, p->bridge ? "bridge " : p->over_tcp ? "TCP " : "", p->bridge ? peers[p->bridge - 1].card.name : eps(&p->cur));
             if (moved) return;
-            sync_with(p), ask_soon(p);
-            snprintf(l, sizeof l, "up %s\n", p->card.name);
-            clients_event(l);
+            sync_with(p), ask_soon(p), friend_up(p);
         } else if (now - p->set_at > 12000) {
             for (int i = 0; i < p->nc; i++) if (ep_eq(&p->cand[i].e, &p->cur)) p->cand[i].bad = now + 30000;
             int64_t bad[MAX_CAND];
@@ -2331,6 +2372,7 @@ static void wg_news(struct peer *p)
             for (int i = 0; i < p->nc; i++) p->cand[i].bad = bad[i];
         }
     } else if (p->state == S_UP) {
+        p->seen_up = p->rx_at;
         if (e->port && !p->over_tcp && !ep_eq(e, &p->cur)) { /* WireGuard followed the friend */
             int home = !e->v6 && e->a[0] == 127;
             if (p->bridge && !home) say("%s: direct again, %s", p->card.name, eps(e)), tcp_close_peer(p), alts_close(p, -1), p->quiet = now + 3000, p->had = 0;
@@ -2720,7 +2762,7 @@ static char *status(void)
 {
     static char *b;
     size_t cap = 8192, n = 0;
-    for (int i = 0; i < MAX_NETS; i++) if (nets[i].used) cap += 2600 + (size_t)nets[i].n * 12;
+    for (int i = 0; i < MAX_NETS; i++) if (nets[i].used) cap += 4600 + (size_t)nets[i].n * 12;
     for (int i = 0; i < MAX_PEERS; i++) if (peers[i].used) cap += 900;
     char *more = realloc(b, cap);
     if (!more) return "{}\n";
@@ -2736,10 +2778,10 @@ static char *status(void)
     ADD("\",\"ip6\":\"%s", in6_on ? ip6s(my_id) : "");
     int carrying = 0; /* friends that talk through this PC; a silent one says something every 25 s */
     for (int i = 0; i < MAX_PEERS; i++) carrying += peers[i].used && peers[i].carry_at && now - peers[i].carry_at < 40000;
-    ADD("\",\"ip\":\"%s\",\"v4\":%s,\"v6\":%s,\"udp\":%s,\"nat\":\"%s\",\"map\":\"%s\",\"pin\":%s,\"port\":%d,\"open\":%s,\"lan\":%s,\"carry\":%s,\"carrying\":%d,\"allow\":[",
+    ADD("\",\"ip\":\"%s\",\"v4\":%s,\"v6\":%s,\"udp\":%s,\"nat\":\"%s\",\"map\":\"%s\",\"pin\":%s,\"port\":%d,\"open\":%s,\"lan\":%s,\"carry\":%s,\"carrying\":%d,\"tell\":{\"online\":%s,\"joined\":%s},\"allow\":[",
         ip4s(my_ip), have4 ? "true" : "false", have6 ? "true" : "false", udp_dead ? "false" : "true",
         !ready ? "" : have4 && ep_public(&local4) ? "none" : hard ? "hard" : "easy", map_how, pin_ok ? "true" : "false", port,
-        fw_open ? "true" : "false", lan_on ? "true" : "false", carry_on ? "true" : "false", carrying);
+        fw_open ? "true" : "false", lan_on ? "true" : "false", carry_on ? "true" : "false", carrying, tell_online ? "true" : "false", tell_joined ? "true" : "false");
     for (int i = 0; i < nrules; i++)
         ADD("%s\"%s/%d%s%.0d\"", i ? "," : "", rules[i].proto == R_BOTH ? "both" : rules[i].proto == R_TCP ? "tcp" : "udp", rules[i].lo, rules[i].hi > rules[i].lo ? "-" : "",
             rules[i].hi > rules[i].lo ? rules[i].hi : 0);
@@ -2772,7 +2814,7 @@ static char *status(void)
         }
         ADD("]");
         if (t->state == N_MEMBER) {
-            char g[600];
+            char g[2400];
             group_status(t, g, sizeof g);
             ADD("%s", g);
         }
@@ -3117,6 +3159,10 @@ static void command(struct client *c, char *l)
     } else if (!strcmp(l, "carry")) {
         carry_on = *arg == '1', save_state();
         for (int i = 0; i < MAX_PEERS; i++) if (peers[i].used && peers[i].state == S_UP) about(&peers[i], 0), ask_soon(&peers[i]);
+    } else if (!strcmp(l, "tell")) { /* online 0|1, joined 0|1: the notices */
+        int *v = !strncmp(arg, "online ", 7) ? &tell_online : !strncmp(arg, "joined ", 7) ? &tell_joined : 0;
+        if (!v || (arg[7] != '0' && arg[7] != '1')) err = "command";
+        else *v = arg[7] == '1', save_state();
     } else if (!strcmp(l, "allow") || !strcmp(l, "deny")) {
         struct rule r[MAX_RULES], old[MAX_RULES];
         int k = parse_rules(arg, r), n = nrules;
@@ -3268,6 +3314,8 @@ static int64_t tick(void)
     SOON(chat_next);
     int64_t group_next = group_tick();
     SOON(group_next);
+    int64_t online_next = online_tick();
+    SOON(online_next);
     if (dirty) push();
     if (!stay && !has_client) { /* the app is closed: nothing keeps running */
         if (now - idle_since > 60000) quitting = 1;

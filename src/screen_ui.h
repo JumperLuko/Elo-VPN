@@ -25,6 +25,13 @@ struct ScreenJob : Job {
     std::atomic<int> view_w{1280}, view_h{720};
     std::atomic<bool> told{false};
     QPointer<QWidget> view;            // only touched by the thread of the interface
+    std::atomic<bool> shown{false};    // who shares sees it too, in the window of the chat
+    void tell(const std::shared_ptr<ScreenJob> &me)
+    {
+        if (!told.exchange(true)) QMetaObject::invokeMethod(qApp, [w = std::weak_ptr<ScreenJob>(me)] {
+            if (auto k = w.lock()) { k->told = false; if (k->view) k->view->update(); }
+        }, Qt::QueuedConnection);
+    }
 };
 static void quick(int fd)
 {
@@ -35,6 +42,37 @@ static qint64 ticks()
 {
     return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
+// The picture that goes out, small and only ten times a second, for who shares.
+// Four points of the large one make each point: the encoder must not wait.
+class Mirror {
+    qint64 last = 0;
+    QImage spare;
+public:
+    void show(const std::shared_ptr<ScreenJob> &j, const Picture &p)
+    {
+        qint64 now = ticks();
+        if (!j->shown || now - last < 100 || p.w < 2 || p.h < 2) return;
+        last = now;
+        int w, h;
+        fit_picture(p.w, p.h, qMin(j->view_w.load(), 960), qMin(j->view_h.load(), 540), w, h);
+        if (w < 2 || h < 2) return;
+        if (spare.size() != QSize(w, h)) spare = QImage(w, h, QImage::Format_RGB32);
+        if (spare.isNull()) return;
+        std::vector<int> xs(size_t(w) * 2);
+        for (int x = 0; x < w; x++) xs[size_t(x) * 2] = int((x + .25) * p.w / w) * 4, xs[size_t(x) * 2 + 1] = int((x + .75) * p.w / w) * 4;
+        for (int y = 0; y < h; y++) {
+            const uint8_t *a = p.data + qint64((y + .25) * p.h / h) * p.stride, *b = p.data + qint64((y + .75) * p.h / h) * p.stride;
+            auto *o = reinterpret_cast<QRgb *>(spare.scanLine(y));
+            for (int x = 0; x < w; x++) {
+                int l = xs[size_t(x) * 2], r = xs[size_t(x) * 2 + 1], c[3];
+                for (int k = 0; k < 3; k++) c[k] = (a[l + k] + a[r + k] + b[l + k] + b[r + k]) >> 2;
+                o[x] = p.rgb ? qRgb(c[0], c[1], c[2]) : qRgb(c[2], c[1], c[0]);
+            }
+        }
+        { std::lock_guard<std::mutex> g(j->lock); j->image.swap(spare); }
+        j->tell(j);
+    }
+};
 static constexpr int Slice = 16384, Silence = 15000, PictureMost = 8 << 20;
 
 // What goes out: sound first, then the picture in slices, so that a large one
@@ -121,8 +159,10 @@ private:
     qint64 started = 0, hold = 0;
 };
 
-static Job::End send_screen(ScreenJob &j, Capture &from, quint32 to, quint16 port)
+static Job::End send_screen(const std::shared_ptr<ScreenJob> &job, Capture &from, quint32 to, quint16 port)
 {
+    ScreenJob &j = *job;
+    Mirror mirror;
     int fd = reach(j, to, port);
     if (fd < 0) return Job::Broken;
     quick(fd);
@@ -152,7 +192,7 @@ static Job::End send_screen(ScreenJob &j, Capture &from, quint32 to, quint16 por
     while (!j.stop && !out.dead && ok) {
         qint64 now = ticks() - start;
         if (double(now) < due) { QThread::usleep(ulong(qMin(due - double(now), 8.) * 1000)); continue; }
-        if (from.take(frame, have && !fresh ? 40 : fresh ? 0 : 100)) have = fresh = true, polish = 0, moved = ticks();
+        if (from.take(frame, have && !fresh ? 40 : fresh ? 0 : 100)) have = fresh = true, polish = 0, moved = ticks(), mirror.show(job, frame.p);
         now = ticks();
         if (now - judged >= 500) {
             j.kbit = int(sum * 8 / (now - judged)), j.rate = int(count * 1000 / (now - judged));
@@ -299,8 +339,10 @@ private:
         if (!which && s.falls >= 2) s.lane = 1, s.falls = 0, s.at = now, s.pace.other(1200, Pace(720, 30).most);
     }
 };
-static Job::End send_crowd(ScreenJob &j, Capture &from, Crowd &crowd)
+static Job::End send_crowd(const std::shared_ptr<ScreenJob> &job, Capture &from, Crowd &crowd)
 {
+    ScreenJob &j = *job;
+    Mirror mirror;
     std::mutex lock; // of the list, for the thread of the sound
     std::vector<std::unique_ptr<Seat>> seats;
     j.sound.send_to([&](const uint8_t *b, int n) { std::lock_guard<std::mutex> g(lock); for (auto &s : seats) if (s->ready) s->out.sound(b, n); });
@@ -334,7 +376,7 @@ static Job::End send_crowd(ScreenJob &j, Capture &from, Crowd &crowd)
         double due = light ? qMin(full.due, light->due) : full.due;
         if (!ready || double(now) >= due) {
             if (from.take(frame, ready ? 0 : 100)) {
-                have = full.fresh = true, full.polish = 0, moved = ticks();
+                have = full.fresh = true, full.polish = 0, moved = ticks(), mirror.show(job, frame.p);
                 if (light) light->fresh = true, light->polish = 0;
             }
         }
@@ -380,9 +422,7 @@ static Job::End watch_screen(const std::shared_ptr<ScreenJob> &job, int door, qu
         if (spare.isNull() || !dec.draw(spare.bits(), int(spare.bytesPerLine()), w, h)) return;
         drawn = QSize(j.view_w, j.view_h), j.w = dec.width(), j.h = dec.height();
         { std::lock_guard<std::mutex> g(j.lock); j.image.swap(spare); }
-        if (!j.told.exchange(true)) QMetaObject::invokeMethod(qApp, [w = std::weak_ptr<ScreenJob>(job)] {
-            if (auto k = w.lock()) { k->told = false; if (k->view) k->view->update(); }
-        }, Qt::QueuedConnection);
+        j.tell(job);
     };
     for (second.start(); !j.stop;) {
         char head[5];
@@ -437,108 +477,6 @@ public:
 };
 
 static QString minutes(qint64 s) { return s < 3600 ? QString("%1:%2").arg(s / 60, 2, 10, QChar('0')).arg(s % 60, 2, 10, QChar('0')) : QString("%1:%2:%3").arg(s / 3600).arg(s / 60 % 60, 2, 10, QChar('0')).arg(s % 60, 2, 10, QChar('0')); }
-
-// The screen of the friend, in a window of its own.
-class ScreenView : public QWidget {
-public:
-    std::shared_ptr<ScreenJob> j;
-    std::function<void()> bye; // the person closed it
-    QString who, note;
-    QWidget *bar = new QWidget(this);
-    Glyph *speaker = new Glyph(Glyph::Speaker, {}), *full = new Glyph(Glyph::Full, {}), *leave = new Glyph(Glyph::Close, T("Stop watching", "Parar de assistir"));
-    QSlider *level = new QSlider(Qt::Horizontal);
-    QLabel *info = label("", look::soft, .92);
-    QTimer hide_bar, clock;
-    Awake awake;
-    bool muted = false, ended = false;
-    static QSettings &file() { static QSettings f("elo", "elo"); return f; }
-    ScreenView(std::shared_ptr<ScreenJob> job, const QString &name, bool sound) : j(std::move(job)), who(name), note(T("Connecting…", "Conectando…"))
-    {
-        setAttribute(Qt::WA_DeleteOnClose), setAttribute(Qt::WA_OpaquePaintEvent), setMouseTracking(true);
-#ifndef Q_OS_WIN
-        setWindowIcon(QIcon::fromTheme("elo-vpn"));
-#endif
-        setWindowTitle(T("Screen of ", "Tela de ") + who), setMinimumSize(320, 200), resize(1120, 660);
-        auto *h = new QHBoxLayout(bar);
-        bar->setObjectName("over"), bar->setAttribute(Qt::WA_StyledBackground), bar->setStyleSheet("QWidget#over { background: rgba(24,25,28,225); border-radius: 12px; }");
-        h->setContentsMargins(10, 5, 8, 5), h->setSpacing(6);
-        info->setWordWrap(false), h->addWidget(speaker), h->addWidget(level), h->addSpacing(6), h->addWidget(info), h->addStretch(), h->addWidget(full), h->addWidget(leave);
-        level->setFixedWidth(110), level->setRange(0, 100), level->setValue(qBound(0, file().value("screen/volume", 100).toInt(), 100)), level->setAccessibleName("Volume");
-        speaker->setCheckable(true), speaker->setVisible(sound), level->setVisible(sound);
-        for (QWidget *w : {static_cast<QWidget *>(speaker), static_cast<QWidget *>(full), static_cast<QWidget *>(leave), static_cast<QWidget *>(level)}) w->setFocusPolicy(Qt::NoFocus);
-        setFocusPolicy(Qt::StrongFocus);
-        connect(level, &QSlider::valueChanged, this, [this](int n) { file().setValue("screen/volume", n), muted = false, sounds(); });
-        connect(speaker, &QAbstractButton::clicked, this, [this](bool on) { muted = on, sounds(); });
-        connect(full, &QAbstractButton::clicked, this, &ScreenView::flip);
-        connect(leave, &QAbstractButton::clicked, this, &QWidget::close);
-        hide_bar.setSingleShot(true), hide_bar.setInterval(2600);
-        connect(&hide_bar, &QTimer::timeout, this, [this] { if (bar->underMouse() && isActiveWindow()) return hide_bar.start(); bar->hide(); if (isFullScreen()) setCursor(Qt::BlankCursor); });
-        connect(&clock, &QTimer::timeout, this, &ScreenView::fill);
-        clock.start(1000), j->view = this, sounds(), names(), fill(), wake();
-    }
-    ~ScreenView() override { j->stop = true; if (bye) bye(); }
-    void sounds()
-    {
-        j->sound.volume = muted ? 0 : level->value();
-        speaker->setChecked(muted || !level->value()), speaker->setToolTip(speaker->isChecked() ? T("Turn the sound on", "Ligar o som") : T("Mute", "Silenciar")), speaker->setAccessibleName(speaker->toolTip());
-    }
-    void names() { full->setToolTip(isFullScreen() ? T("Leave full screen", "Sair da tela cheia") : T("Full screen", "Tela cheia")), full->setAccessibleName(full->toolTip()); }
-    void fill()
-    {
-        QString t;
-        if (j->w) t = QString("%1 × %2").arg(j->w.load()).arg(j->h.load()) + (j->rate ? QString("  ·  %1 fps").arg(j->rate.load()) : QString()) + (j->kbit >= 100 ? QString("  ·  %1 Mbit/s").arg(j->kbit / 1000., 0, 'f', 1) : QString());
-        info->setText(t), place();
-    }
-    void over() // it ended on the other side
-    {
-        if (ended) return;
-        ended = true, note = T("The sharing ended", "O compartilhamento terminou"), clock.stop(), bar->hide();
-        { std::lock_guard<std::mutex> g(j->lock); j->image = QImage(); }
-        update(), QTimer::singleShot(1500, this, &QWidget::close);
-    }
-    void flip()
-    {
-        isFullScreen() ? showNormal() : showFullScreen();
-        names(), wake();
-    }
-    void wake() { if (!ended) unsetCursor(), bar->show(), place(), hide_bar.start(); }
-    void place()
-    {
-        int w = qMin(width() - 24, qMax(bar->sizeHint().width() + 24, 340));
-        bar->setGeometry((width() - w) / 2, height() - bar->sizeHint().height() - 14, w, bar->sizeHint().height());
-    }
-    void resizeEvent(QResizeEvent *) override
-    {
-        qreal k = devicePixelRatioF();
-        j->view_w = qMax(2, int(std::lround(width() * k))), j->view_h = qMax(2, int(std::lround(height() * k))), place();
-    }
-    void changeEvent(QEvent *e) override { if (e->type() == QEvent::WindowStateChange) names(); QWidget::changeEvent(e); }
-    void mouseMoveEvent(QMouseEvent *) override { wake(); }
-    void mouseDoubleClickEvent(QMouseEvent *e) override { if (e->button() == Qt::LeftButton) flip(); }
-    void keyPressEvent(QKeyEvent *e) override
-    {
-        if (e->key() == Qt::Key_Escape && isFullScreen()) flip();
-        else if (e->key() == Qt::Key_F11 || e->key() == Qt::Key_F) flip();
-        else if (e->key() == Qt::Key_M && !speaker->isHidden()) speaker->click(), wake();
-        else QWidget::keyPressEvent(e);
-    }
-    void paintEvent(QPaintEvent *) override
-    {
-        QPainter g(this);
-        g.fillRect(rect(), Qt::black);
-        std::lock_guard<std::mutex> l(j->lock);
-        if (j->image.isNull()) {
-            g.setPen(look::soft), g.setFont(sized(font(), 1.1)), g.drawText(rect(), Qt::AlignCenter, note);
-            return;
-        }
-        qreal k = devicePixelRatioF();
-        int w, h, vw = int(std::lround(width() * k)), vh = int(std::lround(height() * k));
-        fit_picture(j->image.width(), j->image.height(), vw, vh, w, h);
-        if (std::abs(w - j->image.width()) < 4) w = j->image.width(), h = j->image.height(); // point by point
-        else g.setRenderHint(QPainter::SmoothPixmapTransform);                               // until the next one comes in the new size
-        g.drawImage(QRectF(std::floor((vw - w) / 2.) / k, std::floor((vh - h) / 2.) / k, w / k, h / k), j->image);
-    }
-};
 
 // What to show, how, and with which sound.
 class ShareDialog : public QDialog {
