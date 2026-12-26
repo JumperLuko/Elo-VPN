@@ -1,7 +1,7 @@
 """The tray on a private session bus, with a made up panel and service."""
 import json, os, signal, subprocess as sp, sys, time
-D = sys.argv[1]; env = dict(os.environ, ELO_SOCK=f'{D}/t.sock', ELO_WINDOW='/bin/sleep-not-here', HOME=D, XDG_CONFIG_HOME=f'{D}/cfg', XDG_RUNTIME_DIR=D, LANG=sys.argv[2])
-os.makedirs(f'{D}/cfg', exist_ok=True); here = os.path.dirname(os.path.abspath(__file__))
+D = sys.argv[1]; env = dict(os.environ, ELO_SOCK=f'{D}/t.sock', ELO_WINDOW=f'{D}/window', HOME=D, XDG_CONFIG_HOME=f'{D}/cfg', XDG_RUNTIME_DIR=D, LANG=sys.argv[2])
+os.makedirs(f'{D}/cfg', exist_ok=True); open(f'{D}/window', 'w').write(f'#!/bin/sh\necho "$@" >>{D}/window.log\n[ "$2" != ringing ] || exec sleep 31.5\n'); os.chmod(f'{D}/window', 0o755); open(f'{D}/window.log', 'w').close(); here = os.path.dirname(os.path.abspath(__file__))
 log = open(f'{D}/svc.log', 'w+'); svc = sp.Popen([sys.executable, f'{here}/fake_service.py', f'{D}/t.sock', 'full'], stdout=log)
 time.sleep(.5); tray = sp.Popen([f'{here}/../build/elo', '--tray'], env=env); time.sleep(.6)
 bad = 0
@@ -34,6 +34,10 @@ def say(l): k.sendall(b'! ' + l.encode() + b'\n'); time.sleep(.4); nl.seek(0); r
 r = say('msg a1b2c3d4\tBob\toi <b>tudo</b> & bem? \U0001f604'); ok('message shows, without its markup', len(r) == 1 and r[0][3:5] == ('Bob', 'oi &lt;b&gt;tudo&lt;/b&gt; &amp; bem? \U0001f604'), r[-1:])
 r = say('msg a1b2c3d4\tBob\toutra'); ok('the next one takes its place', r[-1][1] == 41, r[-1][1]); r = say('file 51b2c3d4\tCarol\tmapa.zip'); ok('a file of somebody else, apart', r[-1][1] == 0 and 'mapa.zip' in r[-1][4], r[-1][4])
 r = say('ring 51b2c3d4\tCarol'); ok('voice call at the tray', r[-1][3] == 'Carol' and ('voice call' in r[-1][4] or 'Chamada de voz' in r[-1][4]))
+ring = lambda: sp.run(['pgrep', '-fx', 'sleep 31.5'], capture_output=True).returncode == 0
+played = lambda: open(f'{D}/window.log').read().split('\n'); ok('it plays the sounds, and tells the desktop to play none', played().count('--play message') == 3 and played().count('--play ringing') == 1 and all(x[6].get('suppress-sound') for x in r), played())
+ok('rings until somebody answers', ring()); say('hush'); ok('and then no more', not ring())
+r = say('screen a1b2c3d4\tBob\tscreen sound'); ok('a screen to watch', 'screen' in r[-1][4] or 'tela' in r[-1][4], r[-1][4])
 r = say('msg a1b2c3d4\tBob\tclica'); log.seek(0); ok('a click asks for that chat', 'show a1b2c3d4' in log.read()); note.terminate(); k.close()
 mem = {l.split(':')[0]: int(l.split()[1]) for l in open(f'/proc/{tray.pid}/smaps_rollup') if 'kB' in l}; print('INFO tray memory', mem['Rss'], 'kB')
 svc.terminate(); svc.wait(); time.sleep(.3); ok('service gone', prop('IconName') == 'elo-vpn-off-symbolic'); 

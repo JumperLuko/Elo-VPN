@@ -25,23 +25,38 @@ TRAY_LDFLAGS = -nostdlib -static -no-pie -Wl,--gc-sections -Wl,--build-id=none \
 endif
 
 # The window needs Qt 6 Widgets; without it the rest is still built.
-QT_CFLAGS := $(shell pkg-config --cflags Qt6Widgets 2>/dev/null)
-QT_LIBS := $(shell pkg-config --libs Qt6Widgets 2>/dev/null)
+QT_CFLAGS := $(shell pkg-config --cflags Qt6Widgets Qt6DBus 2>/dev/null)
+QT_LIBS := $(shell pkg-config --libs Qt6Widgets Qt6DBus 2>/dev/null)
+PW_CFLAGS := $(shell pkg-config --cflags libpipewire-0.3 2>/dev/null)
+PW_LIBS := $(shell pkg-config --libs libpipewire-0.3 2>/dev/null)
 MOC := $(firstword $(wildcard $(shell pkg-config --variable=libexecdir Qt6Core 2>/dev/null)/moc /usr/lib/qt6/moc /usr/lib/qt6/libexec/moc /usr/lib64/qt6/libexec/moc))
 
-AUDIO = build/audio.o
-SOUND_LIBS = -lopus -ldl -pthread -Wl,--gc-sections
+# The sound, and the screen: the parts of the window that are compiled apart.
+AUDIO = build/audio.o build/video.o build/capture.o build/video/libelovideo.a
+SOUND_LIBS = -lopus $(PW_LIBS) -ldl -pthread -Wl,--gc-sections
+UI = src/window.cpp src/voice_ui.h src/audio.h src/capture.h src/video.h src/chat_ui.h src/screen_ui.h src/photo_ui.h src/elo.h build/window.moc
+PART = $(CXX) $(CPPFLAGS) -O2 $(CXXFLAGS) -std=c++17 -fPIC -ffunction-sections -fdata-sections -Ibuild -Ibuild/video/include
+build/video/libelovideo.a: packaging/video.sh
+	packaging/video.sh
+	@touch $@
+build/video.o: src/video.cpp src/video.h src/capture.h build/video/libelovideo.a
+	$(PART) $(WARN) $(QT_CFLAGS) -c $< -o $@
+build/capture_linux.moc: src/capture_linux.cpp
+	@mkdir -p build
+	$(MOC) $< -o $@
+build/capture.o: src/capture_linux.cpp src/capture.h src/audio.h src/video.h build/capture_linux.moc
+	$(PART) $(WARN) $(QT_CFLAGS) $(PW_CFLAGS) -c $< -o $@
 build/miniaudio.h: packaging/audio.sh
 	packaging/audio.sh
 	@touch $@
-build/audio.o: src/audio.cpp src/audio.h src/elo.h build/miniaudio.h
-	$(CXX) $(CPPFLAGS) -O2 $(CXXFLAGS) -std=c++17 -fPIC -ffunction-sections -fdata-sections -Ibuild -c $< -o $@
+build/audio.o: src/audio.cpp src/audio.h src/elo.h build/miniaudio.h assets/sounds/message.opus assets/sounds/calling.opus assets/sounds/ringing.opus
+	$(PART) -DELO_ASSETS='"$(CURDIR)/assets"' -c $< -o $@
 .DEFAULT_GOAL := all
 all: build/elod build/elo $(if $(QT_LIBS),build/elo-window)
-build/window.moc: src/window.cpp src/chat_ui.h src/photo_ui.h
+build/window.moc: src/window.cpp
 	@mkdir -p build
 	$(MOC) $< -o $@
-build/elo-window: src/window.cpp $(AUDIO) src/voice_ui.h src/audio.h src/chat_ui.h src/photo_ui.h src/elo.h build/window.moc
+build/elo-window: src/window.cpp $(AUDIO) $(UI)
 	$(CXX) $(CPPFLAGS) -O2 $(CXXFLAGS) -std=c++17 -fPIC $(WARN) -Ibuild $(QT_CFLAGS) -o $@ $< $(LDFLAGS) $(QT_LIBS) $(AUDIO) $(SOUND_LIBS) -s
 build/elo: src/elo.c src/rt.h src/dbus.h
 	@mkdir -p build
@@ -55,24 +70,28 @@ USER_FLAGS ?= -O2
 build/elod-user: $(USER) src/elo.h src/voice.h src/chat.h src/os.h src/wg.h src/filter.h src/tunnel.h src/thread.h
 	@mkdir -p build
 	$(CC) -D_GNU_SOURCE -DUSER_NET -std=gnu11 $(WARN) $(USER_FLAGS) -o $@ $(USER) -lpthread
-build/t_window: tests/t_window.cpp $(AUDIO) src/voice_ui.h src/audio.h src/window.cpp src/chat_ui.h src/photo_ui.h build/window.moc
+build/t_window: tests/t_window.cpp $(AUDIO) $(UI)
 	$(CXX) -O1 -g -fsanitize=address,undefined -std=c++17 -fPIC -Ibuild $(QT_CFLAGS) -o $@ $< $(QT_LIBS) $(AUDIO) $(SOUND_LIBS) $(shell pkg-config --cflags --libs Qt6Test)
-build/t_voice: tests/t_voice.cpp $(AUDIO) src/voice_ui.h src/audio.h src/window.cpp src/chat_ui.h src/photo_ui.h build/window.moc
+build/t_voice: tests/t_voice.cpp $(AUDIO) $(UI)
 	$(CXX) -O1 -g -fsanitize=address,undefined -std=c++17 -fPIC -Ibuild $(QT_CFLAGS) -o $@ $< $(QT_LIBS) $(AUDIO) $(SOUND_LIBS) $(shell pkg-config --cflags --libs Qt6Test)
-build/t_chat: tests/t_chat.cpp $(AUDIO) src/voice_ui.h src/audio.h src/window.cpp src/chat_ui.h src/photo_ui.h build/window.moc
+build/t_chat: tests/t_chat.cpp $(AUDIO) $(UI)
 	$(CXX) -O1 -g -fsanitize=address,undefined -std=c++17 -fPIC -Ibuild $(QT_CFLAGS) -o $@ $< $(QT_LIBS) $(AUDIO) $(SOUND_LIBS) $(shell pkg-config --cflags --libs Qt6Test)
+build/t_screen: tests/t_screen.cpp $(AUDIO) $(UI)
+	$(CXX) -O1 -g -fsanitize=address,undefined -std=c++17 -fPIC -Ibuild $(QT_CFLAGS) -o $@ $< $(QT_LIBS) $(filter-out build/capture.o,$(AUDIO)) $(SOUND_LIBS) $(shell pkg-config --cflags --libs Qt6Test)
+build/t_capture: tests/t_capture.cpp $(AUDIO)
+	$(CXX) -O1 -g -std=c++17 -fPIC -Ibuild $(QT_CFLAGS) -o $@ $< $(AUDIO) $(QT_LIBS) $(SOUND_LIBS)
 build/fuzz_chat: tests/fuzz_chat.c src/chat.c src/chat.h src/code.c
 	$(CC) -g -O1 -D_GNU_SOURCE $(WARN) -fsanitize=address,undefined -fno-sanitize-recover=all -o $@ tests/fuzz_chat.c src/chat.c src/code.c vendor/monocypher.c
 build/t_wg: tests/t_wg.c src/wg.c src/filter.c src/code.c src/wg.h src/filter.h
 	@mkdir -p build
 	$(CC) -g -O1 $(WARN) -fsanitize=address,undefined -o $@ tests/t_wg.c src/wg.c src/filter.c src/code.c vendor/monocypher.c
-check: build/elod build/elod-user build/t_window build/t_chat build/t_voice build/fuzz_chat build/t_wg
+check: build/elod build/elod-user build/t_window build/t_chat build/t_voice build/t_screen build/fuzz_chat build/t_wg
 	build/fuzz_chat
 	build/t_wg
 	tests/run.sh $(CURDIR)/build/elod "both easy" "8 s apart" "ipv6 both" "ipv6 one side" "blocked, tcp" "blocked one side" "both hard"
 	# Rewriting ports with nftables requires real root. Test the Windows engine here and the kernel in tests/root.sh.
 	USER_NET=ab tests/run.sh $(CURDIR)/build/elod "hard nat A" "hard nat B"
-	LAB=lab2.py tests/run.sh $(CURDIR)/build/elod voice voices photo chat crowd lossy inside6 firewall return again rejoin net two_nets reach fraud window talk router pcp
+	LAB=lab2.py tests/run.sh $(CURDIR)/build/elod voice voices photo screen slow chat crowd lossy inside6 firewall return again rejoin net two_nets reach fraud window talk router pcp
 clean:
 	rm -rf build
 .PHONY: all check clean
@@ -93,4 +112,5 @@ install: all
 	for i in elo-vpn elo-vpn-off-symbolic elo-vpn-on-symbolic elo-vpn-up-symbolic; do install -Dm644 assets/icons/$$i.svg $(SHARE)/icons/hicolor/scalable/apps/$$i.svg; done
 	install -Dm644 LICENSE $(SHARE)/licenses/elo/LICENSE
 	install -Dm644 vendor/LICENCE.md $(SHARE)/licenses/elo/MONOCYPHER
+	if [ -f build/video/LICENSE.libvpx ]; then install -m644 build/video/LICENSE.libvpx build/video/LICENSE.libyuv $(SHARE)/licenses/elo/; fi
 .PHONY: install

@@ -9,6 +9,7 @@
  *   'C' key[8] type data    needs an answer, comes again until it gets one
  *        'T' text
  *        'O' size[8] name          a file is offered; its key is the key above
+ *        'S' what                  the screen is offered in the same way (since 0.10.0)
  *        'A' offer[8] port[2] token[16]   accepted: call this port, say this
  *        'X' offer[8] 'r' or 'c'   refused, cancelled
  *   'c' key[8]              the answer
@@ -21,10 +22,11 @@
 #define CHAT_TEXT 1000   /* bytes of one message */
 #define CHAT_NAME 200    /* of the name of a file */
 #define CHAT_CLIENTS 8
+enum { SHARE_WINDOW = 1, SHARE_SOUND = 2 }; /* WHAT: one window and not the whole screen; with sound */
 
 /* from the tunnel: n bytes that start with 'C' or 'c' */
 void chat_in(const uint8_t id[4], const char *name, const uint8_t *b, int n);
-/* say TEXT | offer KEY SIZE NAME | take KEY PORT TOKEN | drop KEY | filed KEY 0|1;
+/* say TEXT | offer KEY SIZE NAME | share KEY WHAT | take KEY PORT TOKEN | drop KEY | filed KEY 0|1;
  * returns what is wrong, or 0 */
 const char *chat_command(int client, const char *what, const uint8_t id[4], const char *name, char *arg);
 void chat_reading(int client, const uint8_t *id);  /* what is in front of the person; 0 nothing */

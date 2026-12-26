@@ -89,7 +89,7 @@ struct peer {
     char ver[16];        /* the Elo of the friend, as it says; empty before 0.5.0 */
     int in6;             /* and whether it has the IPv6 address of the network */
     int chat, lists;     /* and whether it has the chat, and tells what it has (0.7.0) */
-    int voice;
+    int voice, screen;   /* calls (0.9.0), and the screen (0.10.0) */
     uint8_t last_call[8];
     int64_t last_call_until, ring_at;
     int admitted, photos; /* at least one shared network, photo support */
@@ -1368,12 +1368,12 @@ static void photo_tick(struct peer *p)
  * it can get lost on the way: it is asked for until an answer shows that there
  * is nothing left to tell.
  *   'F' features how nets (id[8] version[4])... (member[4] stamp[4])... */
-enum { CHAT = 1, PHOTOS = 2, PHOTO_ID = 4, VOICE = 8 };
+enum { CHAT = 1, PHOTOS = 2, PHOTO_ID = 4, VOICE = 8, SCREEN = 16 };
 enum { ASK = 1, MORE = 2 }; /* answer me; I just sent you something, ask again */
 static void about(struct peer *p, int how)
 {
     char v[] = "V?" ELO_VERSION;
-    uint8_t b[1150 + 16] = {'F', CHAT | PHOTOS | VOICE, (uint8_t)how};
+    uint8_t b[1150 + 16] = {'F', CHAT | PHOTOS | VOICE | SCREEN, (uint8_t)how};
     int n = 4;
     v[1] = in6_on ? '6' : '4';
     ctl_send(p, v, sizeof v - 1);
@@ -1404,6 +1404,7 @@ static void on_about(struct peer *p, const uint8_t *b, int n)
     uint8_t seen[MAX_PEERS / 8 + 1] = {0};
     if (p->chat != (b[0] & CHAT)) p->chat = b[0] & CHAT, dirty = 1;
     if (p->voice != (b[0] & VOICE)) p->voice = b[0] & VOICE, dirty = 1;
+    if (p->screen != (b[0] & SCREEN)) p->screen = b[0] & SCREEN, dirty = 1;
     int first = !p->photos && (b[0] & PHOTOS), changed = 0;
     p->photos = b[0] & PHOTOS;
     if (!p->photos) photo_forget(p), p->sending = 0;
@@ -2153,6 +2154,10 @@ static void net_down(void)
 #endif
     is_on = ready = in6_on = 0, have_card = 0, dirty = 1;
 }
+#ifdef _WIN32
+static int64_t up_since;
+static int card_tries;
+#endif
 static int net_up(void)
 {
     int r;
@@ -2186,6 +2191,9 @@ static int net_up(void)
     in6_on = !r;
     if (r) say("no IPv6 inside the network: %s", sys_error(r));
     is_on = 1;
+#ifdef _WIN32
+    up_since = mono();
+#endif
 #ifdef USER_NET
     watch_fd(tun_news(), T_TUNNEL, 0, 0);
 #else
@@ -2333,7 +2341,7 @@ static char *status(void)
         for (int k = 0; k < p->card.n; k++) if (p->card.c[k].kind == K_V6) net6 = 1;
         ADD(",\"ip6\":\"%s\",\"ver\":\"%s\",\"net6\":%s,\"nat\":\"%s\",\"shake\":%lld", p->in6 ? ip6s(p->id) : "", p->ver, net6 ? "true" : "false",
             !p->card.n ? "" : p->card.flags & F_NOUDP ? "noudp" : p->card.flags & F_HARD ? "hard" : "easy", up && p->w_hs ? (long long)(wall() / 1000 - p->w_hs) : -1LL);
-        ADD(",\"voice\":%s", p->admitted && p->voice ? "true" : "false");
+        ADD(",\"voice\":%s,\"screen\":%s", p->admitted && p->voice ? "true" : "false", p->chat && p->screen ? "true" : "false");
         ADD(",\"chat\":%s,\"unread\":%d", p->chat ? "true" : "false", chat_unread(p->id));
         ADD(",\"mac\":\"%02x:%02x:%02x:%02x:%02x:%02x\",\"key\":\"", p->mac[0], p->mac[1], p->mac[2], p->mac[3], p->mac[4], p->mac[5]);
         for (int k = 0; k < 32; k++) ADD("%02x", p->card.pub[k]);
@@ -2441,16 +2449,17 @@ int chat_send(const uint8_t id[4], const void *b, size_t n)
     }
     return -1;
 }
-/* "WHO TEXT", for say, offer, take, drop and filed */
+/* "WHO TEXT", for say, offer, share, take, drop and filed */
 static const char *chat_order(struct client *c, const char *what, char *arg)
 {
     char *rest = strchr(arg, ' ');
     if (rest) *rest++ = 0;
     struct peer *p = peer_find(arg);
     if (!p) return "unknown";
-    int asks = !strcmp(what, "say") || !strcmp(what, "offer") || !strcmp(what, "take");
+    int share = !strcmp(what, "share"), asks = share || !strcmp(what, "say") || !strcmp(what, "offer") || !strcmp(what, "take");
     if (asks && p->state != S_UP) return "not_up";
     if (asks && !p->chat) return "no_chat";
+    if (share && !p->screen) return "no_screen";
     return chat_command((int)(c - clients), what, p->id, p->card.name, rest ? rest : arg + strlen(arg));
 }
 /* the person clicked the notice of a message: the chat of that friend comes up */
@@ -2638,7 +2647,7 @@ static void command(struct client *c, char *l)
             firewall();
         }
         if (!err) save_state();
-    } else if (!strcmp(l, "say") || !strcmp(l, "offer") || !strcmp(l, "take") || !strcmp(l, "drop") || !strcmp(l, "filed")) {
+    } else if (!strcmp(l, "say") || !strcmp(l, "offer") || !strcmp(l, "share") || !strcmp(l, "take") || !strcmp(l, "drop") || !strcmp(l, "filed")) {
         err = chat_order(c, l, arg);
         if (!err) {
             client_send(c, "ok\n");
@@ -2995,9 +3004,14 @@ int main(int argc, char **argv)
             case T_TCP: on_tcp((int)a, ev[k].events); break;
 #ifdef _WIN32
             case T_NL:
-                if (a && is_on) { /* disabled or removed by somebody */
+                if (a && is_on) {
+                    /* Right after the start this is Windows, still taking the card of
+                     * before away: make it again. Later somebody disabled or removed it. */
+                    int early = now - up_since < 30000, again = early && card_tries++ < 3;
                     snprintf(run_error, sizeof run_error, "the network card of Elo was removed");
-                    say("%s", run_error), net_down();
+                    say("%s%s", run_error, again ? ", once more" : ""), net_down();
+                    if (!early) card_tries = 0;
+                    if (again) usleep(500000), net_up();
                 } else if (!net_check) net_check = now + 1500;
                 break;
             case T_SIG: quitting = 1; break;

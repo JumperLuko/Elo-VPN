@@ -94,12 +94,13 @@ struct Job {
 static constexpr int Piece = 1 << 20, Patience = 45000;
 
 // All of it, or false: the other side is gone, silent for too long, or it was cancelled.
-static bool move_all(int fd, char *b, qint64 n, bool out, const Job &j)
+static bool move_all(int fd, char *b, qint64 n, bool out, const Job &j, int patience = Patience, Job::End *closed = nullptr)
 {
     QElapsedTimer quiet;
     for (quiet.start(); n > 0;) {
         qint64 k = out ? give(fd, b, n) : take(fd, b, n);
-        if (k < 0 && later() && !j.stop && quiet.elapsed() < Patience) continue;
+        if (k < 0 && later() && !j.stop && quiet.elapsed() < patience) continue;
+        if (!k && closed) *closed = Job::Fine; // the other side said goodbye
         if (j.stop || k <= 0) return false;
         b += k, n -= k, quiet.restart();
     }
@@ -129,7 +130,8 @@ static void from_outside(const QString &path)
     Q_UNUSED(path);
 #endif
 }
-static Job::End receive_file(Job &j, int door, quint32 from)
+// The window of the friend, and nobody else, comes in: it knows the password.
+static int let_in(Job &j, int door, quint32 from)
 {
     int fd = -1;
     QElapsedTimer t;
@@ -140,6 +142,23 @@ static Job::End receive_file(Job &j, int door, quint32 from)
         if (a.sin_addr.s_addr != from || !move_all(fd, said, sizeof said, false, j) || memcmp(said, j.token.constData(), sizeof said)) hang_up(fd), fd = -1;
     }
     hang_up(door);
+    return fd;
+}
+static int reach(Job &j, quint32 to, quint16 port)
+{
+    sockaddr_in a{};
+    a.sin_family = AF_INET, a.sin_addr.s_addr = to, a.sin_port = htons(port);
+    int fd = -1;
+    for (int n = 0; fd < 0 && n < 20 && !j.stop; n++) {
+        fd = new_socket();
+        if (call(fd, a)) break;
+        hang_up(fd), fd = -1, QThread::msleep(300);
+    }
+    return fd;
+}
+static Job::End receive_file(Job &j, int door, quint32 from)
+{
+    int fd = let_in(j, door, from);
     if (fd < 0) return Job::Broken;
     QFile f(j.path + ".part");
     for (int n = 2; f.exists() && n < 1000; n++) f.setFileName(j.path + QString(".%1.part").arg(n));
@@ -176,14 +195,7 @@ static Job::End send_file(Job &j, quint32 to, quint16 port)
     QFile f(j.path);
     if (!f.open(QIODevice::ReadOnly)) return Job::NoRead;
     if (f.size() != j.size) return Job::Changed;
-    sockaddr_in a{};
-    a.sin_family = AF_INET, a.sin_addr.s_addr = to, a.sin_port = htons(port);
-    int fd = -1;
-    for (int n = 0; fd < 0 && n < 20 && !j.stop; n++) {
-        fd = new_socket();
-        if (call(fd, a)) break;
-        hang_up(fd), fd = -1, QThread::msleep(300);
-    }
+    int fd = reach(j, to, port);
     if (fd < 0) return Job::Broken;
     Job::End r = move_all(fd, j.token.data(), j.token.size(), true, j) ? Job::Fine : Job::Broken;
     std::unique_ptr<char[]> b(new char[Piece]);
@@ -201,15 +213,20 @@ static Job::End send_file(Job &j, quint32 to, quint16 port)
     return r;
 }
 
+#include "screen_ui.h"
+
 struct Item {
-    QString key, text, file, state, why;
+    QString key, text, file, screen, state, why;
     bool mine = false;
     qint64 at = 0, size = 0;
     std::shared_ptr<Job> job;
     QElapsedTimer clock;
     qint64 last = 0;
     double speed = 0;
-    bool open() const { return !file.isEmpty() && (state == "wait" || state == "going"); }
+    QElapsedTimer began;     // the screen
+    qint64 lasted = -1;      // seconds, once it ended
+    bool said() const { return file.isEmpty() && screen.isEmpty(); } // a message
+    bool open() const { return !said() && (state == "wait" || state == "going"); }
 };
 using ItemP = std::shared_ptr<Item>;
 
@@ -308,10 +325,12 @@ public:
         g.setRenderHint(QPainter::Antialiasing), g.translate(30, 30);
         g.setPen(Qt::NoPen), g.setBrush(i->mine ? QColor(0x4a, 0x4e, 0x58) : look::raised), g.drawEllipse(QPointF(0, 0), 17, 17);
         g.setBrush(Qt::NoBrush), g.setPen(QPen(look::text, 1.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        if (!i->screen.isEmpty()) return Glyph::monitor(g);
         g.drawPolygon(QPolygonF{{-5.5, -7.5}, {1.5, -7.5}, {5.5, -3.5}, {5.5, 7.5}, {-5.5, 7.5}}), g.drawPolyline(QPolygonF{{1.5, -7.5}, {1.5, -3.5}, {5.5, -3.5}});
     }
     void fill() override
     {
+        if (!i->screen.isEmpty()) return fill_screen();
         const QString &st = i->state;
         QString z = bytes_of(double(i->size)), t;
         bool going = st == "going", there = going && i->job;
@@ -334,12 +353,27 @@ public:
         no->setText(st == "wait" && !i->mine ? T("Refuse", "Recusar") : T("Cancel", "Cancelar")), no->setVisible(st == "wait" || going);
         if (parentWidget()) fit(most_);
     }
+    void fill_screen()
+    {
+        const QString &st = i->state;
+        bool wait = st == "wait", going = st == "going";
+        QString t = wait ? (i->mine ? T("waiting for the yes", "esperando aceitar") : T("wants to show you", "quer mostrar para você")) + (i->screen.contains("sound") ? T(", with sound", ", com som") : QString())
+                  : going ? (i->mine ? T("live", "ao vivo") : T("watching", "assistindo"))
+                  : st == "refused" ? (i->mine ? T("refused", "recusado") : T("you refused", "você recusou"))
+                  : st == "failed" ? T("the connection was lost", "a conexão caiu") : T("ended", "terminou");
+        if (!wait && !going && i->lasted >= 0) t += "  ·  " + minutes(i->lasted);
+        sub->setText(t), tint(sub, st == "failed" ? look::trouble : look::soft), bar->hide();
+        yes->setText(T("Watch", "Assistir")), yes->setVisible(wait && !i->mine);
+        no->setText(going ? T("Stop", "Parar") : i->mine ? T("Cancel", "Cancelar") : T("Refuse", "Recusar")), no->setVisible(wait || going);
+        if (parentWidget()) fit(most_);
+    }
+    QString named() const { return i->screen.isEmpty() ? i->file : i->screen.startsWith("window") ? T("Window", "Janela") : T("Screen", "Tela"); }
     int most_ = 300;
     void fit(int most) override
     {
         most_ = most;
         int w = qMin(most, 310);
-        name->setText(name->fontMetrics().elidedText(i->file, Qt::ElideMiddle, w - 72));
+        name->setText(name->fontMetrics().elidedText(named(), Qt::ElideMiddle, w - 72));
         layout()->invalidate(), layout()->activate();
         setFixedSize(w, layout()->hasHeightForWidth() ? layout()->totalHeightForWidth(w) : layout()->sizeHint().height());
     }
@@ -438,7 +472,7 @@ public:
     void no_window() { closed = true, leave(); }
     bool busy() const
     {
-        if (voice->busy()) return true;
+        if (voice->busy() || mine) return true;
         for (const auto &l : all) for (const ItemP &i : l) if (i->open() && (i->mine || i->job)) return true;
         return false;
     }
@@ -449,7 +483,23 @@ public:
     void accept(const QString &peer, const ItemP &i, QWidget *over, std::function<void(QString)> bad);
     void start(const QString &peer, const ItemP &i, const QString &path, bool replace, std::function<void(QString)> bad);
     void drop(const QString &peer, const ItemP &i) { s->send("drop " + peer + " " + i->key); }
+    // my screen, shown to one friend at a time
+    struct Share {
+        QString peer, key;
+        bool window = false;
+        int height = 1080, fps = 30;
+        std::shared_ptr<Capture> from; // ends in the thread of the interface, whoever lets go of it last
+        std::shared_ptr<ScreenJob> job = std::make_shared<ScreenJob>();
+    };
+    std::unique_ptr<Share> mine;
+    void ask_share(const QString &peer, QWidget *over);
+    void share(const QString &peer, const Capture::Want &w, int height);
+    void unshare();
+    void watch(const QString &peer, const ItemP &i, std::function<void(QString)> bad);
+    qint64 sharing() const; // seconds that it is live; -1: nobody watches yet
 private:
+    void complain(const QString &peer, const QString &e);
+    bool open_door(const QString &peer, const ItemP &i, std::shared_ptr<Job> job, std::function<Job::End(Job &, int door, quint32 from)> f, std::function<void(QString)> bad);
     void run(const QString &peer, const ItemP &i, std::function<Job::End(Job &)> f)
     {
         i->clock.start(), i->last = 0, i->speed = 0;
@@ -472,8 +522,11 @@ public:
     Chats *c;
     QString id;
     Avatar *avatar = new Avatar(36);
-    Glyph *phone = new Glyph(Glyph::Phone, T("Voice call", "Chamada de voz"));
+    Glyph *phone = new Glyph(Glyph::Phone, T("Voice call", "Chamada de voz")), *screen_ = new Glyph(Glyph::Screen, {});
     CallBar *bar;
+    QFrame *live = new QFrame; // my screen, while it goes to this friend
+    QLabel *live_text = label("", look::text, .96, true);
+    QTimer live_clock;
     QLabel *title = label("", look::text, 1.12, true), *sub = label("", look::soft, .92), *none = label("", look::faint, .95);
     QScrollArea *area = new QScrollArea;
     QWidget *page = new QWidget;
@@ -496,12 +549,22 @@ public:
         auto *h = new QVBoxLayout;
         auto *head = new QHBoxLayout;
         head->setContentsMargins(18, 0, 18, 0), head->setSpacing(10), head->addWidget(avatar), head->addLayout(h, 1);
-        h->setSpacing(1), h->addWidget(title), h->addWidget(sub), head->addWidget(phone), v->addLayout(head);
-        phone->setFocusPolicy(Qt::TabFocus);
+        h->setSpacing(1), h->addWidget(title), h->addWidget(sub), head->addWidget(phone), head->addWidget(screen_), v->addLayout(head);
+        phone->setFocusPolicy(Qt::TabFocus), screen_->setFocusPolicy(Qt::TabFocus), head->setSpacing(6);
+        connect(screen_, &QAbstractButton::clicked, this, [this] { c->ask_share(id, this); });
         auto *row = new QHBoxLayout;
         row->setContentsMargins(12, 0, 12, 0);
         bar = new CallBar(c->voice, id);
+        for (auto *b : bar->findChildren<QPushButton *>()) b->setFocusPolicy(Qt::TabFocus); // they go away: the cursor stays in the text
         row->addWidget(bar), v->addLayout(row);
+        auto *lr = new QHBoxLayout, *lh = new QHBoxLayout(live);
+        auto *halt = button(T("Stop", "Parar"), false, true);
+        live->setObjectName("call"), live->setStyleSheet("QFrame#call { background: #212327; border-radius: 10px; }"), live->hide();
+        halt->setStyleSheet("QPushButton { color: #ffb7b8; background: #4e2c32; padding: 5px 9px; } QPushButton:hover { background: #67343c; }"), halt->setObjectName("halt");
+        lh->setContentsMargins(9, 6, 9, 6), lh->addWidget(live_text, 1), lh->addWidget(halt);
+        lr->setContentsMargins(12, 0, 12, 0), lr->addWidget(live), v->addLayout(lr);
+        connect(halt, &QPushButton::clicked, this, [this] { c->unshare(), pen->setFocus(); }), halt->setFocusPolicy(Qt::TabFocus);
+        connect(&live_clock, &QTimer::timeout, this, &ChatWindow::fill_live), live_clock.setInterval(1000);
         connect(phone, &QAbstractButton::clicked, this, [this] { c->voice->dial(id); });
         connect(c->voice, &VoiceCall::changed, this, &ChatWindow::fill);
         connect(c->voice, &VoiceCall::notice, this, [this](const QString &p, const QString &text) {
@@ -555,10 +618,11 @@ public:
     {
         if (Bubble *b = shown.value(i->key)) return b->fill();
         Bubble *b;
-        if (i->file.isEmpty()) b = new TextBubble(i);
+        if (i->said()) b = new TextBubble(i);
         else b = new FileBubble(i, [this, i](bool yes) {
             pen->setFocus(); // the button that was pressed goes away
             if (!yes) return c->drop(id, i);
+            if (!i->screen.isEmpty()) return c->watch(id, i, [w = QPointer<ChatWindow>(this)](const QString &e) { if (w) w->toast->say(e, true); });
             if (i->state == "done") return void(QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(i->job->path).path()))); // never the file itself
             c->accept(id, i, this, [w = QPointer<ChatWindow>(this)](const QString &e) { if (w) w->toast->say(e, true); });
         });
@@ -610,10 +674,15 @@ public:
         bool up = p["up"].toBool(), can = up && p["chat"].toBool();
         phone->setVisible(!c->voice->busy());
         phone->setEnabled(up && p["voice"].toBool());
+        bool screens = p["screen"].toBool(), here = c->mine && c->mine->peer == id;
+        screen_->setEnabled(up && screens && !c->mine), screen_->setAccessibleName(T("Share screen", "Compartilhar tela"));
+        screen_->setToolTip(up && !screens ? problem("no_screen") : c->mine ? T("Already sharing the screen", "A tela já está sendo compartilhada") : screen_->accessibleName());
+        live->setVisible(here), fill_live();
+        if (here != live_clock.isActive()) here ? live_clock.start() : live_clock.stop();
         phone->setToolTip(up && !p["voice"].toBool() ? problem("no_voice") : T("Voice call", "Chamada de voz"));
         QString nm = p.isEmpty() ? title->property("full").toString() : called(p);
         int ms = p["ms"].toInt(-1);
-        title->setProperty("full", nm), title->setText(title->fontMetrics().elidedText(nm, Qt::ElideRight, qMax(80, width() - 122))), setWindowTitle(nm);
+        title->setProperty("full", nm), title->setText(title->fontMetrics().elidedText(nm, Qt::ElideRight, qMax(80, width() - 158))), setWindowTitle(nm);
         sub->setText(!up ? why(s->now["on"].toBool() ? p["hint"].toString() : "off") : T("Online", "Online") + "  ·  " + p["via"].toString() + (ms < 0 ? QString() : "  ·  " + (ms ? QString::number(ms) + " ms" : QString("< 1 ms"))));
         none->setText(T("Only the two of you can read this.\nIt is gone when Elo closes.", "Só vocês dois leem isto.\nSome quando o Elo fecha."));
         pen->setPlaceholderText(can ? T("Message", "Mensagem") : up ? T("Your friend needs Elo 0.6.0", "Seu amigo precisa do Elo 0.6.0") : T("Your friend is offline", "Seu amigo está offline"));
@@ -622,6 +691,15 @@ public:
             if (can && isActiveWindow()) pen->setFocus();
         }
         face->setEnabled(can), clip->setEnabled(can), go->setEnabled(can && !pen->toPlainText().trimmed().isEmpty());
+    }
+    void fill_live()
+    {
+        if (!c->mine || c->mine->peer != id) return;
+        qint64 t = c->sharing();
+        const auto &j = *c->mine->job;
+        QString what = c->mine->window ? T("Your window", "Sua janela") : T("Your screen", "Sua tela");
+        live_text->setText(t < 0 ? what + "  ·  " + T("waiting", "esperando") : what + "  ·  " + minutes(t));
+        live->setToolTip(t < 0 || !j.w ? QString() : QString("%1 × %2  ·  %3 fps  ·  %4 Mbit/s").arg(j.w.load()).arg(j.h.load()).arg(j.rate.load()).arg(j.kbit / 1000., 0, 'f', 1));
     }
     void changeEvent(QEvent *e) override
     {
@@ -655,7 +733,7 @@ inline Chats::Chats(Service *sv) : QObject(sv), s(sv), voice(new VoiceCall(sv))
         for (auto &l : all) for (const ItemP &i : l) if (i->job) i->job->stop = true;
         for (auto &l : all) for (const ItemP &i : l) if (i->open()) i->state = "failed";
         for (auto *w : windows) for (Bubble *b : w->shown) b->fill();
-        all.clear(), reading.clear(); // a service that starts again remembers nothing
+        mine.reset(), all.clear(), reading.clear(); // a service that starts again remembers nothing
     });
 }
 inline Chats::~Chats()
@@ -670,6 +748,13 @@ inline Chats::~Chats()
 }
 inline void Chats::changed(const QString &peer, const ItemP &i)
 {
+    if (!i->screen.isEmpty()) {
+        if (i->state == "going" && !i->began.isValid()) i->began.start();
+        if (!i->open() && i->began.isValid() && i->lasted < 0) i->lasted = i->began.elapsed() / 1000;
+        if (!i->open() && mine && mine->key == i->key) mine->job->stop = true, mine.reset();
+        if (!i->open() && i->job) if (auto j = std::static_pointer_cast<ScreenJob>(i->job); j && j->view) static_cast<ScreenView *>(j->view.data())->over();
+        emit s->changed(); // the buttons of every window
+    }
     if (ChatWindow *w = windows.value(peer)) w->put(i);
 }
 inline void Chats::said(const QJsonObject &o)
@@ -680,15 +765,21 @@ inline void Chats::said(const QJsonObject &o)
     for (const ItemP &x : l) if (x->key == key) i = x;
     if (!i) {
         l << (i = std::make_shared<Item>());
-        i->key = key, i->mine = o["mine"].toBool(), i->text = o["text"].toString(), i->file = o["file"].toString(), i->at = qint64(o["at"].toDouble()), i->size = qint64(qBound(0., o["size"].toDouble(), 9e15));
+        i->key = key, i->mine = o["mine"].toBool(), i->text = o["text"].toString(), i->file = o["file"].toString(), i->screen = o["screen"].toString(), i->at = qint64(o["at"].toDouble()), i->size = qint64(qBound(0., o["size"].toDouble(), 9e15));
         if (l.size() > 500 && !l[0]->open()) l.removeFirst();
     }
     was = i->state, i->state = o["state"].toString();
     if (i->mine && i->state == "going" && was != "going" && o.contains("token")) { // accepted: call the window of the friend
         quint32 to = inet_addr(friend_of(s, peer)["ip"].toString().toLatin1().constData());
         quint16 port = quint16(o["port"].toInt());
+        QByteArray token = QByteArray::fromHex(o["token"].toString().toLatin1());
+        if (mine && mine->key == key) {
+            i->job = mine->job, i->job->token = token;
+            run(peer, i, [to, port, j = mine->job, from = mine->from](Job &) { return send_screen(*j, *from, to, port); });
+            return leave();
+        }
         i->job = std::make_shared<Job>();
-        i->job->path = paths.value(key), i->job->size = i->size, i->job->token = QByteArray::fromHex(o["token"].toString().toLatin1());
+        i->job->path = paths.value(key), i->job->size = i->size, i->job->token = token;
         if (paths.contains(key)) run(peer, i, [to, port](Job &j) { return send_file(j, to, port); });
     }
     if (i->job && !i->open() && i->state != "done") i->job->stop = true;
@@ -771,18 +862,98 @@ inline void Chats::start(const QString &peer, const ItemP &i, const QString &pat
     if (i->state != "wait" || i->job) return;
     QStorageInfo disk(QFileInfo(path).path());
     if (disk.isValid() && disk.bytesAvailable() < i->size) return bad(T("It does not fit there. Missing ", "Não cabe aí. Faltam ") + bytes_of(double(i->size - disk.bytesAvailable())));
+    auto job = std::make_shared<Job>();
+    job->path = path, job->replace = replace, job->size = i->size;
+    open_door(peer, i, job, [](Job &j, int door, quint32 from) { return receive_file(j, door, from); }, bad);
+}
+// The friend gets a port and a password, and its window calls this one.
+inline bool Chats::open_door(const QString &peer, const ItemP &i, std::shared_ptr<Job> job, std::function<Job::End(Job &, int, quint32)> f, std::function<void(QString)> bad)
+{
     sockaddr_in a{};
     size_of_address n = sizeof a;
     a.sin_family = AF_INET, a.sin_addr.s_addr = inet_addr(s->now["ip"].toString().toLatin1().constData());
     int door = new_socket(true);
-    if (::bind(door, reinterpret_cast<sockaddr *>(&a), sizeof a) || ::listen(door, 4) || ::getsockname(door, reinterpret_cast<sockaddr *>(&a), &n)) return hang_up(door), bad(T("Could not open a port for the file", "Não deu para abrir uma porta para o arquivo"));
+    if (::bind(door, reinterpret_cast<sockaddr *>(&a), sizeof a) || ::listen(door, 4) || ::getsockname(door, reinterpret_cast<sockaddr *>(&a), &n)) return hang_up(door), bad(T("Could not open a port for your friend", "Não deu para abrir uma porta para o seu amigo")), false;
     QByteArray t(16, 0);
     QRandomGenerator::system()->generate(reinterpret_cast<quint32 *>(t.data()), reinterpret_cast<quint32 *>(t.data() + 16));
-    i->job = std::make_shared<Job>();
-    i->job->path = path, i->job->replace = replace, i->job->size = i->size, i->job->token = t;
+    i->job = job, job->token = t;
     quint32 from = inet_addr(friend_of(s, peer)["ip"].toString().toLatin1().constData());
-    s->send(QString("take %1 %2 %3 ").arg(peer, i->key).arg(ntohs(a.sin_port)) + t.toHex(), [this, peer, i, door, from, bad](const QString &e) {
-        if (!e.isEmpty()) return hang_up(door), i->job.reset(), bad(problem(e));
-        run(peer, i, [door, from](Job &j) { return receive_file(j, door, from); });
+    s->send(QString("take %1 %2 %3 ").arg(peer, i->key).arg(ntohs(a.sin_port)) + t.toHex(), [this, peer, i, door, from, f, bad](const QString &e) {
+        if (!e.isEmpty()) return hang_up(door), i->job->stop = true, i->job.reset(), bad(problem(e));
+        run(peer, i, [door, from, f](Job &j) { return f(j, door, from); });
     });
+    return true;
+}
+
+// ----------------------------------------------------------------- the screen
+inline void Chats::complain(const QString &peer, const QString &e)
+{
+    if (ChatWindow *w = windows.value(peer)) w->toast->say(e, true);
+}
+inline void Chats::ask_share(const QString &peer, QWidget *over)
+{
+    QString why;
+    if (mine) return;
+    if (!Capture::possible(&why)) return complain(peer, why);
+    auto *d = new ShareDialog(over, called(friend_of(s, peer)));
+    d->setAttribute(Qt::WA_DeleteOnClose), d->setModal(true);
+    d->go = [this, peer](const Capture::Want &w, int height) { share(peer, w, height); };
+    d->open();
+}
+inline void Chats::share(const QString &peer, const Capture::Want &w, int height)
+{
+    if (mine) return;
+    mine = std::make_unique<Share>();
+    mine->peer = peer, mine->height = mine->job->height = height, mine->fps = mine->job->fps = w.fps;
+    mine->from = std::shared_ptr<Capture>(Capture::make(), [](Capture *c) { QMetaObject::invokeMethod(qApp, [c] { delete c; }, Qt::QueuedConnection); });
+    Capture *c = mine->from.get();
+    c->sound = [j = mine->job](const int16_t *pcm, unsigned n) { j->sound.feed(pcm, n); };
+    c->failed = [this, c, peer](const QString &e) {
+        if (!mine || mine->from.get() != c) return;
+        mine.reset(), emit s->changed();
+        if (!e.isEmpty()) complain(peer, e);
+        leave();
+    };
+    c->over = [this, c] { if (mine && mine->from.get() == c) unshare(); };
+    c->ready = [this, c, peer, sound = !w.sound.isEmpty()](bool window) { // the person chose: now the friend hears of it
+        if (!mine || mine->from.get() != c || !mine->key.isEmpty()) return;
+        QByteArray k(8, 0);
+        QRandomGenerator::system()->generate(reinterpret_cast<quint32 *>(k.data()), reinterpret_cast<quint32 *>(k.data() + 8));
+        mine->key = QString::fromLatin1(k.toHex()), mine->window = window;
+        s->send(QString("share %1 %2 %3").arg(peer, mine->key).arg((window ? 1 : 0) | (sound ? 2 : 0)), [this, c, peer](const QString &e) {
+            if (e.isEmpty() || !mine || mine->from.get() != c) return;
+            mine.reset(), emit s->changed(), complain(peer, problem(e));
+        });
+        emit s->changed();
+    };
+    emit s->changed();
+    c->start(w);
+}
+inline void Chats::unshare()
+{
+    if (!mine) return;
+    QString peer = mine->peer, key = mine->key;
+    mine->job->stop = true, mine.reset(); // the picture stops here and now, whatever the service answers
+    if (!key.isEmpty()) s->send("drop " + peer + " " + key);
+    emit s->changed();
+    leave();
+}
+inline qint64 Chats::sharing() const
+{
+    if (mine) for (const ItemP &i : all.value(mine->peer)) if (i->key == mine->key && i->began.isValid()) return i->began.elapsed() / 1000;
+    return -1;
+}
+inline void Chats::watch(const QString &peer, const ItemP &i, std::function<void(QString)> bad)
+{
+    if (i->state != "wait" || i->job) return;
+    auto job = std::make_shared<ScreenJob>();
+    if (!open_door(peer, i, job, [w = std::weak_ptr<ScreenJob>(job)](Job &, int door, quint32 from) {
+        auto k = w.lock();
+        return k ? watch_screen(k, door, from) : (hang_up(door), Job::Broken);
+    }, bad)) return;
+    bool sound = i->screen.contains("sound");
+    if (sound) job->sound.play(file().value("voice/output").toByteArray().toStdString());
+    auto *v = new ScreenView(job, called(friend_of(s, peer)), sound);
+    v->bye = [this, peer, i] { if (i->open()) drop(peer, i); QTimer::singleShot(0, this, &Chats::leave); };
+    v->show();
 }

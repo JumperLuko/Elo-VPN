@@ -7,3 +7,4 @@ RUN dnf -y -q install --setopt=install_weak_deps=False \
       librsvg2-tools zip unzip xz patch findutils diffutils file && dnf clean all
 COPY qt.sh /opt/elo/
 RUN sh /opt/elo/qt.sh
+RUN dnf -y -q install --setopt=install_weak_deps=False nasm make && dnf clean all

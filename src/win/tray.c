@@ -19,7 +19,7 @@ enum { ID_STATE = 100, ID_OPEN, ID_ON, ID_AUTO, ID_QUIT };
 #define APPROVED_KEY L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run"
 
 static HWND me;
-static HANDLE svc = INVALID_HANDLE_VALUE, window, show_event, quit_event, one;
+static HANDLE svc = INVALID_HANDLE_VALUE, window, ring, show_event, quit_event, one;
 static OVERLAPPED in, out;
 static char buf[1024], text[4096], note_peer[9]; /* whose message is in the notice */
 static int text_len, net_on, n_up, n_all, pt, quitting, light, tries, met, gone;
@@ -80,16 +80,34 @@ static void look(void)
     RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize", L"SystemUsesLightTheme", RRF_RT_REG_DWORD, 0, &v, &n);
     light = v != 0;
 }
-static void notify(const char *who, const wchar_t *what, const char *peer)
+static void notify(const char *who, const wchar_t *what, const char *peer) /* with a peer Elo plays its own sound */
 {
     NOTIFYICONDATAW n = icon;
     lstrcpynA(note_peer, peer, sizeof note_peer);
-    n.uFlags = NIF_INFO, n.dwInfoFlags = NIIF_USER | NIIF_LARGE_ICON | NIIF_RESPECT_QUIET_TIME;
+    n.uFlags = NIF_INFO, n.dwInfoFlags = NIIF_USER | NIIF_LARGE_ICON | NIIF_RESPECT_QUIET_TIME | (*peer ? NIIF_NOSOUND : 0);
     n.hBalloonIcon = LoadImageW(GetModuleHandleW(0), L"IDI_ICON1", IMAGE_ICON, GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON), LR_SHARED);
     *n.szInfoTitle = 0;
     MultiByteToWideChar(CP_UTF8, 0, who, -1, n.szInfoTitle, 63), n.szInfoTitle[63] = 0;
     lstrcpynW(n.szInfo, what, 255);
     Shell_NotifyIconW(NIM_MODIFY, &n);
+}
+
+/* The window program also plays the sounds, without a window: it knows the
+ * settings that turn them off. */
+static HANDLE play(const wchar_t *what)
+{
+    wchar_t p[MAX_PATH + 20], c[MAX_PATH + 60];
+    STARTUPINFOW si = {.cb = sizeof si, .dwFlags = STARTF_FORCEOFFFEEDBACK};
+    PROCESS_INFORMATION pi;
+    _snwprintf(p, MAX_PATH + 19, L"%lselo-window.exe", dir), p[MAX_PATH + 19] = 0;
+    _snwprintf(c, MAX_PATH + 59, L"\"%ls\" --play %ls", p, what), c[MAX_PATH + 59] = 0;
+    if (!CreateProcessW(p, c, 0, 0, FALSE, 0, 0, dir, &si, &pi)) return 0;
+    CloseHandle(pi.hThread);
+    return pi.hProcess;
+}
+static void hush(void)
+{
+    if (ring) TerminateProcess(ring, 0), CloseHandle(ring), ring = 0;
 }
 
 /* ------------------------------------------------------------ the service */
@@ -112,17 +130,20 @@ static void tell(const char *line)
     GetOverlappedResult(svc, &out, &n, TRUE);
 }
 /* "PEER, name and text with tabs between them": a click on it opens that chat */
-static void notify_chat(char *l, int file)
+static void notify_chat(char *l, char kind)
 {
     wchar_t w[1024];
     char *p[3] = {l, 0, 0};
     int n = 1;
     for (char *c = l; *c && n < 3; c++) if (*c == '\t') *c = 0, p[n++] = c + 1;
     if (n < 3 || strlen(l) != 8) return;
-    lstrcpyW(w, file ? T(L"Wants to send you a file: ", L"Quer mandar um arquivo: ") : L"");
+    lstrcpyW(w, kind == 'f' ? T(L"Wants to send you a file: ", L"Quer mandar um arquivo: ") : L"");
     int at = lstrlenW(w);
-    if (!MultiByteToWideChar(CP_UTF8, 0, p[2], -1, w + at, 1024 - at)) return;
+    if (kind == 's') lstrcpyW(w, T(L"Wants to show you their screen. Click to watch.", L"Quer mostrar a tela para você. Clique para assistir."));
+    else if (!MultiByteToWideChar(CP_UTF8, 0, p[2], -1, w + at, 1024 - at)) return;
     notify(p[1], w, l);
+    HANDLE h = play(L"message");
+    if (h) CloseHandle(h);
 }
 static void line(char *l)
 {
@@ -135,10 +156,15 @@ static void line(char *l)
     } else if (!strncmp(l, "ring ", 5) && strlen(l) >= 14 && l[13] == '\t') {
         l[13] = 0;
         notify(l + 14, T(L"Incoming voice call. Click to answer or decline.", L"Chamada de voz. Clique para atender ou recusar."), l + 5);
+        hush(), ring = play(L"ringing");
+    } else if (!strcmp(l, "hush")) {
+        hush();
     } else if (!strncmp(l, "msg ", 4)) {
-        notify_chat(l + 4, 0);
+        notify_chat(l + 4, 'm');
     } else if (!strncmp(l, "file ", 5)) {
-        notify_chat(l + 5, 1);
+        notify_chat(l + 5, 'f');
+    } else if (!strncmp(l, "screen ", 7)) {
+        notify_chat(l + 7, 's');
     }
 }
 static void heard(void)
@@ -146,7 +172,7 @@ static void heard(void)
     DWORD n = 0;
     if (gone || !GetOverlappedResult(svc, &in, &n, FALSE) || !n) {
         if (!gone && GetLastError() == ERROR_IO_INCOMPLETE) return;
-        CloseHandle(svc), svc = INVALID_HANDLE_VALUE, ResetEvent(in.hEvent);
+        CloseHandle(svc), svc = INVALID_HANDLE_VALUE, ResetEvent(in.hEvent), hush();
         gone = net_on = n_up = text_len = 0, tries = 0, next_try = GetTickCount64() + 1000;
         draw(NIM_MODIFY);
         return;
@@ -214,6 +240,7 @@ static void window_closed(void)
 }
 static void quit(void)
 {
+    hush();
     if (window) SetEvent(quit_event);
     tell("quit\n");
     quitting = 1, quit_at = GetTickCount64() + 3000;

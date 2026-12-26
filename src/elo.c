@@ -10,7 +10,7 @@
 #include "rt.h"
 #include "dbus.h"
 
-#define ELO_VERSION "0.9.0"
+#define ELO_VERSION "0.10.0"
 #define SNI_PATH "/StatusNotifierItem"
 #define MENU_PATH "/MenuBar"
 #define APP_BUS "com.kxinha.Elo"
@@ -21,7 +21,7 @@ enum { ID_ROOT, ID_STATE, ID_SEP1, ID_OPEN, ID_ON, ID_AUTO, ID_SEP2, ID_QUIT, ID
 static struct db_conn sess;
 static unsigned char rep_buf[8192], sig_buf[2048];
 static char sni_name[64], token[256];
-static int svc = -1, net_on, n_up, n_all, autostart_on, pt, window_pid, quit_wanted;
+static int svc = -1, net_on, n_up, n_all, autostart_on, pt, window_pid, ring_pid, quit_wanted;
 static long svc_next, quit_at;
 static char svc_in[512];
 static unsigned svc_len, menu_rev = 1;
@@ -155,7 +155,7 @@ static void notify(const char *summary, const char *text)
 /* Messages of friends: one notice for each friend, which changes instead of
  * piling up. A click on it opens that chat. */
 static struct { unsigned id, serial; char peer[9]; } notes[4];
-static void notify_chat(const char *peer, const char *name, const char *text, int file)
+static void notify_chat(const char *peer, const char *name, const char *text, char kind)
 {
     static unsigned next;
     char b[800];
@@ -165,7 +165,8 @@ static void notify_chat(const char *peer, const char *name, const char *text, in
     for (unsigned i = 0; i < 4; i++) if (rt_streq(notes[i].peer, peer)) at = i;
     if (at == 4) at = next++ & 3, notes[at].id = 0, path_join(notes[at].peer, sizeof notes[at].peer, peer, "");
     sb_init(&s, b, sizeof b);
-    if (file) sb_add(&s, T("Wants to send you a file: ", "Quer mandar um arquivo: "));
+    if (kind == 'f') sb_add(&s, T("Wants to send you a file: ", "Quer mandar um arquivo: "));
+    if (kind == 's') text = T("Wants to show you their screen. Click to watch.", "Quer mostrar a tela para você. Clique para assistir.");
     for (const char *c = text; *c; c++) { /* the text of a notice may have markup, and this one comes from somebody else */
         char one[2] = {*c, 0};
         sb_add(&s, *c == '<' ? "&lt;" : *c == '>' ? "&gt;" : *c == '&' ? "&amp;" : one);
@@ -177,6 +178,7 @@ static void notify_chat(const char *peer, const char *name, const char *text, in
     dw_aend(&w, a, 4);
     a = dw_abegin(&w, 8);
     dw_pad(&w, 8), dw_str(&w, "category"), dw_var_s(&w, "im.received");
+    dw_pad(&w, 8), dw_str(&w, "suppress-sound"), dw_var_b(&w, 1); /* Elo has its own */
     dw_aend(&w, a, 8);
     dw_u32(&w, (unsigned)-1);
     notes[at].serial = db_call(&sess, 0, "org.freedesktop.Notifications", "/org/freedesktop/Notifications",
@@ -195,6 +197,27 @@ static int sync_auto(void)
     autostart_on = v;
     if (changed) refresh_ui();
     return changed;
+}
+
+/* ------------------------------------------------------------- the sounds */
+/* The window program also plays them, without a window: it has the sound of
+ * the system, and the settings that turn them off. */
+static int play(const char *what)
+{
+    int pid = rt_fork();
+    if (pid == 0) {
+        unsigned long none = 0;
+        char *args[] = {(char *)window_path, "--play", (char *)what, 0};
+        rt_sigmask(RT_SIG_SETMASK, &none);
+        rt_execve(args[0], args, rt_envp);
+        rt_exit(127);
+    }
+    return pid;
+}
+static void hush(void)
+{
+    if (ring_pid > 0) rt_kill(ring_pid, RT_SIGTERM);
+    ring_pid = 0;
 }
 
 /* ----------------------------------------------------------- the service */
@@ -241,12 +264,15 @@ static void svc_line(const char *l)
         for (int i = 0; i < 8; i++) peer[i] = l[5 + i];
         peer[8] = 0;
         notify_chat(peer, l + 14, T("Incoming voice call. Click to answer or decline.", "Chamada de voz. Clique para atender ou recusar."), 0);
-    } else if (rt_startswith(l, "msg ") || rt_startswith(l, "file ")) { /* PEER, name and text with tabs between them */
+        hush(), ring_pid = play("ringing");
+    } else if (rt_streq(l, "hush")) {
+        hush();
+    } else if (rt_startswith(l, "msg ") || rt_startswith(l, "file ") || rt_startswith(l, "screen ")) { /* PEER, name and text with tabs between them */
         char b[400], *p[3] = {b, 0, 0};
-        int file = *l == 'f', n = 1;
-        path_join(b, sizeof b, l + (file ? 5 : 4), "");
+        int n = 1;
+        path_join(b, sizeof b, l + (*l == 's' ? 7 : *l == 'f' ? 5 : 4), "");
         for (char *c = b; *c && n < 3; c++) if (*c == '\t') *c = 0, p[n++] = c + 1;
-        if (n == 3 && rt_strlen(p[0]) == 8) notify_chat(p[0], p[1], p[2], file);
+        if (n == 3 && rt_strlen(p[0]) == 8) notify_chat(p[0], p[1], p[2], *l), play("message");
     } else if (rt_streq(l, "err denied")) {
         notify("Elo", T("Only the person using this computer can control Elo", "Só quem está usando este computador controla o Elo"));
     }
@@ -257,6 +283,7 @@ static void svc_read(void)
     if (n == -RT_EAGAIN || n == -RT_EINTR) return;
     if (n <= 0 || svc_len + (unsigned)n >= sizeof svc_in - 1) {
         rt_close(svc), svc = -1, net_on = n_up = 0;
+        hush();
         svc_next = rt_clock_ms(RT_CLOCK_MONOTONIC) + 3000;
         refresh_ui();
         return;
@@ -299,6 +326,7 @@ static void reap(void)
 {
     int st, pid;
     while ((pid = rt_wait(-1, &st, RT_WNOHANG)) > 0) {
+        if (pid == ring_pid) ring_pid = 0;
         if (pid != window_pid) continue;
         window_pid = 0;
         if ((st & 0x7f) == 0 && (st >> 8 & 0xff) == 10) { /* a new version was installed: go on as the new program */
@@ -315,6 +343,7 @@ static void on_click(int id)
     case ID_ON: svc_send(net_on ? "off\n" : "on\n"); break;
     case ID_AUTO: set_autostart(!autostart_on), refresh_ui(); break;
     case ID_QUIT:
+        hush();
         if (window_pid > 0) rt_kill(window_pid, RT_SIGTERM);
         svc_send("quit\n");
         quit_wanted = 1, quit_at = rt_clock_ms(RT_CLOCK_MONOTONIC) + 3000;
@@ -796,6 +825,7 @@ int main(int argc, char **argv)
             while (rt_read(sfd, &si, sizeof si) == (rt_ssize)sizeof si) {
                 if (si.signo == RT_SIGCHLD) reap();
                 else if (si.signo != RT_SIGPIPE) {
+                    hush();
                     if (window_pid > 0) rt_kill(window_pid, RT_SIGTERM);
                     return 0;
                 }

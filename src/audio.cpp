@@ -18,6 +18,12 @@
 #define MA_NO_GENERATION
 #define MINIAUDIO_IMPLEMENTATION
 #include <miniaudio.h>
+#ifdef _WIN32
+#include <audioclient.h>
+#include <future>
+#include <mmdeviceapi.h>
+#include <thread>
+#endif
 
 struct VoiceAudio::State {
     ma_context context{};
@@ -208,5 +214,324 @@ void VoiceAudio::play(int16_t *pcm, unsigned count)
         int gain = volume.load();
         for (unsigned i = 0; i < n; i++) pcm[i] = int16_t(s.output[s.played + i] * gain / 100);
         pcm += n, count -= n, s.played += n;
+    }
+}
+
+// ------------------------------------------------------------ stereo, 48 kHz
+// A device of its own, which hands over or asks for two channels.
+struct Stereo {
+    ma_context context{};
+    ma_device device{};
+    bool opened = false, ready = false;
+    std::function<void(int16_t *, const int16_t *, unsigned)> work;
+    ~Stereo() { close(); }
+    void close()
+    {
+        if (ready) ma_device_uninit(&device), ready = false;
+        if (opened) ma_context_uninit(&context), opened = false;
+    }
+    bool open(ma_device_type type, const std::string &id)
+    {
+        close();
+        ma_context_config c = ma_context_config_init();
+#ifndef _WIN32
+        c.pulse.pApplicationName = "Elo"; // how capture_linux.cpp leaves it out
+#endif
+        if (ma_context_init(nullptr, 0, &c, &context) != MA_SUCCESS) return false;
+        opened = true;
+        ma_device_config d = ma_device_config_init(type);
+        d.sampleRate = 48000, d.periodSizeInFrames = 480;
+        d.playback.format = d.capture.format = ma_format_s16, d.playback.channels = d.capture.channels = 2;
+        d.pUserData = this;
+        d.dataCallback = [](ma_device *dev, void *out, const void *in, ma_uint32 n) {
+            static_cast<Stereo *>(dev->pUserData)->work(static_cast<int16_t *>(out), static_cast<const int16_t *>(in), n);
+        };
+        ma_device_id chosen{};
+        if (!id.empty() && id.size() < sizeof chosen) {
+            memcpy(&chosen, id.data(), id.size());
+            (type == ma_device_type_playback ? d.playback.pDeviceID : d.capture.pDeviceID) = &chosen;
+        }
+        if (ma_device_init(&context, &d, &device) != MA_SUCCESS) return false;
+        ready = true;
+        return ma_device_start(&device) == MA_SUCCESS;
+    }
+};
+
+// ---------------------------------------------------------- the sounds of Elo
+#define QUOTE_(x) #x
+#define QUOTE(x) QUOTE_(x)
+#ifdef _WIN32
+#define READ_ONLY ".section .rdata,\"dr\"\n"
+#else
+#define READ_ONLY ".section .rodata,\"a\",@progbits\n"
+#endif
+#define SYMBOL(name) QUOTE(__USER_LABEL_PREFIX__) #name
+#define INSIDE(name, file)                                                    \
+    extern "C" const unsigned char name[], name##_end[];                      \
+    __asm__(READ_ONLY ".globl " SYMBOL(name) "\n" SYMBOL(name) ":\n.incbin \"" ELO_ASSETS "/sounds/" file "\"\n" \
+            ".globl " SYMBOL(name##_end) "\n" SYMBOL(name##_end) ":\n.byte 0\n.text\n");
+INSIDE(elo_message, "message.opus")
+INSIDE(elo_calling, "calling.opus")
+INSIDE(elo_ringing, "ringing.opus")
+
+// An Ogg file made by assets/sounds/make.py, never one from outside.
+std::vector<int16_t> Chime::samples(What w)
+{
+    const unsigned char *p = w == Message ? elo_message : w == Calling ? elo_calling : elo_ringing,
+                        *end = w == Message ? elo_message_end : w == Calling ? elo_calling_end : elo_ringing_end;
+    std::vector<int16_t> all;
+    std::vector<unsigned char> one;
+    int err, count = 0;
+    size_t skip = 0;
+    OpusDecoder *d = opus_decoder_create(48000, 2, &err);
+    while (d && end - p >= 27 && !memcmp(p, "OggS", 4)) {
+        const unsigned char *lace = p + 27, *data = lace + p[26];
+        for (int i = 0; i < p[26]; i++) {
+            one.insert(one.end(), data, data + lace[i]), data += lace[i];
+            if (lace[i] == 255) continue;
+            if (!count && one.size() > 11) skip = size_t(one[10] | one[11] << 8) * 2;
+            if (count++ > 1) {
+                int16_t pcm[5760 * 2];
+                int n = opus_decode(d, one.data(), int(one.size()), pcm, 5760, 0);
+                if (n > 0) all.insert(all.end(), pcm, pcm + n * 2);
+            }
+            one.clear();
+        }
+        p = data;
+    }
+    if (d) opus_decoder_destroy(d);
+    all.erase(all.begin(), all.begin() + long(std::min(skip, all.size())));
+    return all;
+}
+struct Chime::State {
+    std::vector<int16_t> pcm;
+    std::atomic<size_t> at{0};
+    bool again = false;
+    Stereo out; // the last one, so that it closes before what it reads
+};
+Chime::Chime() : impl(new State) {}
+Chime::~Chime() = default;
+bool Chime::start(What w, bool again, const std::string &device)
+{
+    auto &s = *impl;
+    s.out.close();
+    s.pcm = samples(w), s.at = 0, s.again = again;
+    if (s.pcm.empty()) return false;
+    s.out.work = [&s](int16_t *out, const int16_t *, unsigned n) {
+        size_t at = s.at, size = s.pcm.size();
+        for (size_t i = 0; i < size_t(n) * 2; i++) {
+            if (at >= size && s.again) at = 0;
+            out[i] = at < size ? s.pcm[at] : int16_t(0);
+            at++;
+        }
+        s.at = at;
+    };
+    return s.out.open(ma_device_type_playback, device) || (!device.empty() && s.out.open(ma_device_type_playback, {}));
+}
+// a moment after the last sample, which may still be on its way to the speakers
+bool Chime::over() const { return !impl->again && impl->at > impl->pcm.size() + 48000 * 2 / 4; }
+
+// ------------------------------------------------- the sound of a shared screen
+#ifdef _WIN32
+// What one program plays, or everybody else. Windows 10 since version 2004 has
+// it; miniaudio asks for it in a way that only works in Store programs.
+class Programs {
+    struct Ready : IActivateAudioInterfaceCompletionHandler, IAgileObject {
+        std::atomic<ULONG> n{1};
+        HANDLE event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+        virtual ~Ready() { CloseHandle(event); }
+        HRESULT STDMETHODCALLTYPE QueryInterface(REFIID i, void **p) override
+        {
+            if (i == __uuidof(IAgileObject)) *p = static_cast<IAgileObject *>(this);
+            else if (i == __uuidof(IUnknown) || i == __uuidof(IActivateAudioInterfaceCompletionHandler)) *p = static_cast<IActivateAudioInterfaceCompletionHandler *>(this);
+            else return *p = nullptr, E_NOINTERFACE;
+            return AddRef(), S_OK;
+        }
+        ULONG STDMETHODCALLTYPE AddRef() override { return ++n; }
+        ULONG STDMETHODCALLTYPE Release() override { ULONG left = --n; if (!left) delete this; return left; }
+        HRESULT STDMETHODCALLTYPE ActivateCompleted(IActivateAudioInterfaceAsyncOperation *) override { SetEvent(event); return S_OK; }
+    };
+    struct Ask { int kind; DWORD program; int all_but; }; // AUDIOCLIENT_ACTIVATION_PARAMS
+    std::thread work;
+    std::atomic<bool> stop{false};
+    static HRESULT open(DWORD program, bool all_but, HANDLE event, IAudioClient **client, IAudioCaptureClient **capture)
+    {
+        using Activate = HRESULT(WINAPI *)(LPCWSTR, REFIID, PROPVARIANT *, IActivateAudioInterfaceCompletionHandler *, IActivateAudioInterfaceAsyncOperation **);
+        HMODULE m = LoadLibraryExW(L"mmdevapi.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+        FARPROC p = m ? GetProcAddress(m, "ActivateAudioInterfaceAsync") : nullptr;
+        Activate activate = nullptr;
+        memcpy(&activate, &p, sizeof p);
+        if (!activate) return E_NOTIMPL;
+        Ask ask{1, program, all_but};
+        PROPVARIANT v{};
+        v.vt = VT_BLOB, v.blob.cbSize = sizeof ask, v.blob.pBlobData = reinterpret_cast<BYTE *>(&ask);
+        IActivateAudioInterfaceAsyncOperation *op = nullptr;
+        IUnknown *u = nullptr;
+        auto *ready = new Ready;
+        HRESULT r = activate(L"VAD\\Process_Loopback", __uuidof(IAudioClient), &v, ready, &op), inner = E_FAIL;
+        if (SUCCEEDED(r)) r = WaitForSingleObject(ready->event, 3000) ? E_FAIL : op->GetActivateResult(&inner, &u);
+        if (SUCCEEDED(r)) r = inner;
+        if (op) op->Release();
+        ready->Release();
+        if (SUCCEEDED(r)) r = u->QueryInterface(__uuidof(IAudioClient), reinterpret_cast<void **>(client));
+        if (u) u->Release();
+        WAVEFORMATEX f{WAVE_FORMAT_PCM, 2, 48000, 192000, 4, 16, 0};
+        if (SUCCEEDED(r)) r = (*client)->Initialize(AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_EVENTCALLBACK, 200000, 0, &f, nullptr);
+        if (SUCCEEDED(r)) r = (*client)->SetEventHandle(event);
+        if (SUCCEEDED(r)) r = (*client)->GetService(__uuidof(IAudioCaptureClient), reinterpret_cast<void **>(capture));
+        return SUCCEEDED(r) ? (*client)->Start() : r;
+    }
+public:
+    ~Programs() { close(); }
+    void close()
+    {
+        stop = true;
+        if (work.joinable()) work.join();
+        stop = false;
+    }
+    bool listen(DWORD program, bool all_but, std::function<void(const int16_t *, unsigned)> f)
+    {
+        close();
+        auto good = std::make_shared<std::promise<bool>>();
+        auto answer = good->get_future();
+        work = std::thread([this, program, all_but, good, f = std::move(f)] {
+            HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+            HANDLE event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+            IAudioClient *client = nullptr;
+            IAudioCaptureClient *capture = nullptr;
+            bool on = SUCCEEDED(open(program, all_but, event, &client, &capture));
+            good->set_value(on);
+            std::vector<int16_t> nothing;
+            while (on && !stop) {
+                WaitForSingleObject(event, 50);
+                BYTE *b;
+                UINT32 n;
+                DWORD flags;
+                while (!stop && SUCCEEDED(capture->GetNextPacketSize(&n)) && n && SUCCEEDED(capture->GetBuffer(&b, &n, &flags, nullptr, nullptr))) {
+                    if (flags & AUDCLNT_BUFFERFLAGS_SILENT) nothing.assign(size_t(n) * 2, 0), f(nothing.data(), n);
+                    else f(reinterpret_cast<const int16_t *>(b), n);
+                    capture->ReleaseBuffer(n);
+                }
+            }
+            if (on) client->Stop();
+            if (capture) capture->Release();
+            if (client) client->Release();
+            CloseHandle(event);
+            if (SUCCEEDED(com)) CoUninitialize();
+        });
+        return answer.get();
+    }
+};
+#endif
+
+struct ScreenSound::State {
+#ifdef _WIN32
+    Programs programs;
+#endif
+    OpusEncoder *encoder = nullptr;
+    OpusDecoder *decoder = nullptr;
+    std::mutex in, out;
+    std::function<void(const uint8_t *, int)> packet;
+    int16_t piece[Samples * 2];
+    unsigned have = 0;
+    int quiet = 0;
+    // a ring of a second: starts to play with `want` inside, never holds much more
+    std::vector<int16_t> ring = std::vector<int16_t>(size_t(Rate) * 2);
+    size_t head = 0, held = 0, want = Rate * 6 / 100;
+    bool playing = false;
+    Stereo device;
+    ~State()
+    {
+#ifdef _WIN32
+        programs.close();
+#endif
+        device.close();
+        if (encoder) opus_encoder_destroy(encoder);
+        if (decoder) opus_decoder_destroy(decoder);
+    }
+};
+ScreenSound::ScreenSound() : impl(new State) {}
+ScreenSound::~ScreenSound() = default;
+void ScreenSound::send_to(std::function<void(const uint8_t *, int)> f)
+{
+    std::lock_guard<std::mutex> guard(impl->in);
+    impl->packet = std::move(f), impl->have = 0;
+}
+void ScreenSound::feed(const int16_t *pcm, unsigned frames)
+{
+    auto &s = *impl;
+    std::lock_guard<std::mutex> guard(s.in);
+    if (!s.packet) return;
+    if (!s.encoder) {
+        int err;
+        s.encoder = opus_encoder_create(Rate, 2, OPUS_APPLICATION_AUDIO, &err);
+        if (!s.encoder) return;
+        opus_encoder_ctl(s.encoder, OPUS_SET_BITRATE(128000)), opus_encoder_ctl(s.encoder, OPUS_SET_COMPLEXITY(5));
+    }
+    while (frames) {
+        unsigned n = std::min(Samples - s.have, frames);
+        std::copy_n(pcm, n * 2, s.piece + s.have * 2);
+        pcm += n * 2, frames -= n, s.have += n;
+        if (s.have != Samples) break;
+        s.have = 0;
+        bool silent = std::all_of(s.piece, s.piece + Samples * 2, [](int16_t v) { return v > -4 && v < 4; });
+        s.quiet = silent ? std::min(s.quiet + 1, 1000) : 0;
+        if (s.quiet > 25) continue; // half a second of nothing says it all
+        unsigned char o[Most];
+        int size = opus_encode(s.encoder, s.piece, Samples, o, Most);
+        if (size > 0) s.packet(o, size);
+    }
+}
+bool ScreenSound::listen(unsigned long program, bool all_but)
+{
+    impl->device.work = [this](int16_t *, const int16_t *in, unsigned n) { if (in) raw ? raw(in, n) : feed(in, n); };
+#ifdef _WIN32
+    // Windows before version 2004 only knows how to listen to everything
+    return impl->programs.listen(DWORD(program), all_but, [this](const int16_t *in, unsigned n) { raw ? raw(in, n) : feed(in, n); }) ||
+           (all_but && impl->device.open(ma_device_type_loopback, {}));
+#else
+    (void)program, (void)all_but;
+    return impl->device.open(ma_device_type_capture, "@DEFAULT_MONITOR@");
+#endif
+}
+bool ScreenSound::play(const std::string &device)
+{
+    impl->device.work = [this](int16_t *out, const int16_t *, unsigned n) { fill(out, n); };
+    return impl->device.open(ma_device_type_playback, device) || (!device.empty() && impl->device.open(ma_device_type_playback, {}));
+}
+void ScreenSound::receive(const uint8_t *data, int n)
+{
+    auto &s = *impl;
+    int err;
+    int16_t pcm[Samples * 2];
+    if (n < 1 || n > Most || opus_packet_get_nb_samples(data, n, Rate) != Samples) return;
+    if (!s.decoder && !(s.decoder = opus_decoder_create(Rate, 2, &err))) return;
+    if (opus_decode(s.decoder, data, n, pcm, Samples, 0) != Samples) return;
+    std::lock_guard<std::mutex> guard(s.out);
+    const size_t all = s.ring.size() / 2;
+    if (s.held + Samples > s.want + Rate / 5) { // late sound is worse than a small jump
+        size_t drop = s.held + Samples - s.want;
+        drop = std::min(drop, s.held);
+        s.head = (s.head + drop) % all, s.held -= drop;
+    }
+    for (size_t i = 0, to = (s.head + s.held) % all; i < Samples; i++, to = (to + 1) % all) s.ring[to * 2] = pcm[i * 2], s.ring[to * 2 + 1] = pcm[i * 2 + 1];
+    s.held += Samples;
+}
+void ScreenSound::fill(int16_t *pcm, unsigned frames)
+{
+    auto &s = *impl;
+    std::lock_guard<std::mutex> guard(s.out);
+    const size_t all = s.ring.size() / 2;
+    int gain = volume;
+    if (!s.playing && s.held >= s.want) s.playing = true;
+    for (unsigned i = 0; i < frames; i++, pcm += 2) {
+        if (!s.playing || !s.held) {
+            // it ran out: next time wait for a little more
+            if (s.playing) s.playing = false, s.want = std::min<size_t>(s.want + Rate / 50, Rate * 16 / 100);
+            pcm[0] = pcm[1] = 0;
+            continue;
+        }
+        pcm[0] = int16_t(s.ring[s.head * 2] * gain / 100), pcm[1] = int16_t(s.ring[s.head * 2 + 1] * gain / 100);
+        s.head = (s.head + 1) % all, s.held--;
     }
 }

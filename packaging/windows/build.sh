@@ -21,7 +21,8 @@ programs() { # ARCH
     src/win/port.c src/win/net.c src/win/service.c vendor/monocypher.c vendor/monocypher-ed25519.c "$w/SERVICE-$a.o" \
     $link -lws2_32 -lmswsock -liphlpapi -lfwpuclnt -lbcrypt -ladvapi32 -lshell32 -lole32 -loleaut32 -luuid -lntdll
   $cc $common -Os -DUNICODE -municode -mwindows -o "$o/elo.exe" src/win/tray.c "$w/TRAY-$a.o" $link -lshell32 -ladvapi32 -luser32
-  cmake -S packaging/windows -B "$w/window-$a" -G Ninja -DCMAKE_TOOLCHAIN_FILE=/opt/elo/$a/lib/cmake/Qt6/qt.toolchain.cmake -DCMAKE_BUILD_TYPE=Release -DMADE="$made" -DOPUS_SRC="$w/opus-1.6.1"
+  VIDEO_OUT=$w/video-$a packaging/video.sh $a-w64-mingw32
+  cmake -S packaging/windows -B "$w/window-$a" -G Ninja -DCMAKE_TOOLCHAIN_FILE=/opt/elo/$a/lib/cmake/Qt6/qt.toolchain.cmake -DCMAKE_BUILD_TYPE=Release -DMADE="$made" -DOPUS_SRC="$w/opus-1.6.1" -DVIDEO="$w/video-$a"
   cmake --build "$w/window-$a" --parallel 6
   mv "$w/window-$a/elo-window.exe" "$o/"
   $a-w64-mingw32-strip "$o"/*.exe # not by the linker: with -s it can leave the icons unsorted
@@ -36,6 +37,8 @@ t() { printf '\n\n======== %s\n\n' "$1"; shift; cat "$@"; }
   t "Elo" LICENSE
   t "Monocypher, the cryptography library, inside elod.exe" vendor/LICENCE.md
   t "Opus, inside elo-window.exe" "$w/opus-1.6.1/COPYING"
+  t "libvpx, the VP9 codec, inside elo-window.exe" "$w/video-x86_64/LICENSE.libvpx"
+  t "libyuv, inside elo-window.exe" "$w/video-x86_64/LICENSE.libyuv"
   t "Wintun, the network card, wintun.dll" /opt/elo/licenses/wintun
   t "Qt, inside elo-window.exe" /opt/elo/licenses/qt /opt/elo/licenses/qt-parts
   t "GNU Lesser General Public License version 3" /opt/elo/licenses/LGPL-3.0-only.txt

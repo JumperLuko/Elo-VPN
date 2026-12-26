@@ -6,7 +6,7 @@ Name:           elo-vpn
 Version:        %{elo_version}
 Release:        1
 Summary:        Direct virtual network between friends, with no servers in the middle
-License:        MIT AND (BSD-2-Clause OR CC0-1.0)
+License:        MIT AND (BSD-2-Clause OR CC0-1.0) AND BSD-3-Clause AND CC0-1.0
 URL:            https://github.com/Kxinha/Elo-VPN
 ExclusiveArch:  x86_64
 Requires:       systemd
@@ -17,6 +17,7 @@ Requires:       curl
 Requires:       /usr/bin/pkexec
 Recommends:     (qt6-qtsvg or libQt6Svg6)
 Recommends:     (qt6-qtwayland or qt6-wayland)
+Suggests:       xdg-desktop-portal
 Suggests:       (google-noto-color-emoji-fonts or google-noto-coloremoji-fonts)
 
 %description

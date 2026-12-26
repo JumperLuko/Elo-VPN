@@ -15,7 +15,7 @@ static const char *const state_name[] = {"sending", "sent", "lost", "wait", "goi
 
 struct item {
     struct item *next;
-    uint8_t key[8], token[16], mine, file, state;
+    uint8_t key[8], token[16], mine, file, state; /* file: 1 a file, 2 the screen */
     int client;              /* the window that has the file */
     uint16_t port;
     int64_t at;
@@ -70,12 +70,12 @@ static void show(int client, const struct talk *t, const struct item *i)
     char l[2 * CHAT_TEXT + 400], id[9], key[17];
     hex_of(id, t->id, 4), hex_of(key, i->key, 8);
     int n = snprintf(l, sizeof l, "chat {\"peer\":\"%s\",\"key\":\"%s\",\"mine\":%s,\"at\":%lld,\"state\":\"%s\",", id, key, i->mine ? "true" : "false", (long long)i->at, state_name[i->state]);
-    if (i->file) n += snprintf(l + n, sizeof l - (size_t)n, "\"size\":%llu,", (unsigned long long)i->size);
+    if (i->file == 1) n += snprintf(l + n, sizeof l - (size_t)n, "\"size\":%llu,", (unsigned long long)i->size);
     if (i->port) {
         char tk[33];
         hex_of(tk, i->token, 16), n += snprintf(l + n, sizeof l - (size_t)n, "\"port\":%d,\"token\":\"%s\",", i->port, tk);
     }
-    n += snprintf(l + n, sizeof l - (size_t)n, "\"%s\":\"", i->file ? "file" : "text");
+    n += snprintf(l + n, sizeof l - (size_t)n, "\"%s\":\"", i->file == 2 ? "screen" : i->file ? "file" : "text");
     for (const char *c = i->text; *c && n < (int)sizeof l - 8; c++) { /* there are no other control characters */
         if (*c == '"' || *c == '\\' || *c == '\n') l[n++] = '\\';
         l[n++] = *c == '\n' ? 'n' : *c;
@@ -157,6 +157,11 @@ static void delivered(struct talk *t, int ok)
     free(o);
     push_out(t);
 }
+static const char *share_name(uint8_t w)
+{
+    static const char *const names[] = {"screen", "window", "screen sound", "window sound"};
+    return names[w & 3];
+}
 const char *chat_command(int client, const char *what, const uint8_t id[4], const char *name, char *arg)
 {
     struct talk *t = talk_of(id, name);
@@ -188,6 +193,16 @@ const char *chat_command(int client, const char *what, const uint8_t id[4], cons
         if (!(i = add(t, key, 1, WAIT, nm))) return "memory";
         i->file = 1, i->size = size, i->client = client;
         if (post(t, key, 'O', z, 8, nm, strlen(nm))) return "memory";
+        show(-1, t, i);
+        return 0;
+    }
+    if (!strcmp(what, "share")) { /* one at a time; what it shows is only told as a kind, never the name of a window */
+        uint8_t w = (uint8_t)(*s >= '0' && *s <= '3' && !s[1] ? *s - '0' : 255);
+        if (i || w == 255) return "command";
+        for (struct item *k = t->first; k; k = k->next) if (k->file == 2 && k->mine && OPEN_FILE(k)) return "busy";
+        if (!(i = add(t, key, 1, WAIT, share_name(w)))) return "memory";
+        i->file = 2, i->client = client;
+        if (post(t, key, 'S', &w, 1, 0, 0)) return "memory";
         show(-1, t, i);
         return 0;
     }
@@ -225,7 +240,7 @@ static void tell(struct talk *t)
     hex_of(id, t->id, 4);
     snprintf(s, sizeof s, "%s", t->last->text), text_clean(s, sizeof s - 1, 1); /* never half a letter */
     for (char *c = s; *c; c++) if (*c == '\n') *c = ' ';
-    snprintf(l, sizeof l, "%s %s\t%s\t%s\n", t->last->file ? "file" : "msg", id, t->name, s);
+    snprintf(l, sizeof l, "%s %s\t%s\t%s\n", t->last->file == 2 ? "screen" : t->last->file ? "file" : "msg", id, t->name, s);
     chat_notice(l);
     t->untold = 0, t->told = now + 1000;
 }
@@ -277,6 +292,12 @@ void chat_in(const uint8_t id[4], const char *name, const uint8_t *b, int n)
         struct item *i = add(t, b + 1, 0, WAIT, s);
         if (i) i->file = 1;
         for (int k = 0; i && k < 8; k++) i->size = i->size << 8 | d[k];
+        arrived(t, i);
+    } else if (b[9] == 'S') { /* a later version may say more than one byte */
+        if (item_of(t, b + 1)) return;
+        for (struct item *i = t->first; i; i = i->next) if (i->file == 2 && !i->mine && i->state == WAIT) set(t, i, CANCELLED); /* a new one takes the place of the last */
+        struct item *i = add(t, b + 1, 0, WAIT, share_name(d[0]));
+        if (i) i->file = 2;
         arrived(t, i);
     } else if (b[9] == 'A' && dn == 26) {
         struct item *i = item_of(t, d);

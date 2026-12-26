@@ -186,6 +186,7 @@ def back():
     s = win('(Get-Service elo).Status').strip(); result('the service stopped by itself', s == 'Stopped', s)
     start('b', keep=True); r = wait_up(20); result('comes back without new codes', bool(r) and check_ping() == 3, f'{r and round(r[0], 1)}s')
     win('Stop-Process -Name elod -Force'); time.sleep(1); start('b', keep=True); r = wait_up(25); time.sleep(3); result('back after a crash', check_ping() == 3)
+    start('b', keep=True); ready('b'); win('Disable-NetAdapter -Name Elo -Confirm:$false'); r = wait_up(25); result('the card goes away right after the start, and is made again', bool(r) and check_ping() == 3, f'{r and round(r[0], 1)}s')
     port, t = st('b')['port'], []
     for _ in range(3): # off and on again at once: the same port, so the friend finds it in a moment
         elo('b', 'off'); elo('b', 'on'); t0 = time.time(); r = wait_up(25); t.append(r and round(r[0], 1)); time.sleep(.5)

@@ -29,8 +29,8 @@ void chat_changed(void) {}
 int main(int argc, char **argv)
 {
     long rounds = argc > 1 ? atol(argv[1]) : 400000;
-    static const char *const what[] = {"say", "offer", "take", "drop", "filed", "x"};
-    static const char kinds[] = "TOAXZ";
+    static const char *const what[] = {"say", "offer", "share", "take", "drop", "filed", "x"};
+    static const char kinds[] = "TOSAXZ";
     srand(7);
     for (long k = 0; k < rounds; k++) {
         uint8_t id[4] = {(uint8_t)(rand() % 3)}, b[1300];
@@ -39,7 +39,7 @@ int main(int argc, char **argv)
         chat_random(b, (size_t)n);
         if (rand() % 3) for (int i = 10; i < n; i++) b[i] = (uint8_t)"aé\n\"\\/.: 😄"[rand() % 15];
         if (rand() % 20) b[0] = rand() % 4 ? 'C' : 'c';
-        if (n > 9) b[9] = (uint8_t)kinds[rand() % 5], memset(b + 1, rand() % 40, 8);
+        if (n > 9) b[9] = (uint8_t)kinds[rand() % 6], memset(b + 1, rand() % 40, 8);
         if (n > 18 && rand() % 2) memset(b + 10, rand() % 40, 8);
         if (n > 26 && b[9] == 'A') n = 36;
         if (n > 19 && b[9] == 'X') n = 19;
@@ -48,7 +48,8 @@ int main(int argc, char **argv)
         if (last_n > 8 && rand() % 2) last[0] = 'c', chat_in(id, "Zé", last, 9);
         char arg[4096], key[17];
         for (int i = 0, v = rand() % 40; i < 8; i++) snprintf(key + 2 * i, 3, "%02x", v);
-        switch (rand() % 6) {
+        switch (rand() % 7) {
+        case 5: snprintf(arg, sizeof arg, "%s %d", key, rand() % 5); break;
         case 0: snprintf(arg, sizeof arg, "%s %d ../a/b\\\"%c.zip", key, rand(), rand() % 26 + 'a'); break;
         case 1: snprintf(arg, sizeof arg, "%s %d abababababababababababababababab", key, rand() % 70000); break;
         case 2: snprintf(arg, sizeof arg, "%s 1", key); break;
@@ -56,7 +57,7 @@ int main(int argc, char **argv)
         case 4: for (int i = 0; i < 40; i++) arg[i] = (char)(rand() % 255 + 1); arg[40] = 0; break;
         default: *arg = 0;
         }
-        chat_command(rand() % 8, what[rand() % 6], id, "Zé", arg);
+        chat_command(rand() % 8, what[rand() % 7], id, "Zé", arg);
         if (!(rand() % 9)) chat_tick(t);
         if (!(rand() % 60)) chat_reading(rand() % 9, rand() % 2 ? id : 0);
         if (!(rand() % 400)) chat_all(rand() % 8);

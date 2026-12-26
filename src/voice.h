@@ -25,6 +25,8 @@ static void voice_event(struct client *to, const char *event)
     if (to) client_send(to, l);
     else chat_tell(-1, l);
 }
+/* the icon stops ringing: answered, declined, given up */
+static void voice_hush(void) { if (voice.state == VOICE_IN) clients_event("hush\n"); }
 static void voice_signal(struct peer *p, uint8_t op, const uint8_t *token)
 {
     uint8_t b[10] = {'T', op};
@@ -49,12 +51,14 @@ static void voice_end(const char *why, char send_op)
     memcpy(p->last_call, voice.token, 8);
     p->last_call_until = now + 45000;
     if (send_op) for (int i = 0; i < 3; i++) voice_signal(p, send_op, voice.token);
+    voice_hush();
     voice.owner = NULL; /* client_send may itself close the window */
     voice_event(NULL, why);
     memset(&voice, 0, sizeof voice);
 }
 static void voice_live(struct client *owner)
 {
+    voice_hush();
     voice.owner = owner;
     voice.state = VOICE_LIVE;
     voice.until = now + 15000, voice.next = now;

@@ -15,6 +15,8 @@ There is no account, no company server that knows your network, and no relay tha
 - [Profile photos](#profile-photos)
 - [Chat and files](#chat-and-files)
 - [Voice calls](#voice-calls)
+- [Screen sharing](#screen-sharing)
+- [Sounds](#sounds)
 - [How it works](#how-it-works)
 - [Connection methods](#connection-methods)
 - [Invitations](#invitations)
@@ -31,7 +33,7 @@ There is no account, no company server that knows your network, and no relay tha
 
 ### Windows 10 and 11
 
-**[Download Elo for Windows (.zip)](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.9.0/elo-vpn-0.9.0-windows.zip)** or [get the installer directly (.exe)](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.9.0/elo-vpn-0.9.0-windows-setup.exe). Both downloads contain the same installer. You can also get them from [GitLab](https://gitlab.com/kxinha/Elo-VPN/-/tree/updates/v0.9.0).
+**[Download Elo for Windows (.zip)](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.10.0/elo-vpn-0.10.0-windows.zip)** or [get the installer directly (.exe)](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.10.0/elo-vpn-0.10.0-windows-setup.exe). Both downloads contain the same installer. You can also get them from [GitLab](https://gitlab.com/kxinha/Elo-VPN/-/tree/updates/v0.10.0).
 
 | System | Version installed |
 |---|---|
@@ -39,15 +41,15 @@ There is no account, no company server that knows your network, and no relay tha
 | Windows 10, version 1809 or later, 64-bit | x64 |
 | Windows 11, 64-bit | x64 |
 
-1. If you downloaded the ZIP, extract it first. Open `elo-vpn-0.9.0-windows-setup.exe`.
+1. If you downloaded the ZIP, extract it first. Open `elo-vpn-0.10.0-windows-setup.exe`.
 2. Confirm the administrator prompt to install the service and virtual network adapter. The installer chooses the right version automatically.
 3. Open Elo from the Start menu or the icon next to the clock. You can use it as a regular user. Leave Windows Firewall on.
 
 The installer has no Authenticode signature, so Windows SmartScreen may warn you about an unknown publisher. Check the file against the project's [signed release checksums](#updates) before continuing.
 
-To install silently, run `elo-vpn-0.9.0-windows-setup.exe /S` as administrator. To remove Elo, open **Settings → Apps → Elo → Uninstall**. The uninstaller lets you choose whether to delete your networks, friends and keys.
+To install silently, run `elo-vpn-0.10.0-windows-setup.exe /S` as administrator. To remove Elo, open **Settings → Apps → Elo → Uninstall**. The uninstaller lets you choose whether to delete your networks, friends and keys.
 
-<p align="center"><img src="docs/images/windows.png" width="640" alt="Elo on Windows 11 with a Linux friend, a chat and a pending file transfer"></p>
+<p align="center"><img src="docs/images/windows.png" width="640" alt="Elo on Windows 11 with a Linux friend, a chat and the offer to watch a screen"></p>
 
 We tested Windows 10 22H2 (32-bit and 64-bit) and Windows 11 x64 against Linux. Windows Firewall and Microsoft Defender were enabled on the Windows VMs.
 
@@ -57,11 +59,11 @@ We tested Windows 10 22H2 (32-bit and 64-bit) and Windows 11 x64 against Linux. 
 |---|---|
 | Install or update | `curl -fsSL https://raw.githubusercontent.com/Kxinha/Elo-VPN/main/install.sh \| sh` |
 | Download from GitLab | `curl -fsSL https://gitlab.com/kxinha/Elo-VPN/-/raw/main/install.sh \| ELO_MIRROR=gitlab sh` |
-| A certain version | `curl -fsSL https://raw.githubusercontent.com/Kxinha/Elo-VPN/main/install.sh \| ELO_VERSION=0.9.0 sh` |
+| A certain version | `curl -fsSL https://raw.githubusercontent.com/Kxinha/Elo-VPN/main/install.sh \| ELO_VERSION=0.10.0 sh` |
 | Remove, keep networks and keys | `curl -fsSL https://raw.githubusercontent.com/Kxinha/Elo-VPN/main/install.sh \| sh -s -- uninstall` |
 | Remove everything | `curl -fsSL https://raw.githubusercontent.com/Kxinha/Elo-VPN/main/install.sh \| sh -s -- uninstall --purge` |
 
-The installer picks the package of your system, checks its SHA256, checks the signature of the release when OpenSSL 3 is present, and hands the package to your package manager. The packages are also in the updates folders on [GitHub](https://github.com/Kxinha/Elo-VPN/tree/updates/v0.9.0) and [GitLab](https://gitlab.com/kxinha/Elo-VPN/-/tree/updates/v0.9.0).
+The installer picks the package of your system, checks its SHA256, checks the signature of the release when OpenSSL 3 is present, and hands the package to your package manager. The packages are also in the updates folders on [GitHub](https://github.com/Kxinha/Elo-VPN/tree/updates/v0.10.0) and [GitLab](https://gitlab.com/kxinha/Elo-VPN/-/tree/updates/v0.10.0).
 
 | Package | Tested on |
 |---|---|
@@ -84,9 +86,9 @@ One invitation works for all your friends. Each new member needs only one exchan
 
 If the owner's PC can be reached from the Internet, the reply code is not needed: the request shows up in the owner's window with an **Accept** button.
 
-Every PC gets a fixed IPv4 address that starts with `10.66` and a fixed IPv6 address that starts with `fd66:e10::`. Use them in games and programs as you would use an address of your local network. The IPv6 address works even when neither provider has IPv6; both PCs need Elo 0.5.0 or newer. A double click on a friend copies the IPv4 address.
+Every PC gets a fixed IPv4 address that starts with `10.66` and a fixed IPv6 address that starts with `fd66:e10::`. Use them in games and programs as you would use an address of your local network. The IPv6 address works even when neither provider has IPv6; both PCs need Elo 0.5.0 or newer. A double click on a friend opens the chat.
 
-A right click on a friend has **Ping**, which measures the delay once a second, and **Properties**, with the addresses, the kind of connection, the speed, the traffic and the version of Elo on that PC.
+A right click on a friend copies either address, shares your screen, and has **Ping**, which measures the delay once a second, and **Properties**, with the addresses, the kind of connection, the speed, the traffic and the version of Elo on that PC.
 
 <p align="center">
   <img src="docs/images/friend.png" width="330" alt="Properties of a friend with addresses, connection, traffic and version">
@@ -132,6 +134,30 @@ Open a friend's chat and click the phone beside their name. Both computers need 
 
 Voice uses mono Opus at a target of 24 kbit/s in 20 ms frames. It uses the same direct WireGuard tunnel as chat, with no extra listening port. Audio devices run only during a call. Windows uses WASAPI. On Linux use PipeWire with the PulseAudio service or PulseAudio itself.
 
+## Screen sharing
+
+Show a friend your whole screen or a single program, with its sound. Open the chat and click the screen beside the phone, or right click the friend and choose **Share screen…**. Both computers need Elo 0.10.0 or later.
+
+<p align="center"><img src="docs/images/share.png" width="520" alt="Share screen dialog on Windows with the screen and an open program to choose from, the size of the picture and the sound switch"></p>
+
+1. Choose the size of the picture (720p, 1080p or the original one), 30 or 60 frames per second, and the sound.
+2. On Windows, pick a screen or a program from the list. On Linux your desktop shows its own list after you press **Choose…**.
+3. Your friend gets the offer and clicks **Watch**. Nothing leaves your PC before that.
+
+A red **Stop** button stays in the chat, and the main window shows that you are sharing. Closing the windows does not stop it. Stopping, quitting, disconnecting or closing the shared program does.
+
+Your friend watches in a window of its own. A double click, `F` or `F11` switches to full screen, `Esc` leaves it, `M` mutes the sound.
+
+- **Sound**: with a whole screen your friend hears everything the PC plays except Elo, so nobody hears their own voice back during a call. With one program on Windows, only that program. On Linux you choose between the whole PC, one program that is playing, or none.
+- **Quality**: Elo sends VP9 video and stereo Opus audio. It measures how far behind your friend is and adjusts the picture to the connection. A still screen uses almost no data. In the lab, 1080p at 30 frames per second arrived about 40 ms late.
+- **What it needs**: the picture is compressed by the processor, so it takes part of it on slow PCs. Windows 10 version 1903 or later, or Linux with Wayland, PipeWire and the screen sharing portal of the desktop. It was tested on KDE Plasma, GNOME and labwc. Sharing from X11 is not supported. Watching works everywhere.
+
+You can share with one friend at a time, and watch while you share.
+
+## Sounds
+
+Elo plays a short sound when a message, a file or a screen arrives and that chat is not in front of you, one while you call, and one when somebody calls you. They come from recordings of real instruments, a kalimba, hand chimes and a marimba. **Settings** has one switch for messages and another for calls.
+
 ## How it works
 
 ```mermaid
@@ -159,7 +185,7 @@ The diagram above shows the Linux interfaces.
 | `elod` | Service in C. Creates the network, finds a path to each friend, and then sleeps. It runs as a user of its own, never as root, with only two network capabilities. It starts with the app and ends with it. |
 | Linux kernel | Carries all the traffic. WireGuard encrypts it, and VXLAN on top gives you a network with broadcasts, so games find matches of friends by themselves. |
 | `elo` | Tray icon in C, without libraries. |
-| `elo-window` | Qt 6 window. It stays alive during calls and file transfers even when hidden. |
+| `elo-window` | Qt 6 window. It stays alive during calls, file transfers and while sharing the screen, even when hidden. |
 
 Since the kernel does the heavy work, the service has nothing to do once friends are connected. In the lab it used about 150 KB of memory of its own and no measurable CPU with 1.6 Gbit/s passing through the network, the tray icon used 64 KB, and Elo added about 0.1 ms of delay.
 
@@ -172,7 +198,7 @@ On Windows, `elod.exe` runs WireGuard and VXLAN in user space so it can use the 
 | `elod.exe` | Service. Creates the network, finds a path to each friend, encrypts and decrypts the traffic. Windows starts it with the app, and it ends with it |
 | `wintun.dll` | The network card, made and signed by the authors of WireGuard. It exists only while Elo is connected |
 | `elo.exe` | Icon next to the clock, in C |
-| `elo-window.exe` | The same window, with Qt 6 inside. It stays alive during calls and file transfers even when hidden |
+| `elo-window.exe` | The same window, with Qt 6 inside. It stays alive during calls, file transfers and while sharing the screen, even when hidden |
 
 In a local test with Windows 10 x64 in a virtual machine and a Linux peer, the tunnel carried 439 Mbit/s to Windows and 342 Mbit/s to Linux. The Windows service used about 13 MB of private memory. These figures depend on the CPU and network.
 
@@ -241,6 +267,7 @@ A network can have up to 255 members, and each PC can be in up to 64 networks, w
 | Reply code | XChaCha20-Poly1305, with a key from the invitation |
 | Member list | EdDSA signature (Curve25519, BLAKE2b) of the owner |
 | Voice calls | Opus audio inside the direct WireGuard tunnel |
+| Shared screens | Video and sound over TCP inside the same tunnel. The friend who watches opens one port, only for you, and expects a random 128 bit password sent through the tunnel |
 | Messages and files | The WireGuard tunnel above, nothing else in between. For each file the receiver opens one port, only for that friend, and expects a random 128 bit password sent through the tunnel |
 | Releases | Ed25519 signature, checked by the app before it installs |
 
@@ -262,7 +289,7 @@ Allow the port of a game only on the PC that hosts it. For example, `25565` for 
 
 If the system uses firewalld or ufw, Elo opens only what it needs while it is open, and undoes it when you quit.
 
-**On Windows** the rules are the same, and Elo checks them before Windows sees a packet. Shared folders, remote desktop and everything else stay closed to friends until you allow the port. Windows Firewall stays on. While connected, Elo adds temporary rules for its virtual adapter and service. The installer also adds a TCP rule for file transfers to `elo-window.exe` on local Elo addresses (`10.66.0.0/16`). Uninstalling removes that rule.
+**On Windows** the rules are the same, and Elo checks them before Windows sees a packet. Shared folders, remote desktop and everything else stay closed to friends until you allow the port. Windows Firewall stays on. While connected, Elo adds temporary rules for its virtual adapter and service. The installer also adds a TCP rule for files and shared screens to `elo-window.exe` on local Elo addresses (`10.66.0.0/16`). Uninstalling removes that rule.
 
 Only the person logged in at the PC, and root or an administrator, can give orders to the service. When two people are logged in at the same PC, both see the same Elo, with its chats.
 
@@ -270,7 +297,7 @@ Only the person logged in at the PC, and root or an administrator, can give orde
 
 <p align="center"><img src="docs/images/update.png" width="330" alt="Update dialog with what is new and the button to install"></p>
 
-When a new version is available, click the notice in the main window or open **Settings → Updates**. Finish any file transfers and calls first. Updating briefly disconnects the VPN and clears the temporary chat history.
+When a new version is available, click the notice in the main window or open **Settings → Updates**. Finish any file transfers, calls and shared screens first. Updating briefly disconnects the VPN and clears the temporary chat history.
 
 Select **Update** and approve the system prompt. Elo downloads the package, installs it and reopens with your networks, friends, keys and allowed ports intact. On Linux systems that use rpm-ostree, restart the PC to use the new version.
 
@@ -278,7 +305,7 @@ Every update has a list of its files signed with a key that is only on the maint
 
 Elo checks GitHub and GitLab in parallel when you open the window. Either site can provide the update. Versions through 0.8.0 find 0.9.0 on the releases pages. Starting with 0.9.0, Elo checks the `updates` branch on both sites. To check manually, turn off automatic checks and use **Check now**.
 
-For manual verification, download [SHA256SUMS](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.9.0/SHA256SUMS) and [SHA256SUMS.sig](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.9.0/SHA256SUMS.sig) beside the package and run these commands on Linux.
+For manual verification, download [SHA256SUMS](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.10.0/SHA256SUMS) and [SHA256SUMS.sig](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.10.0/SHA256SUMS.sig) beside the package and run these commands on Linux.
 
 ```sh
 printf -- '-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEACCNkvNoRlGDDMkC3THKO9n6DkgBsJ7RmFPY1xqDcV5M=\n-----END PUBLIC KEY-----\n' > elo.pem
@@ -294,6 +321,7 @@ On Windows, `Get-FileHash` in PowerShell shows the SHA256 of the installer, to c
 - **Friends see your IP address.** That is what a direct connection means. Use Elo with people you know.
 - **It is not a VPN to hide on the Internet.** Your browsing keeps going out through your own provider.
 - **On Windows** there is no version for ARM processors, nor for anything older than Windows 10 version 1809.
+- **Sharing the screen** needs Windows 10 version 1903 or newer, or Wayland on Linux. On Windows 10 before version 2004, and on Linux with PulseAudio instead of PipeWire, the shared sound includes your call.
 - **After a change of address**, such as switching Wi-Fi networks, some routers can take a few minutes to let friends reconnect. Keep Elo open while it retries. You usually keep the same invitation and virtual addresses.
 - **If everybody in a network changes address while all are offline**, somebody has to exchange codes again.
 
@@ -316,7 +344,7 @@ On Windows, `Get-FileHash` in PowerShell shows the SHA256 of the installer, to c
 
 ## Build and test
 
-You need a C and C++ compiler, `make`, `pkg-config`, `curl`, `sha256sum`, Qt 6 Widgets and libopus development files. The first build downloads a pinned [miniaudio](https://github.com/mackron/miniaudio) header (MIT No Attribution) for device I/O. Windows also builds [Opus](https://opus-codec.org/) from a checksum-verified source archive.
+You need a C and C++ compiler, `make`, `pkg-config`, `curl`, `sha256sum`, `nasm`, `perl`, and the development files of Qt 6 (Widgets and DBus), libopus and libpipewire. The first build downloads a pinned [miniaudio](https://github.com/mackron/miniaudio) header (MIT No Attribution) for device I/O and the source of [libvpx](https://www.webmproject.org), the VP9 codec, which becomes part of the window. Windows also builds [Opus](https://opus-codec.org/) from a checksum-verified source archive.
 
 ```sh
 make                 # service, tray icon and window
@@ -333,6 +361,7 @@ Install Podman and run the following from the repository root. The first build c
 
 ```sh
 packaging/audio.sh windows
+packaging/video.sh fetch
 podman build -t elo-build-win packaging/windows
 mkdir -p dist
 podman run --rm --network none -e SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)" \
@@ -355,6 +384,7 @@ From a clean commit run `packaging/build.sh` and `packaging/sign.sh` with the ma
 | `tests/distros.sh` | Install, use, update and remove in 14 distros |
 | `tests/podman.sh` | Two PCs with systemd and firewalld, the window used with a mouse |
 | `pkexec sh tests/root.sh build/elod` | The cases that need real root |
+| `tests/t_capture.cpp` | What the screen capture of the system brings, picture and sound |
 | `tests/fuzz.c`, `tests/fuzz_chat.c` | Damaged and hostile codes and messages |
 | `tests/t_wg.c` | The WireGuard of the Windows version and its filter of packets |
 
@@ -377,7 +407,7 @@ for arch in i686 x86_64; do
     "$arch-w64-mingw32-gcc" -O2 -s -static -o "build/win/$arch/wintool.exe" tests/wintool.c -lws2_32
 done
 export WINVMS=/path/to/Windows
-export WINSETUP="$PWD/dist/elo-vpn-0.9.0-windows-setup.exe"
+export WINSETUP="$PWD/dist/elo-vpn-0.10.0-windows-setup.exe"
 tests/winlab.sh win11 build easy ipv6 chat photo voice games protect inside6 back
 ```
 
@@ -387,4 +417,4 @@ Found a problem? Open an issue on [GitHub](https://github.com/Kxinha/Elo-VPN/iss
 
 ## License
 
-[MIT](LICENSE). Monocypher has its [own license](vendor/LICENCE.md) (BSD 2 clause or CC0). The version for Windows also contains Qt (LGPL 3) and Wintun; their terms are in `licenses.txt`, next to the program.
+[MIT](LICENSE). Monocypher has its [own license](vendor/LICENCE.md) (BSD 2 clause or CC0). The window contains libvpx and libyuv (BSD 3 clause). The version for Windows also contains Qt (LGPL 3), Opus and Wintun; their terms are in `licenses.txt`, next to the program. The sounds are made from the [Versilian Community Sample Library](https://github.com/sgossner/VCSL) (CC0).

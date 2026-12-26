@@ -46,8 +46,9 @@ mv "$work/tree" "$work/$name"
 tar -C "$work" --sort=name --mtime="@$SOURCE_DATE_EPOCH" --owner=0 --group=0 --numeric-owner -cf - "$name" | gzip -9n > "$out/$name.tar.gz"
 
 if [ "${WINDOWS:-1}" = 1 ]; then packaging/audio.sh windows; else packaging/audio.sh; fi
+packaging/video.sh fetch
 mkdir -p "$work/$name/build"
-cp build/miniaudio.h "$work/$name/build/"
+cp build/miniaudio.h build/vpx.tar.gz "$work/$name/build/"
 # ---- Windows, at the same time as the rest
 if [ "${WINDOWS:-1}" = 1 ]; then
   image=localhost/elo-build-win:$(cat packaging/windows/{Containerfile,qt.sh} | sha256sum | cut -c1-12)
@@ -57,12 +58,12 @@ if [ "${WINDOWS:-1}" = 1 ]; then
   podman run --rm --network none -e SOURCE_DATE_EPOCH -v "$work/windows:/src:Z" -v "$out:/out:Z" $image sh /src/packaging/windows/build.sh /src /out > "$work/windows.log" 2>&1 & windows=$!
 fi
 
-image=localhost/elo-build-audio:22.04
+image=localhost/elo-build-screen:22.04
 podman image exists $image || podman build -q -t $image - <<'D'
 FROM docker.io/library/ubuntu:22.04
-RUN export DEBIAN_FRONTEND=noninteractive; apt-get -qq update && apt-get -qq install -y --no-install-recommends gcc g++ make pkg-config libopus-dev qt6-base-dev libgl-dev binutils && rm -rf /var/lib/apt/lists/*
+RUN export DEBIAN_FRONTEND=noninteractive; apt-get -qq update && apt-get -qq install -y --no-install-recommends gcc g++ make pkg-config libopus-dev libpipewire-0.3-dev qt6-base-dev libgl-dev binutils nasm perl && rm -rf /var/lib/apt/lists/*
 D
-podman run --rm --network none -v "$work/$name:/src:Z" -w /src $image make -j4 -s all QT_CFLAGS="-I/usr/include/x86_64-linux-gnu/qt6 -I/usr/include/x86_64-linux-gnu/qt6/QtCore -I/usr/include/x86_64-linux-gnu/qt6/QtGui -I/usr/include/x86_64-linux-gnu/qt6/QtWidgets" QT_LIBS="-lQt6Widgets -lQt6Gui -lQt6Core"
+podman run --rm --network none -v "$work/$name:/src:Z" -w /src $image make -j4 -s all QT_CFLAGS="-I/usr/include/x86_64-linux-gnu/qt6 -I/usr/include/x86_64-linux-gnu/qt6/QtCore -I/usr/include/x86_64-linux-gnu/qt6/QtGui -I/usr/include/x86_64-linux-gnu/qt6/QtWidgets -I/usr/include/x86_64-linux-gnu/qt6/QtDBus" QT_LIBS="-lQt6DBus -lQt6Widgets -lQt6Gui -lQt6Core"
 stage=$work/stage
 make -s -o all -C "$work/$name" DESTDIR="$stage" install
 find "$stage" -exec touch -h -d "@$SOURCE_DATE_EPOCH" {} +
@@ -102,8 +103,10 @@ depend = curl
 depend = polkit
 depend = qt6-base
 depend = opus
+depend = libpipewire
 depend = libpulse
 optdepend = qt6-svg: the icon of the window on X11
+optdepend = xdg-desktop-portal-impl: share the screen
 optdepend = noto-fonts-emoji: emoji in the chat
 P
 (cd "$a" && LANG=C bsdtar -czf .MTREE --format=mtree --uid 0 --gid 0 --uname root --gname root --options='!all,use-set,type,uid,gid,mode,time,size,md5,sha256,link' .PKGINFO .INSTALL usr
@@ -111,7 +114,7 @@ P
 
 # ---- deb
 d=$work/deb; cp -a "$stage" "$d"; mkdir -p "$d/DEBIAN" "$d/usr/share/doc/elo-vpn"
-{ cat LICENSE; echo; echo "vendor/monocypher (the cryptography library):"; echo; cat vendor/LICENCE.md; } > "$d/usr/share/doc/elo-vpn/copyright"
+{ cat LICENSE; echo; echo "vendor/monocypher (the cryptography library):"; echo; cat vendor/LICENCE.md; echo; echo "libvpx (the VP9 codec):"; echo; cat "$work/$name/build/video/LICENSE.libvpx"; echo; echo "libyuv:"; echo; cat "$work/$name/build/video/LICENSE.libyuv"; } > "$d/usr/share/doc/elo-vpn/copyright"
 rm -r "$d/usr/share/licenses"
 cat > "$d/DEBIAN/control" <<P
 Package: elo-vpn
@@ -119,9 +122,9 @@ Version: $version-1
 Section: net
 Priority: optional
 Architecture: amd64
-Depends: libopus0, libpulse0, libc6 (>= $libc), libstdc++6, libqt6widgets6t64 (>= 6.2) | libqt6widgets6 (>= 6.2), qt6-qpa-plugins, systemd, nftables, iproute2, curl, pkexec | policykit-1
+Depends: libopus0, libpulse0, libpipewire-0.3-0t64 | libpipewire-0.3-0, libqt6dbus6t64 (>= 6.2) | libqt6dbus6 (>= 6.2), libc6 (>= $libc), libstdc++6, libqt6widgets6t64 (>= 6.2) | libqt6widgets6 (>= 6.2), qt6-qpa-plugins, systemd, nftables, iproute2, curl, pkexec | policykit-1
 Recommends: qt6-wayland, qt6-svg-plugins | libqt6svg6
-Suggests: fonts-noto-color-emoji
+Suggests: fonts-noto-color-emoji, xdg-desktop-portal
 Maintainer: $who
 Installed-Size: $size
 Homepage: $url

@@ -2,6 +2,7 @@
 // when all windows are closed. Quitting the tray ends both.
 #include "elo.h"
 #include "audio.h"
+#include "capture.h"
 #include <QtEndian>
 #include <QtWidgets>
 #include <cerrno>
@@ -35,7 +36,7 @@ static QString T(const char *en, const char *por) { return QString::fromUtf8(pt 
 // one thing that calls for attention is the light button of each screen.
 namespace look {
 static const QColor back(0x18, 0x19, 0x1c), card(0x21, 0x23, 0x27), over(0x29, 0x2b, 0x30), raised(0x2f, 0x32, 0x38), line(0x2c, 0x2e, 0x34),
-    text(0xf0, 0xf0, 0xf2), soft(0xa6, 0xa8, 0xb0), faint(0x74, 0x77, 0x80), trouble(0xe5, 0x9a, 0x9a);
+    text(0xf0, 0xf0, 0xf2), soft(0xa6, 0xa8, 0xb0), faint(0x74, 0x77, 0x80), trouble(0xe5, 0x9a, 0x9a), online(0x4a, 0xd2, 0x7d);
 static const char *const sheet = R"(
 QPushButton { background: #2f3238; color: #f0f0f2; border: 1px solid transparent; border-radius: 9px; padding: 8px 16px; font-weight: 600; }
 QPushButton:hover { background: #383b42; } QPushButton:pressed { background: #292b30; } QPushButton:focus { border-color: #747780; }
@@ -59,6 +60,8 @@ QProgressBar { background: #131416; border: 0; border-radius: 3px; max-height: 6
 QScrollArea, QTreeWidget { background: transparent; border: 0; outline: 0; }
 QScrollBar:vertical { background: transparent; width: 9px; margin: 2px; } QScrollBar::handle:vertical { background: #3a3d45; border-radius: 2px; min-height: 28px; }
 QScrollBar::handle:vertical:hover { background: #565a64; } QScrollBar::add-line, QScrollBar::sub-line { height: 0; } QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
+QComboBox { background: #131416; color: #f0f0f2; border: 1px solid #2f3238; border-radius: 9px; padding: 7px 10px; } QComboBox:hover { border-color: #4a4e57; } QComboBox:focus { border-color: #747780; }
+QComboBox::drop-down { border: 0; width: 28px; } QComboBox QAbstractItemView { background: #292b30; color: #f0f0f2; border: 1px solid #3a3d45; selection-background-color: #3a3d45; selection-color: #f0f0f2; outline: 0; padding: 4px; }
 QMenu { background: #292b30; color: #f0f0f2; border: 1px solid #3a3d45; border-radius: 10px; padding: 5px; }
 QMenu::item { padding: 7px 18px 7px 12px; border-radius: 6px; } QMenu::item:selected { background: #3a3d45; } QMenu::separator { height: 1px; background: #3a3d45; margin: 5px 8px; }
 QToolTip { background: #292b30; color: #f0f0f2; border: 1px solid #3a3d45; padding: 5px; }
@@ -338,8 +341,9 @@ static QString problem(const QString &e)
     if (e == "port") return T("Write ports from 1 to 65535. A range is like 7777-7780.", "Escreva portas de 1 a 65535. Um intervalo é assim: 7777-7780.");
     if (e == "firewall") return T("The system firewall refused the change.", "O firewall do sistema recusou a mudança.");
     if (e == "no_voice") return T("Voice calls need Elo 0.9.0 on both PCs.", "Chamadas precisam do Elo 0.9.0 nos dois PCs.");
+    if (e == "no_screen") return T("Screen sharing needs Elo 0.10.0 on both PCs.", "Compartilhar a tela precisa do Elo 0.10.0 nos dois PCs.");
     if (e == "no_chat") return T("Your friend needs Elo 0.6.0 for this.", "Para isso, seu amigo precisa do Elo 0.6.0.");
-    if (e == "gone") return T("This file is no longer offered.", "Este arquivo não está mais disponível.");
+    if (e == "gone") return T("This is no longer offered.", "Isto não está mais disponível.");
     if (e == "not_up") return T("This friend is not connected now.", "Este amigo não está conectado agora.");
     if (e == "service") return T("The Elo service is not running.", "O serviço do Elo não está rodando.");
     return T("It did not work: ", "Não deu certo: ") + e;
@@ -361,10 +365,15 @@ static QString why(const QString &h)
 // Small drawn buttons, the same on every desktop.
 class Glyph : public QAbstractButton {
 public:
-    enum What { Copy, Tune, Plus, Close, Done, Face, Clip, Send, Phone, Mic, Speaker } what;
+    enum What { Copy, Tune, Plus, Close, Done, Face, Clip, Send, Phone, Mic, Speaker, Screen, Full } what;
     Glyph(What w, const QString &tip, QWidget *p = nullptr) : QAbstractButton(p), what(w)
     {
         setFixedSize(30, 30), setToolTip(tip), setAccessibleName(tip), setCursor(Qt::PointingHandCursor);
+    }
+    static void monitor(QPainter &g)
+    {
+        g.drawRoundedRect(QRectF(-8, -7, 16, 11), 2, 2), g.drawLine(QPointF(-3.5, 7.5), QPointF(3.5, 7.5)), g.drawLine(QPointF(0, 4), QPointF(0, 7.5));
+        g.drawPolyline(QPolygonF{{-2.6, -1.2}, {0, -3.8}, {2.6, -1.2}}), g.drawLine(QPointF(0, -3.6), QPointF(0, 1.4));
     }
     void paintEvent(QPaintEvent *) override
     {
@@ -396,6 +405,10 @@ public:
                 g.drawArc(QRectF(-3,-5,8,10), -55*16, 110*16);
                 g.drawArc(QRectF(-6,-8,14,16), -55*16, 110*16);
             }
+            break;
+        case Screen: monitor(g); break;
+        case Full:
+            for (int i = 0; i < 4; i++) g.drawPolyline(QPolygonF{{-6.5, -2.5}, {-6.5, -6.5}, {-2.5, -6.5}}), g.rotate(90);
             break;
         case Copy:
             g.drawRoundedRect(QRectF(-2.5, -2.5, 8.5, 8.5), 2, 2);
@@ -566,10 +579,10 @@ public:
             if (nm.isEmpty()) nm = d["ip"].toString();
             QRectF av(r.left() + 14, r.center().y() - 15.5, 32, 32);
             draw_photo(*g, av, service->photo(d), nm, bold, up);
-            if (up) { // a light dot on the edge: here right now
+            if (up) { // a green dot on the edge: here right now
                 QPointF c(av.right() - 3.5, av.bottom() - 3.5);
                 g->setPen(Qt::NoPen), g->setBrush(sel ? look::raised : hot ? look::over : look::card), g->drawEllipse(c, 6.5, 6.5);
-                g->setBrush(QColor(0xf4, 0xf4, 0xf6)), g->drawEllipse(c, 4, 4);
+                g->setBrush(look::online), g->drawEllipse(c, 4.25, 4.25);
             }
             bool talk = talks(d);
             if (talk) draw_chat(g, QPointF(r.right() - 26, r.center().y() + .5), hot || sel ? look::text : look::soft, news(d), o.font);
@@ -1008,6 +1021,24 @@ public:
     }
 };
 
+// The person can turn each kind off in the settings.
+namespace sounds {
+static QSettings &file() { static QSettings f("elo", "elo"); return f; }
+static const char *key(Chime::What w) { return w == Chime::Message ? "sound/messages" : "sound/calls"; }
+static bool on(Chime::What w) { return file().value(key(w), true).toBool(); }
+static std::string device() { return file().value("voice/output").toByteArray().toStdString(); }
+// "elo-window --play message": how the icon near the clock plays them
+static int play(const char *what)
+{
+    auto w = !strcmp(what, "ringing") ? Chime::Ringing : !strcmp(what, "calling") ? Chime::Calling : Chime::Message;
+    Chime c;
+    if (!on(w) || !c.start(w, w == Chime::Ringing, device())) return 0;
+    QElapsedTimer t; // the icon ends the ringing; this is only for when it cannot
+    for (t.start(); !c.over() && t.elapsed() < 45000;) QThread::msleep(50);
+    return 0;
+}
+}
+
 // A call belongs to the application. Chat windows can be destroyed and
 // recreated at any time, just like the ones displaying a file transfer.
 class VoiceCall : public QObject {
@@ -1017,6 +1048,7 @@ class VoiceCall : public QObject {
     QTimer pump, clock;
     QElapsedTimer since;
     bool held = false;
+    std::unique_ptr<Chime> calling; // what I hear until the friend answers
     static QSettings &settings() { static QSettings f("elo", "elo"); return f; }
 public:
     QString peer, phase;
@@ -1122,7 +1154,7 @@ private:
     void finish(const QString &why)
     {
         QString id = peer;
-        pump.stop(), clock.stop(), audio.reset();
+        pump.stop(), clock.stop(), audio.reset(), calling.reset();
         peer.clear(), phase.clear(), tag.clear();
         if (why != "ended") emit notice(id, why == "declined" ? T("Call declined", "Chamada recusada")
             : why == "busy" ? T("Busy", "Em outra chamada") : why == "missed" ? T("No answer", "Sem resposta")
@@ -1137,6 +1169,9 @@ private:
         if (op == "incoming" || op == "calling") {
             if (busy()) return;
             peer = id, tag = parts[3], phase = op;
+#ifndef ELO_TEST
+            if (op == "calling" && sounds::on(Chime::Calling)) calling = std::make_unique<Chime>(), calling->start(Chime::Calling, true, sounds::device());
+#endif
             emit changed();
             if (incoming()) emit ring(peer);
             return;
@@ -1145,7 +1180,7 @@ private:
         if (op != "live") return finish(op);
         if (live()) return;
         phase = op;
-        since.start();
+        calling.reset(), since.start();
         muted = deaf = held = false;
         push = settings().value("voice/hold", false).toBool();
         volume = qBound(0, settings().value("voice/volume", 100).toInt(), 100);
@@ -1401,6 +1436,8 @@ public:
     Switch *asks = new Switch;
     QLabel *where = label("", look::faint, .93);
     QPushButton *move_it = button(T("Change…", "Mudar…"));
+    Switch *ding = new Switch, *rings = new Switch;
+    std::unique_ptr<Chime> sample;
     QWidget *page = new QWidget;
     // "25565 7777 - 7780; 80" as the service wants it: "25565,7777-7780,80"
     static QString ports_of(QString t)
@@ -1452,7 +1489,20 @@ public:
         auto *fh = new QHBoxLayout;
         fh->setSpacing(8), fh->addWidget(where, 1), fh->addWidget(move_it), e->in->addLayout(fh);
         where->setWordWrap(false), where->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-        v->addWidget(a), v->addWidget(b), v->addWidget(c), v->addWidget(e), v->addWidget(d), v->addWidget(net), v->addStretch();
+        auto *f = new Card;
+        f->in->addLayout(option(T("Message sound", "Som de mensagem"), T("When a friend writes, or offers a file or the screen.", "Quando um amigo escreve, ou oferece um arquivo ou a tela."), ding));
+        f->in->addSpacing(4), f->in->addLayout(option(T("Call sound", "Som de chamada"), T("While somebody calls you, and while you call.", "Enquanto alguém liga para você, e enquanto você liga."), rings));
+        for (auto [w, what] : {std::pair{ding, Chime::Message}, std::pair{rings, Chime::Ringing}}) {
+            w->set(sounds::on(what)), w->setAccessibleName(what == Chime::Message ? T("Message sound", "Som de mensagem") : T("Call sound", "Som de chamada"));
+            connect(w, &QAbstractButton::clicked, this, [this, w = w, what = what] { // turned on, it is heard once
+                bool on = !w->isChecked();
+                sounds::file().setValue(sounds::key(what), on), w->set(on), sample.reset();
+#ifndef ELO_TEST
+                if (on) sample = std::make_unique<Chime>(), sample->start(what, false, sounds::device());
+#endif
+            });
+        }
+        v->addWidget(a), v->addWidget(b), v->addWidget(c), v->addWidget(e), v->addWidget(f), v->addWidget(d), v->addWidget(net), v->addStretch();
         name->setText(s->now["name"].toString());
         connect(name, &QLineEdit::editingFinished, this, [this] {
             if (!name->text().trimmed().isEmpty() && name->text() != s->now["name"].toString()) go("name " + name->text().trimmed());
@@ -1609,6 +1659,17 @@ public:
             callBar->setText(caption.replace("&", "&&"));
         });
         connect(callBar, &QAbstractButton::clicked, this, [this, voice] { if (voice->busy()) chats->show(voice->peer); });
+        auto *shareBar = button("", false, true);
+        auto *share_row = new QHBoxLayout;
+        share_row->setContentsMargins(14, 0, 14, 6), share_row->addWidget(shareBar), v->addLayout(share_row), shareBar->hide();
+        shareBar->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred), shareBar->setObjectName("sharing");
+        connect(s, &Service::changed, this, [this, shareBar] {
+            shareBar->setVisible(!!chats->mine);
+            if (!chats->mine) return;
+            QString text = T("Sharing your screen", "Compartilhando sua tela") + "  ·  ";
+            shareBar->setText(text.replace("&", "&&") + shareBar->fontMetrics().elidedText(called(friend_of(s, chats->mine->peer)), Qt::ElideRight, qMax(46, width() - 60 - shareBar->fontMetrics().horizontalAdvance(text))).replace("&", "&&"));
+        });
+        connect(shareBar, &QAbstractButton::clicked, this, [this] { if (chats->mine) chats->show(chats->mine->peer); });
         tree->setHeaderHidden(true), tree->setRootIsDecorated(false), tree->setIndentation(0), tree->setFrameShape(QFrame::NoFrame);
         auto *look_of = new Lines(tree);
         look_of->service = s;
@@ -1649,7 +1710,7 @@ public:
         connect(create, &QPushButton::clicked, this, &Window::new_net);
         connect(join, &QPushButton::clicked, this, [this] { show_dialog(new JoinDialog(s, this)); });
         connect(tree, &QTreeWidget::itemClicked, this, [](QTreeWidgetItem *i) { if (i->data(0, Kind) == KNet) i->setExpanded(!i->isExpanded()); });
-        connect(tree, &QTreeWidget::itemDoubleClicked, this, [this, look_of](QTreeWidgetItem *i) { if (i->data(0, Kind) == KPeer && !(look_of->pressed.isValid() && look_of->pressed.elapsed() < 600)) copied(i->data(0, Data).toJsonObject()["ip"].toString()); });
+        connect(tree, &QTreeWidget::itemDoubleClicked, this, [this, look_of](QTreeWidgetItem *i) { if (i->data(0, Kind) == KPeer && !(look_of->pressed.isValid() && look_of->pressed.elapsed() < 600)) chats->show(i->data(0, Data).toJsonObject()["id"].toString()); });
         connect(tree, &QTreeWidget::itemCollapsed, this, [this](QTreeWidgetItem *i) { closed << i->data(0, Data).toJsonObject()["id"].toString(); });
         connect(tree, &QTreeWidget::itemExpanded, this, [this](QTreeWidgetItem *i) { closed.remove(i->data(0, Data).toJsonObject()["id"].toString()); });
         connect(tree, &QWidget::customContextMenuRequested, this, &Window::menu);
@@ -1712,6 +1773,7 @@ public:
             else if (Lines::talks(d)) {
                 act(T("Chat…", "Conversar…"), [=, this] { chats->show(id); });
                 if (d["up"].toBool()) act(T("Send a file…", "Mandar um arquivo…"), [=, this] { chats->show(id), chats->windows[id]->browse(); });
+                if (d["screen"].toBool() && !chats->mine) act(T("Share screen…", "Compartilhar tela…"), [=, this] { chats->show(id), chats->ask_share(id, chats->windows[id]); });
                 m.addSeparator();
             }
             act(T("Copy address ", "Copiar endereço ") + addr, [=, this] { copied(addr); });
@@ -1867,6 +1929,7 @@ int main(int argc, char **argv)
     WSADATA sockets;
     (void)WSAStartup(MAKEWORD(2, 2), &sockets);
 #endif
+    if (argc > 2 && !strcmp(argv[1], "--play")) return sounds::play(argv[2]);
     QApplication app(argc, argv);
     QApplication::setApplicationName("elo");
     QApplication::setApplicationDisplayName("Elo");

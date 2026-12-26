@@ -100,6 +100,21 @@ int main(int argc, char **argv)
     b.power->click();
     ok("ping goes on when the friend is back", until([&, n = pi->got] { return pi->got > n + 1 && !pi->msg->isVisible(); }, 20000));
     pi->close(), fr->close(), i->close();
+    {
+        QString id = a.s->now["peers"].toArray()[0].toObject()["id"].toString();
+        QRect r = a.tree->visualItemRect(a.tree->topLevelItem(0)->child(0));
+        QGuiApplication::clipboard()->setText("something of mine");
+        QTest::mouseClick(a.tree->viewport(), Qt::LeftButton, {}, r.center()), QTest::mouseDClick(a.tree->viewport(), Qt::LeftButton, {}, r.center());
+        ok("a double click opens the chat, and copies nothing", until([&] { auto w = a.chats->windows.value(id); return w && w->isVisible(); }) && QGuiApplication::clipboard()->text() == "something of mine");
+        if (auto w = a.chats->windows.value(id)) w->close();
+        auto green = [&] {
+            QImage shown = a.tree->viewport()->grab(r).toImage();
+            int n = 0;
+            for (int y = 0; y < shown.height(); y++) for (int x = 0; x < shown.width(); x++) n += shown.pixelColor(x, y) == look::online;
+            return n;
+        };
+        ok("the dot of who is online is green", green() > 10 && look::online.green() > 180 && look::online.red() < 100);
+    }
     auto *st = new Settings(a.s, a.u, &a);
     st->show(), st->port->setText("25565"), st->add->click();
     ok("port allowed", until([&] { return st->list->count() == 1; }));

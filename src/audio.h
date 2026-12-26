@@ -1,6 +1,7 @@
 #pragma once
 #include "elo.h"
 #include <atomic>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -28,6 +29,47 @@ public:
     // The device callbacks, also used in the tests with virtual samples.
     void capture(const int16_t *pcm, unsigned count);
     void play(int16_t *pcm, unsigned count);
+private:
+    struct State;
+    std::unique_ptr<State> impl;
+};
+
+// The sounds of Elo: recordings of real instruments that travel inside the
+// program (assets/sounds). One plays until it ends, or again and again.
+class Chime {
+public:
+    enum What { Message, Calling, Ringing };
+    Chime();
+    ~Chime();
+    bool start(What w, bool again, const std::string &device = {});
+    bool over() const;
+    static std::vector<int16_t> samples(What w); // 48 kHz, two channels
+private:
+    struct State;
+    std::unique_ptr<State> impl;
+};
+
+// What the programs of who shares a screen play, for who watches it: 48 kHz,
+// two channels, Opus. It arrives in order and nothing is lost, so the one who
+// listens only keeps enough to cover a hiccup of the connection.
+class ScreenSound {
+public:
+    enum { Rate = 48000, Samples = 960, Most = 1200 };
+    ScreenSound();
+    ~ScreenSound();
+    // who shares: one packet for every 20 ms that are not silent. Once this
+    // returns, the one from before is no longer in use.
+    void send_to(std::function<void(const uint8_t *, int)> f);
+    std::function<void(const int16_t *, unsigned)> raw; // instead of packets, what listen() hears
+    void feed(const int16_t *pcm, unsigned frames);
+    // On Windows what one program plays, or all but that one. On Linux what the
+    // output of the system plays, for when PipeWire does not do the sound.
+    bool listen(unsigned long program, bool all_but);
+    // who watches
+    bool play(const std::string &device);
+    void receive(const uint8_t *data, int n);
+    std::atomic<int> volume{100};
+    void fill(int16_t *pcm, unsigned frames); // the callback of the device
 private:
     struct State;
     std::unique_ptr<State> impl;

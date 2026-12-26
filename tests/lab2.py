@@ -160,12 +160,14 @@ def part_voice():
     result('no media before answer', not heard(B))
     B.ask('voice end '+tag)
     result('declined', bool(event(A,'declined')))
+    result('and the tray stops ringing', 'hush' in tray.recv(999).decode())
     time.sleep(1.6); B.k.close(); tag2 = dial()
     time.sleep(.2); B=Win('b')
     result('open from the tray during ringing',event(B,'incoming').endswith(tag2))
     result('late answer cannot join next call',B.ask('voice answer '+tag)=='err gone')
     B.ask('voice answer '+tag2)
     result('both accepted',bool(event(A,'live') and event(B,'live')))
+    time.sleep(.2); r = tray.recv(9999).decode(); result('the tray rang again, until the answer', r.count('ring ') == 1 and r.rstrip().endswith('hush'), repr(r))
     extra = Win('b'); audio(extra,tag2); audio(B,tag); A.hear(.25)
     result('other window and old tokens ignored', not heard(A))
     result('one call at a time',extra.ask('voice dial '+pb['id'])=='err busy')
@@ -388,6 +390,16 @@ def part_talk():
     os.symlink(f'{d}/bob/got', f'{d}/ana/got')
     for p in reversed(q): print(p.communicate(timeout=100)[0], end='', flush=True); result('window ends well', p.returncode == 0)
     sh(f'rm -rf {d}')
+def part_screen(narrow=False):
+    # one shows the screen, the other watches it and reads how late it is
+    up(); d = os.environ.get('TMPDIR', '/tmp') + f'/elo-screen.{os.getpid()}'; q = []
+    if narrow: # a poor connection: 6 Mbit/s up, 25 ms each way, one packet in a hundred lost
+        for r in ('ra', 'rb'): ns(r, 'tc qdisc add dev wan root netem rate 6mbit delay 25ms loss 1% limit 60')
+    for s, who in (('b', 'bob'), ('a', 'ana')):
+        os.makedirs(f'{d}/{who}'); q.append(sp.Popen(f'exec ip netns exec p{s} env -u DISPLAY -u WAYLAND_DISPLAY {"NARROW=1" if narrow else ""} ASAN_OPTIONS=detect_leaks=0 LANG=en_US.UTF-8 HOME={d}/{who} XDG_CONFIG_HOME={d}/{who} QT_QPA_PLATFORM=offscreen {os.path.dirname(ELOD)}/t_screen {T}/{s}.sock {who} {d}/{who}', shell=True, text=True, stdout=sp.PIPE, stderr=sp.STDOUT))
+    for p in reversed(q): print(p.communicate(timeout=100)[0], end='', flush=True); result('screen window ends well', p.returncode == 0)
+    sh(f'rm -rf {d}')
+def part_slow(): part_screen(True)
 def part_moved():
     # a new local address: the router keeps the old port for the old one, so
     # this PC gets another public port and the friend still calls the old one
