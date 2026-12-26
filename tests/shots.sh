@@ -7,5 +7,5 @@ shot() {
   env -u WAYLAND_DISPLAY -u DISPLAY -u LC_ALL -u LC_MESSAGES LANG=$3 XDG_DATA_DIRS="$D/data:/usr/share" QT_QPA_PLATFORM=offscreen QT_QPA_PLATFORMTHEME=$4 \
     ELO_SOCK="$D/$2.sock" ELO_SHOT="$D/$2" ELO_SHOT_MS=700 XDG_CONFIG_HOME="$D/cfg" timeout 20 build/elo-window 2>&1 | head -5; kill $f
 }
-shot full pt pt_BR.UTF-8 kde & shot empty empty en_US.UTF-8 kde & shot off off pt_BR.UTF-8 kde & shot full plain en_US.UTF-8 none & wait
+shot full pt pt_BR.UTF-8 kde & shot empty empty en_US.UTF-8 kde & shot off off pt_BR.UTF-8 kde & shot full plain en_US.UTF-8 none & shot full-code code pt_BR.UTF-8 kde & shot full-heard heard pt_BR.UTF-8 kde & shot full-fresh fresh en_US.UTF-8 kde & wait
 ls "$D" | grep png

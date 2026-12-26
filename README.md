@@ -7,7 +7,7 @@ There is no account, no company server that knows your network, and no relay of 
 <p align="center">
   <img src="docs/images/window.png" width="300" alt="Elo window with two networks and the friends of each one">
   &nbsp;&nbsp;
-  <img src="docs/images/invite.png" width="330" alt="Invitation dialog with the code to send and the field for the reply">
+  <img src="docs/images/invite.png" width="330" alt="Invitation made for one friend, and the field for the reply code">
 </p>
 
 - [Install](#install)
@@ -36,7 +36,7 @@ There is no account, no company server that knows your network, and no relay of 
 
 ### Windows 10 and 11
 
-**[Download Elo for Windows (.zip)](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.12.2/elo-vpn-0.12.2-windows.zip)** or [get the installer directly (.exe)](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.12.2/elo-vpn-0.12.2-windows-setup.exe). Both downloads contain the same installer. You can also get them from [GitLab](https://gitlab.com/kxinha/Elo-VPN/-/tree/updates/v0.12.2).
+**[Download Elo for Windows (.zip)](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.13.0/elo-vpn-0.13.0-windows.zip)** or [get the installer directly (.exe)](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.13.0/elo-vpn-0.13.0-windows-setup.exe). Both downloads contain the same installer. You can also get them from [GitLab](https://gitlab.com/kxinha/Elo-VPN/-/tree/updates/v0.13.0).
 
 | System | Version installed |
 |---|---|
@@ -44,13 +44,13 @@ There is no account, no company server that knows your network, and no relay of 
 | Windows 10, version 1809 or later, 64-bit | x64 |
 | Windows 11, 64-bit | x64 |
 
-1. If you downloaded the ZIP, extract it first. Open `elo-vpn-0.12.2-windows-setup.exe`.
+1. If you downloaded the ZIP, extract it first. Open `elo-vpn-0.13.0-windows-setup.exe`.
 2. Confirm the administrator prompt to install the service and virtual network adapter. The installer chooses the right version automatically.
 3. Open Elo from the Start menu or the icon next to the clock. You can use it as a regular user. Leave Windows Firewall on.
 
 The installer has no Authenticode signature, so Windows SmartScreen may warn you about an unknown publisher. Check the file against the project's [signed release checksums](#updates) before continuing.
 
-To install silently, run `elo-vpn-0.12.2-windows-setup.exe /S` as administrator. To remove Elo, open **Settings → Apps → Elo → Uninstall**. The uninstaller lets you choose whether to delete your networks, friends and keys.
+To install silently, run `elo-vpn-0.13.0-windows-setup.exe /S` as administrator. To remove Elo, open **Settings → Apps → Elo → Uninstall**. The uninstaller lets you choose whether to delete your networks, friends and keys.
 
 <p align="center"><img src="docs/images/windows.png" width="640" alt="Elo on Windows 11 with a Linux friend, a chat and the offer to watch a screen"></p>
 
@@ -62,11 +62,11 @@ We tested Windows 10 22H2 (32-bit and 64-bit) and Windows 11 x64 against Linux. 
 |---|---|
 | Install or update | `curl -fsSL https://raw.githubusercontent.com/Kxinha/Elo-VPN/main/install.sh \| sh` |
 | Download from GitLab | `curl -fsSL https://gitlab.com/kxinha/Elo-VPN/-/raw/main/install.sh \| ELO_MIRROR=gitlab sh` |
-| A certain version | `curl -fsSL https://raw.githubusercontent.com/Kxinha/Elo-VPN/main/install.sh \| ELO_VERSION=0.12.2 sh` |
+| A certain version | `curl -fsSL https://raw.githubusercontent.com/Kxinha/Elo-VPN/main/install.sh \| ELO_VERSION=0.13.0 sh` |
 | Remove, keep networks and keys | `curl -fsSL https://raw.githubusercontent.com/Kxinha/Elo-VPN/main/install.sh \| sh -s -- uninstall` |
 | Remove everything | `curl -fsSL https://raw.githubusercontent.com/Kxinha/Elo-VPN/main/install.sh \| sh -s -- uninstall --purge` |
 
-The installer picks the package of your system, checks its SHA256, checks the signature of the release when OpenSSL 3 is present, and hands the package to your package manager. The packages are also in the updates folders on [GitHub](https://github.com/Kxinha/Elo-VPN/tree/updates/v0.12.2) and [GitLab](https://gitlab.com/kxinha/Elo-VPN/-/tree/updates/v0.12.2).
+The installer picks the package of your system, checks its SHA256, checks the signature of the release when OpenSSL 3 is present, and hands the package to your package manager. The packages are also in the updates folders on [GitHub](https://github.com/Kxinha/Elo-VPN/tree/updates/v0.13.0) and [GitLab](https://gitlab.com/kxinha/Elo-VPN/-/tree/updates/v0.13.0).
 
 | Package | Tested on |
 |---|---|
@@ -81,13 +81,15 @@ On Linux Elo needs a 64 bit x86 PC, systemd, and a kernel with WireGuard and VXL
 ## How to use
 
 1. Press **New network** and give it a name.
-2. Copy the invitation and send it to your friend in a private chat.
-3. Your friend presses **Join**, pastes the invitation, and sends you the reply code that appears.
-4. You paste the reply and press **Let in**. That is all: both PCs see each other.
+2. Your friend presses **Join** and sends you the code that appears.
+3. You paste that code, press **Create invitation** and send the invitation back.
+4. Your friend pastes it. You see the name and the photo of who asks to get in, and press **Accept**. That is all: both PCs see each other.
 
-One invitation works for all your friends. Each new member needs only one exchange of codes, with the owner of the network. The other members are introduced automatically, and they keep finding each other even when the owner is offline.
+The request goes straight to your PC, but many routers block calls that they do not expect. When it does not arrive in 15 seconds, Elo shows your friend a **reply code**. You paste it in the same window, and then the name and the photo appear for you to accept.
 
-If the owner's PC can be reached from the Internet, the reply code is not needed: the request shows up in the owner's window with an **Accept** button.
+Each new member needs one invitation, from the owner of the network. The other members are introduced automatically, and they keep finding each other even when the owner is offline.
+
+The code of your friend changes each time Elo opens. An invitation works only while that Elo stays open; after it was pasted, both can restart.
 
 Every PC gets a fixed IPv4 address that starts with `10.66` and a fixed IPv6 address that starts with `fd66:e10::`. Use them in games and programs as you would use an address of your local network. The IPv6 address works even when neither provider has IPv6; both PCs need Elo 0.5.0 or newer. A double click on a friend opens the chat.
 
@@ -100,7 +102,7 @@ A right click on a friend copies either address, shares your screen, and has **P
 </p>
 
 <p align="center">
-  <img src="docs/images/join.png" width="330" alt="Reply code that the new member sends back">
+  <img src="docs/images/join.png" width="330" alt="Dialog to join, with the code to send and the field for the invitation">
   &nbsp;&nbsp;
   <img src="docs/images/network.png" width="330" alt="Network tab of the settings with the list of allowed ports">
 </p>
@@ -281,19 +283,29 @@ sequenceDiagram
   participant O as Owner
   participant N as New member
   participant M as Other members
-  O->>N: Invitation (private chat)
-  N->>O: Reply, encrypted (private chat)
-  Note over O: Lets the new member in<br>and signs the new member list
+  N->>O: Code of this Elo (chat)
+  O->>N: Invitation that only that code opens (chat)
+  N-->>O: Request to get in (straight to the PC, if it gets there)
+  N->>O: Otherwise the reply code, encrypted (chat)
+  Note over O: Sees the name and the photo, accepts,<br>and signs the new member list
   O-->>N: Both probe each other, and connect
   O->>M: New member list and addresses (inside the tunnels)
   M-->>N: Connect directly
 ```
 
-**The invitation is a card, not a secret message.** It is text that starts with `elo-`, with a checksum that catches copying mistakes. It contains the name and public key of the network, the name, public key and addresses of the owner, and a random 128 bit secret. It is not encrypted, so whoever gets it can read the IP address of the owner. Send it in a private chat and do not post it in public.
+All codes are text that starts with `elo-`, with a checksum that catches copying mistakes. **None of them can be read by somebody who only finds it**, in a picture, in a chat or by asking an AI.
 
-**An invitation alone lets nobody in.** The owner always decides, by pasting the reply or by pressing **Accept**.
+**The code of the new member is a key and nothing else.** Elo makes a new one each time it opens and never writes it to the disk. It has no name and no address in it.
 
-**The reply is encrypted** with a key made from the secret in the invitation. Only those who have the invitation can read the address of the new member.
+**The invitation is encrypted for that code.** Inside are the name and public key of the network, the name, public key and addresses of the owner, and a 128 bit secret that belongs only to this invitation. Only the Elo that showed the code can open it.
+
+**The reply is encrypted** with a key made from that secret. Only the owner can read the address of the new member.
+
+**An invitation alone lets nobody in.** The owner always decides, by pressing **Accept**. Before that the new member has no tunnel to the PC of the owner: only the request and the photo pass, encrypted with the same key.
+
+The chat still matters. Whoever can change your messages on the way could put another code in place of the one of your friend, so look at who is asking before you accept.
+
+**To cancel invitations**, right click the network and choose **Cancel sent invitations**. Removing a member does the same by itself.
 
 **The member list is signed by the owner.** Members pass it to each other, but nobody else can change it. Every list has a number, and an older one never replaces a newer one.
 
@@ -308,7 +320,8 @@ A network can have up to 255 members, and each PC can be in up to 64 networks, w
 | Traffic between PCs | WireGuard: ChaCha20-Poly1305, with new session keys about every 2 minutes |
 | Agreement on the keys | Curve25519, in the Noise IK handshake of WireGuard. The private key is created on your PC and never leaves it |
 | Probes that look for a path | 128 bit keyed BLAKE2b, with a key that only the two PCs can compute |
-| Reply code | XChaCha20-Poly1305, with a key from the invitation |
+| Invitation | XChaCha20-Poly1305, with a key agreed by Curve25519 between the code of the new member and a key made for that invitation |
+| Request, photo before the yes, and reply code | XChaCha20-Poly1305, with a key from the invitation |
 | Member list | EdDSA signature (Curve25519, BLAKE2b) of the owner |
 | Voice calls | Opus audio inside the direct WireGuard tunnel |
 | Shared screens | Video and sound over TCP inside the same tunnel. The friend who watches opens one port, only for you, and expects a random 128 bit password sent through the tunnel |
@@ -349,7 +362,7 @@ Every update has a list of its files signed with a key that is only on the maint
 
 Elo checks GitHub and GitLab in parallel when you open the window. Either site can provide the update. Versions through 0.8.0 find 0.9.0 on the releases pages. Starting with 0.9.0, Elo checks the `updates` branch on both sites. To check manually, turn off automatic checks and use **Check now**.
 
-For manual verification, download [SHA256SUMS](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.12.2/SHA256SUMS) and [SHA256SUMS.sig](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.12.2/SHA256SUMS.sig) beside the package and run these commands on Linux.
+For manual verification, download [SHA256SUMS](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.13.0/SHA256SUMS) and [SHA256SUMS.sig](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.13.0/SHA256SUMS.sig) beside the package and run these commands on Linux.
 
 ```sh
 printf -- '-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEACCNkvNoRlGDDMkC3THKO9n6DkgBsJ7RmFPY1xqDcV5M=\n-----END PUBLIC KEY-----\n' > elo.pem
@@ -363,12 +376,12 @@ On Windows, `Get-FileHash` in PowerShell shows the SHA256 of the installer, to c
 
 - **Some pairs of networks cannot connect directly.** If both routers use a random port for every connection and there is no IPv6 on both sides, no direct method works. [A friend can carry the traffic](#the-bridge-of-a-friend). Turning on IPv6 in both routers, or a public IP address on one side, solves it without help.
 - **A new member needs a direct path to the owner once**, to get into the network. So the best owner is the friend with the easiest connection.
-- **Friends can find out your IP address.** The window does not show it, but a direct connection always tells it to the other PC, and invitations and members carry it. Use Elo with people you know.
+- **Friends can find out your IP address.** The window does not show it, but a direct connection always tells it to the other PC, and the Elo of your friend finds it in the invitation. Use Elo with people you know.
 - **It is not a VPN to hide on the Internet.** Your browsing keeps going out through your own provider.
 - **On Windows** there is no version for ARM processors, nor for anything older than Windows 10 version 1809.
 - **Sharing the screen** needs Windows 10 version 1903 or newer, or Wayland on Linux. On Windows 10 before version 2004, and on Linux with PulseAudio instead of PipeWire, the shared sound includes your call.
 - **After a change of address**, such as switching Wi-Fi networks, some routers can take a few minutes to let friends reconnect. Keep Elo open while it retries. You usually keep the same invitation and virtual addresses.
-- **If everybody in a network changes address while all are offline**, somebody has to exchange codes again.
+- **If everybody in a network changes address while all are offline**, somebody has to be invited again.
 
 ## Command line
 
@@ -379,7 +392,9 @@ On Windows, `Get-FileHash` in PowerShell shows the SHA256 of the installer, to c
 | `elod status` | Everything about the network, as JSON |
 | `elod on`, `elod off` | Connect, disconnect |
 | `elod create NAME` | New network |
+| `elod invite NET CODE` | Invitation for the code of a friend. The ids and your own code are in `elod status` |
 | `elod paste CODE` | Use an invitation or a reply |
+| `elod admit NET ID`, `elod refuse NET ID` | Let in who asks, or not |
 | `elod ping NAME` | Delay to a friend, by name or address |
 | `elod say ADDRESS TEXT` | Send a message to a friend |
 | `elod allow 25565` | Allow a port, TCP and UDP |
@@ -431,7 +446,7 @@ From a clean commit run `packaging/build.sh` and `packaging/sign.sh` with the ma
 | `tests/podman.sh` | Two PCs with systemd and firewalld, the window used with a mouse |
 | `pkexec sh tests/root.sh build/elod` | The cases that need real root |
 | `tests/t_capture.cpp` | What the screen capture of the system brings, picture and sound |
-| `tests/fuzz.c`, `tests/fuzz_chat.c` | Damaged and hostile codes and messages |
+| `tests/fuzz.c`, `tests/fuzz_chat.c`, `tests/fuzz_join.c` | Damaged and hostile codes and messages |
 | `tests/t_wg.c` | The WireGuard of the Windows version and its filter of packets |
 
 #### Test the installer in Windows VMs
@@ -453,13 +468,13 @@ for arch in i686 x86_64; do
     "$arch-w64-mingw32-gcc" -O2 -s -static -o "build/win/$arch/wintool.exe" tests/wintool.c -lws2_32
 done
 export WINVMS=/path/to/Windows
-export WINSETUP="$PWD/dist/elo-vpn-0.12.2-windows-setup.exe"
+export WINSETUP="$PWD/dist/elo-vpn-0.13.0-windows-setup.exe"
 tests/winlab.sh win11 build easy ipv6 chat photo voice games protect inside6 back
 ```
 
 Replace `win11` with either Windows 10 test argument to test the same installer there. To check the desktop window and tray icon, enable automatic sign-in for the test account in the guest and add `desk` as the last test.
 
-Found a problem? Open an issue on [GitHub](https://github.com/Kxinha/Elo-VPN/issues) or [GitLab](https://gitlab.com/kxinha/Elo-VPN/-/issues). Please do not paste invitation codes there, since they contain your IP address.
+Found a problem? Open an issue on [GitHub](https://github.com/Kxinha/Elo-VPN/issues) or [GitLab](https://gitlab.com/kxinha/Elo-VPN/-/issues). Please do not paste invitations made by Elo 0.12.2 or older there, since they contain your IP address.
 
 ## License
 

@@ -134,6 +134,7 @@ class Service : public QObject {
 public:
     QJsonObject now;
     bool alive = false;
+    QString made; // the last invitation: read it in the answer to "invite"
     QImage photo(const QJsonObject &o) const { return images.value(o["photo"].toString()); }
     explicit Service(QObject *p) : QObject(p)
     {
@@ -202,6 +203,7 @@ private:
         };
         add(now);
         for (const auto &v : now["peers"].toArray()) add(v.toObject());
+        for (const auto &n : now["nets"].toArray()) for (const auto &v : n.toObject()["asks"].toArray()) add(v.toObject());
         images.swap(keep);
         fetch();
     }
@@ -330,6 +332,7 @@ private:
             else if (l.startsWith("open ")) emit wanted(QString::fromUtf8(l.mid(5)));
             else if (l.startsWith("pong ")) emit pong(l.split(' ').value(1).toInt(), l.split(' ').value(2).toDouble() / 1000);
             else if (!waiting.empty()) {
+                if (l.startsWith("elo-")) made = QString::fromLatin1(l), l = "ok"; // an invitation
                 auto f = waiting.front();
                 waiting.pop_front();
                 if (f) f(l == "ok" ? QString() : QString::fromUtf8(l.mid(4)));
@@ -343,6 +346,11 @@ static QString problem(const QString &e)
 {
     if (e == "code") return T("This is not a complete Elo code. Copy it again, from “elo-” to the end.", "Isso não é um código completo do Elo. Copie de novo, de “elo-” até o fim.");
     if (e == "own") return T("This is your own invitation. Send it to your friend.", "Este é o seu próprio convite. Mande para o amigo.");
+    if (e == "own_code") return T("This is your own code. Paste the one of your friend.", "Este é o seu próprio código. Cole o do seu amigo.");
+    if (e == "is_code") return T("This is the code of somebody who wants an invitation. It goes in Invite friends.", "Este é o código de quem quer um convite. Ele vai em Convidar amigos.");
+    if (e == "not_code") return T("This is not the code of your friend. In the Elo of your friend, press Join and copy the code that appears.", "Este não é o código do seu amigo. No Elo dele, clique em Entrar e copie o código que aparece.");
+    if (e == "other_code") return T("This invitation was made for another code. The code changes each time Elo opens: send the one above again and ask for a new invitation.", "Este convite foi feito para outro código. O código muda toda vez que o Elo abre: mande de novo o que está acima e peça outro convite.");
+    if (e == "starting") return T("Elo is still getting ready. Try again in a moment.", "O Elo ainda está se preparando. Tente de novo em instantes.");
     if (e == "own_reply") return T("This is your own reply. Send it to whoever invited you.", "Esta é a sua própria resposta. Mande para quem convidou você.");
     if (e == "old") return T("This reply is for an invitation that is no longer valid. Send a new one.", "Esta resposta é de um convite que não vale mais. Mande um novo.");
     if (e == "other") return T("This reply is for a network of somebody else.", "Esta resposta é da rede de outra pessoa.");
@@ -611,7 +619,7 @@ public:
     QSize sizeHint(const QStyleOptionViewItem &, const QModelIndex &i) const override
     {
         int k = i.data(Kind).toInt();
-        return {100, k == KNet ? 46 + (i.row() ? Gap : 2) : (k == KPeer ? 52 : 46) + (last(i) ? Foot : 0)};
+        return {100, k == KNet ? 46 + (i.row() ? Gap : 2) : (k == KPeer || k == KAsk ? 52 : 46) + (last(i) ? Foot : 0)};
     }
     void paint(QPainter *g, const QStyleOptionViewItem &o, const QModelIndex &i) const override
     {
@@ -667,8 +675,11 @@ public:
             put(QRect(right - tw, r.top(), tw + 1, r.height()), o.font, look::soft, t);
             put(QRect(x, y - 1, w, h), up ? bold : o.font, up ? look::text : look::soft, nm);
             put(QRect(x, y + h, w, h), small, !up && hint == "both_hard" ? look::trouble : look::faint, up ? d["ip"].toString() + "  ·  " + way(d) : why(hint));
-        } else
-            put(QRect(r.left() + 20, r.top(), r.width() - 38 - d["room"].toInt(), r.height()), o.font, k == KAsk ? look::text : look::faint, d["text"].toString());
+        } else {
+            int x = r.left() + 20;
+            if (k == KAsk) draw_photo(*g, QRectF(r.left() + 14, r.center().y() - 15.5, 32, 32), service->photo(d), d["name"].toString(), bold), x = r.left() + 58;
+            put(QRect(x, r.top(), r.right() - 18 - d["room"].toInt() - x, r.height()), o.font, k == KAsk ? look::text : look::faint, d["text"].toString());
+        }
         g->restore();
     }
 };
@@ -744,13 +755,18 @@ public:
         return b;
     }
     // where a code goes in, with a button that takes it from the clipboard
-    void paster(Card *c, QLineEdit *to)
+    void paster(Card *c, QLineEdit *to, QPushButton *then)
     {
         auto *h = new QHBoxLayout;
         auto *b = button(T("Paste", "Colar"));
         h->setSpacing(8), h->addWidget(to, 1), h->addWidget(b), c->in->addLayout(h);
         connect(b, &QPushButton::clicked, this, [to] { to->setText(QGuiApplication::clipboard()->text().simplified()), to->setCursorPosition(0), to->setFocus(); });
+        connect(to, &QLineEdit::textChanged, this, [this, then](const QString &t) { say({}, false), then->setEnabled(t.contains("elo-", Qt::CaseInsensitive)); });
+        connect(to, &QLineEdit::returnPressed, then, &QPushButton::click);
+        c->in->addWidget(then), then->setEnabled(false);
     }
+    // the line that explains a problem goes above the button of this card
+    void explain(Card *c, QPushButton *over) { msg->hide(), c->in->insertWidget(c->in->indexOf(over), msg); }
     void say(const QString &t, bool bad) { tint(msg, bad ? look::trouble : look::text), msg->setText(t), msg->setVisible(!t.isEmpty()), fit(); }
     void fit() { fit_to(this); }
     void showEvent(QShowEvent *) override { fit(); }
@@ -767,61 +783,127 @@ public:
     }
 };
 
-// For the owner: send the invitation, let the friend in with the reply.
+// For the owner: the code of the friend goes in, the invitation that only
+// that Elo opens comes out, and then who asks to get in, with name and photo.
 class InviteDialog : public CodeDialog {
 public:
-    QString id;
-    QLineEdit *mine = field(true), *his = field(false);
-    QPushButton *copy, *let = button(T("Let in", "Deixar entrar"), true);
+    enum Step { Code, Send, Who, Done };
+    QString id, who;
+    int step = -1;
+    Card *one = new Card, *two = new Card, *three = new Card, *four = new Card, *five = new Card;
+    QLineEdit *code = field(false), *mine = field(true), *his = field(false);
+    QPushButton *make = button(T("Create invitation", "Criar convite"), true), *copy, *see = button(T("Continue", "Continuar"), true),
+        *yes = button(T("Accept", "Aceitar"), true), *no = button(T("Refuse", "Recusar")), *more = button(T("Invite somebody else", "Convidar outra pessoa"), true);
+    Avatar *face = new Avatar(56);
+    QLabel *name = label("", look::text, 1.2, true), *wants = label("", look::soft, .95), *in = label("", look::text, 1.08, true);
     InviteDialog(Service *sv, QWidget *p, const QString &n) : CodeDialog(sv, p, T("Invite friends", "Convidar amigos")), id(n)
     {
-        auto *a = new Card, *b = new Card;
-        head(a, T("1. Send the invitation", "1. Mande o convite"), T("In a private chat, because it shows your IP address. One invitation works for all your friends.", "No privado, porque ele mostra seu IP. Um convite serve para todos os amigos."));
-        copy = copier(a, mine, T("Copy invitation", "Copiar convite"));
-        head(b, T("2. Paste the reply", "2. Cole a resposta"), T("Your friend gets a reply code and sends it to you. Nobody is in before this.", "Seu amigo recebe um código de resposta e manda para você. Ninguém entra antes disto."));
-        paster(b, his);
-        b->in->addWidget(msg), msg->hide();
-        b->in->addWidget(let), let->setEnabled(false);
-        v->addWidget(a), v->addWidget(b), v->addStretch();
-        connect(his, &QLineEdit::textChanged, this, [this](const QString &t) {
-            bool some = t.contains("elo-", Qt::CaseInsensitive);
-            let->setEnabled(some);
-            if (some) say({}, false);
-        });
-        connect(his, &QLineEdit::returnPressed, let, &QPushButton::click);
-        connect(let, &QPushButton::clicked, this, [this] {
-            s->send("paste " + his->text().left(3000), [w = QPointer<InviteDialog>(this)](const QString &e) {
+        head(one, T("1. Paste the code of your friend", "1. Cole o código do seu amigo"), T("Your friend presses Join in Elo and sends you the code that appears.", "Seu amigo clica em Entrar no Elo e manda para você o código que aparece."));
+        paster(one, code, make);
+        head(two, T("2. Send this invitation", "2. Mande este convite"), T("Only the Elo of your friend can open it. Nobody else can read your IP address in it.", "Só o Elo do seu amigo consegue abrir. Ninguém mais consegue ler seu IP nele."));
+        copy = copier(two, mine, T("Copy invitation", "Copiar convite"));
+        head(three, T("3. Wait for your friend here", "3. Espere seu amigo aqui"), T("The request shows up by itself. If your friend gets a reply code, paste it here.", "O pedido aparece sozinho. Se aparecer um código de resposta para o seu amigo, cole aqui."));
+        paster(three, his, see);
+        auto *h = new QHBoxLayout;
+        auto *t = new QVBoxLayout;
+        t->setSpacing(2), t->addStretch(), t->addWidget(name), t->addWidget(wants), t->addStretch();
+        h->setSpacing(14), h->addWidget(face), h->addLayout(t, 1), four->in->addLayout(h), four->in->addSpacing(6);
+        auto *q = new QHBoxLayout;
+        q->setSpacing(8), q->addWidget(no, 1), q->addWidget(yes, 1), four->in->addLayout(q);
+        five->in->addWidget(in), five->in->addSpacing(4), five->in->addWidget(more);
+        for (auto *c : {one, two, three, four, five}) v->addWidget(c);
+        v->addStretch();
+        connect(make, &QPushButton::clicked, this, [this] {
+            s->send("invite " + id + " " + code->text().left(3000), [w = QPointer<InviteDialog>(this)](const QString &e) {
                 if (!w) return;
-                if (e.isEmpty()) w->his->clear(), w->say(T("Your friend is in. You can paste the reply of another one.", "Seu amigo entrou. Você já pode colar a resposta de outro."), false);
-                else w->say(problem(e), true);
+                if (!e.isEmpty()) return w->say(problem(e), true);
+                w->mine->setText(w->s->made), w->mine->setCursorPosition(0), w->code->clear(), w->go(Send);
             });
         });
+        connect(see, &QPushButton::clicked, this, [this] {
+            if (his->text().simplified() == mine->text()) return say(problem("own"), true);
+            s->send("paste " + his->text().left(3000), [w = QPointer<InviteDialog>(this)](const QString &e) {
+                if (!w) return;
+                if (!e.isEmpty()) return w->say(problem(e), true);
+                w->his->clear(); // the next news has who it is
+            });
+        });
+        connect(yes, &QPushButton::clicked, this, [this] { answer("admit "); });
+        connect(no, &QPushButton::clicked, this, [this] { answer("refuse "); });
+        connect(more, &QPushButton::clicked, this, [this] { mine->clear(), go(Code); });
         connect(s, &Service::changed, this, &InviteDialog::fill);
-        fill(), resize(400, 10), fit(), copy->setFocus();
+        connect(s, &Service::photoReady, this, &InviteDialog::fill);
+        resize(400, 10), go(Code), fill();
     }
-    void fill() { put(mine, copy, net(id)["code"].toString()); }
+    void answer(const QString &how)
+    {
+        bool in_ = how == "admit ";
+        yes->setEnabled(false), no->setEnabled(false);
+        s->send(how + id + " " + who, [w = QPointer<InviteDialog>(this), in_, nm = name->text()](const QString &e) {
+            if (!w) return;
+            w->yes->setEnabled(true), w->no->setEnabled(true);
+            if (!e.isEmpty()) return w->say(problem(e), true);
+            w->who.clear();
+            if (in_) w->in->setText(nm + T(" is in", " entrou")), w->go(Done);
+            else w->back();
+        });
+    }
+    void back() { go(mine->text().isEmpty() ? Code : Send); }
+    void go(int to)
+    {
+        if (step == to) return;
+        step = to;
+        if (to == Who) msg->hide(), four->in->insertWidget(1, msg);
+        else if (to != Done) explain(to == Code ? one : three, to == Code ? make : see);
+        one->setVisible(to == Code), two->setVisible(to == Send), three->setVisible(to == Send), four->setVisible(to == Who), five->setVisible(to == Done);
+        fit();
+        if (to == Code) code->setFocus();
+        else (to == Send ? copy : to == Who ? yes : more)->setFocus();
+    }
+    void fill()
+    {
+        QJsonObject n = net(id), a;
+        for (const auto &x : n["asks"].toArray()) if (a.isEmpty() || x.toObject()["id"].toString() == who) a = x.toObject();
+        if (a.isEmpty()) { // somebody else decided, or gave up
+            if (step == Who && yes->isEnabled()) who.clear(), back();
+            return;
+        }
+        if (!yes->isEnabled()) return; // the answer is on its way
+        who = a["id"].toString(), a["up"] = true;
+        face->showPeer(s, a);
+        QString nm = a["name"].toString();
+        if (name->text() == nm && step == Who) return;
+        name->setText(nm), wants->setText(T("wants to join ", "quer entrar em ") + n["name"].toString());
+        step == Who ? fit() : go(Who);
+    }
 };
 
-// For the friend: paste the invitation, send the reply back.
+// For the friend: send the code of this Elo, open the invitation made for it,
+// and wait. The reply code only appears when the request did not get there.
 class JoinDialog : public CodeDialog {
 public:
+    static constexpr int Patience = 15; // seconds
     QString id;
-    Card *one = new Card, *two = new Card;
-    QLineEdit *inv = field(false), *rep = field(true);
-    QPushButton *join = button(T("Continue", "Continuar"), true), *copy;
+    Card *one = new Card, *two = new Card, *three = new Card, *four = new Card;
+    QLineEdit *mine = field(true), *inv = field(false), *rep = field(true);
+    QPushButton *send, *join = button(T("Continue", "Continuar"), true), *copy;
+    QLabel *asking = label("", look::text, 1.08, true), *how = label("", look::soft, .95);
     QSet<QString> before;
+    QElapsedTimer since;
+    QTimer beat;
+    qint64 asked = 0;
     bool waiting = false;
     JoinDialog(Service *sv, QWidget *p, const QString &n = {}) : CodeDialog(sv, p, T("Join a network", "Entrar numa rede")), id(n)
     {
-        head(one, T("Paste the invitation", "Cole o convite"), T("Whoever created the network sends it to you.", "Quem criou a rede manda para você."));
-        paster(one, inv);
-        one->in->addWidget(msg), msg->hide();
-        one->in->addWidget(join), join->setEnabled(false);
-        head(two, T("Now send this reply back", "Agora mande esta resposta"), T("To whoever invited you. Keep Elo open: you get in as soon as it is pasted there.", "Para quem convidou você. Deixe o Elo aberto: você entra assim que a pessoa colar lá."));
-        copy = copier(two, rep, T("Copy reply", "Copiar resposta"));
-        v->addWidget(one), v->addWidget(two), v->addStretch(), two->hide();
-        connect(inv, &QLineEdit::textChanged, this, [this](const QString &t) { say({}, false), join->setEnabled(t.contains("elo-", Qt::CaseInsensitive)); });
-        connect(inv, &QLineEdit::returnPressed, join, &QPushButton::click);
+        head(one, T("1. Send your code", "1. Mande seu código"), T("To whoever is inviting you. It says nothing about you, and changes each time you open Elo.", "Para quem vai convidar você. Ele não diz nada sobre você e muda toda vez que você abre o Elo."));
+        send = copier(one, mine, T("Copy code", "Copiar código"));
+        head(two, T("2. Paste the invitation", "2. Cole o convite"), T("It comes back made for your code. Keep Elo open until then.", "Ele volta feito para o seu código. Deixe o Elo aberto até lá."));
+        paster(two, inv, join), explain(two, join);
+        three->in->addWidget(asking), three->in->addWidget(how);
+        head(four, T("Send this reply", "Mande esta resposta"), T("The request did not get there by itself. Send this code to whoever invited you, and keep Elo open.", "O pedido não chegou sozinho. Mande este código para quem convidou você e deixe o Elo aberto."));
+        copy = copier(four, rep, T("Copy reply", "Copiar resposta"));
+        for (auto *c : {one, two, three, four}) v->addWidget(c);
+        v->addStretch(), three->hide(), four->hide();
         connect(join, &QPushButton::clicked, this, [this] {
             QSet<QString> had;
             for (const auto &x : s->now["nets"].toArray()) if (x.toObject()["state"] == "joining") had << x.toObject()["id"].toString();
@@ -832,11 +914,16 @@ public:
             });
         });
         connect(s, &Service::changed, this, &JoinDialog::fill);
-        if (!id.isEmpty()) show_reply();
+        beat.setInterval(500), connect(&beat, &QTimer::timeout, this, &JoinDialog::fill);
+        if (!id.isEmpty()) wait();
         fill(), resize(400, 10), fit();
-        if (id.isEmpty()) inv->setFocus();
+        if (id.isEmpty()) send->setFocus();
     }
-    void show_reply() { one->hide(), two->show(), copy->setFocus(), fit(); }
+    void wait()
+    {
+        asked = net(id)["asked"].toInteger(), since.start(), beat.start();
+        one->hide(), two->hide(), three->show(), fit();
+    }
     void fill()
     {
         if (waiting) { // the network that was not there before, or any still waiting
@@ -846,12 +933,21 @@ public:
                 if (o["state"] == "joining" && (found.isEmpty() || !before.contains(o["id"].toString()))) found = o["id"].toString();
             }
             if (found.isEmpty()) return;
-            id = found, waiting = false, show_reply();
+            id = found, waiting = false, wait();
         }
-        if (id.isEmpty()) return;
+        if (id.isEmpty()) return put(mine, send, s->now["code"].toString());
         QJsonObject n = net(id);
         if (n["state"] == "member") return accept();
+        if (n.isEmpty()) return;
+        bool heard = n["heard"].toBool(), late = !heard && asked + since.elapsed() / 1000 >= Patience;
+        QString t = T("Asking to join ", "Pedindo para entrar em ") + n["name"].toString(),
+                h = heard ? T("Your request arrived. Now the owner of the network has to accept it.", "Seu pedido chegou. Agora o dono da rede precisa aceitar.")
+                  : late ? T("Still trying.", "Ainda tentando.") : T("Looking for the PC of the owner of the network…", "Procurando o PC do dono da rede…");
         put(rep, copy, n["code"].toString());
+        if (asking->text() == t && how->text() == h && four->isHidden() == !late) return;
+        asking->setText(t), how->setText(h);
+        if (four->isHidden() == late) four->setVisible(late), late ? copy->setFocus() : void();
+        fit();
     }
 };
 
@@ -1984,11 +2080,11 @@ public:
             if (d["mine"].toBool()) {
                 act(T("Invite friends…", "Convidar amigos…"), [=, this] { show_dialog(new InviteDialog(s, this, id)); });
                 act(T("Rename…", "Renomear…"), [=, this] { show_dialog(new NameDialog(this, T("Rename network", "Renomear rede"), T("The new name reaches all members.", "O nome novo chega a todos os membros."), nm, T("Rename", "Renomear"), [=, this](const QString &t) { order("rename " + id + " " + t); })); });
-                act(T("Cancel old invitations", "Cancelar convites antigos"), [=, this] { order("reinvite " + id), toast->say(T("Invitations sent before no longer work", "Os convites já enviados não valem mais")); });
+                act(T("Cancel sent invitations", "Cancelar convites enviados"), [=, this] { order("reinvite " + id), toast->say(T("Invitations sent before no longer work", "Os convites já enviados não valem mais")); });
                 m.addSeparator();
                 act(T("Delete network…", "Apagar rede…"), [=, this] { sure(T("Delete network", "Apagar rede"), T("Delete ", "Apagar ") + nm + "?", T("It ends for all members.", "Ela acaba para todos os membros."), T("Delete", "Apagar"), "leave " + id); });
             } else if (d["state"] == "joining") {
-                act(T("Show reply code…", "Ver código de resposta…"), [=, this] { show_dialog(new JoinDialog(s, this, id)); });
+                act(T("Follow the request…", "Acompanhar o pedido…"), [=, this] { show_dialog(new JoinDialog(s, this, id)); });
                 act(T("Give up joining", "Desistir de entrar"), [=, this] { order("leave " + id); });
             } else if (d["state"] == "out") act(T("Remove from the list", "Tirar da lista"), [=, this] { order("leave " + id); });
             else act(T("Leave network…", "Sair da rede…"), [=, this] { sure(T("Leave network", "Sair da rede"), T("Leave ", "Sair de ") + nm + "?", T("To come back you will need a new invitation.", "Para voltar, você vai precisar de um novo convite."), T("Leave", "Sair"), "leave " + id); });
@@ -2107,13 +2203,19 @@ public:
                 d["room"] = l->sizeHint().width() - Lines::Side, c->setData(0, Data, d);
             };
             for (const auto &a : n["asks"].toArray()) {
-                QString who = a.toObject()["id"].toString();
-                if (!again) { at++; continue; }
-                buttons(line(KAsk, {{"text", a.toObject()["name"].toString() + T(" wants in", " quer entrar")}}),
+                QJsonObject d = a.toObject();
+                QString who = d["id"].toString();
+                d["text"] = d["name"].toString() + T(" wants in", " quer entrar");
+                if (!again) {
+                    d["room"] = t->child(at)->data(0, Data).toJsonObject()["room"];
+                    line(KAsk, d); // the photo may have arrived
+                    continue;
+                }
+                buttons(line(KAsk, d),
                         {{T("Accept", "Aceitar"), [this, id, who] { order("admit " + id + " " + who); }}, {"x", [this, id, who] { order("refuse " + id + " " + who); }}});
             }
             if (st == "joining") {
-                if (again) buttons(line(KNote, {{"text", T("Waiting to be let in", "Esperando liberarem")}}), {{T("Reply code…", "Resposta…"), [this, id] { show_dialog(new JoinDialog(s, this, id)); }}});
+                if (again) buttons(line(KNote, {{"text", T("Waiting to be let in", "Esperando liberarem")}}), {{T("Details…", "Detalhes…"), [this, id] { show_dialog(new JoinDialog(s, this, id)); }}});
             } else if (st == "out") line(KNote, {{"text", T("You are no longer in this network", "Você não está mais nesta rede")}});
             else {
                 // who is online first, then by name; the place of each line may change, the lines do not
@@ -2202,7 +2304,15 @@ int main(int argc, char **argv)
             for (const auto &x : w.s->now["nets"].toArray()) {
                 QJsonObject n = x.toObject();
                 QDialog *a = n["mine"].toBool() ? static_cast<QDialog *>(new InviteDialog(w.s, &w, n["id"].toString())) : new JoinDialog(w.s, &w, n["state"] == "joining" ? n["id"].toString() : QString());
-                a->show(), QApplication::processEvents(), a->grab().save(d + "-dialog-" + n["state"].toString() + (n["mine"].toBool() ? "-mine" : "") + ".png"), a->close();
+                QString f = d + "-dialog-" + n["state"].toString() + (n["mine"].toBool() ? "-mine" : "");
+                a->show(), QApplication::processEvents(), a->grab().save(f + ".png");
+                if (auto *i = dynamic_cast<InviteDialog *>(a); i && i->step == InviteDialog::Code) {
+                    i->code->setText(w.s->now["code"].toString()), i->make->click();
+                    QElapsedTimer t;
+                    for (t.start(); i->step == InviteDialog::Code && t.elapsed() < 2000;) QApplication::processEvents(QEventLoop::AllEvents, 20);
+                    i->grab().save(f + "-sent.png");
+                }
+                a->close();
             }
             if (QString id = w.s->now["peers"].toArray().at(0).toObject()["id"].toString(); !id.isEmpty()) {
                 auto *f = new FriendDialog(w.s, &w, id);

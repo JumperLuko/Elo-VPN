@@ -99,8 +99,8 @@ class Win:
         return self
     def ask(self, l):
         self.said = []; self.k.sendall(l.encode() + b'\n'); e = time.time() + 5
-        while time.time() < e and not [x for x in self.said if x == 'ok' or x.startswith('err')]: self.hear(.02)
-        return next(x for x in self.said if x == 'ok' or x.startswith('err'))
+        while time.time() < e and not [x for x in self.said if x == 'ok' or x.startswith(('err', 'elo-'))]: self.hear(.02)
+        return next(x for x in self.said if x == 'ok' or x.startswith(('err', 'elo-')))
     def until(self, f, t=6):
         e = time.time() + t
         while not (r := f(self)) and time.time() < e: self.hear(.03)
@@ -222,9 +222,10 @@ def part_crowd():
     for i, s in enumerate(who): bg('p' + s, f'{exe("ab"[i & 1])} --stay --any-user --sock {T}/{s}.sock --state {T}/{s}.state --stun 9.9.9.1=3478', f'{s}.log')
     time.sleep(1); W = {s: Win(s) for s in who}
     for s in who: W[s].ask('name PC-' + s); W[s].until(lambda w: w.now.get('ready'), 15)
-    o = W[who[0]]; o.ask('create Multidão'); o.until(lambda w: w.now['nets'] and w.now['nets'][0]['code']); t = time.time(); bad = 0
+    o = W[who[0]]; o.ask('create Multidão'); o.until(lambda w: w.now['nets']); t = time.time(); bad = 0; nid = o.now['nets'][0]['id']
     for s in who[1:]:
-        W[s].ask('paste ' + o.now['nets'][0]['code']); W[s].until(lambda w: w.now['nets'] and w.now['nets'][0]['code']); r = o.ask('paste ' + W[s].now['nets'][0]['code']); bad += r != 'ok'
+        W[s].ask('paste ' + o.ask(f'invite {nid} ' + W[s].now['code'])); W[s].until(lambda w: w.now['nets'] and w.now['nets'][0]['code']); r = o.ask('paste ' + W[s].now['nets'][0]['code']); bad += r != 'ok'
+        o.until(lambda w: w.now['nets'][0]['asks']); bad += o.ask(f"admit {nid} {o.now['nets'][0]['asks'][0]['id']}") != 'ok'; o.until(lambda w: not w.now['nets'][0]['asks'])
     result(f'{n} PCs let in', not bad, f'{time.time() - t:.0f}s')
     full = lambda w: w.now['nets'][0]['state'] == 'member' and len(w.now['nets'][0]['members']) == n - 1 and sum(p['up'] for p in w.now['peers']) == n - 1
     t = time.time(); e = t + 60
@@ -238,7 +239,7 @@ def part_crowd():
     m = [int(l.split()[1]) for p in procs[1:] for l in open(f'/proc/{p.pid}/smaps_rollup') if l.startswith('Private_Dirty')]; print(f'INFO own memory of the service with {n - 1} friends: {max(m)} kB')
 def part_older():
     # a friend that did not update: OLD=path of its elod
-    old = os.environ['OLD']; topo({'pcfw': 1}, {'pcfw': 1}); start('a', name='Ana'); start('b', name='Bob', elod=old); pair(); r = wait_up(15); time.sleep(3)
+    old = os.environ['OLD']; topo({'pcfw': 1}, {'pcfw': 1}); start('a', name='Ana', elod=old); start('b', name='Bob', elod=old); ready('a'), ready('b'); elo('a', 'create', 'Antiga'); elo('b', 'paste', net('a')['code']); elo('a', 'paste', net('b')['code']); wait_up(15); elo('a', 'quit'); time.sleep(.8); start('a', keep=True); r = wait_up(20); time.sleep(3)
     p = st('a')['peers'][0]; result('connects to an older Elo', bool(r) and check_ping() == 3, st('b')['version'])
     v = st('b')['version']; result('what it says about itself', (p['ver'], bool(p['ip6'])) == (('', False) if v == '0.4.0' else (v, True)))
     if v in ('0.4.0', '0.5.0'): result('no chat with it, and it says why', not p['chat'] and elo('a', 'say', p['id'], 'oi', ok=False) == 'err no_chat\n')
@@ -268,7 +269,7 @@ def part_return():
     procs[-1].kill(); time.sleep(1); start('b', keep=True); r = wait_up(20)
     time.sleep(3); result('back after a crash', check_ping() == 3)
     n = net('a'); elo('a', 'kick', n['id'], st('a')['peers'][0]['id']); time.sleep(.7)
-    result('removed friend is out', check_ping() == 0 and not st('b')['peers'] and net('b')['state'] == 'out' and net('a')['code'] != n['code'])
+    result('removed friend is out', check_ping() == 0 and not st('b')['peers'] and net('b')['state'] == 'out')
 def part_again():
     # off and on again at once: the same port, so the friend finds it in a moment
     up(); port, t = st('b')['port'], []
@@ -324,7 +325,7 @@ def part_net():
     three(); join('b'); t = meet('ab', 15); result('first friend joins', bool(t), f'{t and round(t, 1)}s')
     join('c'); t = meet('abc', 20); result('the third meets everybody with one code', bool(t) and ping_to('b', 'c') == 2, f'{t and round(t, 1)}s')
     result('same list and name for all', all(net(s)['name'] == 'Sexta à noite' and len(net(s)['members']) == 2 and net(s)['state'] == 'member' for s in 'abc'))
-    result('only the owner invites', not net('b')['code'] and elo('b', 'kick', net('b')['id'], st('b')['peers'][0]['id'], ok=False) == 'err not_owner\n')
+    result('only the owner invites', elo('b', 'invite', net('b')['id'], st('a')['code'], ok=False) == 'err not_owner\n' and elo('b', 'kick', net('b')['id'], st('b')['peers'][0]['id'], ok=False) == 'err not_owner\n')
     ip = {s: st(s)['ip'] for s in 'abc'}
     elo('a', 'quit'); time.sleep(1); result('goes on without the owner', ping_to('b', 'c') == 2)
     elo('c', 'quit'); time.sleep(.5); start('c', keep=True); t = meet('bc', 20); result('members find each other without the owner', bool(t), f'{t and round(t, 1)}s')
@@ -409,7 +410,7 @@ def part_lossy():
     result('the third too, with the lists and the chat', all(good(s) for s in 'abc'), f'{time.time() - t0:.1f}s ' + ('' if all(good(s) for s in 'abc') else str([(s, net(s)['state'], len(net(s)['members']), [(p['up'], p['chat'], p['ver']) for p in st(s)['peers']]) for s in 'abc'])))
 def part_two_nets():
     # Ana owns one network with Bob and another one with Cid: Bob and Cid never meet
-    three(); join('b'); elo('a', 'create', 'Trabalho'); elo('c', 'paste', net('a', 1)['code']); elo('a', 'paste', net('c')['code'])
+    three(); join('b'); elo('a', 'create', 'Trabalho'); join('c', i=1)
     time.sleep(4); result('two networks stay apart', len(st('b')['peers']) == 1 == len(st('c')['peers']) and sum(p['up'] for p in st('a')['peers']) == 2)
     ns('pa', 'sysctl -qw net.ipv4.ip_forward=1'); ns('pc', f"ip route add {st('b')['ip']} via {st('a')['ip']}", ok=False)
     result('and not through the PC in the middle', ping_to('c', 'b') == 0)
@@ -419,18 +420,59 @@ def part_reach():
     topo({'pcfw': 1}, {'pcfw': 1}); start('a', name='Ana'); start('b', name='Bob'); j = ready('a'); ready('b')
     nft('ra', f'table inet z {{ chain d {{ type nat hook prerouting priority -99; iifname wan udp dport {j["port"]} dnat ip to 192.168.1.10; }}\n}}')
     nft('pa', f'insert rule inet pcfw i udp dport {j["port"]} accept')
-    ns('ra', 'nft insert rule inet r in_ accept'); elo('a', 'create', 'Aberta'); elo('b', 'paste', net('a')['code']); time.sleep(3)
+    ns('ra', 'nft insert rule inet r in_ accept'); elo('a', 'create', 'Aberta')
+    red = 'ee2266' * 96**2; photo_command('b', 'photo set ' + red)
+    elo('b', 'paste', invite('b')); time.sleep(3)
     k = net('a')['asks']; result('request arrives by itself', len(k) == 1 and k[0]['name'] == 'Bob', str(k)); result('nobody is in before the yes', not st('a')['peers'])
+    result('with the photo, before the yes', k and k[0]['photo'] == st('b')['photo'] and photo_command('a', 'photo get ' + k[0]['photo']) == 'pic ' + red)
+    result('and the new member knows that it arrived', net('b')['heard'])
+    result('no tunnel before the yes', 'peer' not in (sh('ip netns exec pa wg show elowg0 2>/dev/null', ok=False) or '') and check_ping() == 0)
     if k: elo('a', 'admit', net('a')['id'], k[0]['id'])
     t = meet('ab', 15); w = time.time()
     while net('b')['state'] != 'member' and time.time() - w < 4: time.sleep(.1)
     result('one yes and connected', bool(t) and net('b')['state'] == 'member', f'{t and round(t, 1)}s, list {time.time() - w:.1f}s later')
+def raw(code):
+    import base64
+    b = code[4:].upper(); return base64.b32decode(b + '=' * (-len(b) % 8))
+def part_knock():
+    # nobody has an open port: the reply code, and then the photo and the name before the yes
+    topo({'pcfw': 1}, {'pcfw': 1}); start('a', name='Ana'); start('b', name='Bob'); ready('a'), ready('b'); elo('a', 'create', 'Fechada')
+    red = '2255ee' * 96**2; photo_command('b', 'photo set ' + red); elo('b', 'paste', invite('b')); time.sleep(4)
+    result('no request arrives by itself, and the new member does not know of any', not net('a')['asks'] and not net('b')['heard'] and net('b')['asked'] >= 3)
+    elo('a', 'paste', net('b')['code']); k = net('a')['asks']; result('the reply shows who it is, and lets nobody in', len(k) == 1 and k[0]['name'] == 'Bob' and not st('a')['peers'], str(k))
+    e = time.time() + 12
+    while time.time() < e and not net('a')['asks'][0]['photo']: time.sleep(.1)
+    k = net('a')['asks'][0]; result('the photo comes before the yes', k['photo'] == st('b')['photo'] and photo_command('a', 'photo get ' + k['photo']) == 'pic ' + red, f'{12 - e + time.time():.1f}s'); result('the new member knows', net('b')['heard'])
+    elo('a', 'refuse', net('a')['id'], k['id']); time.sleep(2.5); result('a no is a no, also when the request comes again', not net('a')['asks'] and not st('a')['peers'] and check_ping() == 0)
+    elo('a', 'paste', net('b')['code']); elo('a', 'admit', net('a')['id'], net('a')['asks'][0]['id']); t = meet('ab', 15); result('the owner changes the mind', bool(t) and st('a')['peers'][0]['photo'] == k['photo'], f'{t and round(t, 1)}s')
+def part_secret():
+    # the codes: who can read them, and for how long
+    three(); r = lambda s, c: elo(s, 'paste', c, ok=False).strip(); inv = lambda c: elo('a', 'invite', net('a')['id'], c, ok=False).strip()
+    b, c = st('b')['code'], st('c')['code']; result('every PC has its own code', b != c and len(raw(b)) == 37, b)
+    i = inv(b); x = raw(i); port = st('a')['port'].to_bytes(2, 'big'); hidden = [b'Ana', 'Sexta'.encode(), bytes([5, 5, 5, 5]), bytes([192, 168, 1, 10]), port]
+    result('nothing in the invitation can be read', not any(h in x[:-4] for h in hidden), str([h for h in hidden if h in x])); result('and it is never the same', inv(b) != i)
+    result('another PC cannot open it', r('c', i) == 'err other_code' and not st('c')['nets']); result('not even the owner', r('a', i) == 'err other_code')
+    result('the code in the wrong place', r('a', b) == 'err is_code' and inv(st('a')['code']) == 'err own_code' and inv(i) == 'err not_code' and inv('elo-abc') == 'err code')
+    zero = __import__('base64').b32encode((z := bytes([4]) + bytes(32)) + __import__('hashlib').blake2b(z, digest_size=4).digest()).decode().lower().rstrip('='); result('a key that is none is refused', inv('elo-' + zero) == 'err code')
+    elo('b', 'quit'); time.sleep(.8); start('b', keep=True); ready('b'); n = st('b')['code']
+    result('a new code each time Elo opens', n != b); result('and an invitation for the one of before is dead', r('b', i) == 'err other_code' and not st('b')['nets'])
+    result('no code is saved', not any(raw(v)[1:33].hex() in open(f'{T}/b.state').read() for v in (b, n)))
+    elo('b', 'paste', inv(n)); rep = net('b')['code']; y = raw(rep); result('nothing in the reply can be read', not any(h in y[:-4] for h in (b'Bob', bytes([6, 6, 6, 6]), bytes([192, 168, 1, 10]))))
+    elo('b', 'quit'); time.sleep(.8); start('b', keep=True); ready('b'); result('who already asked can restart', net('b')['state'] == 'joining' and elo('a', 'paste', net('b')['code']) == 'ok\n' and net('a')['asks'][0]['name'] == 'Bob')
+    elo('a', 'admit', net('a')['id'], net('a')['asks'][0]['id']); result('and gets in', bool(meet('ab', 15)))
+def part_update():
+    # two that are friends since before, and one updates, then the other: OLD=path of the elod of before
+    old = os.environ['OLD']; topo({'pcfw': 1}, {'pcfw': 1}); start('a', name='Ana', elod=old); start('b', name='Bob', elod=old); ready('a'), ready('b'); elo('a', 'create', 'Antiga')
+    elo('b', 'paste', net('a')['code']); elo('a', 'paste', net('b')['code']); result('friends with the old one', bool(wait_up(20))); leaked = net('a')['code']; was = [(st(s)['ip'], net(s)['id'], net(s)['members']) for s in 'ab']
+    for s in 'ab':
+        elo(s, 'quit'); time.sleep(.8); start(s, keep=True); r_ = wait_up(25); result(f'{s} updates and nothing changes', bool(r_) and check_ping() == 3 and [(st(x)['ip'], net(x)['id'], net(x)['members']) for x in 'ab'] == was, f'{r_ and round(r_[0], 1)}s')
+    elo('b', 'leave', net('b')['id']); time.sleep(1); elo('b', 'paste', leaked); result('an old invitation that leaked lets nobody in', elo('a', 'paste', net('b')['code'], ok=False) == 'err old\n' and not net('a')['asks'])
 def part_fraud():
-    three(); join('b'); meet('ab', 15); old = net('a')['code']; w = time.time()
+    three(); join('b'); meet('ab', 15); w = time.time()
     while net('b')['state'] != 'member' and time.time() - w < 4: time.sleep(.1) # the list comes a moment after the connection
     r = lambda s, c: elo(s, 'paste', c, ok=False).strip()
-    result('own invitation', r('a', old) == 'err own'); result('member again', r('b', old) == 'err already')
-    elo('c', 'paste', old); rep = net('c')['code']; result('reply on the wrong side', r('c', rep) == 'err own_reply'); result('reply to a stranger', r('b', rep).startswith('err'))
+    result('member again', r('b', invite('b')) == 'err already')
+    elo('c', 'paste', invite('c')); rep = net('c')['code']; result('reply on the wrong side', r('c', rep) == 'err own_reply'); result('reply to a stranger', r('b', rep).startswith('err'))
     elo('a', 'reinvite', net('a')['id']); result('old invitation is dead', r('a', rep) == 'err old')
     # Bob changes his copy of the list to let Cid in: the signature is gone
     elo('b', 'quit'); time.sleep(.5); txt = open(f'{T}/b.state').read()

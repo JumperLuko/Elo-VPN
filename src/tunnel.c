@@ -276,7 +276,7 @@ static void from_net(uint8_t *b, int n, const struct ep *from)
     struct wg_job j;
     if (n < 4) return;
     if (b[0] < 1 || b[0] > 4 || b[1] || b[2] || b[3]) { /* a probe, or the answer of a STUN server */
-        if (n <= 512) put_msg(&raws, from, 0, b, n);
+        if (n <= 1400) put_msg(&raws, from, 0, b, n);
         return;
     }
     int64_t now = mono();

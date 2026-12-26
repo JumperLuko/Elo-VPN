@@ -28,8 +28,10 @@ for c in ana bob; do in_ $c pacman -U --noconfirm /elo.pkg.tar.zst >"$out/instal
 must "firewalld runs on Bob" in_ bob systemctl -q is-active firewalld
 for c in ana bob; do must "service ready on $c" wait_ 80 "podman exec elo-$c elod status | grep '\"ready\":true'"; done
 in_ ana elod create Podman >/dev/null
-code() { in_ $1 elod status | python3 -c 'import json,sys; print(json.load(sys.stdin)["nets"][0]["code"])'; }
-in_ bob elod paste "$(code ana)" >/dev/null; in_ ana elod paste "$(code bob)" >/dev/null
+field() { in_ $1 elod status | python3 -c "import json,sys; j=json.load(sys.stdin); print(j$2)"; }
+N=$(field ana '["nets"][0]["id"]')
+in_ bob elod paste "$(in_ ana elod invite "$N" "$(field bob '["code"]')")" >/dev/null; in_ ana elod paste "$(field bob '["nets"][0]["code"]')" >/dev/null
+in_ ana elod admit "$N" "$(field ana '["nets"][0]["asks"][0]["id"]')" >/dev/null
 must "connected" wait_ 100 "podman exec elo-ana elod status | grep '\"up\":true'"
 B=$(in_ bob elod status | python3 -c 'import json,sys; print(json.load(sys.stdin)["ip"])')
 cat >"$out/serve.py" <<'P'

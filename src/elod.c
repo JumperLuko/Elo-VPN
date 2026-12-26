@@ -11,9 +11,11 @@
  *   1. each one learns its own addresses: local, IPv6, and the public IPv4
  *      and port as seen by a STUN server; the router is also asked to open
  *      the port (PCP, NAT-PMP, UPnP);
- *   2. the owner of a network and the new member exchange codes with those
- *      addresses; the other members get them through the tunnels that already
- *      exist, so nobody has to send codes to everybody;
+ *   2. the new member shows a code, a key that lasts until Elo closes. The
+ *      owner of the network makes an invitation with those addresses that only
+ *      this key opens. The request to get in arrives by itself, or as a reply
+ *      code. The other members get the addresses through the tunnels that
+ *      already exist, so nobody has to send codes to everybody;
  *   3. both send small signed probes to every address of the other at the
  *      same time, from the very port WireGuard uses. That opens the way in
  *      both routers. The first address that answers becomes the path.
@@ -132,7 +134,15 @@ struct stun { struct ep srv, seen; uint8_t txid[12]; int ok; };
 /* A network is the public key of its owner. Who belongs to it is a list signed
  * with that key: any member can pass it on, nobody else can change it. */
 enum { N_JOIN, N_MEMBER, N_OUT };
-struct ask { int used, refused; struct card card; struct ep from; };
+struct ask {
+    int used, refused, tries;
+    struct card card;
+    struct ep from;
+    uint8_t key[32], tag[32]; /* what its messages are sealed with, and the code it was invited by */
+    struct photo *photo;      /* on its way, or whole when nothing is missing */
+    uint32_t missing, wanted;
+    int64_t next;
+};
 struct net {
     int used, state, mine, n, rn, nask;
     uint8_t npub[32], nsec[64], secret[16], owner[32], id[8];
@@ -141,6 +151,9 @@ struct net {
     uint8_t m[MAX_MEMBERS][32], ros[ROSTER_MAX];
     struct ask ask[MAX_ASK];
     int64_t next_ask, since;
+    uint8_t tag[32];     /* joining: the code of this PC that the invitation was made for */
+    int tagged, heard;   /* it has one (0.13.0); the owner got the request */
+    int faces;           /* parts of the photo that may still be sent before getting in */
     uint8_t *part;       /* a long list on its way, in pieces */
     uint32_t part_ver, part_have;
     int part_n, part_len;
@@ -155,6 +168,7 @@ static char show_id[9];
 static int64_t show_at;
 static int nrules, fw_open, lan_on = 1, carry_on = 1, want_on = 1, is_on;
 static uint8_t key[32], pub[32], my_id[4], my_mac[6];
+static uint8_t once[32], once_pub[32]; /* the code to be invited: new each time Elo opens, never saved */
 static uint32_t my_ip, my_under;
 static int in6_on; /* elo0 has its IPv6 address */
 static uint16_t port;
@@ -347,6 +361,7 @@ static int save_state(void)
         fprintf(f, "net %d ", t->state);
         hex(f, t->npub, 32), hex(f, t->secret, 16), hex(f, t->owner, 32), hex(f, t->nsec, t->mine ? 64 : 0);
         fprintf(f, "%s\n", t->name);
+        if (t->state == N_JOIN && t->tagged) fputs("guest ", f), hex(f, t->tag, 32), fputs("\n", f);
         if (t->rn) fputs("roster ", f), hex(f, t->ros, t->rn), fputs("\n", f);
     }
     for (int i = 0; i < MAX_PEERS; i++)
@@ -358,7 +373,7 @@ static int save_state(void)
     }
     return 0;
 }
-static void load_net(const char *l), load_roster(const char *l), load_card(const char *l), peers_sync(void);
+static void load_net(const char *l), load_guest(const char *l), load_roster(const char *l), load_card(const char *l), peers_sync(void);
 static void load_state(void)
 {
     char *l = 0;
@@ -389,6 +404,7 @@ static void load_state(void)
             if (sscanf(l + 10, "%d %d", &lo, &hi) == 2 && lo > 0 && hi >= lo && hi < 65536)
                 rule_add((struct rule){l[6] == 't' ? R_TCP : R_UDP, (uint16_t)lo, (uint16_t)hi});
         } else if (!strncmp(l, "net ", 4) && have) load_net(l + 4);
+        else if (!strncmp(l, "guest ", 6)) load_guest(l + 6);
         else if (!strncmp(l, "roster ", 7)) load_roster(l + 7);
         else if (!strncmp(l, "card ", 5)) load_card(l + 5);
     }
@@ -421,6 +437,8 @@ static void load_state(void)
     }
     if (!have) save_state();
     peers_sync();
+    rnd(once, 32);
+    crypto_x25519_public_key(once_pub, once);
 }
 
 /* ------------------------------------------------------------ firewall */
@@ -597,9 +615,9 @@ static int raw_send(const struct ep *to, const void *data, size_t len) { return 
  * needs a raw socket, and the UDP header written here. */
 static int raw_send(const struct ep *to, const void *data, size_t len)
 {
-    uint8_t b[8 + 600];
+    uint8_t b[8 + 1400];
     struct sockaddr_storage d;
-    if (len > 600) return -1;
+    if (len > 1400) return -1;
     b[0] = (uint8_t)(port >> 8), b[1] = (uint8_t)port, b[2] = (uint8_t)(to->port >> 8), b[3] = (uint8_t)to->port;
     b[4] = (uint8_t)((len + 8) >> 8), b[5] = (uint8_t)(len + 8), b[6] = b[7] = 0;
     memcpy(b + 8, data, len);
@@ -773,13 +791,13 @@ static void choose(struct peer *p)
     wg_path(p, &p->cand[best].e, p->cand[best].kind);
 }
 
-static void on_ask(const uint8_t *b, int n, const struct ep *from);
+static void on_knock(const uint8_t *b, int n, const struct ep *from);
 static void on_probe(const uint8_t *b, int n, const struct ep *from, int via, int arg)
 {
     uint8_t mac[16];
     struct peer *p = 0;
-    if (n > 8 && b[4] == 3 && via == V_RAW) {
-        on_ask(b + 8, n - 8, from);
+    if (n > 8 && b[4] >= 3 && b[4] <= 5 && via == V_RAW) {
+        on_knock(b, n, from);
         return;
     }
     if (n != PROBE_LEN) return;
@@ -1265,7 +1283,6 @@ static struct peer *by_pub(const uint8_t k[32])
     return 0;
 }
 static void peer_kernel(struct peer *p, int add);
-static void on_ask(const uint8_t *b, int n, const struct ep *from);
 static void ctl_send(struct peer *p, const void *b, size_t n);
 
 /* ------------------------------------------------------------- networks */
@@ -1720,47 +1737,201 @@ static void expel(struct net *t, int at)
 }
 
 /* ---- codes ---- */
-#define C_INVITE 2
-#define C_REPLY 3
-static void seal_key(const struct net *t, uint8_t k[32]) { crypto_blake2b_keyed(k, 32, t->secret, 16, t->npub, 32); }
+/* Three codes, and none of them can be read by who only finds it:
+ *   C_CODE    of the new member: a public key that lives until Elo closes
+ *   C_INVITE  of the owner: the network and where this PC is, sealed to that key
+ *   C_REPLY   of the new member, when the request does not arrive by itself
+ * C_OPEN and C_OLD are the invitation and the reply of before 0.13.0. The
+ * first could be read by anybody. It still works to join somebody that did
+ * not update; nobody gets into a network of this PC with it. */
+enum { C_OPEN = 2, C_OLD, C_CODE, C_INVITE, C_REPLY };
+/* The secret of one invitation comes from the code it was made for, the secret
+ * of the network and the private key of the network. The owner keeps nothing
+ * for each guest, and an invitation of before does not lead to it. */
+static void guest_secret(const struct net *t, const uint8_t tag[32], uint8_t out[16])
+{
+    uint8_t m[48];
+    memcpy(m, t->secret, 16), memcpy(m + 16, tag, 32);
+    crypto_blake2b_keyed(out, 16, t->nsec, 64, m, 48);
+    crypto_wipe(m, 48);
+}
+static void seal_key(const uint8_t secret[16], const struct net *t, uint8_t k[32]) { crypto_blake2b_keyed(k, 32, secret, 16, t->npub, 32); }
 /* the card of this PC, readable only by who made the invitation:
- * id of the network 8, nonce 24, mac 16, card */
+ * id of the network 8, code 32, nonce 24, mac 16, photo 16 and card */
+#define SEAL_MAX (8 + 32 + 24 + 16 + 16 + CARD_MAX)
 static int seal(const struct net *t, uint8_t *o)
 {
-    uint8_t k[32], c[CARD_MAX];
-    int n = card_pack(&me, c);
-    seal_key(t, k);
+    uint8_t k[32], c[16 + CARD_MAX] = {0};
+    int h = 8, n = 0;
     memcpy(o, t->id, 8);
-    crypto_blake2b_keyed(o + 8, 24, k, 32, c, (size_t)n); /* same card, same code */
-    crypto_aead_lock(o + 48, o + 32, k, o + 8, o, 8, c, (size_t)n);
+    if (t->tagged) {
+        memcpy(o + 8, t->tag, 32), h = 40, n = 16;
+        if (mine_photo) memcpy(c, mine_photo->id, 16);
+    }
+    n += card_pack(&me, c + n);
+    seal_key(t->secret, t, k);
+    crypto_blake2b_keyed(o + h, 24, k, 32, c, (size_t)n); /* same card, same code */
+    crypto_aead_lock(o + h + 40, o + h + 24, k, o + h, o, (size_t)h, c, (size_t)n);
     crypto_wipe(k, 32);
-    return 48 + n;
+    return h + 40 + n;
 }
-static int unseal(const struct net *t, struct card *c, const uint8_t *b, int n)
+/* for the owner; k: the key of this guest */
+static int unseal(const struct net *t, struct card *c, uint8_t face[16], uint8_t k[32], const uint8_t *b, int n)
 {
-    uint8_t k[32], o[CARD_MAX];
-    if (n <= 48 || n - 48 > CARD_MAX || memcmp(b, t->id, 8)) return -1;
-    seal_key(t, k);
-    int bad = crypto_aead_unlock(o, b + 32, k, b + 8, b, 8, b + 48, (size_t)(n - 48));
-    crypto_wipe(k, 32);
-    return bad ? -1 : card_unpack(c, o, n - 48);
+    uint8_t g[16], o[16 + CARD_MAX];
+    if (n <= 96 || n > SEAL_MAX || memcmp(b, t->id, 8)) return -1;
+    guest_secret(t, b + 8, g), seal_key(g, t, k);
+    crypto_wipe(g, 16);
+    if (crypto_aead_unlock(o, b + 64, k, b + 40, b, 40, b + 80, (size_t)(n - 80)) || card_unpack(c, o + 16, n - 96)) return -1;
+    memcpy(face, o, 16);
+    return 0;
 }
-static void invite_code(const struct net *t, char out[CODE_MAX])
+/* The key between the code of the guest and a key made for one invitation. */
+static int invite_key(uint8_t k[32], const uint8_t mine[32], const uint8_t his[32], const uint8_t one[32], const uint8_t guest[32])
 {
-    uint8_t b[BLOB_MAX];
-    int n = 0, nl = (int)strlen(t->name);
-    b[n++] = C_INVITE;
-    memcpy(b + n, t->npub, 32), n += 32;
-    memcpy(b + n, t->secret, 16), n += 16;
-    b[n++] = (uint8_t)nl;
-    memcpy(b + n, t->name, (size_t)nl), n += nl;
-    n += card_pack(&me, b + n);
-    code_write(b, n, out);
+    static const uint8_t none[32];
+    uint8_t m[96];
+    crypto_x25519(m, mine, his);
+    int bad = !crypto_verify32(m, none); /* not a key at all */
+    memcpy(m + 32, one, 32), memcpy(m + 64, guest, 32);
+    crypto_blake2b(k, 32, m, 96);
+    crypto_wipe(m, 96);
+    return bad ? -1 : 0;
+}
+static const uint8_t no_nonce[24]; /* each of those keys is used once */
+static void guest_code(char out[CODE_MAX])
+{
+    uint8_t b[33] = {C_CODE};
+    memcpy(b + 1, once_pub, 32);
+    code_write(b, 33, out);
+}
+/* key made for this invitation 32, mac 16, then sealed: key of the network 32,
+ * secret 16, name, card */
+#define INVITE_HEAD 49
+static const char *invite_code(const struct net *t, const char *text, char out[CODE_MAX])
+{
+    uint8_t g[BLOB_MAX], b[BLOB_MAX], p[BLOB_MAX], one[32], k[32];
+    int n = code_read(g, text), nl = (int)strlen(t->name);
+    if (n < 0) return "code";
+    if (g[0] != C_CODE || n != 33) return "not_code";
+    if (!memcmp(g + 1, once_pub, 32)) return "own_code";
+    if (!ready || !have_card) return "starting";
+    b[0] = C_INVITE;
+    rnd(one, 32);
+    crypto_x25519_public_key(b + 1, one);
+    int bad = invite_key(k, one, g + 1, b + 1, g + 1);
+    crypto_wipe(one, 32);
+    if (bad) return "code";
+    memcpy(p, t->npub, 32), guest_secret(t, g + 1, p + 32);
+    p[48] = (uint8_t)nl, memcpy(p + 49, t->name, (size_t)nl), n = 49 + nl;
+    n += card_pack(&me, p + n);
+    crypto_aead_lock(b + INVITE_HEAD, b + 33, k, no_nonce, b, 33, p, (size_t)n);
+    crypto_wipe(k, 32), crypto_wipe(p, sizeof p);
+    code_write(b, INVITE_HEAD + n, out);
+    return 0;
 }
 static void reply_code(const struct net *t, char out[CODE_MAX])
 {
-    uint8_t b[BLOB_MAX] = {C_REPLY};
+    uint8_t b[1 + SEAL_MAX] = {t->tagged ? C_REPLY : C_OLD};
     code_write(b, 1 + seal(t, b + 1), out);
+}
+
+/* ---- before the yes ---- */
+/* Whoever asks to get in has no tunnel to this PC, and gets none before the
+ * yes. Only these small messages pass, sealed with the key of the invitation:
+ *   3  the request, as in the reply code, from the new member
+ *   4  it arrived; and which parts of the photo are missing, from the owner
+ *   5  one part of the photo
+ * magic 4, type and zeros 4, id of the network 8, code 32, nonce 24, mac 16 */
+#define KNOCK_HEAD 88
+static void knock_key(const uint8_t k[32], int type, uint8_t o[32])
+{
+    uint8_t t = (uint8_t)type;
+    crypto_blake2b_keyed(o, 32, k, 32, &t, 1);
+}
+static int knock(const struct net *t, const uint8_t tag[32], const uint8_t k[32], int type, const void *d, int n, uint8_t *o)
+{
+    uint8_t q[32];
+    memcpy(o, (uint8_t[8]){MAGIC >> 24, MAGIC >> 16 & 255, MAGIC >> 8 & 255, MAGIC & 255, (uint8_t)type}, 8);
+    memcpy(o + 8, t->id, 8), memcpy(o + 16, tag, 32), rnd(o + 48, 24);
+    knock_key(k, type, q);
+    crypto_aead_lock(o + KNOCK_HEAD, o + 72, q, o + 48, o, 48, d, (size_t)n);
+    crypto_wipe(q, 32);
+    return KNOCK_HEAD + n;
+}
+static int knock_open(const uint8_t k[32], const uint8_t *b, int n, void *d)
+{
+    uint8_t q[32];
+    knock_key(k, b[4], q);
+    int bad = crypto_aead_unlock(d, b + 72, q, b + 48, b, 48, b + KNOCK_HEAD, (size_t)(n - KNOCK_HEAD));
+    crypto_wipe(q, 32);
+    return bad ? -1 : 0;
+}
+static void ask_clear(struct ask *k) { free(k->photo), crypto_wipe(k, sizeof *k); }
+static struct ask *ask_of(struct net *t, const uint8_t who[32])
+{
+    for (int i = 0; i < MAX_ASK; i++) if (t->ask[i].used && !memcmp(t->ask[i].card.pub, who, 32)) return &t->ask[i];
+    return 0;
+}
+static const struct photo *ask_photo(const struct ask *k)
+{
+    const struct peer *p = by_pub(k->card.pub); /* it may be in another network of mine */
+    return k->photo && !k->missing ? k->photo : p && p->photo && !p->missing ? p->photo : 0;
+}
+/* It arrived. Before any packet of this guest came, this goes to all the
+ * addresses it told: that opens the router here, so that its next request gets in. */
+static void ask_answer(struct net *t, struct ask *k)
+{
+    uint8_t d[20] = {0}, b[1 + KNOCK_HEAD + sizeof d] = {'K'};
+    struct peer *p = by_pub(k->card.pub);
+    k->wanted = 0;
+    if (k->photo && k->tries < 60) {
+        for (int i = 0, left = 8; i < PHOTO_PARTS && left; i++) if (k->missing >> i & 1) k->wanted |= 1u << i, left--;
+        memcpy(d, k->photo->id, 16);
+    }
+    put32(d + 16, k->wanted);
+    int n = knock(t, k->tag, k->key, 4, d, sizeof d, b + 1);
+    k->tries++, k->next = now + (k->from.port ? 400 : 500);
+    if (p && p->state == S_UP) ctl_send(p, b, (size_t)n + 1);
+    if (k->from.port) {
+        raw_send(&k->from, b + 1, (size_t)n);
+        return;
+    }
+    struct peer x = {.card = k->card};
+    for (int i = 0; i < x.card.n; i++)
+        if (x.card.c[i].kind != K_LAN || same_home(&x)) raw_send(&x.card.c[i].e, b + 1, (size_t)n);
+}
+static int64_t ask_tick(struct net *t)
+{
+    int64_t next = now + 3600000;
+    for (int i = 0; i < MAX_ASK; i++) {
+        struct ask *k = &t->ask[i];
+        /* until it is heard, for two minutes; and while its photo is on the way */
+        if (!k->used || k->refused || (k->from.port ? !k->missing || k->tries >= 60 : k->tries >= 240)) continue;
+        if (now >= k->next) ask_answer(t, k);
+        if (k->next < next) next = k->next;
+    }
+    return next;
+}
+/* somebody with an invitation wants in: remembered until the owner decides */
+static struct ask *ask_put(struct net *t, const struct card *c, const uint8_t face[16], const uint8_t k[32], const uint8_t tag[32], const struct ep *from)
+{
+    struct ask *a = ask_of(t, c->pub);
+    for (int i = 0; i < MAX_ASK && !a; i++) if (!t->ask[i].used) a = &t->ask[i];
+    for (int i = 0; i < MAX_ASK && !a; i++) if (t->ask[i].refused) a = &t->ask[i], ask_clear(a);
+    if (!a) return 0;
+    if (!a->used || strcmp(a->card.name, c->name)) dirty = 1;
+    a->used = 1, a->card = *c;
+    memcpy(a->key, k, 32), memcpy(a->tag, tag, 32);
+    if (from) {
+        if (!a->from.port) a->tries = 0;
+        a->from = *from;
+    }
+    if (a->photo ? memcmp(a->photo->id, face, 16) : memcmp(face, no_photo, 16)) {
+        free(a->photo), a->photo = 0, a->missing = 0, a->tries = 0, dirty = 1;
+        if (memcmp(face, no_photo, 16) && (a->photo = calloc(1, sizeof *a->photo))) memcpy(a->photo->id, face, 16), a->missing = PHOTO_ALL;
+    }
+    return a;
 }
 static const char *admit(struct net *t, const struct card *c, const struct ep *from)
 {
@@ -1777,9 +1948,16 @@ static const char *admit(struct net *t, const struct card *c, const struct ep *f
         memcpy(t->m[t->n++], c->pub, 32);
         roster_sign(t);
     }
-    for (int i = 0; i < MAX_ASK; i++) if (t->ask[i].used && !memcmp(t->ask[i].card.pub, c->pub, 32)) t->ask[i].used = 0;
+    struct photo *face = 0;
+    struct ask *k = ask_of(t, c->pub);
+    if (k) {
+        if (!k->missing) face = k->photo, k->photo = 0;
+        ask_clear(k);
+    }
     peers_sync();
     struct peer *p = by_pub(c->pub);
+    if (p && !p->photo && face) p->photo = face, face = 0; /* seen already, no need to ask again */
+    free(face);
     if (!p) return "clash";
     if (!card_news(p, c, 0) && is_on && p->state != S_UP) search(p, 120000);
     p->since = now;
@@ -1791,9 +1969,10 @@ static const char *admit(struct net *t, const struct card *c, const struct ep *f
 static void on_ask(const uint8_t *b, int n, const struct ep *from)
 {
     struct card c;
+    uint8_t face[16], key_[32];
     for (int i = 0; i < MAX_NETS; i++) {
         struct net *t = &nets[i];
-        if (!t->used || !t->mine || unseal(t, &c, b, n) || !memcmp(c.pub, pub, 32)) continue;
+        if (!t->used || !t->mine || unseal(t, &c, face, key_, b, n) || !memcmp(c.pub, pub, 32)) continue;
         if (member(t, c.pub) >= 0) { /* already accepted: only its addresses matter */
             struct peer *p = by_pub(c.pub);
             if (p && !card_news(p, &c, 0) && p->state == S_SEARCH && now > p->burst) search(p, 30000);
@@ -1801,24 +1980,66 @@ static void on_ask(const uint8_t *b, int n, const struct ep *from)
             if (p && !from) send_roster(p, t); /* asks through the tunnel: the list got lost */
             return;
         }
-        int at = -1;
-        for (int k = 0; k < MAX_ASK; k++) if (t->ask[k].used && !memcmp(t->ask[k].card.pub, c.pub, 32)) at = k;
-        if (at >= 0) {
-            t->ask[at].card = c;
-            if (from) t->ask[at].from = *from;
-            return;
-        }
-        for (int k = 0; k < MAX_ASK && at < 0; k++) if (!t->ask[k].used) at = k;
-        for (int k = 0; k < MAX_ASK && at < 0; k++) if (t->ask[k].refused) at = k;
-        if (at < 0) return;
-        t->ask[at] = (struct ask){.used = 1, .card = c};
-        if (from) t->ask[at].from = *from;
+        int known = ask_of(t, c.pub) != 0;
+        struct ask *k = ask_put(t, &c, face, key_, b + 8, from);
+        if (!k) return;
+        ask_answer(t, k);
+        if (known) return;
         char l[120];
         snprintf(l, sizeof l, "ask %s\n", c.name);
         clients_event(l);
-        dirty = 1;
         return;
     }
+}
+/* the owner has my request, and may want to see who I am */
+static void on_heard(const uint8_t *b, int n, const struct ep *from)
+{
+    uint8_t d[20], k[32], o[17 + PHOTO_PART], m[KNOCK_HEAD + sizeof o];
+    if (n != KNOCK_HEAD + (int)sizeof d) return;
+    for (int i = 0; i < MAX_NETS; i++) {
+        struct net *t = &nets[i];
+        if (!t->used || t->state != N_JOIN || !t->tagged || memcmp(t->id, b + 8, 8) || memcmp(t->tag, b + 16, 32)) continue;
+        seal_key(t->secret, t, k);
+        if (knock_open(k, b, n, d)) continue;
+        if (!t->heard) t->heard = 1, dirty = 1;
+        if (!from) return;
+        struct peer *p = by_pub(t->owner);
+        int nc = p ? p->nc : 0;
+        if (p) cand_add(p, K_SEEN, from);
+        if (p && p->nc != nc) t->next_ask = now; /* a way that was not known: ask there too */
+        uint32_t want = get32(d + 16);
+        if (!mine_photo || memcmp(mine_photo->id, d, 16)) return;
+        for (int j = 0; j < PHOTO_PARTS && t->faces > 0; j++) if (want >> j & 1) {
+            memcpy(o, mine_photo->id, 16), o[16] = (uint8_t)j, memcpy(o + 17, mine_photo->rgb + PHOTO_PART * j, PHOTO_PART);
+            raw_send(from, m, (size_t)knock(t, t->tag, k, 5, o, sizeof o, m)), t->faces--;
+        }
+        return;
+    }
+}
+static void on_face(const uint8_t *b, int n)
+{
+    uint8_t d[17 + PHOTO_PART];
+    if (n != KNOCK_HEAD + (int)sizeof d) return;
+    for (int i = 0; i < MAX_NETS; i++) for (int j = 0; j < MAX_ASK; j++) {
+        struct net *t = &nets[i];
+        struct ask *k = &t->ask[j];
+        if (!t->used || !t->mine || !k->used || memcmp(t->id, b + 8, 8) || memcmp(k->tag, b + 16, 32) || knock_open(k->key, b, n, d)) continue;
+        if (!k->photo || d[16] >= PHOTO_PARTS || !(k->missing >> d[16] & 1) || memcmp(k->photo->id, d, 16)) return;
+        memcpy(k->photo->rgb + PHOTO_PART * d[16], d + 17, PHOTO_PART);
+        k->missing &= ~(1u << d[16]);
+        if (!k->missing) {
+            photo_id(k->photo);
+            if (memcmp(k->photo->id, d, 16)) free(k->photo), k->photo = 0; /* not what was announced */
+            dirty = 1;
+        } else if (!(k->missing & k->wanted)) ask_answer(t, k); /* the next ones */
+        return;
+    }
+}
+static void on_knock(const uint8_t *b, int n, const struct ep *from)
+{
+    if (b[4] == 3) on_ask(b + 8, n - 8, from);
+    else if (b[4] == 4) on_heard(b, n, from);
+    else on_face(b, n);
 }
 /* Waiting to be let in: when the port of the owner is reachable the request
  * gets there by itself, otherwise the reply code does the job. */
@@ -1827,7 +2048,7 @@ static int64_t join_tick(struct net *t)
     struct peer *p = by_pub(t->owner);
     if (now < t->next_ask || !p) return p ? t->next_ask : now + 3600000;
     t->next_ask = now + (now - t->since < 300000 ? 2000 : 15000);
-    uint8_t b[8 + 48 + CARD_MAX] = {MAGIC >> 24, MAGIC >> 16 & 255, MAGIC >> 8 & 255, MAGIC & 255, 3};
+    uint8_t b[8 + SEAL_MAX] = {MAGIC >> 24, MAGIC >> 16 & 255, MAGIC >> 8 & 255, MAGIC & 255, 3};
     int n = seal(t, b + 8);
     if (p->state == S_UP) {
         b[7] = 'J', ctl_send(p, b + 7, (size_t)n + 1);
@@ -1855,23 +2076,38 @@ static const char *net_create(const char *name)
     net_ids(t), roster_sign(t), save_state();
     return 0;
 }
-/* an invitation to join, or the reply of somebody I invited */
+/* An invitation to join, or the reply of somebody I invited. A reply lets
+ * nobody in: it puts the person in front of the owner, who says yes or no. */
 static const char *paste(const char *text)
 {
-    uint8_t b[BLOB_MAX];
+    uint8_t b[BLOB_MAX], o[BLOB_MAX], face[16], k[32];
     struct card c;
-    int n = code_read(b, text);
+    int n = code_read(b, text), tagged = 0;
     if (n < 2) return "code";
-    if (b[0] == C_REPLY) {
+    if (b[0] == C_CODE) return "is_code";
+    if (b[0] == C_REPLY || b[0] == C_OLD) {
         int mine = 0;
-        for (int i = 0; i < MAX_NETS; i++) if (nets[i].used && !memcmp(nets[i].id, b + 1, 8)) {
-            if (nets[i].mine && !unseal(&nets[i], &c, b + 1, n - 1)) return admit(&nets[i], &c, 0);
-            if (!nets[i].mine) return "own_reply";
+        for (int i = 0; i < MAX_NETS; i++) if (nets[i].used && n > 9 && !memcmp(nets[i].id, b + 1, 8)) {
+            struct net *t = &nets[i];
+            if (!t->mine) return "own_reply";
             mine = 1;
+            if (b[0] == C_OLD || unseal(t, &c, face, k, b + 1, n - 1)) continue;
+            if (!memcmp(c.pub, pub, 32)) return "own";
+            if (member(t, c.pub) >= 0) return admit(t, &c, 0);
+            struct ask *a = ask_put(t, &c, face, k, b + 9, 0);
+            if (!a) return "full";
+            a->refused = 0, a->tries = 0, a->next = now;
+            return 0;
         }
         return mine ? "old" : "other";
     }
-    if (b[0] != C_INVITE || n < 51) return "code";
+    if (b[0] == C_INVITE) { /* what is inside looks like the one of before */
+        if (n <= INVITE_HEAD || invite_key(k, once, b + 1, b + 1, once_pub) ||
+            crypto_aead_unlock(o + 1, b + 33, k, no_nonce, b, 33, b + INVITE_HEAD, (size_t)(n - INVITE_HEAD))) return "other_code";
+        n -= INVITE_HEAD - 1, tagged = 1;
+        memcpy(b + 1, o + 1, (size_t)(n - 1));
+    } else if (b[0] != C_OPEN) return "code";
+    if (n < 51) return "code";
     int nl = b[49];
     if (nl > NAME_MAX_LEN || n <= 50 + nl || card_unpack(&c, b + 50 + nl, n - 50 - nl)) return "code";
     struct net *t = net_by_key(b + 1);
@@ -1887,7 +2123,8 @@ static const char *paste(const char *text)
     memcpy(t->npub, b + 1, 32), memcpy(t->secret, b + 33, 16);
     memcpy(t->name, b + 50, (size_t)nl), name_clean(t->name);
     memcpy(t->owner, c.pub, 32);
-    t->used = 1, t->state = N_JOIN, t->since = now;
+    t->used = 1, t->state = N_JOIN, t->since = now, t->faces = 8 * PHOTO_PARTS;
+    if (tagged) t->tagged = 1, memcpy(t->tag, once_pub, 32);
     net_ids(t), peers_sync();
     struct peer *p = by_pub(c.pub);
     if (!p) return t->used = 0, "clash";
@@ -1912,20 +2149,26 @@ static void net_leave(struct net *t)
         if (p && t->state == N_MEMBER) ctl_send(p, b, 33), usleep(30000);
     }
     free(t->part);
+    for (int i = 0; i < MAX_ASK; i++) ask_clear(&t->ask[i]);
     crypto_wipe(t, sizeof *t);
     peers_sync(), save_state();
 }
+static struct net *loaded;
 static void load_net(const char *l)
 {
-    struct net *t = net_slot();
+    struct net *t = loaded = net_slot();
     if (!t) return;
     t->state = atoi(l), l += strcspn(l, " ");
     if (unhex(&l, t->npub, 32) != 32 || unhex(&l, t->secret, 16) != 16 || unhex(&l, t->owner, 32) != 32) return;
     t->mine = unhex(&l, t->nsec, 64) == 64;
     while (*l == ' ') l++;
     snprintf(t->name, sizeof t->name, "%.32s", l), name_clean(t->name);
-    t->used = 1, t->since = now;
+    t->used = 1, t->since = now, t->faces = 8 * PHOTO_PARTS;
     net_ids(t);
+}
+static void load_guest(const char *l)
+{
+    if (loaded && loaded->used && unhex(&l, loaded->tag, 32) == 32) loaded->tagged = 1;
 }
 static void load_roster(const char *l)
 {
@@ -2009,6 +2252,8 @@ static void ctl_in(uint32_t under, uint8_t *b, int n)
         on_roster_part(p, b + 1, n - 1);
     } else if (b[0] == 'J') {
         on_ask(b + 1, n - 1, 0);
+    } else if (b[0] == 'K' && n > KNOCK_HEAD && b[5] == 4) {
+        on_heard(b + 1, n - 1, 0);
     } else if (b[0] == 'L' && n == 33) {
         struct net *t = net_by_key(b + 1);
         int at = t && t->mine ? member(t, p->card.pub) : -1;
@@ -2475,7 +2720,7 @@ static char *status(void)
 {
     static char *b;
     size_t cap = 8192, n = 0;
-    for (int i = 0; i < MAX_NETS; i++) if (nets[i].used) cap += 2200 + (size_t)nets[i].n * 12;
+    for (int i = 0; i < MAX_NETS; i++) if (nets[i].used) cap += 2600 + (size_t)nets[i].n * 12;
     for (int i = 0; i < MAX_PEERS; i++) if (peers[i].used) cap += 900;
     char *more = realloc(b, cap);
     if (!more) return "{}\n";
@@ -2485,6 +2730,9 @@ static char *status(void)
     ADD("\",\"name\":\"");
     jstr(b, cap, &n, my_name);
     ADD("\",\"photo\":\"%s", mine_photo ? mine_photo->hex : "");
+    char code[CODE_MAX];
+    guest_code(code);
+    ADD("\",\"code\":\"%s", code);
     ADD("\",\"ip6\":\"%s", in6_on ? ip6s(my_id) : "");
     int carrying = 0; /* friends that talk through this PC; a silent one says something every 25 s */
     for (int i = 0; i < MAX_PEERS; i++) carrying += peers[i].used && peers[i].carry_at && now - peers[i].carry_at < 40000;
@@ -2499,16 +2747,16 @@ static char *status(void)
     int first = 1;
     for (int i = 0; i < MAX_NETS; i++) if (nets[i].used) {
         struct net *t = &nets[i];
-        char code[CODE_MAX] = "";
-        if (ready && have_card && t->mine) invite_code(t, code);
+        *code = 0;
         if (ready && have_card && t->state == N_JOIN) reply_code(t, code);
         ADD("%s{\"id\":\"", first ? "" : ",");
         first = 0;
         for (int k = 0; k < 4; k++) ADD("%02x", t->id[k]);
         ADD("\",\"name\":\"");
         jstr(b, cap, &n, t->name);
-        ADD("\",\"mine\":%s,\"state\":\"%s\",\"code\":\"%s\",\"members\":[", t->mine ? "true" : "false",
+        ADD("\",\"mine\":%s,\"state\":\"%s\",\"code\":\"%s\"", t->mine ? "true" : "false",
             t->state == N_JOIN ? "joining" : t->state == N_OUT ? "out" : "member", code);
+        ADD(",\"heard\":%s,\"asked\":%lld,\"members\":[", t->heard ? "true" : "false", t->state == N_JOIN ? (long long)(now - t->since) / 1000 : 0LL);
         for (int k = 0, f = 1; k < (t->state == N_JOIN ? 1 : t->n); k++) {
             struct peer *p = by_pub(t->state == N_JOIN ? t->owner : t->m[k]);
             if (p) ADD("%s\"%02x%02x%02x%02x\"", f ? "" : ",", p->id[0], p->id[1], p->id[2], p->id[3]), f = 0;
@@ -2519,7 +2767,8 @@ static char *status(void)
             crypto_blake2b(h, 32, t->ask[k].card.pub, 32);
             ADD("%s{\"id\":\"%02x%02x%02x%02x\",\"name\":\"", f ? "" : ",", h[0], h[1], h[2], h[3]), f = 0;
             jstr(b, cap, &n, t->ask[k].card.name);
-            ADD("\"}");
+            const struct photo *a = ask_photo(&t->ask[k]);
+            ADD("\",\"photo\":\"%s\"}", a ? a->hex : "");
         }
         ADD("]");
         if (t->state == N_MEMBER) {
@@ -2786,6 +3035,10 @@ static void command(struct client *c, char *l)
             if (a && strcmp(a->hex, arg + 4)) a = 0;
             for (int i = 0; !a && i < MAX_PEERS; i++)
                 if (peers[i].photo && !strcmp(peers[i].photo->hex, arg + 4)) a = peers[i].photo;
+            for (int i = 0; !a && i < MAX_NETS; i++) for (int k = 0; !a && nets[i].used && k < MAX_ASK; k++) {
+                struct ask *q = &nets[i].ask[k];
+                if (q->used && q->photo && !q->missing && !strcmp(q->photo->hex, arg + 4)) a = q->photo;
+            }
             client_send(c, a ? photo_line(a) : "err unknown\n");
             return;
         }
@@ -2807,7 +3060,7 @@ static void command(struct client *c, char *l)
         err = net_create(arg);
     } else if (!strcmp(l, "paste")) {
         err = paste(arg);
-    } else if (!strcmp(l, "leave") || !strcmp(l, "reinvite") || !strcmp(l, "rename") || !strcmp(l, "kick") ||
+    } else if (!strcmp(l, "leave") || !strcmp(l, "invite") || !strcmp(l, "reinvite") || !strcmp(l, "rename") || !strcmp(l, "kick") ||
                !strcmp(l, "admit") || !strcmp(l, "refuse")) {
         struct net *t = net_by_id(arg);
         char *rest = strchr(arg, ' ');
@@ -2815,7 +3068,17 @@ static void command(struct client *c, char *l)
         if (!t) err = "unknown";
         else if (*l == 'l') net_leave(t);
         else if (!t->mine) err = "not_owner";
-        else if (!strcmp(l, "reinvite")) rnd(t->secret, 16), save_state();
+        else if (!strcmp(l, "invite")) {
+            char code[CODE_MAX + 1];
+            err = invite_code(t, rest, code);
+            if (!err) { /* the answer is the invitation */
+                client_send(c, strcat(code, "\n"));
+                return;
+            }
+        } else if (!strcmp(l, "reinvite")) {
+            for (int i = 0; i < MAX_ASK; i++) ask_clear(&t->ask[i]);
+            rnd(t->secret, 16), save_state();
+        }
         else if (!strcmp(l, "rename")) {
             char nm[200];
             snprintf(nm, sizeof nm, "%s", rest), name_clean(nm);
@@ -2976,6 +3239,7 @@ static int64_t tick(void)
             SOON(t);
         }
         for (int i = 0; ready && have_card && i < MAX_NETS; i++) if (nets[i].used && nets[i].state == N_JOIN) SOON(join_tick(&nets[i]));
+        for (int i = 0; ready && have_card && i < MAX_NETS; i++) if (nets[i].used && nets[i].mine) SOON(ask_tick(&nets[i]));
         if (!searching && tlisten >= 0) tcp_listen(0);
         for (int i = 0; i < MAX_TCP; i++)
             if (tcps[i].fd >= 0 && !tcps[i].up && now - tcps[i].born > 10000) tcp_close(i);
@@ -3171,7 +3435,7 @@ int main(int argc, char **argv)
         else {
             fprintf(stderr, "usage: elod [--stay] [-v]           run the service\n"
                             "       elod status | on | off | name TEXT | open 0|1 | lan 0|1 | create NAME | paste CODE\n"
-                            "            leave NET | rename NET NAME | reinvite NET | kick NET ID | admit NET ID | refuse NET ID\n"
+                            "            leave NET | rename NET NAME | invite NET CODE | reinvite NET | kick NET ID | admit NET ID | refuse NET ID\n"
                             "            allow 25565 | allow tcp/80,8000-8010 | deny udp/7777 | carry 1 | retry | watch | quit\n"
                             "            ping NAME, or an address or id | say WHO TEXT\n"
                             "            verify SHA256SUMS SHA256SUMS.sig\n");
@@ -3283,6 +3547,6 @@ int main(int argc, char **argv)
     say("closing");
     if (is_on) net_down();
     if (save_at) save_state();
-    crypto_wipe(key, 32);
+    crypto_wipe(key, 32), crypto_wipe(once, 32);
     return 0;
 }

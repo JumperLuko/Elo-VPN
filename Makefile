@@ -90,18 +90,22 @@ build/fuzz_chat: tests/fuzz_chat.c src/chat.c src/chat.h src/code.c
 build/fuzz_group: tests/fuzz_group.c $(SVC) src/group.h src/voice.h src/elo.h
 	@mkdir -p build
 	$(CC) -g -O1 -D_GNU_SOURCE -std=gnu11 -fsanitize=address,undefined -fno-sanitize-recover=all -o $@ $< $(filter-out src/elod.c,$(SVC))
+build/fuzz_join: tests/fuzz_join.c $(SVC) src/group.h src/voice.h src/elo.h
+	@mkdir -p build
+	$(CC) -g -O1 -D_GNU_SOURCE -std=gnu11 -fsanitize=address,undefined -fno-sanitize-recover=all -o $@ $< $(filter-out src/elod.c,$(SVC))
 build/t_wg: tests/t_wg.c src/wg.c src/filter.c src/code.c src/wg.h src/filter.h
 	@mkdir -p build
 	$(CC) -g -O1 $(WARN) -fsanitize=address,undefined -o $@ tests/t_wg.c src/wg.c src/filter.c src/code.c vendor/monocypher.c
-check: build/elod build/elod-user build/t_window build/t_chat build/t_voice build/t_screen build/t_group build/fuzz_chat build/fuzz_group build/t_wg build/t_talk
+check: build/elod build/elod-user build/t_window build/t_chat build/t_voice build/t_screen build/t_group build/fuzz_chat build/fuzz_group build/fuzz_join build/t_wg build/t_talk
 	build/t_talk
 	build/fuzz_chat
 	build/fuzz_group
+	build/fuzz_join
 	build/t_wg
 	tests/run.sh $(CURDIR)/build/elod "both easy" "8 s apart" "ipv6 both" "ipv6 one side" "blocked, tcp" "blocked one side" "both hard"
 	# Rewriting ports with nftables requires real root. Test the Windows engine here and the kernel in tests/root.sh.
 	USER_NET=ab tests/run.sh $(CURDIR)/build/elod "hard nat A" "hard nat B"
-	LAB=lab2.py tests/run.sh $(CURDIR)/build/elod voice voices group groups photo screen slow fast chat crowd lossy inside6 firewall return again rejoin net two_nets reach fraud window talk router pcp
+	LAB=lab2.py tests/run.sh $(CURDIR)/build/elod voice voices group groups photo screen slow fast chat crowd lossy inside6 firewall return again rejoin net two_nets reach knock secret fraud window talk router pcp
 clean:
 	rm -rf build
 .PHONY: all check clean

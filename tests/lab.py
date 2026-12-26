@@ -89,9 +89,16 @@ def ready(s, t=12):
         time.sleep(.1)
     raise SystemExit(f'{s} not ready: {j}\n' + open(f'{T}/{s}.log').read())
 def net(s, i=0): return st(s)['nets'][i]
-def join(who, owner='a', gap=0):
-    elo(who, 'paste', net(owner)['code']); time.sleep(gap)
+def invite(who, owner='a', i=0):
+    """The invitation of the owner that only this PC can open."""
+    return elo(owner, 'invite', net(owner, i)['id'], st(who)['code']).strip()
+def join(who, owner='a', gap=0, i=0):
+    elo(who, 'paste', invite(who, owner, i)); time.sleep(gap)
+    n = net(owner, i)['id']
     elo(owner, 'paste', next(n for n in st(who)['nets'] if n['state'] == 'joining')['code'])
+    k = [a for a in net(owner, i)['asks'] if a['name'] == st(who)['name']]
+    if not k: raise SystemExit(f'nobody asks to get in: {net(owner, i)}')
+    elo(owner, 'admit', n, k[0]['id'])
 def pair(gap=0):
     ready('a'), ready('b'); elo('a', 'create', 'Zumbis do Zé'); join('b', gap=gap)
 def meet(who, t):
