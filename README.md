@@ -29,11 +29,11 @@ There is no account, no company server that knows your network, and no relay tha
 
 ## Install
 
-**Already have Elo?** Open **Settings → Updates → Check now**, select **Update** and approve the system prompt. Elo [installs the update and reopens](#updates) on Windows and Linux.
+**Already have Elo?** Open **Settings → About → Check now**, select **Update** and approve the system prompt. Elo [installs the update and reopens](#updates) on Windows and Linux.
 
 ### Windows 10 and 11
 
-**[Download Elo for Windows (.zip)](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.10.0/elo-vpn-0.10.0-windows.zip)** or [get the installer directly (.exe)](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.10.0/elo-vpn-0.10.0-windows-setup.exe). Both downloads contain the same installer. You can also get them from [GitLab](https://gitlab.com/kxinha/Elo-VPN/-/tree/updates/v0.10.0).
+**[Download Elo for Windows (.zip)](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.10.1/elo-vpn-0.10.1-windows.zip)** or [get the installer directly (.exe)](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.10.1/elo-vpn-0.10.1-windows-setup.exe). Both downloads contain the same installer. You can also get them from [GitLab](https://gitlab.com/kxinha/Elo-VPN/-/tree/updates/v0.10.1).
 
 | System | Version installed |
 |---|---|
@@ -41,13 +41,13 @@ There is no account, no company server that knows your network, and no relay tha
 | Windows 10, version 1809 or later, 64-bit | x64 |
 | Windows 11, 64-bit | x64 |
 
-1. If you downloaded the ZIP, extract it first. Open `elo-vpn-0.10.0-windows-setup.exe`.
+1. If you downloaded the ZIP, extract it first. Open `elo-vpn-0.10.1-windows-setup.exe`.
 2. Confirm the administrator prompt to install the service and virtual network adapter. The installer chooses the right version automatically.
 3. Open Elo from the Start menu or the icon next to the clock. You can use it as a regular user. Leave Windows Firewall on.
 
 The installer has no Authenticode signature, so Windows SmartScreen may warn you about an unknown publisher. Check the file against the project's [signed release checksums](#updates) before continuing.
 
-To install silently, run `elo-vpn-0.10.0-windows-setup.exe /S` as administrator. To remove Elo, open **Settings → Apps → Elo → Uninstall**. The uninstaller lets you choose whether to delete your networks, friends and keys.
+To install silently, run `elo-vpn-0.10.1-windows-setup.exe /S` as administrator. To remove Elo, open **Settings → Apps → Elo → Uninstall**. The uninstaller lets you choose whether to delete your networks, friends and keys.
 
 <p align="center"><img src="docs/images/windows.png" width="640" alt="Elo on Windows 11 with a Linux friend, a chat and the offer to watch a screen"></p>
 
@@ -59,11 +59,11 @@ We tested Windows 10 22H2 (32-bit and 64-bit) and Windows 11 x64 against Linux. 
 |---|---|
 | Install or update | `curl -fsSL https://raw.githubusercontent.com/Kxinha/Elo-VPN/main/install.sh \| sh` |
 | Download from GitLab | `curl -fsSL https://gitlab.com/kxinha/Elo-VPN/-/raw/main/install.sh \| ELO_MIRROR=gitlab sh` |
-| A certain version | `curl -fsSL https://raw.githubusercontent.com/Kxinha/Elo-VPN/main/install.sh \| ELO_VERSION=0.10.0 sh` |
+| A certain version | `curl -fsSL https://raw.githubusercontent.com/Kxinha/Elo-VPN/main/install.sh \| ELO_VERSION=0.10.1 sh` |
 | Remove, keep networks and keys | `curl -fsSL https://raw.githubusercontent.com/Kxinha/Elo-VPN/main/install.sh \| sh -s -- uninstall` |
 | Remove everything | `curl -fsSL https://raw.githubusercontent.com/Kxinha/Elo-VPN/main/install.sh \| sh -s -- uninstall --purge` |
 
-The installer picks the package of your system, checks its SHA256, checks the signature of the release when OpenSSL 3 is present, and hands the package to your package manager. The packages are also in the updates folders on [GitHub](https://github.com/Kxinha/Elo-VPN/tree/updates/v0.10.0) and [GitLab](https://gitlab.com/kxinha/Elo-VPN/-/tree/updates/v0.10.0).
+The installer picks the package of your system, checks its SHA256, checks the signature of the release when OpenSSL 3 is present, and hands the package to your package manager. The packages are also in the updates folders on [GitHub](https://github.com/Kxinha/Elo-VPN/tree/updates/v0.10.1) and [GitLab](https://gitlab.com/kxinha/Elo-VPN/-/tree/updates/v0.10.1).
 
 | Package | Tested on |
 |---|---|
@@ -99,12 +99,18 @@ A right click on a friend copies either address, shares your screen, and has **P
 <p align="center">
   <img src="docs/images/join.png" width="330" alt="Reply code that the new member sends back">
   &nbsp;&nbsp;
-  <img src="docs/images/settings.png" width="330" alt="Settings with the list of allowed ports">
+  <img src="docs/images/network.png" width="330" alt="Network tab of the settings with the list of allowed ports">
+</p>
+
+<p align="center">
+  <img src="docs/images/settings.png" width="330" alt="General tab of the settings with the name, the folder for files and the sounds">
+  &nbsp;&nbsp;
+  <img src="docs/images/about.png" width="330" alt="About tab with the version, the owner of the project and the links">
 </p>
 
 ## Profile photos
 
-Click the circle beside your name or open **Settings → Profile photo**. Choose a JPG, PNG or BMP, drag the photo to position it, adjust the zoom and click **Save**. To go back to your initial, click **Remove** and **Save**.
+Click the circle beside your name or open **Settings → General → Profile photo**. Choose a JPG, PNG or BMP, drag the photo to position it, adjust the zoom and click **Save**. To go back to your initial, click **Remove** and **Save**.
 
 Your profile photo is shared across all networks on this PC. Friends see it next to your name in the list, in chat and in **Properties**. Both PCs need Elo 0.8.0 or newer to see photos. Older versions can still connect.
 
@@ -156,7 +162,7 @@ You can share with one friend at a time, and watch while you share.
 
 ## Sounds
 
-Elo plays a short sound when a message, a file or a screen arrives and that chat is not in front of you, one while you call, and one when somebody calls you. They come from recordings of real instruments, a kalimba, hand chimes and a marimba. **Settings** has one switch for messages and another for calls.
+Elo plays a short sound when a message, a file or a screen arrives and that chat is not in front of you, one while you call, and one when somebody calls you. They come from recordings of real instruments, a kalimba, hand chimes and a marimba. **Settings → General** has one switch for messages and another for calls.
 
 ## How it works
 
@@ -297,7 +303,7 @@ Only the person logged in at the PC, and root or an administrator, can give orde
 
 <p align="center"><img src="docs/images/update.png" width="330" alt="Update dialog with what is new and the button to install"></p>
 
-When a new version is available, click the notice in the main window or open **Settings → Updates**. Finish any file transfers, calls and shared screens first. Updating briefly disconnects the VPN and clears the temporary chat history.
+When a new version is available, click the notice in the main window or open **Settings → About**. Finish any file transfers, calls and shared screens first. Updating briefly disconnects the VPN and clears the temporary chat history.
 
 Select **Update** and approve the system prompt. Elo downloads the package, installs it and reopens with your networks, friends, keys and allowed ports intact. On Linux systems that use rpm-ostree, restart the PC to use the new version.
 
@@ -305,7 +311,7 @@ Every update has a list of its files signed with a key that is only on the maint
 
 Elo checks GitHub and GitLab in parallel when you open the window. Either site can provide the update. Versions through 0.8.0 find 0.9.0 on the releases pages. Starting with 0.9.0, Elo checks the `updates` branch on both sites. To check manually, turn off automatic checks and use **Check now**.
 
-For manual verification, download [SHA256SUMS](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.10.0/SHA256SUMS) and [SHA256SUMS.sig](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.10.0/SHA256SUMS.sig) beside the package and run these commands on Linux.
+For manual verification, download [SHA256SUMS](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.10.1/SHA256SUMS) and [SHA256SUMS.sig](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.10.1/SHA256SUMS.sig) beside the package and run these commands on Linux.
 
 ```sh
 printf -- '-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEACCNkvNoRlGDDMkC3THKO9n6DkgBsJ7RmFPY1xqDcV5M=\n-----END PUBLIC KEY-----\n' > elo.pem
@@ -407,7 +413,7 @@ for arch in i686 x86_64; do
     "$arch-w64-mingw32-gcc" -O2 -s -static -o "build/win/$arch/wintool.exe" tests/wintool.c -lws2_32
 done
 export WINVMS=/path/to/Windows
-export WINSETUP="$PWD/dist/elo-vpn-0.10.0-windows-setup.exe"
+export WINSETUP="$PWD/dist/elo-vpn-0.10.1-windows-setup.exe"
 tests/winlab.sh win11 build easy ipv6 chat photo voice games protect inside6 back
 ```
 

@@ -543,7 +543,7 @@ public:
 #ifndef Q_OS_WIN
         setWindowIcon(QIcon::fromTheme("elo-vpn"));
 #endif
-        setMinimumSize(300, 320), resize(400, 540);
+        setMinimumSize(300, 320), resize(400, fits(this, 540));
         auto *v = new QVBoxLayout(this);
         v->setContentsMargins(0, 14, 0, 12), v->setSpacing(10);
         auto *h = new QVBoxLayout;

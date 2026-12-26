@@ -57,6 +57,9 @@ QPlainTextEdit#pen { color: #f0f0f2; padding: 5px 6px; } QPlainTextEdit#pen:focu
 QToolButton { background: transparent; border: 0; border-radius: 7px; } QToolButton:hover { background: #3a3d45; }
 QPlainTextEdit { background: #131416; color: #a6a8b0; border: 1px solid #2f3238; border-radius: 9px; padding: 6px 8px; }
 QProgressBar { background: #131416; border: 0; border-radius: 3px; max-height: 6px; } QProgressBar::chunk { background: #ececef; border-radius: 3px; }
+QTabWidget::pane { border: 0; border-top: 1px solid #2c2e34; } QTabWidget::tab-bar { left: 10px; }
+QTabBar { background: transparent; } QTabBar::tab { background: transparent; color: #a6a8b0; border: 0; border-bottom: 2px solid transparent; border-top-left-radius: 7px; border-top-right-radius: 7px; padding: 11px 10px 9px 10px; margin-right: 6px; font-weight: 600; }
+QTabBar::tab:hover { color: #f0f0f2; } QTabBar::tab:selected { color: #f0f0f2; border-bottom-color: #ececef; } QTabBar::tab:selected:focus { background: #25272b; }
 QScrollArea, QTreeWidget { background: transparent; border: 0; outline: 0; }
 QScrollBar:vertical { background: transparent; width: 9px; margin: 2px; } QScrollBar::handle:vertical { background: #3a3d45; border-radius: 2px; min-height: 28px; }
 QScrollBar::handle:vertical:hover { background: #565a64; } QScrollBar::add-line, QScrollBar::sub-line { height: 0; } QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
@@ -622,6 +625,8 @@ static void copy_text(const QString &s) { QGuiApplication::clipboard()->setText(
 
 // ---------------------------------------------------------------- dialogs
 // As tall as its text needs at this width, now and when the text changes.
+// A height that fits the screen of a small notebook, title bar included.
+static int fits(const QWidget *w, int h) { return qMin(h, w->screen()->availableGeometry().height() - 40); }
 static void fit_to(QWidget *w)
 {
     for (auto *c : w->findChildren<QWidget *>()) if (c->layout()) c->layout()->invalidate();
@@ -1418,8 +1423,26 @@ public:
     }
 };
 
+// The two rings of the icon, drawn here because a theme may not have it.
+class Logo : public QWidget {
+public:
+    explicit Logo(int side) { setFixedSize(side, side); }
+    void paintEvent(QPaintEvent *) override
+    {
+        QPainter g(this);
+        g.setRenderHint(QPainter::Antialiasing), g.scale(width() / 56., height() / 56.);
+        QLinearGradient tone(0, 0, 0, 56);
+        tone.setColorAt(0, QColor(0x4a, 0x4d, 0x56)), tone.setColorAt(1, QColor(0x26, 0x28, 0x2d));
+        g.setPen(QPen(QColor(255, 255, 255, 36), 1)), g.setBrush(tone), g.drawRoundedRect(QRectF(.5, .5, 55, 55), 13.5, 13.5);
+        g.setPen(QPen(QColor(0xf4, 0xf4, 0xf6), 5, Qt::SolidLine, Qt::FlatCap)), g.setBrush(Qt::NoBrush);
+        for (auto [c, from] : {std::pair{QPointF(21.47, 27.57), 31.3}, std::pair{QPointF(34.53, 28.43), 211.3}})
+            g.drawArc(QRectF(c.x() - 11.5, c.y() - 11.5, 23, 23), int(from * 16), 335 * 16);
+    }
+};
+
 class Settings : public QDialog {
 public:
+    enum { General, Network, About };
     Service *s;
     QLineEdit *name = new QLineEdit, *port = new QLineEdit;
     Switch *guard = new Switch, *lan = new Switch;
@@ -1438,7 +1461,10 @@ public:
     QPushButton *move_it = button(T("Change…", "Mudar…"));
     Switch *ding = new Switch, *rings = new Switch;
     std::unique_ptr<Chime> sample;
-    QWidget *page = new QWidget;
+    QLabel *unnamed = label("", look::trouble);
+    QPushButton *github = button("GitHub"), *gitlab = button("GitLab");
+    QTabWidget *tabs = new QTabWidget;
+    QWidget *pages[3] = {new QWidget, new QWidget, new QWidget};
     // "25565 7777 - 7780; 80" as the service wants it: "25565,7777-7780,80"
     static QString ports_of(QString t)
     {
@@ -1457,15 +1483,20 @@ public:
     {
         setWindowTitle(T("Settings", "Configurações"));
         auto *all = new QVBoxLayout(this);
-        auto *roll = new QScrollArea; // only rolls on a small screen
-        all->setContentsMargins(0, 0, 0, 0), all->addWidget(roll), roll->setWidget(page), roll->setWidgetResizable(true), roll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-        roll->viewport()->setAutoFillBackground(false), page->setAutoFillBackground(false);
-        auto *v = new QVBoxLayout(page);
-        v->setContentsMargins(18, 18, 18, 18), v->setSpacing(12);
+        all->setContentsMargins(0, 0, 0, 0), all->addWidget(tabs), tabs->tabBar()->setDrawBase(false), tabs->setUsesScrollButtons(false);
+        QVBoxLayout *v[3];
+        const QString titles[] = {T("General", "Geral"), T("Network", "Rede"), T("About", "Sobre")};
+        for (int i = 0; i < 3; i++) {
+            auto *roll = new QScrollArea; // only rolls on a very small screen
+            roll->setWidget(pages[i]), roll->setWidgetResizable(true), roll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff), roll->setFocusPolicy(Qt::NoFocus);
+            roll->viewport()->setAutoFillBackground(false), pages[i]->setAutoFillBackground(false);
+            v[i] = new QVBoxLayout(pages[i]), v[i]->setContentsMargins(18, 16, 18, 18), v[i]->setSpacing(12);
+            tabs->addTab(roll, titles[i]);
+        }
         auto *a = new Card, *b = new Card, *c = new Card;
         auto *profile = new QHBoxLayout;
         profile->addWidget(label(T("Your name", "Seu nome"), look::text, 1, true), 1), profile->addWidget(picture);
-        a->in->addLayout(profile), a->in->addWidget(name);
+        a->in->addLayout(profile), a->in->addWidget(name), a->in->addWidget(unnamed), unnamed->hide();
         connect(picture, &QPushButton::clicked, this, [this] { PhotoDialog::edit(s, this); });
         name->setMaxLength(32);
         b->in->addLayout(option(T("Protect this PC", "Proteger este PC"), T("Friends reach only the ports in this list. Off, they reach everything.", "Os amigos alcançam só as portas desta lista. Desligado, alcançam tudo."), guard));
@@ -1502,10 +1533,33 @@ public:
 #endif
             });
         }
-        v->addWidget(a), v->addWidget(b), v->addWidget(c), v->addWidget(e), v->addWidget(f), v->addWidget(d), v->addWidget(net), v->addStretch();
+        auto *g = new Card, *h = new Card;
+        auto *what = new QHBoxLayout, *who = new QHBoxLayout, *sites = new QHBoxLayout;
+        auto *what_is = new QVBoxLayout;
+        what_is->setSpacing(2), what_is->addStretch(), what_is->addWidget(label("Elo", look::text, 1.4, true)), what_is->addWidget(label(T("A private network between friends, with nobody in the middle.", "Uma rede privada entre amigos, sem ninguém no meio."), look::soft, .93)), what_is->addStretch();
+        what->setSpacing(14), what->addWidget(new Logo(52), 0, Qt::AlignVCenter), what->addLayout(what_is, 1), g->in->addLayout(what);
+        auto *face = new Avatar(40);
+        face->name = "Kxinha";
+        auto *who_is = new QVBoxLayout;
+        who_is->setSpacing(2), who_is->addStretch(), who_is->addWidget(label("Kxinha", look::text, 1, true)), who_is->addWidget(label(T("Creator and owner of the project", "Criador e dono do projeto"), look::soft, .93)), who_is->addStretch();
+        who->setSpacing(12), who->addWidget(face, 0, Qt::AlignVCenter), who->addLayout(who_is, 1);
+        sites->setSpacing(8), sites->addWidget(github, 1), sites->addWidget(gitlab, 1);
+        h->in->addLayout(who), h->in->addSpacing(4), h->in->addLayout(sites);
+        for (auto [w, to] : {std::pair{github, "https://github.com/Kxinha"}, std::pair{gitlab, "https://gitlab.com/kxinha"}}) {
+            w->setToolTip(to);
+            connect(w, &QPushButton::clicked, this, [to = to] { QDesktopServices::openUrl(QUrl(to)); });
+        }
+        auto *more = label("", look::faint, .92);
+        const QString link = "<a style='color:#a6a8b0' href='https://github.com/Kxinha/Elo-VPN%1'>%2</a>";
+        more->setTextFormat(Qt::RichText), more->setTextInteractionFlags(Qt::TextBrowserInteraction), more->setOpenExternalLinks(true), more->setAlignment(Qt::AlignHCenter);
+        more->setText(link.arg("", T("Source code", "Código fonte")) + "&nbsp; · &nbsp;" + link.arg("/issues", T("Report a problem", "Relatar um problema")) + "&nbsp; · &nbsp;" + link.arg("/blob/main/LICENSE", T("MIT license", "Licença MIT")));
+        for (QWidget *w : {a, e, f}) v[General]->addWidget(w);
+        for (QWidget *w : std::initializer_list<QWidget *>{b, c, net}) v[Network]->addWidget(w);
+        for (QWidget *w : std::initializer_list<QWidget *>{g, h, d, more}) v[About]->addWidget(w);
+        for (auto *l : v) l->addStretch();
         name->setText(s->now["name"].toString());
         connect(name, &QLineEdit::editingFinished, this, [this] {
-            if (!name->text().trimmed().isEmpty() && name->text() != s->now["name"].toString()) go("name " + name->text().trimmed());
+            if (!name->text().trimmed().isEmpty() && name->text() != s->now["name"].toString()) go("name " + name->text().trimmed(), {}, unnamed);
         });
         connect(guard, &QAbstractButton::clicked, this, [this] { go(guard->isChecked() ? "open 1" : "open 0"); });
         connect(lan, &QAbstractButton::clicked, this, [this] { go(lan->isChecked() ? "lan 0" : "lan 1"); });
@@ -1540,12 +1594,18 @@ public:
         asks->set(Chats::ask());
         autoup->set(Updater::automatic()), news();
         fill(), resize(400, 10), fit(), show_folder();
+        setFocusPolicy(Qt::ClickFocus), setFocus(); // no tab marked before the keyboard is used
     }
     void fit()
     {
-        page->resize(width(), page->height()), fit_to(page);
-        int h = page->minimumHeight(), most = screen()->availableGeometry().height() - 60;
-        setMinimumHeight(qMin(h, most)), resize(width(), qMin(h, most));
+        // as tall as the longest tab, so nothing moves when another one opens
+        int bar = tabs->tabBar()->sizeHint().height() + 1, h = 0;
+        for (int w : {width(), width() - 9}) { // the second time with the scroll bar
+            h = bar;
+            for (QWidget *p : pages) p->resize(w, p->height()), fit_to(p), h = qMax(h, bar + p->minimumHeight());
+            if (h <= fits(this, h)) break;
+        }
+        setMinimumHeight(fits(this, h)), resize(width(), fits(this, h));
     }
     void show_folder()
     {
@@ -1553,11 +1613,11 @@ public:
         if (d.startsWith(QDir::homePath() + "/")) d.replace(0, QDir::homePath().size(), "~");
         where->setToolTip(Chats::folder()), where->setText(where->fontMetrics().elidedText(d, Qt::ElideMiddle, qMax(120, width() - 80 - move_it->sizeHint().width())));
     }
-    void go(const QString &c, std::function<void()> ok = {})
+    void go(const QString &c, std::function<void()> ok = {}, QLabel *tell = nullptr)
     {
-        s->send(c, [w = QPointer<Settings>(this), ok](const QString &e) {
+        s->send(c, [w = QPointer<Settings>(this), ok, tell = tell ? tell : msg](const QString &e) {
             if (!w) return;
-            w->msg->setText(e.isEmpty() ? QString() : problem(e)), w->msg->setVisible(!e.isEmpty()), w->fit();
+            tell->setText(e.isEmpty() ? QString() : problem(e)), tell->setVisible(!e.isEmpty()), w->fit();
             if (e.isEmpty() && ok) ok();
         });
     }
@@ -1567,6 +1627,7 @@ public:
         bool there = st == Updater::Found || st == Updater::Failed;
         upstate->setText(T("Version ", "Versão ") + ELO_VERSION + (st == Updater::Checking ? T(", checking…", ", verificando…") : st == Updater::Latest ? T(", the latest", ", a mais nova")
                          : st == Updater::Unreachable ? T(", no answer from the sites", ", os sites não responderam") : there ? ", " + u->version + T(" is available", " disponível") : QString()));
+        tabs->setTabText(About, T("About", "Sobre") + (there ? "  \u2022" : "")); // a dot, there is something new here
         look_now->setText(there ? T("Update…", "Atualizar…") : T("Check now", "Verificar")), look_now->setEnabled(st != Updater::Checking);
     }
     void fill()
@@ -1589,7 +1650,8 @@ public:
             if (!m.isEmpty()) n << T("port opened by the router", "porta aberta pelo roteador");
             n << T("port ", "porta ") + QString::number(o["port"].toInt());
         }
-        net->setText(n.isEmpty() ? QString() : T("Your network: ", "Sua rede: ") + n.join("  ·  "));
+        QString line = n.isEmpty() ? QString() : T("Your network: ", "Sua rede: ") + n.join("  ·  ");
+        if (line != net->text()) net->setText(line), isVisible() ? fit() : void(); // it may take one more line
     }
 };
 
@@ -1618,7 +1680,7 @@ public:
         setWindowIcon(QIcon::fromTheme("elo-vpn"));
 #endif
         setMinimumSize(310, 400);
-        resize(360, 580);
+        resize(360, fits(this, 580));
         auto *v = new QVBoxLayout(this);
         v->setContentsMargins(0, 0, 0, 0), v->setSpacing(0);
 
@@ -2000,7 +2062,9 @@ int main(int argc, char **argv)
             auto *photo = new PhotoDialog(w.s, &w);
             photo->show(), photo->grab().save(d + "-photo.png"), photo->close();
             auto *b = new Settings(w.s, w.u, &w);
-            b->show(), b->grab().save(d + "-settings.png");
+            b->show();
+            for (int i = 0; i < 3; i++) b->tabs->setCurrentIndex(i), QApplication::processEvents(), b->grab().save(d + QStringList{"-settings", "-network", "-about"}[i] + ".png");
+            b->close();
             w.u->state = Updater::Found, w.u->version = "0.5.0", w.u->notes = "Connects faster after the PC wakes up.\nThe list of ports can be sorted.\nCorrections in the Portuguese texts.";
             auto *c = new UpdateDialog(w.u, &w);
             c->show(), c->grab().save(d + "-update.png");

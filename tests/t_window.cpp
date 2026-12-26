@@ -27,6 +27,7 @@ template <class D> static D *dialog(Window &w)
 int main(int argc, char **argv)
 {
     QApplication app(argc, argv);
+    look::dress(app);
     qputenv("ELO_SOCK", argv[1]);
     Window a;
     qputenv("ELO_SOCK", argv[2]);
@@ -116,7 +117,42 @@ int main(int argc, char **argv)
         ok("the dot of who is online is green", green() > 10 && look::online.green() > 180 && look::online.red() < 100);
     }
     auto *st = new Settings(a.s, a.u, &a);
-    st->show(), st->port->setText("25565"), st->add->click();
+    st->show();
+    {
+        QTabBar *bar = st->tabs->tabBar();
+        QSet<int> tall;
+        bool whole = true;
+        for (int i = 0; i < 3; i++) {
+            st->tabs->setCurrentIndex(i), QCoreApplication::processEvents(), tall << st->height();
+            auto *roll = static_cast<QScrollArea *>(st->tabs->widget(i));
+            whole = whole && roll->verticalScrollBar()->maximum() == 0;
+        }
+        ok("three tabs of the same height, short enough for a small notebook", st->tabs->count() == 3 && tall.size() == 1 && st->height() <= 500);
+        ok("nothing is cut in any tab", whole);
+        struct Browser : QTextBrowser {
+            QStringList seen;
+            void doSetSource(const QUrl &u, QTextDocument::ResourceType) override { seen << u.toString(); }
+        } web;
+        QDesktopServices::setUrlHandler("https", &web, "setSource");
+        ok("About names the owner", [&] { for (auto *l : st->pages[Settings::About]->findChildren<QLabel *>()) if (l->text() == "Kxinha" && l->isVisible()) return true; return false; }());
+        st->github->click(), st->gitlab->click();
+        ok("the buttons open the pages of the owner", web.seen == QStringList{"https://github.com/Kxinha", "https://gitlab.com/kxinha"});
+        QDesktopServices::unsetUrlHandler("https");
+        a.u->state = Updater::Found, a.u->version = "9.9.9", emit a.u->changed();
+        ok("a dot on About when there is a new version", bar->tabText(Settings::About).contains(QChar(0x2022)));
+        a.u->state = Updater::Idle, a.u->version.clear(), emit a.u->changed();
+        ok("and no dot without one", bar->tabText(Settings::About) == "About");
+        QTest::keyClick(bar, Qt::Key_Left);
+        ok("the arrows change the tab", st->tabs->currentIndex() == Settings::Network);
+        st->tabs->setCurrentIndex(Settings::General), st->go("nonsense", {}, st->unnamed);
+        ok("a problem with the name is told beside the name", until([&] { return st->unnamed->isVisible() && !st->msg->isVisible(); }));
+        st->unnamed->hide(), st->fit(), st->tabs->setCurrentIndex(Settings::Network);
+        QJsonObject was = a.s->now, wide = was;
+        wide["v6"] = true, wide["map"] = "natpmp", wide["port"] = 65535, wide["ready"] = true, a.s->now = wide, emit a.s->changed(), QCoreApplication::processEvents();
+        ok("the window grows when the line of the network does", st->net->height() > st->net->fontMetrics().height() * 3 / 2 && static_cast<QScrollArea *>(st->tabs->currentWidget())->verticalScrollBar()->maximum() == 0);
+        a.s->now = was, emit a.s->changed();
+    }
+    st->port->setText("25565"), st->add->click();
     ok("port allowed", until([&] { return st->list->count() == 1; }));
     auto row = [&](const char *t) { return until([&] { return st->list->count() == 1 && st->list->item(0)->text() == t; }); };
     ok("TCP and UDP together without choosing", row("TCP + UDP   25565"));

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.10.1
+
+- The settings are now in three tabs, General, Network and About. The window is half as tall and fits the screen of a small notebook.
+- About shows the version, who makes Elo, and links to GitHub, GitLab, the source code and the page to report a problem.
+- A dot on About tells when a new version is available.
+- The main window and the chat open shorter on small screens.
+
 ## 0.10.0
 
 - Share your screen or a single program with a friend, with sound, on Windows and Linux with Wayland. Open the chat and click the screen beside the phone. Both PCs need Elo 0.10.0.
