@@ -344,6 +344,24 @@ def qmp(*cmds):
         while 'return' not in (r := json.loads(f.readline())) and 'error' not in r: pass
     k.close(); return r
 def screen(name): qmp({'execute': 'screendump', 'arguments': {'filename': f'{WORK}/{name}.png', 'format': 'png'}})
+def joins():
+    """Windows as the owner: an invitation for one friend, the photo before the yes, and the dialogs."""
+    topo(E_, E_); start('a', name='Ana'); start('b', name='Zé do Windows'); ready('a'); ready('b')
+    def ask_a(l):
+        with socket.socket(socket.AF_UNIX) as c: c.settimeout(5); c.connect(f'{T}/a.sock'); c.sendall((l + '\n').encode()); return c.makefile().readline().strip()
+    ask_a('photo set ' + '2255ee' * 96**2); elo('b', 'create', 'Janela'); code = invite('a', 'b')
+    result('another PC cannot open it', elo('b', 'paste', code, ok=False).strip() == 'err other_code')
+    elo('a', 'paste', code); time.sleep(1); elo('b', 'paste', net('a')['code']); e = time.time() + 12
+    while time.time() < e and not net('b')['asks'][0]['photo']: time.sleep(.2)
+    k = net('b')['asks'][0]; result('name and photo before the yes', k['name'] == 'Ana' and k['photo'] == st('a')['photo'] and not st('b')['peers'] and net('a')['heard'])
+    if SETUP:
+        win(r"""Set-Content C:\testes\shot.cmd "set ELO_SHOT=C:\testes\w`r`nset ELO_SHOT_MS=2500`r`n`"C:\Program Files\Elo\elo-window.exe`""
+schtasks /create /f /tn shot /sc once /st 00:00 /ru ia /it /tr C:\testes\shot.cmd | Out-Null; schtasks /run /tn shot | Out-Null""", ok=False); e = time.time() + 60 # the person may just be logging in
+        while time.time() < e and 'True' not in win('Test-Path C:/testes/w-update.png', ok=False): time.sleep(2); win('if (-not (Get-Process elo-window -ErrorAction SilentlyContinue)) { schtasks /run /tn shot | Out-Null }', ok=False)
+        sp.run(['scp', '-q', *OPT, '-P', '2200', 'ia@127.0.0.1:C:/testes/w-*.png', WORK]); result('the window shows who asks', os.path.exists(f'{WORK}/w-dialog-member-mine.png'))
+    elo('b', 'admit', net('b')['id'], k['id']); result('the yes of Windows', bool(meet('ab', 20)) and check_ping() == 3)
+    # and Windows as the guest: a new code each time the service starts
+    was = st('b')['code']; start('b', keep=True); ready('b'); result('new code after a restart, same friends', st('b')['code'] != was and bool(meet('ab', 25)))
 def desk():
     """Elo as a person has it, on the desktop of Windows; STAY seconds to look at it."""
     if not SETUP:
@@ -372,7 +390,7 @@ if __name__ == '__main__':
     vm = None; signal.signal(signal.SIGTERM, stop) # by timeout: no more cases, the VM and its disk go too
     try:
         vm = boot(); prepare()
-        for c in PICK or [*CONNECT, 'protect', 'inside6', 'chat', 'photo', 'voice', 'games', 'back', 'knock', 'speed']:
+        for c in PICK or [*CONNECT, 'protect', 'inside6', 'chat', 'photo', 'voice', 'games', 'back', 'knock', 'joins', 'speed']:
             try: connect(c) if c in CONNECT else globals()[c]()
             except (SystemExit, Exception) as e: result(c, False, f'{type(e).__name__}: {e}')
             finally: clean()
