@@ -27,7 +27,7 @@ There is no account, no company server that knows your network, and no relay tha
 
 ## Install
 
-**Upgrading from 0.8.0 or earlier?** Run the new installer for Windows or repeat the Linux install command once. Your settings stay in place. Those older versions only check the releases pages. Starting with 0.9.0 the app checks signed packages on the `updates` branch of both mirrors.
+**Already have Elo?** Open **Settings → Updates → Check now**, select **Update** and approve the system prompt. Elo [installs the update and reopens](#updates) on Windows and Linux.
 
 ### Windows 10 and 11
 
@@ -270,11 +270,13 @@ Only the person logged in at the PC, and root or an administrator, can give orde
 
 <p align="center"><img src="docs/images/update.png" width="330" alt="Update dialog with what is new and the button to install"></p>
 
-When a new version comes out, a button shows up in the window. Press **Update**, type the password of the system (on Windows, answer **Yes**), and Elo downloads, installs and opens again by itself. Your networks, keys and ports stay as they are.
+When a new version is available, click the notice in the main window or open **Settings → Updates**. Finish any file transfers and calls first. Updating briefly disconnects the VPN and clears the temporary chat history.
+
+Select **Update** and approve the system prompt. Elo downloads the package, installs it and reopens with your networks, friends, keys and allowed ports intact. On Linux systems that use rpm-ostree, restart the PC to use the new version.
 
 Every update has a list of its files signed with a key that is only on the maintainer's computer. The public half is built into Elo. If somebody breaks into GitHub or GitLab and publishes a changed package, Elo refuses it. The check happens in the window and again as root or administrator right before the installation, which also refuses versions that are not newer.
 
-GitHub and GitLab are asked at the same time, and one is enough. To check only when you want, turn off **Updates** in the settings.
+Elo checks GitHub and GitLab in parallel when you open the window. Either site can provide the update. Versions through 0.8.0 find 0.9.0 on the releases pages. Starting with 0.9.0, Elo checks the `updates` branch on both sites. To check manually, turn off automatic checks and use **Check now**.
 
 For manual verification, download [SHA256SUMS](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.9.0/SHA256SUMS) and [SHA256SUMS.sig](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.9.0/SHA256SUMS.sig) beside the package and run these commands on Linux.
 
