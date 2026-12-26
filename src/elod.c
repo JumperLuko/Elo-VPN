@@ -19,8 +19,8 @@
  *      both routers. The first address that answers becomes the path.
  * Harder networks get more: the IKE port on IPv6, many ports against guesses
  * when one NAT keeps changing ports, and TCP when UDP is blocked. When nothing
- * opens, a friend that both are connected to can carry the packets, if that
- * person turned it on: see "the bridge".
+ * opens, a friend that both are connected to can carry the packets, unless
+ * that person turned it off: see "the bridge".
  */
 #include "os.h"
 #include "elo.h"
@@ -153,7 +153,7 @@ static struct rule rules[MAX_RULES];
 static struct door doors[16];
 static char show_id[9];
 static int64_t show_at;
-static int nrules, fw_open, lan_on = 1, carry_on, want_on = 1, is_on;
+static int nrules, fw_open, lan_on = 1, carry_on = 1, want_on = 1, is_on;
 static uint8_t key[32], pub[32], my_id[4], my_mac[6];
 static uint32_t my_ip, my_under;
 static int in6_on; /* elo0 has its IPv6 address */
@@ -338,7 +338,7 @@ static int save_state(void)
     }
     fputs("key ", f);
     for (int i = 0; i < 32; i++) fprintf(f, "%02x", key[i]);
-    fprintf(f, "\nport %d\non %d\nopen %d\nlan %d\ncarry %d\nname %s\n", port, want_on, fw_open, lan_on, carry_on, my_name);
+    fprintf(f, "\nport %d\non %d\nopen %d\nlan %d\nbridge %d\nname %s\n", port, want_on, fw_open, lan_on, carry_on, my_name);
     if (mine_photo) fputs(photo_line(mine_photo), f);
     for (int i = 0; i < nrules; i++)
         for (int p = R_TCP; p <= R_UDP; p++) if (rules[i].proto & p) fprintf(f, "allow %s %d %d\n", p == R_TCP ? "tcp" : "udp", rules[i].lo, rules[i].hi);
@@ -380,7 +380,8 @@ static void load_state(void)
         else if (!strncmp(l, "on ", 3)) want_on = l[3] == '1';
         else if (!strncmp(l, "open ", 5)) fw_open = l[5] == '1';
         else if (!strncmp(l, "lan ", 4)) lan_on = l[4] == '1';
-        else if (!strncmp(l, "carry ", 6)) carry_on = l[6] == '1';
+        /* 0.11.1 and 0.12.0 wrote "carry 0" for everybody, also who never chose: not read */
+        else if (!strncmp(l, "bridge ", 7)) carry_on = l[7] == '1';
         else if (!strncmp(l, "name ", 5)) snprintf(my_name, sizeof my_name, "%.32s", l + 5), name_clean(my_name);
         else if (!strncmp(l, "pic ", 4) && !mine_photo) mine_photo = photo_read(l + 4);
         else if (!strncmp(l, "allow ", 6) && strlen(l) > 10) {
@@ -1410,7 +1411,7 @@ static void photo_tick(struct peer *p)
 }
 /* -------------------------------------------------------------- the bridge */
 /* Two friends that cannot reach each other, and a third one that both are
- * connected to and that agreed to help. What goes over the bridge is what
+ * connected to and that did not turn it off. What goes over the bridge is what
  * would go over the Internet: probes, and packets that WireGuard already
  * encrypted for the other end. The one in the middle has no key to them. It
  * sees who talks to whom and how much, and it can only lose them.

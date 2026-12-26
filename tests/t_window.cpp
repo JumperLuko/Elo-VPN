@@ -152,11 +152,26 @@ int main(int argc, char **argv)
         ok("the window grows when the line of the network does", st->net->height() > st->net->fontMetrics().height() * 3 / 2 && static_cast<QScrollArea *>(st->tabs->currentWidget())->verticalScrollBar()->maximum() == 0);
         a.s->now = was, emit a.s->changed();
     }
-    ok("helping friends is off until I say so", !st->help->isChecked() && !a.s->now["carry"].toBool());
+    auto knows = [&](bool on) { return until([&] { return st->help->isChecked() == on && b.s->now["peers"].toArray()[0].toObject()["carry"].toBool() == on; }); };
+    ok("helping friends is on from the start, and the friend knows", knows(true));
     st->help->click();
-    ok("the switch turns it on, and the friend knows", until([&] { return st->help->isChecked() && b.s->now["peers"].toArray()[0].toObject()["carry"].toBool(); }));
+    ok("the switch turns it off", knows(false));
     st->help->click();
-    ok("and off", until([&] { return !st->help->isChecked() && !b.s->now["peers"].toArray()[0].toObject()["carry"].toBool(); }));
+    ok("and on", knows(true));
+    {
+        auto tip = [] { for (auto *w : QApplication::topLevelWidgets()) if (w->inherits("QTipLabel") && w->isVisible()) return static_cast<QLabel *>(w); return static_cast<QLabel *>(nullptr); };
+        st->tabs->setCurrentIndex(Settings::Network), QCoreApplication::processEvents();
+        QEnterEvent in(QPointF(9, 9), QPointF(9, 9), QPointF(st->why_help->mapToGlobal(QPoint(9, 9))));
+        QCoreApplication::sendEvent(st->why_help, &in);
+        ok("the question mark explains the bridge", until([&] { return tip() && tip()->text().contains("Is it safe?"); }));
+        if (QString d = qEnvironmentVariable("ELO_TIP"); !d.isEmpty() && tip()) tip()->grab().save(d);
+        QEvent out(QEvent::Leave);
+        QCoreApplication::sendEvent(st->why_help, &out);
+        ok("and goes away with the mouse", until([&] { return !tip(); }));
+        QTest::mouseClick(st->why_help, Qt::LeftButton);
+        ok("a click shows it too", until([&] { return !!tip(); }));
+        QToolTip::hideText();
+    }
     st->port->setText("25565"), st->add->click();
     ok("port allowed", until([&] { return st->list->count() == 1; }));
     auto row = [&](const char *t) { return until([&] { return st->list->count() == 1 && st->list->item(0)->text() == t; }); };

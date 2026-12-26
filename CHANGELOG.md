@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.12.1
+
+- Help friends connect is now on from the start, also after this update. When two of your friends cannot connect directly, your PC can join them. What passes is encrypted from one to the other, you cannot read it, and it uses your Internet only while they need you. To turn it off, open Settings, Network.
+- A question mark beside that option explains why it helps, how Elo works with it, and what it means for your security.
+
 ## 0.12.0
 
 - Every network has a group: a chat for all, a voice call for up to 8 people, and a shared screen that up to 8 friends can watch. The balloon and the phone are beside the name of the network. Everybody needs Elo 0.12.0.

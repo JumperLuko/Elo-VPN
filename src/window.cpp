@@ -381,7 +381,7 @@ static QString way(const QJsonObject &p)
     QString v = p["via"].toString();
     return v == "bridge" ? T("through ", "por ") + p["bridge"].toString() : v == "LAN" ? T("local network", "rede local") : v;
 }
-static QString ask_help() { return T("A friend connected to both can join them: Settings, Network, Help friends connect.", "Um amigo conectado aos dois pode fazer a ponte: Configurações, Rede, Ajudar amigos a se conectar."); }
+static QString ask_help() { return T("A friend connected to both can join them, with Help friends connect on in Settings, Network.", "Um amigo conectado aos dois pode fazer a ponte, com Ajudar amigos a se conectar ligado em Configurações, Rede."); }
 
 // ---------------------------------------------------------------- widgets
 #include "photo_ui.h"
@@ -389,7 +389,7 @@ static QString ask_help() { return T("A friend connected to both can join them: 
 // Small drawn buttons, the same on every desktop.
 class Glyph : public QAbstractButton {
 public:
-    enum What { Copy, Tune, Plus, Close, Done, Face, Clip, Send, Phone, Mic, Speaker, Screen, Full } what;
+    enum What { Copy, Tune, Plus, Close, Done, Face, Clip, Send, Phone, Mic, Speaker, Screen, Full, Why } what;
     Glyph(What w, const QString &tip, QWidget *p = nullptr) : QAbstractButton(p), what(w)
     {
         setFixedSize(30, 30), setToolTip(tip), setAccessibleName(tip), setCursor(Qt::PointingHandCursor);
@@ -439,6 +439,13 @@ public:
             g.drawRoundedRect(QRectF(-2.5, -2.5, 8.5, 8.5), 2, 2);
             g.drawPolyline(QPolygonF{{-4.5, 2.5}, {-6, 2.5}, {-6, -6}, {2.5, -6}, {2.5, -4.5}});
             break;
+        case Why: {
+            QPainterPath p(QPointF(-2.1, -1.9));
+            g.drawEllipse(QPointF(0, 0), 7, 7);
+            p.cubicTo(-2.1, -4.7, 2.3, -4.7, 2.3, -1.9), p.cubicTo(2.3, -.3, 0, -.3, 0, 1.4), g.drawPath(p);
+            g.setPen(Qt::NoPen), g.setBrush(underMouse() ? look::text : look::soft), g.drawEllipse(QPointF(0, 3.7), .95, .95);
+            break;
+        }
         case Tune:
             for (int i = 0; i < 2; i++) {
                 double y = i ? 3.5 : -3.5, x = i ? -2.5 : 2.5;
@@ -462,6 +469,19 @@ public:
         case Send: g.drawPolygon(QPolygonF{{-6.5, -6}, {7, 0}, {-6.5, 6}, {-4, 0}}), g.drawLine(QPointF(-4, 0), QPointF(1, 0)); break;
         }
     }
+};
+// A small question mark: the mouse, a click or the keyboard shows the answer.
+class Hint : public Glyph {
+public:
+    Hint(const QString &name, const QString &text) : Glyph(Why, text)
+    {
+        setFixedSize(20, 20), setCursor(Qt::WhatsThisCursor), setAccessibleName(name), setAccessibleDescription(QTextDocumentFragment::fromHtml(text).toPlainText());
+        connect(this, &QAbstractButton::clicked, this, &Hint::tell);
+    }
+    void tell() { QToolTip::showText(mapToGlobal(QPoint(0, height() - 10)), toolTip(), this, rect(), 60000); }
+    void enterEvent(QEnterEvent *e) override { Glyph::enterEvent(e), tell(); }
+    void leaveEvent(QEvent *e) override { Glyph::leaveEvent(e), QToolTip::hideText(); }
+    void focusOutEvent(QFocusEvent *e) override { Glyph::focusOutEvent(e), QToolTip::hideText(); }
 };
 // An on and off switch that slides.
 class Switch : public QAbstractButton {
@@ -1559,6 +1579,7 @@ public:
     QLineEdit *name = new QLineEdit, *port = new QLineEdit;
     Switch *guard = new Switch, *lan = new Switch, *help = new Switch;
     QLabel *helping = nullptr;
+    Hint *why_help = new Hint(T("What is this?", "O que é isto?"), bridge_text());
     Pick *proto = new Pick({"TCP + UDP", "TCP", "UDP"});
     QListWidget *list = new QListWidget;
     QLabel *msg = label("", look::trouble), *net = label("", look::faint, .92);
@@ -1588,6 +1609,18 @@ public:
     {
         return n ? T("Friends using this PC now: ", "Amigos usando este PC agora: ") + QString::number(n)
                  : T("Be the bridge of two who cannot connect.", "Ser a ponte de dois que não se conectam.");
+    }
+    static QString bridge_text()
+    {
+        auto part = [](const QString &t, const QString &s) { return "<p style='margin:5px 3px'><b>" + t + "</b><br>" + s + "</p>"; };
+        return "<table width='350'><tr><td>" +
+            part(T("Why it helps", "Por que ajuda"), T("Some routers refuse every direct connection between two friends. A third friend, connected to both in the same network, can join them. The more of you leave this on, the better the chance that everybody connects.",
+                 "Alguns roteadores recusam toda conexão direta entre dois amigos. Um terceiro, conectado aos dois na mesma rede, pode fazer a ponte. Quanto mais gente deixa ligado, maior a chance de todos se conectarem.")) +
+            part(T("How Elo works with it", "Como o Elo funciona com ela"), T("The direct path always comes first. The bridge is only used when there is none, and Elo goes back to the direct one by itself as soon as it opens.",
+                 "O caminho direto vem sempre primeiro. A ponte só entra quando não existe um, e o Elo volta sozinho para o direto assim que ele abre.")) +
+            part(T("Is it safe?", "É seguro?"), T("Yes. What passes is encrypted from one friend to the other, and your PC does not have the key. You cannot read or hear it, only see who talks to whom and how much. It opens nothing on your PC or in your home.",
+                 "Sim. O que passa vai criptografado de um amigo ao outro, e o seu PC não tem a chave. Você não consegue ler nem ouvir, só ver quem fala com quem e quanto. Isso não abre nada no seu PC nem na sua casa.")) +
+            part(T("What it uses", "O que ela usa"), T("Your Internet, only while two friends need you. You can turn it off at any time.", "A sua internet, só enquanto dois amigos precisam de você. Dá para desligar quando quiser.")) + "</td></tr></table>";
     }
     static QHBoxLayout *option(const QString &t, const QString &sub, QWidget *w)
     {
@@ -1630,9 +1663,11 @@ public:
         b->in->addWidget(ports);
         c->in->addLayout(option(T("Games on the network", "Jogos na rede"), T("Games find matches of friends by themselves.", "Os jogos acham sozinhos as partidas dos amigos."), lan));
         auto *hl = option(T("Help friends connect", "Ajudar amigos a se conectar"), helps(0), help);
-        helping = qobject_cast<QLabel *>(hl->itemAt(0)->layout()->itemAt(1)->widget());
+        auto *hv = static_cast<QVBoxLayout *>(hl->itemAt(0)->layout());
+        auto *hs = new QHBoxLayout;
+        helping = qobject_cast<QLabel *>(hv->itemAt(1)->widget()), helping->setWordWrap(false), hv->removeWidget(helping);
+        hs->setSpacing(5), hs->addWidget(helping), hs->addWidget(why_help, 0, Qt::AlignVCenter), hs->addStretch(), hv->addLayout(hs);
         c->in->addSpacing(4), c->in->addLayout(hl), help->setAccessibleName(T("Help friends connect", "Ajudar amigos a se conectar"));
-        help->setToolTip(T("What they send each other uses your Internet, encrypted. You cannot read it.", "O que eles mandam um ao outro usa a sua internet, criptografado. Você não consegue ler."));
         auto *d = new Card;
         d->in->addLayout(option(T("Updates", "Atualizações"), T("Look for a new version when Elo opens.", "Procurar versão nova quando o Elo abre."), autoup));
         auto *uh = new QHBoxLayout;

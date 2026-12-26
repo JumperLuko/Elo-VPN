@@ -347,13 +347,13 @@ def far(carry=True, hard=False):
     else:
         three()
         for x, y in ('bc', 'cb'): nft('r' + x, f"table inet wall {{ chain f {{ type filter hook forward priority -5; ip daddr {WAN[y]} drop\n}}\n}}")
-    if carry: elo('a', 'carry', '1')
+    if not carry: [elo(s, 'carry', '0') for s in 'abc']
     join('b'); join('c'); t = until(lambda: all(pr('a', n)['up'] for n in ('Bob', 'Cid')), 70); result('the owner reaches both', t is not None, f'{t}s')
     if carry: t = until(lambda: both('bridge'), 30); result('the bridge opens', t is not None, f'{t}s')
     return st('c')['ip']
 def part_bridge(hard=False):
     far(False, hard); time.sleep(3)
-    until(lambda: not hard or pr('b', 'Cid')['hint'] == 'both_hard', 35); result('nobody helps without being asked', not st('a')['carry'] and not pr('b', 'Cid')['up'] and (not hard or pr('b', 'Cid')['hint'] == 'both_hard'), pr('b', 'Cid')['hint'])
+    until(lambda: not hard or pr('b', 'Cid')['hint'] == 'both_hard', 35); result('nobody helps when all turned it off', not st('a')['carry'] and not pr('b', 'Cid')['up'] and (not hard or pr('b', 'Cid')['hint'] == 'both_hard'), pr('b', 'Cid')['hint'])
     elo('a', 'carry', '1'); t = until(lambda: both('bridge')); result('a friend carries', t is not None and pr('b', 'Cid')['bridge'] == 'Ana' == pr('c', 'Bob')['bridge'], f"{t}s {pr('b', 'Cid')}")
     result('ping over the bridge', ping_to('b', 'c') == 2 == ping_to('c', 'b')); ip = st('c')['ip']
     result('large packets too', ns('pb', f'ping -c5 -i.1 -W2 -s1200 {ip}', ok=False).count('bytes from') == 5 == ns('pb', f'ping -c5 -i.1 -W2 -s8000 {ip}', ok=False).count('bytes from'))
@@ -376,6 +376,13 @@ print(n)" """, 'sink.log'); time.sleep(.4)
 s=socket.create_connection(('{ip}',5001));e=time.time()+5;b=bytes(1<<18)
 while time.time()<e: s.sendall(b)
 s.close()" """); time.sleep(1); n = int(open(f'{T}/sink.log').read() or 0); result('moves data', n > 20_000_000, f'{n * 8 / 5e6:.0f} Mbit/s'); result('still on the bridge', both('bridge'))
+def part_bridge_default():
+    # on for a new PC, and for one that updates: 0.11.1 and 0.12.0 wrote a zero for who never chose. A choice made here stays.
+    topo({}, {}); start('a', name='Ana'); ready('a'); result('on from the start', st('a')['carry'])
+    def edit(f): elo('a', 'quit'); time.sleep(.6); t = open(f'{T}/a.state').read(); open(f'{T}/a.state', 'w').write(f(t)); start('a', keep=True); ready('a')
+    edit(lambda t: re.sub('(?m)^bridge .*$', 'carry 0', t)); result('on after an update', st('a')['carry'])
+    elo('a', 'carry', '0'); edit(lambda t: t); result('who turns it off keeps it off', not st('a')['carry'])
+    elo('a', 'carry', '1'); edit(lambda t: t); result('and on again', st('a')['carry'])
 def part_bridge_hard(): part_bridge(True)
 def part_bridge_ends():
     far()
