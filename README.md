@@ -1,15 +1,14 @@
-# Elo
+# Elo VPN
 
 **A private network between friends, with no company in the middle.** Elo joins Linux and Windows computers in different homes as if they were on the same local network, to play, share files or reach any service. The connection goes straight from one PC to the other, encrypted with WireGuard.
 
-There is no account, no company server that knows your network, and no relay of a company that carries your traffic. When two friends cannot reach each other, [a third friend can join them](#the-bridge-of-a-friend).
+Elo is a free and open source alternative to Hamachi and Radmin VPN, with a real Linux version. There is no account, no company server that knows your network, and no relay of a company that carries your traffic. When two friends cannot reach each other, [a third friend can join them](#the-bridge-of-a-friend).
 
-<p align="center">
-  <img src="docs/images/window.png" width="300" alt="Elo window with two networks and the friends of each one">
-  &nbsp;&nbsp;
-  <img src="docs/images/invite.png" width="330" alt="Invitation made for one friend, and the field for the reply code">
-</p>
+<p align="center"><img src="docs/images/tour.gif" width="800" alt="Tour of Elo: the list of friends, the code and the invitation, the chat with files, and a group call with two shared screens"></p>
 
+**[Download for Windows](#windows-10-and-11)** or **[install on Linux](#linux)**, then [invite a friend](#how-to-use).
+
+- [How it compares](#how-it-compares)
 - [Install](#install)
 - [How to use](#how-to-use)
 - [Profile photos](#profile-photos)
@@ -29,6 +28,23 @@ There is no account, no company server that knows your network, and no relay of 
 - [Limits](#limits)
 - [Command line](#command-line)
 - [Build and test](#build-and-test)
+
+## How it compares
+
+| | Elo | Hamachi | Radmin VPN | ZeroTier | Tailscale |
+|---|---|---|---|---|---|
+| Linux | Yes, with window and tray | Command line | No | Yes | Yes |
+| Windows | 10 and 11 | Yes | Yes | Yes | Yes |
+| macOS and phones | No | macOS | No | Yes | Yes |
+| Open source | Yes, MIT | No | No | Yes, except the controller (source available) | Yes, except the server and some apps |
+| Who runs the network | You and your friends | LogMeIn | Famatech | ZeroTier, or your own controller | Tailscale, or your own Headscale |
+| Carries broadcasts, so games find each other | Yes | Yes | Yes | Yes | No |
+| Free plan | Everything, 255 members in a network | 5 computers in a network | Everything | 10 devices, 1 network, not for commercial use | 6 users, not for commercial use |
+| Voice calls and screen sharing | Yes | No | No | No | No |
+
+Checked in December 2026 against the pages of [Hamachi](https://vpn.net/), [Radmin VPN](https://www.radmin-vpn.com/), [ZeroTier](https://www.zerotier.com/pricing/) and [Tailscale](https://tailscale.com/pricing). If something is wrong or changed, please [open an issue](https://github.com/Kxinha/Elo-VPN/issues).
+
+**When another one fits better.** Elo is new, and [nobody outside the project has audited it](#encryption). ZeroTier and Tailscale have years of use, run on phones and macOS, and have relays of their own for when no direct path exists. For a company, or to reach a server from anywhere, choose one of them. Elo is for a group of friends who want a network of their own.
 
 ## Install
 
@@ -94,6 +110,12 @@ The code of your friend changes each time Elo opens. An invitation works only wh
 Every PC gets a fixed IPv4 address that starts with `10.66` and a fixed IPv6 address that starts with `fd66:e10::`. Use them in games and programs as you would use an address of your local network. The IPv6 address works even when neither provider has IPv6; both PCs need Elo 0.5.0 or newer. A double click on a friend opens the chat.
 
 A right click on a friend copies either address, shares your screen, and has **Ping**, which measures the delay once a second, and **Properties**, with the addresses, the kind of connection, the speed, the traffic and the version of Elo on that PC.
+
+<p align="center">
+  <img src="docs/images/window.png" width="300" alt="Elo window with two networks and the friends of each one">
+  &nbsp;&nbsp;
+  <img src="docs/images/invite.png" width="330" alt="Invitation made for one friend, and the field for the reply code">
+</p>
 
 <p align="center">
   <img src="docs/images/friend.png" width="330" alt="Properties of a friend with addresses, connection, traffic and version">
@@ -386,7 +408,7 @@ Select **Update** and approve the system prompt. Elo downloads the package, inst
 
 Every update has a list of its files signed with a key that is only on the maintainer's computer. The public half is built into Elo. If somebody breaks into GitHub or GitLab and publishes a changed package, Elo refuses it. The check happens in the window and again as root or administrator right before the installation, which also refuses versions that are not newer.
 
-Elo checks GitHub and GitLab in parallel when you open the window. Either site can provide the update. Versions through 0.8.0 find 0.9.0 on the releases pages. Starting with 0.9.0, Elo checks the `updates` branch on both sites. To check manually, turn off automatic checks and use **Check now**.
+Elo checks GitHub and GitLab in parallel when you open the window. Either site can provide the update. Versions through 0.8.0 look for updates on the releases pages. Starting with 0.9.0, Elo checks the `updates` branch on both sites. To check manually, turn off automatic checks and use **Check now**.
 
 For manual verification, download [SHA256SUMS](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.15.0/SHA256SUMS) and [SHA256SUMS.sig](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.15.0/SHA256SUMS.sig) beside the package and run these commands on Linux.
 

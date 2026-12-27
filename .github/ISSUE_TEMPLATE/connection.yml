@@ -1,0 +1,22 @@
+name: Two PCs do not connect
+description: A friend stays on "Connecting" or the connection drops
+labels: [connection]
+body:
+  - type: markdown
+    attributes:
+      value: Please do not post invitations, reply codes or public IP addresses.
+  - type: input
+    id: version
+    attributes: {label: Elo version on both PCs, placeholder: "0.15.0 and 0.15.0"}
+    validations: {required: true}
+  - type: input
+    id: systems
+    attributes: {label: System of both PCs, placeholder: "Fedora 45 and Windows 11"}
+    validations: {required: true}
+  - type: input
+    id: internet
+    attributes: {label: Kind of Internet on both sides, placeholder: "Fiber with IPv6, and mobile data"}
+  - type: textarea
+    id: what
+    attributes: {label: What happened, description: What you did, what you expected and what the window showed.}
+    validations: {required: true}
