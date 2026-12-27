@@ -29,7 +29,7 @@ void chat_changed(void) {}
 int main(int argc, char **argv)
 {
     long rounds = argc > 1 ? atol(argv[1]) : 400000;
-    static const char *const what[] = {"say", "offer", "share", "take", "drop", "filed", "x"};
+    static const char *const what[] = {"say", "offer", "share", "take", "drop", "filed", "path", "x"};
     static const char kinds[] = "TOSAXZ";
     srand(7);
     for (long k = 0; k < rounds; k++) {
@@ -48,7 +48,8 @@ int main(int argc, char **argv)
         if (last_n > 8 && rand() % 2) last[0] = 'c', chat_in(id, "Zé", last, 9);
         char arg[4096], key[17];
         for (int i = 0, v = rand() % 40; i < 8; i++) snprintf(key + 2 * i, 3, "%02x", v);
-        switch (rand() % 7) {
+        switch (rand() % 8) {
+        case 6: snprintf(arg, sizeof arg, "%s /ho\"me\\é/%.*d.mp4", key, rand() % 1100, 7); break;
         case 5: snprintf(arg, sizeof arg, "%s %d", key, rand() % 5); break;
         case 0: snprintf(arg, sizeof arg, "%s %d ../a/b\\\"%c.zip", key, rand(), rand() % 26 + 'a'); break;
         case 1: snprintf(arg, sizeof arg, "%s %d abababababababababababababababab", key, rand() % 70000); break;
@@ -57,7 +58,7 @@ int main(int argc, char **argv)
         case 4: for (int i = 0; i < 40; i++) arg[i] = (char)(rand() % 255 + 1); arg[40] = 0; break;
         default: *arg = 0;
         }
-        chat_command(rand() % 8, what[rand() % 7], id, "Zé", arg);
+        chat_command(rand() % 8, what[rand() % 8], id, "Zé", arg);
         if (!(rand() % 9)) chat_tick(t);
         if (!(rand() % 60)) chat_reading(rand() % 9, rand() % 2 ? id : 0);
         if (!(rand() % 400)) chat_all(rand() % 8);

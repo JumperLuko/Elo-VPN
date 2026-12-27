@@ -114,15 +114,20 @@ static QString other_name(const QString &path, int n)
     if (!s.isEmpty()) b.chop(s.size() + 1), s.prepend('.');
     return f.path() + "/" + b + QString(" (%1)").arg(n) + s;
 }
+#ifdef Q_OS_WIN
+static QString whole_path(const QString &path) // written so that a long one is not refused
+{
+    QString s = QDir::toNativeSeparators(QDir::cleanPath(QFileInfo(path).absoluteFilePath()));
+    return s.startsWith("\\\\") ? "\\\\?\\UNC" + s.mid(1) : "\\\\?\\" + s;
+}
+#endif
 // What came from another PC says so, as after a download: Windows then checks
 // a program before it runs for the first time.
 static void from_outside(const QString &path)
 {
 #ifdef Q_OS_WIN
     static const char zone[] = "[ZoneTransfer]\r\nZoneId=3\r\n";
-    QString s = QDir::toNativeSeparators(QDir::cleanPath(QFileInfo(path).absoluteFilePath())) + ":Zone.Identifier";
-    if (s.startsWith("\\\\")) s = "\\\\?\\UNC" + s.mid(1); // else a long path is refused
-    else s.prepend("\\\\?\\");
+    QString s = whole_path(path) + ":Zone.Identifier";
     DWORD n;
     HANDLE h = CreateFileW(reinterpret_cast<const wchar_t *>(s.utf16()), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
     if (h != INVALID_HANDLE_VALUE) WriteFile(h, zone, sizeof zone - 1, &n, nullptr), CloseHandle(h);
@@ -214,9 +219,15 @@ static Job::End send_file(Job &j, quint32 to, quint16 port)
 }
 
 #include "screen_ui.h"
+#include "media_ui.h"
 
 struct Item {
     QString key, text, file, screen, state, why;
+    QString path;            // where the file is on this PC
+    QString net;             // of a group: the key then begins with whose it is
+    int reach = 0, got = 0;  // a file of mine in a group: who was told of it, and who has it
+    std::vector<std::shared_ptr<Job>> sends; // the copies on their way
+    std::shared_ptr<Media> media;
     QString who;             // in a group: who wrote it, when it was not me
     bool mine = false, note = false; // note: something that happened, not a message
     qint64 at = 0, size = 0;
@@ -228,6 +239,9 @@ struct Item {
     qint64 lasted = -1;      // seconds, once it ended
     bool said() const { return file.isEmpty() && screen.isEmpty(); } // a message
     bool open() const { return !said() && (state == "wait" || state == "going"); }
+    bool offered() const { return mine && !net.isEmpty() && !file.isEmpty() && (state == "sending" || state == "sent" || state == "part"); }
+    QString from() const { return key.left(8); } // in a group
+    QString place() const { return !path.isEmpty() ? path : job && state == "done" ? job->path : QString(); }
 };
 using ItemP = std::shared_ptr<Item>;
 
@@ -320,58 +334,101 @@ public:
 };
 class FileBubble : public Bubble {
 public:
-    QLabel *name = label("", look::text, 1, true), *sub = label("", look::soft, .9);
+    QLabel *name = label("", look::text, 1, true), *sub = label("", look::soft, .9), *head = nullptr;
     QProgressBar *bar = new QProgressBar;
     QPushButton *yes = button("", true, true), *no = button("", false, true);
     std::function<void(bool)> press;
-    FileBubble(ItemP x, std::function<void(bool)> f) : Bubble(std::move(x)), press(std::move(f))
+    std::function<bool()> there; // in a group: who offers it is online
+    QWidget *holder = new QWidget; // the picture or the player
+    QPointer<MediaView> view;
+    QHBoxLayout *row = new QHBoxLayout, *pair = new QHBoxLayout;
+    FileBubble(ItemP x, std::function<void(bool)> f, std::function<bool()> up = {}) : Bubble(std::move(x)), press(std::move(f)), there(std::move(up))
     {
-        auto *v = new QVBoxLayout(this);
-        v->setContentsMargins(56, 10, 14, 10), v->setSpacing(3);
+        auto *v = new QVBoxLayout(this), *w = new QVBoxLayout;
+        v->setContentsMargins(0, 0, 0, 0), v->setSpacing(0), w->setSpacing(3), row->setSpacing(8);
+        if (!i->who.isEmpty()) head = label("", look::soft, .85, true), head->setWordWrap(false), head->setContentsMargins(12, 7, 12, 0), head->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred), v->addWidget(head);
+        v->addWidget(holder, 0, Qt::AlignHCenter), holder->hide();
         name->setWordWrap(false), name->setToolTip(i->file), sub->setMinimumHeight(sub->fontMetrics().height());
         name->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
         bar->setRange(0, 1000), bar->setTextVisible(false), bar->setFixedHeight(6);
-        auto *h = new QHBoxLayout;
-        h->setContentsMargins(0, 4, 0, 0), h->setSpacing(6), h->addWidget(yes), h->addWidget(no), h->addStretch();
-        v->addWidget(name), v->addWidget(sub), v->addWidget(bar), v->addLayout(h);
+        pair->setContentsMargins(0, 4, 0, 0), pair->setSpacing(6), pair->addWidget(yes), pair->addWidget(no), pair->addStretch();
+        w->addWidget(name), w->addWidget(sub), w->addWidget(bar), w->addLayout(pair), row->addLayout(w, 1), v->addLayout(row);
         connect(yes, &QPushButton::clicked, this, [this] { press(true); });
         connect(no, &QPushButton::clicked, this, [this] { press(false); });
         fill();
     }
+    ~FileBubble() override { if (view && view->alone) delete view.data(); }
     void paintEvent(QPaintEvent *e) override
     {
         Bubble::paintEvent(e);
+        if (view && !holder->isHidden()) return;
         QPainter g(this);
-        g.setRenderHint(QPainter::Antialiasing), g.translate(30, 30);
+        g.setRenderHint(QPainter::Antialiasing), g.translate(30, 30 + (head ? head->height() - 3 : 0));
         g.setPen(Qt::NoPen), g.setBrush(i->mine ? QColor(0x4a, 0x4e, 0x58) : look::raised), g.drawEllipse(QPointF(0, 0), 17, 17);
         g.setBrush(Qt::NoBrush), g.setPen(QPen(look::text, 1.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
         if (!i->screen.isEmpty()) return Glyph::monitor(g);
         g.drawPolygon(QPolygonF{{-5.5, -7.5}, {1.5, -7.5}, {5.5, -3.5}, {5.5, 7.5}, {-5.5, 7.5}}), g.drawPolyline(QPolygonF{{1.5, -7.5}, {1.5, -3.5}, {5.5, -3.5}});
+    }
+    static QString left_of(double speed, qint64 left)
+    {
+        QString t = speed > 0 ? "  ·  " + bytes_of(speed) + "/s" : QString();
+        if (speed <= 0 || left <= 0) return t;
+        qint64 s = qint64(double(left) / speed) + 1;
+        return t + "  ·  " + (s < 60 ? QString::number(s) + " s" : s < 3600 ? QString::number((s + 30) / 60) + " min" : QString("%1 h %2 min").arg(s / 3600).arg(s % 3600 / 60));
     }
     void fill() override
     {
         if (!i->screen.isEmpty()) return fill_screen();
         const QString &st = i->state;
         QString z = bytes_of(double(i->size)), t;
-        bool going = st == "going", there = going && i->job;
-        if (st == "wait") t = z + "  ·  " + (i->mine ? T("waiting for the yes", "esperando aceitar") : T("wants to send you", "quer mandar para você"));
+        bool going = st == "going", moves = going && i->job, group = !i->net.isEmpty(), can = st == "wait" && !i->mine;
+        if (group && i->mine) {
+            qint64 d = 0, all = 0;
+            for (const auto &j : i->sends) d += j->done, all += j->size;
+            moves = !i->sends.empty();
+            t = z + "  ·  " + (st == "sending" ? T("offering…", "oferecendo…") : st == "gone" ? T("cancelled", "cancelado") : st == "lost" ? T("nobody got the offer. It needs Elo 0.15.0 there.", "ninguém recebeu a oferta. Precisa do Elo 0.15.0 lá.")
+                : i->got ? T("%1 of %2 have it", "%1 de %2 já têm").arg(i->got).arg(qMax(i->got, i->reach)) : i->reach == 1 ? T("offered to 1 friend", "oferecido a 1 amigo") : T("offered to %1 friends", "oferecido a %1 amigos").arg(i->reach));
+            if (moves) t += "\n" + (i->sends.size() == 1 ? T("sending 1 copy", "enviando 1 cópia") : T("sending %1 copies", "enviando %1 cópias").arg(i->sends.size())) + left_of(i->speed, all - d), bar->setValue(all ? int(double(d) / double(all) * 1000) : 0);
+        } else if (st == "wait") t = z + "  ·  " + (i->mine ? T("waiting for the yes", "esperando aceitar") : group ? T("for whoever wants it", "para quem quiser") : T("wants to send you", "quer mandar para você"));
         else if (going) {
             qint64 d = i->job ? i->job->done.load() : 0;
-            t = T("%1 of %2", "%1 de %2").arg(bytes_of(double(d)), z);
-            if (i->speed > 0) t += "  ·  " + bytes_of(i->speed) + "/s";
-            if (i->speed > 0 && d < i->size) {
-                qint64 left = qint64(double(i->size - d) / i->speed) + 1;
-                t += "  ·  " + (left < 60 ? QString::number(left) + " s" : left < 3600 ? QString::number((left + 30) / 60) + " min" : QString("%1 h %2 min").arg(left / 3600).arg(left % 3600 / 60));
-            }
+            t = T("%1 of %2", "%1 de %2").arg(bytes_of(double(d)), z) + left_of(i->speed, i->size - d);
             bar->setValue(i->size ? int(double(d) / double(i->size) * 1000) : 0);
         } else if (st == "done") t = z + "  ·  " + (i->mine ? T("sent", "enviado") : T("received", "recebido"));
-        else t = z + "  ·  " + (st == "refused" ? (i->mine ? T("refused", "recusado") : T("you refused", "você recusou")) : st == "cancelled" ? T("cancelled", "cancelado") : T("did not finish", "não terminou"));
+        else t = z + "  ·  " + (st == "refused" ? (i->mine ? T("refused", "recusado") : T("you refused", "você recusou")) : st == "cancelled" ? T("cancelled", "cancelado") : st == "gone" ? T("no longer offered", "não está mais disponível") : T("did not finish", "não terminou"));
         if (!i->why.isEmpty()) t += "\n" + i->why;
-        bool got = st == "done" && !i->mine && i->job;
-        sub->setText(t), tint(sub, st == "failed" ? look::trouble : look::soft), bar->setVisible(there);
-        yes->setText(got ? T("Open folder", "Abrir pasta") : T("Accept", "Aceitar")), yes->setVisible(got || (st == "wait" && !i->mine)), yes->setToolTip(got ? i->job->path : QString());
-        no->setText(st == "wait" && !i->mine ? T("Refuse", "Recusar") : T("Cancel", "Cancelar")), no->setVisible(st == "wait" || going);
+        if (group && !i->mine && (st == "cancelled" || st == "failed")) can = true; // it is still there to be fetched again
+        bool got = st == "done" && !i->mine && !i->place().isEmpty(), up = !can || !there || there();
+        if (can && !up) t += "\n" + T("Offline now", "Offline agora");
+        sub->setText(t), tint(sub, st == "failed" || st == "lost" ? look::trouble : look::soft), bar->setVisible(moves);
+        yes->setText(got ? T("Open folder", "Abrir pasta") : st == "wait" ? T("Accept", "Aceitar") : T("Try again", "Tentar de novo")), yes->setVisible(got || can), yes->setEnabled(up), yes->setToolTip(got ? i->place() : QString());
+        no->setText(can ? T("Refuse", "Recusar") : T("Cancel", "Cancelar")), no->setVisible(st == "wait" || going || (i->offered() && (!i->reach || i->got < i->reach || moves)));
+        if (yes->property("main").toBool() == got) yes->setProperty("main", !got), yes->style()->unpolish(yes), yes->style()->polish(yes); // the question stands out, the folder does not
+        show_it();
         if (parentWidget()) fit(most_);
+    }
+    // what the file shows, once it is on this PC
+    void show_it()
+    {
+        QString path = i->place();
+        int kind = media_kind(i->file);
+        bool want = kind && show_media() && !path.isEmpty() && (i->mine || i->state == "done") && !(i->media && i->media->bad && i->media->path == path);
+        if (want && (!i->media || i->media->path != path)) {
+            if (view) delete view.data();
+            i->media = std::make_shared<Media>(), i->media->path = path, i->media->kind = kind;
+        }
+        if (want && !view && QFileInfo(path).isFile()) {
+            view = new MediaView(i->media), view->setParent(holder), view->hide();
+            view->news = [this] { show_it(), fit(most_); };
+            if (!i->media->known) view->look();
+        }
+        if (!want && view) delete view.data();
+        bool on = view && i->media->known;
+        QPushButton *one = on && yes->isHidden() != no->isHidden() ? yes->isHidden() ? no : yes : nullptr; // a single button goes beside the name
+        if (on) view->show();
+        holder->setVisible(on);
+        row->setContentsMargins(on ? 12 : 56, on ? 7 : head ? 5 : 10, one ? 10 : 14, on ? 9 : 10);
+        for (QPushButton *b : {no, yes}) if ((b == one) != (row->indexOf(b) >= 0)) b == one ? (pair->removeWidget(b), row->addWidget(b, 0, Qt::AlignVCenter)) : (row->removeWidget(b), pair->insertWidget(b == yes ? 0 : pair->indexOf(yes) + 1, b));
     }
     void fill_screen()
     {
@@ -385,6 +442,7 @@ public:
         sub->setText(t), tint(sub, st == "failed" ? look::trouble : look::soft), bar->hide();
         yes->setText(T("Watch", "Assistir")), yes->setVisible(wait && !i->mine);
         no->setText(going ? T("Stop", "Parar") : i->mine ? T("Cancel", "Cancelar") : T("Refuse", "Recusar")), no->setVisible(wait || going);
+        row->setContentsMargins(56, 10, 14, 10);
         if (parentWidget()) fit(most_);
     }
     QString named() const { return i->screen.isEmpty() ? i->file : i->screen.startsWith("window") ? T("Window", "Janela") : T("Screen", "Tela"); }
@@ -392,9 +450,19 @@ public:
     void fit(int most) override
     {
         most_ = most;
-        int w = qMin(most, 310);
-        name->setText(name->fontMetrics().elidedText(named(), Qt::ElideMiddle, w - 72));
-        layout()->invalidate(), layout()->activate();
+        bool on = view && i->media->known;
+        int w = qMin(most, 310), side = 0;
+        if (on) {
+            QSize s = view->shape(most - 10);
+            w = qMax(s.width() + 10, qMin(most, 250));
+            holder->setFixedSize(w - 10, s.height() + 5);
+            view->rest_at(QRect((w - 10 - s.width()) / 2, 5, s.width(), s.height()));
+            for (QPushButton *b : {yes, no}) if (row->indexOf(b) >= 0) side = b->sizeHint().width() + row->spacing();
+        }
+        if (head) head->setText(head->fontMetrics().elidedText(i->who, Qt::ElideRight, w - 26));
+        const QMargins m = row->contentsMargins();
+        name->setText(name->fontMetrics().elidedText(named(), Qt::ElideMiddle, w - m.left() - m.right() - side - 2));
+        row->invalidate(), layout()->invalidate(), layout()->activate();
         setFixedSize(w, layout()->hasHeightForWidth() ? layout()->totalHeightForWidth(w) : layout()->sizeHint().height());
     }
 };
@@ -492,12 +560,32 @@ public:
         if (d.isEmpty()) d = QStandardPaths::writableLocation(QStandardPaths::DownloadLocation);
         return d.isEmpty() ? QDir::homePath() : d;
     }
-    void no_window() { closed = true, leave(); }
+    enum { Offers = 30 * 60000 };  // how long a file for a group stays offered once no window is left
+    QElapsedTimer closed_at;
+    bool shows_media = show_media();
+    void no_window()
+    {
+        closed = true, closed_at.start();
+        QTimer::singleShot(Offers + 1000, this, &Chats::leave), leave();
+    }
     bool busy() const
     {
         if (voice->busy() || mine) return true;
         for (const auto &l : all) for (const ItemP &i : l) if (i->open() && (i->mine || i->job)) return true;
+        for (const auto &l : groups) for (const ItemP &i : l) {
+            if (!i->sends.empty() || (i->state == "going" && i->job)) return true;
+            if (i->offered() && paths.contains(i->key.mid(8)) && (!i->reach || i->got < i->reach) && !(closed && closed_at.hasExpired(Offers))) return true;
+        }
         return false;
+    }
+    std::vector<std::shared_ptr<Job>> jobs() const // the files on their way
+    {
+        std::vector<std::shared_ptr<Job>> j;
+        for (const auto *h : {&all, &groups}) for (const auto &l : *h) for (const ItemP &i : l) {
+            if (i->job) j.push_back(i->job);
+            j.insert(j.end(), i->sends.begin(), i->sends.end());
+        }
+        return j;
     }
     void said(const QJsonObject &o);
     void show(const QString &peer);
@@ -505,7 +593,9 @@ public:
     void offer(const QString &peer, const QStringList &files, std::function<void(QString)> bad);
     void accept(const QString &peer, const ItemP &i, QWidget *over, std::function<void(QString)> bad);
     void start(const QString &peer, const ItemP &i, const QString &path, bool replace, std::function<void(QString)> bad);
-    void drop(const QString &peer, const ItemP &i) { s->send("drop " + peer + " " + i->key); }
+    void drop(const QString &peer, const ItemP &i) { i->net.isEmpty() || !i->mine ? s->send(order("drop", peer, i)) : s->send("gunoffer " + i->net + " " + i->key.mid(8)); }
+    // "take" and the others of a friend; of a group they say whose file it is
+    static QString order(const QString &what, const QString &peer, const ItemP &i) { return i->net.isEmpty() ? what + " " + peer + " " + i->key : (what == "take" ? QString("gfetch") : "g" + what) + " " + i->net + " " + i->from() + " " + i->key.mid(8); }
     // my screen, shown to one friend at a time
     struct Share {
         QString peer, key;
@@ -525,11 +615,14 @@ public:
     bool is_group(const QString &id) const { return rooms.contains(id) || !net_of(s, id).isEmpty(); }
     QString named(const QString &id) const { QJsonObject n = net_of(s, id); return n.isEmpty() ? called(friend_of(s, id)) : n["name"].toString(); }
     void group_said(const QJsonObject &o);
+    void group_put(const ItemP &i);
     void group_joined(const QString &net, const QString &peer);
     void show_group(const QString &net);
     void group_state();
     void group_complain(const QString &net, const QString &e);
     void group_watcher(const QString &peer, quint16 port, const QByteArray &token);
+    void group_wanted(const QString &peer, const QString &net, const QString &key, quint16 port, const QByteArray &token);
+    void put(const QString &peer, const ItemP &i); // into its window, when it is open
     void watch_group(const QString &net, const QString &peer, const QString &key, std::function<void(QString)> bad);
     void ask_share(const QString &peer, QWidget *over);
     void share(const QString &peer, const Capture::Want &w, int height);
@@ -537,6 +630,7 @@ public:
     void watch(const QString &peer, const ItemP &i, std::function<void(QString)> bad);
     qint64 sharing() const; // seconds that it is live; -1: nobody watches yet
 private:
+    void placed(const ItemP &i, const QJsonObject &o, const QString &key, const QString &tell);
     void complain(const QString &peer, const QString &e);
     bool open_door(const QString &peer, const ItemP &i, std::shared_ptr<Job> job, std::function<Job::End(Job &, int door, quint32 from)> f, std::function<void(QString)> bad);
     void run(const QString &peer, const ItemP &i, std::function<Job::End(Job &)> f)
@@ -570,7 +664,7 @@ public:
     Faces *faces = nullptr;
     ChatWindow(Service *sv, Chats *cs, const QString &who) : Room(sv, cs, who)
     {
-        setAcceptDrops(true), setMinimumSize(300, 320), resize(400, fits(this, 540));
+        setMinimumSize(300, 320), resize(400, fits(this, 540));
         auto *h = new QVBoxLayout;
         head->setContentsMargins(18, 0, 18, 0), head->setSpacing(6), head->addWidget(avatar), head->addSpacing(4), head->addLayout(h, 1);
         h->setSpacing(1), h->addWidget(title), h->addWidget(sub), head->addWidget(phone), head->addWidget(screen_), head->addWidget(words), head->addWidget(shut);
@@ -609,7 +703,7 @@ public:
             if (!faces) faces = new Faces(this), faces->pick = [this](const QString &e) { pen->insertPlainText(e); };
             faces->move(side->mapToGlobal(QPoint(10, pen->y() - faces->height() - 6))), faces->show();
         });
-        connect(clip, &QAbstractButton::clicked, this, &ChatWindow::browse);
+        connect(clip, &QAbstractButton::clicked, this, &Room::browse);
         connect(s, &Service::changed, this, &ChatWindow::fill);
         for (const ItemP &i : c->all.value(id)) put(i);
         fill(), pen->setFocus();
@@ -632,34 +726,13 @@ public:
         open(on), live->setVisible(c->mine && c->mine->peer == id && !on);
     }
     void close_screens() override { while (auto *v = stage->first<ScreenView>()) stage->tiles.removeAll(v), v->hide(), v->close(); sync(); }
-    void browse()
-    {
-        auto *d = new QFileDialog(this, T("Send a file", "Mandar um arquivo"), Chats::file().value("files/from", QDir::homePath()).toString());
-        d->setAttribute(Qt::WA_DeleteOnClose), d->setFileMode(QFileDialog::ExistingFiles);
-        connect(d, &QFileDialog::filesSelected, this, [this](const QStringList &l) {
-            if (!l.isEmpty()) Chats::file().setValue("files/from", QFileInfo(l[0]).path());
-            offer(l);
-        });
-        d->open();
-    }
-    void offer(const QStringList &l)
-    {
-        if (!pen->isEnabled()) return;
-        down = true, c->offer(id, l, [w = QPointer<ChatWindow>(this)](const QString &e) { if (w) w->toast->say(e, true); });
-    }
     void put(const ItemP &i)
     {
         if (Bubble *b = shown.value(i->key)) return b->fill();
         if (!i->mine) said();
         Bubble *b;
         if (i->said()) b = new TextBubble(i);
-        else b = new FileBubble(i, [this, i](bool yes) {
-            pen->setFocus(); // the button that was pressed goes away
-            if (!yes) return c->drop(id, i);
-            if (!i->screen.isEmpty()) return c->watch(id, i, [w = QPointer<ChatWindow>(this)](const QString &e) { if (w) w->toast->say(e, true); });
-            if (i->state == "done") return void(QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(i->job->path).path()))); // never the file itself
-            c->accept(id, i, this, [w = QPointer<ChatWindow>(this)](const QString &e) { if (w) w->toast->say(e, true); });
-        });
+        else b = file_bubble(i);
         if (i->mine) down = true;
         shown[i->key] = b, none->hide();
         lines->addWidget(b, 0, i->mine ? Qt::AlignRight : Qt::AlignLeft), b->fit(most());
@@ -736,8 +809,6 @@ public:
         live_text->setText(t < 0 ? what + "  ·  " + T("waiting", "esperando") : what + "  ·  " + minutes(t));
         live->setToolTip(t < 0 || !j.w ? QString() : QString("%1 × %2  ·  %3 fps  ·  %4 Mbit/s").arg(j.w.load()).arg(j.h.load()).arg(j.rate.load()).arg(j.kbit / 1000., 0, 'f', 1));
     }
-    void dragEnterEvent(QDragEnterEvent *e) override { if (pen->isEnabled() && !Pen::local(e->mimeData()).isEmpty()) e->acceptProposedAction(); }
-    void dropEvent(QDropEvent *e) override { e->acceptProposedAction(), offer(Pen::local(e->mimeData())); }
 };
 
 inline Chats::Chats(Service *sv) : QObject(sv), s(sv), voice(new VoiceCall(sv))
@@ -753,26 +824,31 @@ inline Chats::Chats(Service *sv) : QObject(sv), s(sv), voice(new VoiceCall(sv))
     connect(s, &Service::group, this, &Chats::group_said);
     connect(s, &Service::group_joined, this, &Chats::group_joined);
     connect(s, &Service::group_watch, this, &Chats::group_watcher);
+    connect(s, &Service::group_want, this, &Chats::group_wanted);
     connect(s, &Service::group_end, this, [this](const QString &what, const QString &why) { if (mine && mine->crowd && (what == "share" || why == "lost")) unshare(); });
     connect(s, &Service::changed, this, &Chats::group_state);
     connect(qApp, &QGuiApplication::lastWindowClosed, this, &Chats::no_window);
     connect(s, &Service::changed, this, [this] {
+        if (shows_media != show_media()) { // chosen in the settings
+            shows_media = !shows_media;
+            for (auto *w : windows) for (Bubble *b : w->shown) b->fill();
+            for (auto *w : rooms) for (Bubble *b : static_cast<Room *>(w)->shown) b->fill();
+        }
         if (s->alive) return;
-        for (auto &l : all) for (const ItemP &i : l) if (i->job) i->job->stop = true;
+        for (const auto &j : jobs()) j->stop = true;
         for (auto &l : all) for (const ItemP &i : l) if (i->open()) i->state = "failed";
+        for (auto &l : groups) for (const ItemP &i : l) if (i->sends.clear(), i->open() || i->offered()) i->state = i->mine ? "gone" : "failed";
         for (auto *w : windows) for (Bubble *b : w->shown) b->fill();
+        for (auto *w : rooms) for (Bubble *b : static_cast<Room *>(w)->shown) b->fill();
         mine.reset(), all.clear(), groups.clear(), reading.clear(); // a service that starts again remembers nothing
     });
 }
 inline Chats::~Chats()
 {
     QElapsedTimer t; // a file that did not finish does not stay half written
-    for (auto &l : all) for (const ItemP &i : l) if (i->job) i->job->stop = true;
-    for (t.start(); t.elapsed() < 2500; QThread::msleep(20)) {
-        bool left = false;
-        for (auto &l : all) for (const ItemP &i : l) if (i->job && i->job->end == Job::Running) left = true;
-        if (!left) return;
-    }
+    const auto l = jobs();
+    for (const auto &j : l) j->stop = true;
+    for (t.start(); t.elapsed() < 2500 && std::any_of(l.begin(), l.end(), [](const auto &j) { return j->end == Job::Running; }); ) QThread::msleep(20);
 }
 inline void Chats::changed(const QString &peer, const ItemP &i)
 {
@@ -783,7 +859,19 @@ inline void Chats::changed(const QString &peer, const ItemP &i)
         if (!i->open() && i->job) if (auto *v = dynamic_cast<ScreenView *>(std::static_pointer_cast<ScreenJob>(i->job)->view.data())) v->over(); // not the tile of my own
         emit s->changed(); // the buttons of every window
     }
+    put(peer, i);
+}
+inline void Chats::put(const QString &peer, const ItemP &i)
+{
+    if (!i->net.isEmpty()) return group_put(i);
     if (ChatWindow *w = windows.value(peer)) w->put(i);
+}
+// where the file is: the service remembers it for a window that opens later
+inline void Chats::placed(const ItemP &i, const QJsonObject &o, const QString &key, const QString &tell)
+{
+    if (o.contains("path")) i->path = o["path"].toString();
+    if (!i->mine || i->file.isEmpty() || !i->path.isEmpty() || !paths.contains(key)) return;
+    i->path = paths.value(key), s->send(tell + " " + QDir::toNativeSeparators(i->path));
 }
 inline void Chats::said(const QJsonObject &o)
 {
@@ -797,6 +885,7 @@ inline void Chats::said(const QJsonObject &o)
         if (l.size() > 500 && !l[0]->open()) l.removeFirst();
     }
     was = i->state, i->state = o["state"].toString();
+    placed(i, o, key, "path " + peer + " " + key);
     if (i->mine && i->state == "going" && was != "going" && o.contains("token")) { // accepted: call the window of the friend
         quint32 to = inet_addr(friend_of(s, peer)["ip"].toString().toLatin1().constData());
         quint16 port = quint16(o["port"].toInt());
@@ -813,23 +902,44 @@ inline void Chats::said(const QJsonObject &o)
     if (i->job && !i->open() && i->state != "done") i->job->stop = true;
     changed(peer, i), leave();
 }
+static QString reason(int end)
+{
+    return end == Job::NoRoom ? T("The disk is full", "O disco encheu") : end == Job::NoWrite ? T("Could not write in that folder", "Não deu para gravar nessa pasta")
+         : end == Job::NoRead ? T("The file could not be read", "Não deu para ler o arquivo") : end == Job::Changed ? T("The file changed after you offered it", "O arquivo mudou depois de oferecido") : QString();
+}
 inline void Chats::tick()
 {
     bool left = false;
-    for (auto it = all.begin(); it != all.end(); ++it) for (const ItemP &i : it.value()) {
+    auto fast = [](const ItemP &i, qint64 done) {
+        qint64 t = i->clock.elapsed();
+        if (t < 900) return;
+        double now = double(qMax<qint64>(0, done - i->last)) * 1000 / double(t);
+        i->speed = i->speed > 0 ? i->speed * .6 + now * .4 : now, i->last = done, i->clock.restart();
+    };
+    for (auto &l : groups) for (const ItemP &i : QList<ItemP>(l)) if (!i->sends.empty()) { // copies of a file of mine
+        qint64 done = 0;
+        for (size_t k = i->sends.size(); k-- > 0;) {
+            auto j = i->sends[k];
+            int end = j->end;
+            if (!end) { done += j->done, left = true; continue; }
+            if (end == Job::Fine) i->got++;
+            else if (end == Job::NoRead || end == Job::Changed) i->why = reason(end), s->send("gunoffer " + i->net + " " + i->key.mid(8));
+            i->sends.erase(i->sends.begin() + qsizetype(k)), i->last = 0, i->clock.restart();
+        }
+        if (i->sends.empty()) i->speed = 0;
+        else if (i->last > done) i->last = done;
+        fast(i, done), put(i->net, i);
+    }
+    for (auto *h : {&all, &groups}) for (auto it = h->begin(); it != h->end(); ++it) for (const ItemP &i : QList<ItemP>(it.value())) {
         if (!i->job || i->state != "going") continue;
         int end = i->job->end;
         if (!end) {
-            left = true;
-            if (qint64 t = i->clock.elapsed(); t >= 900) {
-                double now = double(i->job->done - i->last) * 1000 / double(t);
-                i->speed = i->speed > 0 ? i->speed * .6 + now * .4 : now, i->last = i->job->done, i->clock.restart();
-            }
+            left = true, fast(i, i->job->done);
         } else {
-            i->why = end == Job::NoRoom ? T("The disk is full", "O disco encheu") : end == Job::NoWrite ? T("Could not write in that folder", "Não deu para gravar nessa pasta")
-                   : end == Job::NoRead ? T("The file could not be read", "Não deu para ler o arquivo") : end == Job::Changed ? T("The file changed after you offered it", "O arquivo mudou depois de oferecido") : QString();
+            i->why = reason(end);
             i->state = end == Job::Fine ? "done" : "failed"; // the service says it to the others
-            s->send("filed " + it.key() + " " + i->key + (end == Job::Fine ? " 1" : " 0"));
+            s->send(order("filed", it.key(), i) + (end == Job::Fine ? " 1" : " 0"));
+            if (end == Job::Fine && !i->mine && i->screen.isEmpty()) i->path = i->job->path, s->send(order("path", it.key(), i) + " " + QDir::toNativeSeparators(i->path));
         }
         changed(it.key(), i);
     }
@@ -871,7 +981,7 @@ inline void Chats::offer(const QString &peer, const QStringList &files, std::fun
             name = name.left(name.size() - end.size() - 1) + end;
         }
         paths[key] = f.absoluteFilePath();
-        s->send(QString("offer %1 %2 %3 ").arg(peer, key).arg(f.size()) + name, [bad](const QString &e) { if (!e.isEmpty()) bad(problem(e)); });
+        s->send(QString(is_group(peer) ? "goffer %1 %2 %3 " : "offer %1 %2 %3 ").arg(peer, key).arg(f.size()) + name, [bad](const QString &e) { if (!e.isEmpty()) bad(problem(e)); });
     }
 }
 inline void Chats::accept(const QString &peer, const ItemP &i, QWidget *over, std::function<void(QString)> bad)
@@ -889,7 +999,9 @@ inline void Chats::accept(const QString &peer, const ItemP &i, QWidget *over, st
 }
 inline void Chats::start(const QString &peer, const ItemP &i, const QString &path, bool replace, std::function<void(QString)> bad)
 {
-    if (i->state != "wait" || i->job) return;
+    if (!i->net.isEmpty() && (i->state == "cancelled" || i->state == "failed") && i->job && i->job->end != Job::Running) i->job.reset(), i->why.clear();
+    else if (i->state != "wait") return;
+    if (i->job) return;
     QStorageInfo disk(QFileInfo(path).path());
     if (disk.isValid() && disk.bytesAvailable() < i->size) return bad(T("It does not fit there. Missing ", "Não cabe aí. Faltam ") + bytes_of(double(i->size - disk.bytesAvailable())));
     auto job = std::make_shared<Job>();
@@ -907,8 +1019,8 @@ inline bool Chats::open_door(const QString &peer, const ItemP &i, std::shared_pt
     QByteArray t(16, 0);
     QRandomGenerator::system()->generate(reinterpret_cast<quint32 *>(t.data()), reinterpret_cast<quint32 *>(t.data() + 16));
     i->job = job, job->token = t;
-    quint32 from = inet_addr(friend_of(s, peer)["ip"].toString().toLatin1().constData());
-    s->send(QString("take %1 %2 %3 ").arg(peer, i->key).arg(ntohs(a.sin_port)) + t.toHex(), [this, peer, i, door, from, f, bad](const QString &e) {
+    quint32 from = inet_addr(friend_of(s, i->net.isEmpty() ? peer : i->from())["ip"].toString().toLatin1().constData());
+    s->send(order("take", peer, i) + QString(" %1 ").arg(ntohs(a.sin_port)) + t.toHex(), [this, peer, i, door, from, f, bad](const QString &e) {
         if (!e.isEmpty()) return hang_up(door), i->job->stop = true, i->job.reset(), bad(problem(e));
         run(peer, i, [door, from, f](Job &j) { return f(j, door, from); });
     });

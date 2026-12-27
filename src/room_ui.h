@@ -347,7 +347,7 @@ public:
     QSize before;            // how large the window was without the screens
     Room(Service *sv, Chats *cs, const QString &who) : s(sv), c(cs), id(who)
     {
-        setAttribute(Qt::WA_DeleteOnClose);
+        setAttribute(Qt::WA_DeleteOnClose), setAcceptDrops(true);
 #ifndef Q_OS_WIN
         setWindowIcon(QIcon::fromTheme("elo-vpn"));
 #endif
@@ -369,6 +369,36 @@ public:
         area->viewport()->setAutoFillBackground(false), page->setAutoFillBackground(false), area->viewport()->installEventFilter(this);
         connect(area->verticalScrollBar(), &QScrollBar::rangeChanged, this, [this](int, int most_) { if (down) area->verticalScrollBar()->setValue(most_); });
         connect(area->verticalScrollBar(), &QScrollBar::valueChanged, this, [this](int n) { down = n >= area->verticalScrollBar()->maximum() - 30; });
+    }
+    void browse()
+    {
+        auto *d = new QFileDialog(this, T("Send a file", "Mandar um arquivo"), Chats::file().value("files/from", QDir::homePath()).toString());
+        d->setAttribute(Qt::WA_DeleteOnClose), d->setFileMode(QFileDialog::ExistingFiles);
+        connect(d, &QFileDialog::filesSelected, this, [this](const QStringList &l) {
+            if (!l.isEmpty()) Chats::file().setValue("files/from", QFileInfo(l[0]).path());
+            offer(l);
+        });
+        d->open();
+    }
+    void offer(const QStringList &l)
+    {
+        if (!pen->isEnabled()) return;
+        down = true, c->offer(id, l, [w = QPointer<Room>(this)](const QString &e) { if (w) w->toast->say(e, true); });
+    }
+    void dragEnterEvent(QDragEnterEvent *e) override { if (pen->isEnabled() && !Pen::local(e->mimeData()).isEmpty()) e->acceptProposedAction(); }
+    void dropEvent(QDropEvent *e) override { e->acceptProposedAction(), offer(Pen::local(e->mimeData())); }
+    FileBubble *file_bubble(const ItemP &i)
+    {
+        std::function<bool()> up;
+        if (!i->net.isEmpty() && !i->mine) up = [this, i] { return friend_of(s, i->from())["up"].toBool(); };
+        return new FileBubble(i, [this, i](bool yes) {
+            auto bad = [w = QPointer<Room>(this)](const QString &e) { if (w) w->toast->say(e, true); };
+            pen->setFocus(); // the button that was pressed goes away
+            if (!yes) return c->drop(id, i);
+            if (!i->screen.isEmpty()) return c->watch(id, i, bad);
+            if (i->state == "done") return void(QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(i->place()).path()))); // never the file itself
+            c->accept(id, i, this, bad);
+        }, up);
     }
     virtual void sync() = 0;          // the tiles that belong there now, then arrange()
     virtual void close_screens() = 0; // the person had enough

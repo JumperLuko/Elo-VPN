@@ -165,6 +165,7 @@ FunctionEnd
   !insertmacro ${what} elod.exe
   !insertmacro ${what} elo.exe
   !insertmacro ${what} elo-window.exe
+  !insertmacro ${what} elo-media.exe
   !insertmacro ${what} wintun.dll
 !macroend
 ; A program that is running cannot be replaced, but it can change its name.
@@ -193,6 +194,7 @@ FunctionEnd
   File "${FILES}/${arch}/elod.exe"
   File "${FILES}/${arch}/elo.exe"
   File "${FILES}/${arch}/elo-window.exe"
+  File "${FILES}/${arch}/elo-media.exe"
   File "${FILES}/${arch}/wintun.dll"
 !macroend
 

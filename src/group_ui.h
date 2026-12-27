@@ -70,7 +70,7 @@ public:
     QLabel *ring_text = label("", look::text, .96, true), *live_text = label("", look::text, .96, true), *shown_text = label("", look::text, .96, true);
     QPushButton *yes = button(T("Join", "Entrar"), true, true), *no = button(T("Decline", "Recusar"), false, true), *halt = button(T("Stop", "Parar"), false, true), *see = button(T("Watch", "Assistir"), true, true);
     QTimer clock;
-    Glyph *face = new Glyph(Glyph::Face, "Emoji"), *go = new Glyph(Glyph::Send, T("Send", "Enviar"));
+    Glyph *face = new Glyph(Glyph::Face, "Emoji"), *clip = new Glyph(Glyph::Clip, T("Send a file", "Mandar um arquivo")), *go = new Glyph(Glyph::Send, T("Send", "Enviar"));
     Faces *faces = nullptr;
     bool opened = false;     // the person wants to see the screens
     GroupWindow(Service *sv, Chats *cs, const QString &net) : Room(sv, cs, net), there(new Faces_(sv, cs->voice, net))
@@ -112,11 +112,12 @@ public:
         none->setAlignment(Qt::AlignCenter), lines->addWidget(none), lines->addStretch(), column->addWidget(area, 1);
         auto *b = new QHBoxLayout;
         b->setContentsMargins(10, 0, 10, 0), b->setSpacing(4);
-        b->addWidget(face, 0, Qt::AlignBottom), b->addWidget(pen, 1), b->addWidget(go, 0, Qt::AlignBottom), column->addLayout(b);
-        for (Glyph *g : {face, go}) g->setFixedSize(34, 38), g->setFocusPolicy(Qt::TabFocus);
+        b->addWidget(face, 0, Qt::AlignBottom), b->addWidget(clip, 0, Qt::AlignBottom), b->addWidget(pen, 1), b->addWidget(go, 0, Qt::AlignBottom), column->addLayout(b);
+        for (Glyph *g : {face, clip, go}) g->setFixedSize(34, 38), g->setFocusPolicy(Qt::TabFocus);
         toast = new Toast(this);
         pen->enter = [this] { send(); };
-        pen->files = [this](const QStringList &) { toast->say(T("Files go to one friend at a time, in the chat with that friend", "Arquivos vão para um amigo por vez, na conversa com ele"), true); };
+        pen->files = [this](const QStringList &l) { offer(l); };
+        connect(clip, &QAbstractButton::clicked, this, &Room::browse);
         connect(go, &QAbstractButton::clicked, this, [this] { send(); });
         connect(pen, &QPlainTextEdit::textChanged, this, [this] { go->setEnabled(pen->isEnabled() && !pen->toPlainText().trimmed().isEmpty()); });
         connect(face, &QAbstractButton::clicked, this, [this] {
@@ -178,14 +179,14 @@ public:
     void put(const ItemP &i)
     {
         if (Bubble *b = shown.value(i->key)) return b->fill(), b->fit(most());
-        Bubble *b = i->note ? static_cast<Bubble *>(new NoteBubble(i)) : new TextBubble(i);
+        Bubble *b = i->note ? static_cast<Bubble *>(new NoteBubble(i)) : i->file.isEmpty() ? static_cast<Bubble *>(new TextBubble(i)) : file_bubble(i);
         if (i->mine) down = true;
         else if (!i->note) said();
         shown[i->key] = b, none->hide();
         lines->addWidget(b, 0, i->note ? Qt::AlignHCenter : i->mine ? Qt::AlignRight : Qt::AlignLeft), b->fit(most());
         while (shown.size() > 500) {
             auto *o = dynamic_cast<Bubble *>(lines->itemAt(3)->widget());
-            if (!o) break;
+            if (!o || o->i->job || !o->i->sends.empty()) break;
             shown.remove(o->i->key), lines->removeWidget(o), o->deleteLater();
         }
     }
@@ -235,7 +236,8 @@ public:
             pen->setEnabled(can);
             if (can && isActiveWindow()) pen->setFocus();
         }
-        face->setEnabled(can), go->setEnabled(can && !pen->toPlainText().trimmed().isEmpty());
+        for (Bubble *b : shown) if (auto *f = dynamic_cast<FileBubble *>(b)) if (!f->i->mine && !f->yes->isHidden() && f->i->state != "done" && f->yes->isEnabled() != f->there()) f->fill(); // who offers it came or went
+        face->setEnabled(can), clip->setEnabled(can), go->setEnabled(can && !pen->toPlainText().trimmed().isEmpty());
         sync();
     }
     void fill_live()
@@ -263,12 +265,31 @@ inline void Chats::group_said(const QJsonObject &o)
     for (const ItemP &x : l) if (x->key == key) i = x;
     if (!i) {
         l << (i = std::make_shared<Item>());
-        i->key = key, i->mine = o["mine"].toBool(), i->text = o["text"].toString(), i->at = qint64(o["at"].toDouble());
+        i->key = key, i->net = net, i->mine = o["mine"].toBool(), i->text = o["text"].toString(), i->at = qint64(o["at"].toDouble());
+        i->file = o["file"].toString(), i->size = qint64(qBound(0., o["size"].toDouble(), 9e15));
         if (!i->mine) i->who = o["name"].toString();
         if (l.size() > 500) l.removeFirst();
     }
-    i->state = o["state"].toString();
-    if (auto *w = static_cast<GroupWindow *>(rooms.value(net))) w->put(i);
+    i->state = o["state"].toString(), i->reach = o["reach"].toInt();
+    placed(i, o, o["key"].toString(), "gpath " + net + " " + i->from() + " " + o["key"].toString());
+    if (i->job && i->state != "going" && i->state != "done") i->job->stop = true;
+    if (i->state == "gone") for (const auto &j : i->sends) j->stop = true;
+    group_put(i), leave();
+}
+inline void Chats::group_put(const ItemP &i) { if (auto *w = static_cast<GroupWindow *>(rooms.value(i->net))) w->put(i); }
+// a friend accepted a file of mine: a copy goes to the window of that friend
+inline void Chats::group_wanted(const QString &peer, const QString &net, const QString &key, quint16 port, const QByteArray &token)
+{
+    for (const ItemP &i : groups.value(net)) if (i->mine && i->key.mid(8) == key) {
+        if (!i->offered() || !paths.contains(key) || token.size() != 16) return;
+        auto job = std::make_shared<Job>();
+        quint32 to = inet_addr(friend_of(s, peer)["ip"].toString().toLatin1().constData());
+        job->path = paths.value(key), job->size = i->size, job->token = token;
+        if (i->sends.empty()) i->clock.start(), i->last = 0, i->speed = 0;
+        i->sends.push_back(job);
+        std::thread([job, to, port] { job->end = send_file(*job, to, port); }).detach();
+        return beat.start(), group_put(i);
+    }
 }
 inline void Chats::group_complain(const QString &net, const QString &e) { static_cast<GroupWindow *>(rooms.value(net))->toast->say(e, true); }
 // who came into the call that I am in, as a line in the chat

@@ -47,8 +47,9 @@ tar -C "$work" --sort=name --mtime="@$SOURCE_DATE_EPOCH" --owner=0 --group=0 --n
 
 if [ "${WINDOWS:-1}" = 1 ]; then packaging/audio.sh windows; else packaging/audio.sh; fi
 packaging/video.sh fetch
+packaging/media.sh fetch
 mkdir -p "$work/$name/build"
-cp build/miniaudio.h build/vpx.tar.gz "$work/$name/build/"
+cp build/miniaudio.h build/vpx.tar.gz build/ffmpeg.tar.xz build/dav1d.tar.xz "$work/$name/build/"
 # ---- Windows, at the same time as the rest
 if [ "${WINDOWS:-1}" = 1 ]; then
   image=localhost/elo-build-win:$(cat packaging/windows/{Containerfile,qt.sh} | sha256sum | cut -c1-12)
@@ -58,18 +59,19 @@ if [ "${WINDOWS:-1}" = 1 ]; then
   podman run --rm --network none -e SOURCE_DATE_EPOCH -v "$work/windows:/src:Z" -v "$out:/out:Z" $image sh /src/packaging/windows/build.sh /src /out > "$work/windows.log" 2>&1 & windows=$!
 fi
 
-image=localhost/elo-build-screen:22.04
+image=localhost/elo-build-media:22.04
 podman image exists $image || podman build -q -t $image - <<'D'
 FROM docker.io/library/ubuntu:22.04
-RUN export DEBIAN_FRONTEND=noninteractive; apt-get -qq update && apt-get -qq install -y --no-install-recommends gcc g++ make pkg-config libopus-dev libpipewire-0.3-dev qt6-base-dev libgl-dev binutils nasm perl && rm -rf /var/lib/apt/lists/*
+RUN export DEBIAN_FRONTEND=noninteractive; apt-get -qq update && apt-get -qq install -y --no-install-recommends gcc g++ make pkg-config libopus-dev libpipewire-0.3-dev qt6-base-dev libgl-dev binutils nasm perl meson ninja-build zlib1g-dev xz-utils && rm -rf /var/lib/apt/lists/*
 D
 podman run --rm --network none -v "$work/$name:/src:Z" -w /src $image make -j4 -s all QT_CFLAGS="-I/usr/include/x86_64-linux-gnu/qt6 -I/usr/include/x86_64-linux-gnu/qt6/QtCore -I/usr/include/x86_64-linux-gnu/qt6/QtGui -I/usr/include/x86_64-linux-gnu/qt6/QtWidgets -I/usr/include/x86_64-linux-gnu/qt6/QtDBus" QT_LIBS="-lQt6DBus -lQt6Widgets -lQt6Gui -lQt6Core"
 stage=$work/stage
 make -s -o all -C "$work/$name" DESTDIR="$stage" install
 find "$stage" -exec touch -h -d "@$SOURCE_DATE_EPOCH" {} +
-libc=$(objdump -T "$stage"/usr/bin/elod "$stage"/usr/lib/elo/elo-window | grep -o 'GLIBC_[0-9.]*' | sed 's/GLIBC_//' | sort -V | tail -1)
+libc=$(objdump -T "$stage"/usr/bin/elod "$stage"/usr/lib/elo/elo-window "$stage"/usr/lib/elo/elo-media | grep -o 'GLIBC_[0-9.]*' | sed 's/GLIBC_//' | sort -V | tail -1)
 qt=$(objdump -T "$stage"/usr/lib/elo/elo-window | grep -o 'Qt_6[0-9.]*' | sort -Vu | tail -1)
 echo "needs glibc $libc, Qt $qt"
+[ "$(printf '%s\n' 2.34 "$libc" | sort -V | tail -1)" = 2.34 ] || { echo "build.sh: Alma 9 and Leap 15.6 have an older glibc than $libc" >&2; exit 1; }
 size=$(du -sk "$stage" | cut -f1)
 functions=$(sed '/^#/d' packaging/scripts.sh)
 summary='Direct virtual network between friends, with no servers in the middle'
@@ -105,6 +107,7 @@ depend = qt6-base
 depend = opus
 depend = libpipewire
 depend = libpulse
+depend = zlib
 optdepend = qt6-svg: the icon of the window on X11
 optdepend = xdg-desktop-portal-impl: share the screen
 optdepend = noto-fonts-emoji: emoji in the chat
@@ -114,7 +117,7 @@ P
 
 # ---- deb
 d=$work/deb; cp -a "$stage" "$d"; mkdir -p "$d/DEBIAN" "$d/usr/share/doc/elo-vpn"
-{ cat LICENSE; echo; echo "vendor/monocypher (the cryptography library):"; echo; cat vendor/LICENCE.md; echo; echo "libvpx (the VP9 codec):"; echo; cat "$work/$name/build/video/LICENSE.libvpx"; echo; echo "libyuv:"; echo; cat "$work/$name/build/video/LICENSE.libyuv"; } > "$d/usr/share/doc/elo-vpn/copyright"
+{ cat LICENSE; echo; echo "vendor/monocypher (the cryptography library):"; echo; cat vendor/LICENCE.md; echo; echo "libvpx (the VP9 codec):"; echo; cat "$work/$name/build/video/LICENSE.libvpx"; echo; echo "libyuv:"; echo; cat "$work/$name/build/video/LICENSE.libyuv"; echo; echo "FFmpeg (opens the pictures and videos of the chat, inside elo-media; built by packaging/media.sh):"; echo; cat "$work/$name/build/media/LICENSE.ffmpeg"; echo; echo "dav1d (AV1, inside elo-media):"; echo; cat "$work/$name/build/media/LICENSE.dav1d"; } > "$d/usr/share/doc/elo-vpn/copyright"
 rm -r "$d/usr/share/licenses"
 cat > "$d/DEBIAN/control" <<P
 Package: elo-vpn
@@ -122,7 +125,7 @@ Version: $version-1
 Section: net
 Priority: optional
 Architecture: amd64
-Depends: libopus0, libpulse0, libpipewire-0.3-0t64 | libpipewire-0.3-0, libqt6dbus6t64 (>= 6.2) | libqt6dbus6 (>= 6.2), libc6 (>= $libc), libstdc++6, libqt6widgets6t64 (>= 6.2) | libqt6widgets6 (>= 6.2), qt6-qpa-plugins, systemd, nftables, iproute2, curl, pkexec | policykit-1
+Depends: libopus0, libpulse0, libpipewire-0.3-0t64 | libpipewire-0.3-0, libqt6dbus6t64 (>= 6.2) | libqt6dbus6 (>= 6.2), libc6 (>= $libc), libstdc++6, libqt6widgets6t64 (>= 6.2) | libqt6widgets6 (>= 6.2), qt6-qpa-plugins, zlib1g, systemd, nftables, iproute2, curl, pkexec | policykit-1
 Recommends: qt6-wayland, qt6-svg-plugins | libqt6svg6
 Suggests: fonts-noto-color-emoji, xdg-desktop-portal
 Maintainer: $who

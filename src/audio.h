@@ -81,3 +81,25 @@ private:
     struct State;
     std::unique_ptr<State> impl;
 };
+
+// The sound of a video or a song in the chat. The picture follows it: how much
+// was heard says what time it is.
+class MediaSound {
+public:
+    enum { Rate = 48000, Room = Rate * 6 / 10 };
+    MediaSound();
+    ~MediaSound();
+    bool play(const std::string &device); // opens the output, silent until on(true)
+    void on(bool goes);
+    unsigned room() const;                // how many samples still fit
+    unsigned held() const;                // how many wait to be heard
+    void put(const int16_t *pcm, unsigned frames);
+    void empty();                         // forgets what waits, and starts to count again
+    int64_t heard() const;                // microseconds since then
+    std::atomic<int> volume{100};
+    std::atomic<int> dry{0};              // how often the device asked for more than there was
+    void fill(int16_t *pcm, unsigned frames); // the callback of the device
+private:
+    struct State;
+    std::unique_ptr<State> impl;
+};

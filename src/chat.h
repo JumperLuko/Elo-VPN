@@ -21,12 +21,14 @@
 
 #define CHAT_TEXT 1000   /* bytes of one message */
 #define CHAT_NAME 200    /* of the name of a file */
+#define CHAT_PATH 1024   /* of where it is on this PC */
 #define CHAT_CLIENTS 8
 enum { SHARE_WINDOW = 1, SHARE_SOUND = 2 }; /* WHAT: one window and not the whole screen; with sound */
 
 /* from the tunnel: n bytes that start with 'C' or 'c' */
 void chat_in(const uint8_t id[4], const char *name, const uint8_t *b, int n);
-/* say TEXT | offer KEY SIZE NAME | share KEY WHAT | take KEY PORT TOKEN | drop KEY | filed KEY 0|1;
+/* say TEXT | offer KEY SIZE NAME | share KEY WHAT | take KEY PORT TOKEN | drop KEY | filed KEY 0|1 |
+ * path KEY WHERE (the file is there on this PC: for a window that opens later, never told to the friend);
  * returns what is wrong, or 0 */
 const char *chat_command(int client, const char *what, const uint8_t id[4], const char *name, char *arg);
 void chat_reading(int client, const uint8_t *id);  /* what is in front of the person; 0 nothing */
@@ -35,6 +37,8 @@ void chat_client_gone(int client);
 void chat_left(const uint8_t id[4]);               /* the friend closed Elo */
 void chat_forget(const uint8_t id[4]);
 int chat_unread(const uint8_t id[4]);
+void chat_quote(char *to, size_t cap, int *n, const char *s); /* s as the inside of a JSON text, after the n bytes that are there */
+int chat_path(char **at, const char *s);           /* keeps the place of a file; 0 when it is not one */
 int chat_showing(void);                            /* a friend is watching the screen of this PC */
 int64_t chat_tick(int64_t now);                    /* when to call it again */
 

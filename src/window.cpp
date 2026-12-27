@@ -164,6 +164,7 @@ signals:
     void group(const QJsonObject &o);      // a message to a whole network
     void group_sound(const QString &peer, const QByteArray &data);
     void group_watch(const QString &peer, quint16 port, const QByteArray &token); // wants to see my screen
+    void group_want(const QString &peer, const QString &net, const QString &key, quint16 port, const QByteArray &token); // a file that I offered
     void group_end(const QString &what, const QString &why);
     void group_joined(const QString &net, const QString &peer); // came into the call that I am in
 private:
@@ -329,6 +330,7 @@ private:
             else if (l.startsWith("gaudio ") && l.size() > 16) emit group_sound(QString::fromLatin1(l.mid(7, 8)), QByteArray::fromHex(l.mid(16)));
             else if (l.startsWith("group {")) emit group(QJsonDocument::fromJson(l.mid(6)).object());
             else if (l.startsWith("gwatch ")) { auto w = l.split(' '); if (w.size() == 4) emit group_watch(QString::fromLatin1(w[1]), quint16(w[2].toInt()), QByteArray::fromHex(w[3])); }
+            else if (l.startsWith("gwant ")) { auto w = l.split(' '); if (w.size() == 6) emit group_want(QString::fromLatin1(w[1]), QString::fromLatin1(w[2]), QString::fromLatin1(w[3]), quint16(w[4].toInt()), QByteArray::fromHex(w[5])); }
             else if (l.startsWith("gend ")) { auto w = l.split(' '); if (w.size() == 3) emit group_end(QString::fromLatin1(w[1]), QString::fromLatin1(w[2])); }
             else if (l.startsWith("joined ")) { auto w = l.split(' '); if (w.size() == 3) emit group_joined(QString::fromLatin1(w[1]), QString::fromLatin1(w[2])); }
             else if (l.startsWith("open ")) emit wanted(QString::fromUtf8(l.mid(5)));
@@ -398,7 +400,7 @@ static QString ask_help() { return T("A friend connected to both can join them, 
 // Small drawn buttons, the same on every desktop.
 class Glyph : public QAbstractButton {
 public:
-    enum What { Copy, Tune, Plus, Close, Done, Face, Clip, Send, Phone, Mic, Speaker, Screen, Full, Grid, Chat, Why } what;
+    enum What { Copy, Tune, Plus, Close, Done, Face, Clip, Send, Phone, Mic, Speaker, Screen, Full, Grid, Chat, Why, Play, Pause } what;
     int news = 0; // of the chat, while it is out of sight
     Glyph(What w, const QString &tip, QWidget *p = nullptr) : QAbstractButton(p), what(w)
     {
@@ -471,6 +473,11 @@ public:
                 double y = i ? 3.5 : -3.5, x = i ? -2.5 : 2.5;
                 g.drawLine(QPointF(-7, y), QPointF(x - 2.2, y)), g.drawLine(QPointF(x + 2.2, y), QPointF(7, y)), g.drawEllipse(QPointF(x, y), 2.2, 2.2);
             }
+            break;
+        case Play: g.setBrush(g.pen().color()), g.drawPolygon(QPolygonF{{-3.8, -5.6}, {5.6, 0}, {-3.8, 5.6}}); break;
+        case Pause:
+            g.setPen(QPen(g.pen().color(), 3.2, Qt::SolidLine, Qt::RoundCap));
+            for (double x : {-3.2, 3.2}) g.drawLine(QPointF(x, -4.4), QPointF(x, 4.4));
             break;
         case Plus: g.drawLine(QPointF(-5, 0), QPointF(5, 0)), g.drawLine(QPointF(0, -5), QPointF(0, 5)); break;
         case Close: g.drawLine(QPointF(-4, -4), QPointF(4, 4)), g.drawLine(QPointF(4, -4), QPointF(-4, 4)); break;
@@ -1698,7 +1705,7 @@ public:
     Switch *autoup = new Switch;
     QLabel *upstate = label("", look::faint, .93);
     QPushButton *look_now = button(T("Check now", "Verificar"));
-    Switch *asks = new Switch;
+    Switch *asks = new Switch, *embeds = new Switch;
     QLabel *where = label("", look::faint, .93);
     QPushButton *move_it = button(T("Change…", "Mudar…"));
     Switch *ding = new Switch, *rings = new Switch, *arrives = new Switch, *arrival = new Switch, *joins = new Switch;
@@ -1785,6 +1792,8 @@ public:
         auto *fh = new QHBoxLayout;
         fh->setSpacing(8), fh->addWidget(where, 1), fh->addWidget(move_it), e->in->addLayout(fh);
         where->setWordWrap(false), where->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+        e->in->addSpacing(4), e->in->addLayout(option(T("Show media in the chat", "Mostrar mídia no chat"), T("Pictures, videos and sound of the files you accepted.", "Imagens, vídeos e sons dos arquivos que você aceitou."), embeds)), embeds->setAccessibleName(T("Show media in the chat", "Mostrar mídia no chat"));
+        connect(embeds, &QAbstractButton::clicked, this, [this] { Chats::file().setValue("media/show", !embeds->isChecked()), embeds->set(show_media()), emit s->changed(); });
         auto *f = new Card, *f2 = new Card, *f3 = new Card;
         auto alert = [](Card *k, const QString &t, const QString &sub, Switch *w) { if (k->in->count()) k->in->addSpacing(4); k->in->addLayout(option(t, sub, w)), w->setAccessibleName(t); };
         alert(f, T("Friend online", "Amigo online"), T("A notice when somebody of the network connects.", "Mostra um aviso quando alguém da rede se conecta."), arrives);
@@ -1867,7 +1876,7 @@ public:
             connect(q, &QFileDialog::fileSelected, this, [this](const QString &to) { Chats::file().setValue("files/folder", to), Chats::file().remove("files/last"), show_folder(); });
             q->open();
         });
-        asks->set(Chats::ask());
+        asks->set(Chats::ask()), embeds->set(show_media());
         autoup->set(Updater::automatic()), news();
         fill(), resize(400, 10), fit(), show_folder();
         setFocusPolicy(Qt::ClickFocus), setFocus(); // no tab marked before the keyboard is used

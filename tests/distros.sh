@@ -15,7 +15,7 @@ mkdir -p "$w"; if [ ! -e "$w/bad/SHA256SUMS.sig" ] || [ -n "$REBUILD" ]; then
   cp -r "$w/new" "$w/bad"; for f in "$w"/bad/elo-vpn[-_]*; do echo x >>"$f"; done   # changed after it was signed
   cp -r "$w/new" "$w/forged"; openssl genpkey -algorithm ed25519 -out "$w/other.pem"; ../packaging/sign.sh "$w/forged" "$w/other.pem"
 fi
-cp distro.sh "$w/"
+make -s -C .. build/samples.ok && rm -rf "$w/samples" && cp -r ../build/samples "$w/" && cp distro.sh "$w/" || exit 1
 image() { # a base system with systemd and curl, nothing of what Elo needs
   local apt='apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -yqq --no-install-recommends systemd systemd-sysv dbus curl ca-certificates openssl polkitd procps' from run
   case $1 in
@@ -39,5 +39,5 @@ one() {
   [ -n "$KEEP" ] || podman rm -ft0 "$n" >/dev/null
 }
 for d; do one "$d" >"$w/out-${d/:/-}" & done; wait
-bad=0; for d; do o=$w/out-${d/:/-}; grep -E '^(FAIL|INFO)' "$o"; f=$(grep -c ^FAIL "$o"); p=$(grep -c ^PASS "$o"); printf '%-14s %s passed, %s failed\n' "$d" "$p" "$f"; [ "$f" = 0 ] && [ "$p" -ge 16 ] || bad=1; done
+bad=0; for d; do o=$w/out-${d/:/-}; grep -E '^(FAIL|INFO)' "$o"; f=$(grep -c ^FAIL "$o"); p=$(grep -c ^PASS "$o"); printf '%-14s %s passed, %s failed\n' "$d" "$p" "$f"; [ "$f" = 0 ] && [ "$p" -ge 22 ] || bad=1; done
 exit $bad

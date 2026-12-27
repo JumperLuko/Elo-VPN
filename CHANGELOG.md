@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.15.0
+
+- Pictures, GIFs, videos and sound show up inside the chat once you accept them: PNG, JPG, GIF, WebP, AVIF, MP4, MKV, WebM, MOV, AVI, MP3, OGG, FLAC and many more. Click a picture to see it on the whole screen.
+- Videos have a player with sound, a time line, volume and full screen. Nothing plays by itself, except the GIFs.
+- Nothing is downloaded before you accept it, as always. Until then you see the name and the size.
+- Files can go to a whole group, with the clip, by dragging them in or with Ctrl+V. Each friend gets their own question and only who accepts downloads it. You see how many already have it.
+- For a slow PC, turn off Show media in the chat in Settings, General. The files then come as files and nothing is opened.
+- What comes from a friend is opened by a separate program that cannot read your files, use the network or start anything. A file made to do harm stays locked in there.
+- To get files in a group, everybody needs Elo 0.15.0. Between two friends the older versions still work.
+
 ## 0.14.0
 
 - Several people can show their screens at the same time in a group. Each one has its own Watch button, so nothing starts by itself and nobody spends upload on who is not watching. Watch up to 8 at once.

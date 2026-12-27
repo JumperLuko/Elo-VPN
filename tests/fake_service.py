@@ -19,7 +19,7 @@ if kind == 'off': S.update(on=False, ready=False, peers=[P('a1b2c3d4', 'Bob', '1
 if kind == 'error': S.update(on=False, ready=False, error='WireGuard: Operation not supported')
 M = lambda k, mine, state='sent', **x: dict(peer='a1b2c3d4', key=f'{k:016x}', mine=mine, at=1798225200000 + k * 41000, state=state, **x)
 CHAT = [M(1, False, text='bora um Minecraft? 😄'), M(2, True, text='bora! deixa eu só terminar aqui'), M(3, True, text='abre o servidor na porta 25565 e me manda o modpack, o link antigo não funciona mais: https://example.com/uma/pasta/bem/comprida/modpack-versao-final-agora-vai.zip'),
-        M(4, False, text='🔥🔥'), M(5, False, 'done', file='modpack.zip', size=48_200_000), M(6, True, 'refused', file='foto da viagem com um nome bem comprido mesmo.png', size=3_100_000),
+        M(4, False, text='🔥🔥'), M(5, False, 'done', file='modpack.zip', size=48_200_000, path='/home/alice/Downloads/modpack.zip'), M(6, True, 'refused', file='foto da viagem com um nome bem comprido mesmo.png', size=3_100_000),
         M(7, True, 'going', file='gravação.mkv', size=1_840_000_000), M(8, False, 'wait', file='mapa.tar.gz', size=212_000_000), M(9, True, 'lost', text='chegou?')] if kind == 'full' else []
 if kind == 'full': S['peers'][1]['unread'] = 3
 # Local test images for the list, chat, properties and editor.
@@ -41,9 +41,9 @@ if kind == 'full':
     if kind2 == 'code': S['nets'][0]['asks'] = []
     photos = {S['photo']: landscape(False), S['peers'][0]['photo']: landscape(True)}
 if docs:
-    S['peers'][0]['ver'] = S['version'] = '0.14.0'
+    S['peers'][0]['ver'] = S['version'] = '0.15.0'
     CHAT = [M(2, True, text='Ready in five minutes!'), M(3, True, text='Can you send me the modpack?'),
-            M(5, False, 'done', file='modpack.zip', size=48_200_000),
+            M(5, False, 'done', file='modpack.zip', size=48_200_000, path='/home/alice/Downloads/modpack.zip'),
             M(7, True, 'going', file='recording.mkv', size=1_840_000_000), M(8, False, 'wait', file='map.tar.gz', size=212_000_000)]
 if os.path.exists(path): os.unlink(path)
 s = socket.socket(socket.AF_UNIX); s.bind(path); s.listen(5)

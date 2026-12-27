@@ -36,7 +36,7 @@ There is no account, no company server that knows your network, and no relay of 
 
 ### Windows 10 and 11
 
-**[Download Elo for Windows (.zip)](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.14.0/elo-vpn-0.14.0-windows.zip)** or [get the installer directly (.exe)](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.14.0/elo-vpn-0.14.0-windows-setup.exe). Both downloads contain the same installer. You can also get them from [GitLab](https://gitlab.com/kxinha/Elo-VPN/-/tree/updates/v0.14.0).
+**[Download Elo for Windows (.zip)](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.15.0/elo-vpn-0.15.0-windows.zip)** or [get the installer directly (.exe)](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.15.0/elo-vpn-0.15.0-windows-setup.exe). Both downloads contain the same installer. You can also get them from [GitLab](https://gitlab.com/kxinha/Elo-VPN/-/tree/updates/v0.15.0).
 
 | System | Version installed |
 |---|---|
@@ -44,13 +44,13 @@ There is no account, no company server that knows your network, and no relay of 
 | Windows 10, version 1809 or later, 64-bit | x64 |
 | Windows 11, 64-bit | x64 |
 
-1. If you downloaded the ZIP, extract it first. Open `elo-vpn-0.14.0-windows-setup.exe`.
+1. If you downloaded the ZIP, extract it first. Open `elo-vpn-0.15.0-windows-setup.exe`.
 2. Confirm the administrator prompt to install the service and virtual network adapter. The installer chooses the right version automatically.
 3. Open Elo from the Start menu or the icon next to the clock. You can use it as a regular user. Leave Windows Firewall on.
 
 The installer has no Authenticode signature, so Windows SmartScreen may warn you about an unknown publisher. Check the file against the project's [signed release checksums](#updates) before continuing.
 
-To install silently, run `elo-vpn-0.14.0-windows-setup.exe /S` as administrator. To remove Elo, open **Settings → Apps → Elo → Uninstall**. The uninstaller lets you choose whether to delete your networks, friends and keys.
+To install silently, run `elo-vpn-0.15.0-windows-setup.exe /S` as administrator. To remove Elo, open **Settings → Apps → Elo → Uninstall**. The uninstaller lets you choose whether to delete your networks, friends and keys.
 
 <p align="center"><img src="docs/images/windows.png" width="640" alt="Elo on Windows 11 with a Linux friend, a chat and the offer to watch a screen"></p>
 
@@ -62,11 +62,11 @@ We tested Windows 10 22H2 (32-bit and 64-bit) and Windows 11 x64 against Linux. 
 |---|---|
 | Install or update | `curl -fsSL https://raw.githubusercontent.com/Kxinha/Elo-VPN/main/install.sh \| sh` |
 | Download from GitLab | `curl -fsSL https://gitlab.com/kxinha/Elo-VPN/-/raw/main/install.sh \| ELO_MIRROR=gitlab sh` |
-| A certain version | `curl -fsSL https://raw.githubusercontent.com/Kxinha/Elo-VPN/main/install.sh \| ELO_VERSION=0.14.0 sh` |
+| A certain version | `curl -fsSL https://raw.githubusercontent.com/Kxinha/Elo-VPN/main/install.sh \| ELO_VERSION=0.15.0 sh` |
 | Remove, keep networks and keys | `curl -fsSL https://raw.githubusercontent.com/Kxinha/Elo-VPN/main/install.sh \| sh -s -- uninstall` |
 | Remove everything | `curl -fsSL https://raw.githubusercontent.com/Kxinha/Elo-VPN/main/install.sh \| sh -s -- uninstall --purge` |
 
-The installer picks the package of your system, checks its SHA256, checks the signature of the release when OpenSSL 3 is present, and hands the package to your package manager. The packages are also in the updates folders on [GitHub](https://github.com/Kxinha/Elo-VPN/tree/updates/v0.14.0) and [GitLab](https://gitlab.com/kxinha/Elo-VPN/-/tree/updates/v0.14.0).
+The installer picks the package of your system, checks its SHA256, checks the signature of the release when OpenSSL 3 is present, and hands the package to your package manager. The packages are also in the updates folders on [GitHub](https://github.com/Kxinha/Elo-VPN/tree/updates/v0.15.0) and [GitLab](https://gitlab.com/kxinha/Elo-VPN/-/tree/updates/v0.15.0).
 
 | Package | Tested on |
 |---|---|
@@ -123,17 +123,30 @@ Elo saves a 96 × 96 pixel crop on your PC. It sends only the pixels inside the 
 
 ## Chat and files
 
-<p align="center"><img src="docs/images/chat.png" width="330" alt="Chat with a friend, with messages, a file on its way and a file that waits for the answer"></p>
+<p align="center"><img src="docs/images/chat.png" width="330" alt="Chat with a friend, with messages, a file on its way and a file that waits for the answer">
+  &nbsp;&nbsp;
+  <img src="docs/images/media.png" width="330" alt="Chat with a video that is playing in it and a song"></p>
 
 Click the balloon next to a friend. The chat works only while both of you are online and connected, since there is no server that could keep a message for later.
 
 - **Messages** go through the encrypted tunnel, straight to the PC of your friend. They live in memory while Elo is open and are never written to the disk.
 - **Files** of any kind and size: use the clip, drop them on the chat, or paste them. Your friend sees the name and the size, and **the transfer starts only after the friend accepts**. Both sides can cancel at any moment.
+- **Pictures, GIFs, videos and sound** show up in the chat once they were accepted. Click a picture to see it on the whole screen. A video has a player with sound, a time line, volume and full screen, and waits for your click. Only the GIFs move by themselves, while you look at them.
 - **Where they go**: Elo asks for each file. In the settings you can choose a folder and turn off the question. A file that is already there is never replaced without asking.
 - **Speed**: Elo sets no limit. It depends on the upload of who sends and the download of who receives.
 - Closing the window does not stop a file on its way. Quitting Elo does.
 
-Elo never opens a received file by itself. As with any file from the Internet, open only what you expected.
+In full screen, `Esc` or `F` leaves it, the space bar pauses, the left and right arrows jump 5 seconds, the up and down arrows change the volume and `M` mutes.
+
+| Shown in the chat | Kinds of file |
+|---|---|
+| Pictures | PNG, JPG, GIF, WebP, AVIF, BMP, TIFF, APNG |
+| Videos | MP4, MKV, WebM, MOV, M4V, AVI, WMV, FLV, MPG, TS, 3GP, OGV, VOB, with H.264, H.265, AV1, VP9, VP8 and the older codecs |
+| Sound | MP3, OGG, Opus, M4A, AAC, FLAC, WAV, WMA, AIFF, AMR |
+
+Everything else, and what cannot be shown, stays a file with the button **Open folder**. On a slow PC turn off **Show media in the chat** in **Settings → General**: every file then comes as just a file, and Elo opens none of them.
+
+What a friend sends is opened by `elo-media`, a separate program that [can do nothing else](#protection-of-your-pc). As with any file from the Internet, open with other programs only what you expected.
 
 ## Voice calls
 
@@ -171,14 +184,15 @@ You can share with one friend or one group at a time, and watch while you share.
 
 ## Groups
 
-Every network is also a group. The balloon beside its name opens a chat for all, and the phone starts a call. Everybody needs Elo 0.12.0 or later, and 0.14.0 for several screens at the same time.
+Every network is also a group. The balloon beside its name opens a chat for all, and the phone starts a call. Everybody needs Elo 0.12.0 or later, 0.14.0 for several screens at the same time, and 0.15.0 for files.
 
 <p align="center"><img src="docs/images/group.png" width="820" alt="A group with the screens of two friends, one large and one small, the call below them and the chat beside them"></p>
 
-- **Chat**: whoever is online gets the message straight from your PC. If somebody did not get it, the message says so. As in the other chats, nothing is written to the disk. Files go to one friend at a time.
+- **Chat**: whoever is online gets the message straight from your PC. If somebody did not get it, the message says so. As in the other chats, nothing is written to the disk.
+- **Files**: use the clip, drop them on the window, or paste them. Everybody who is online is asked, and **only who accepts downloads a copy**. You see how many already have it, and can take the offer back. It stays while your Elo is open, up to 30 minutes after you close its windows. Pictures and videos show up as in the other chats.
 - **Call**: it rings for who is online, and each one joins or declines. Who declined, or came online later, can still join. Up to 8 people. A green ring shows who speaks. Nobody owns the call: it goes on when the one who started it leaves.
 - **Screens**: several people can show theirs at the same time, in a call or not. Each one goes only to those who click **Watch** on it, up to 8. They open in the window of the group, next to the chat. Click one to make it large and click it again to see all of them. Each has its own volume.
-- **Upload**: there is no server in the middle, so your PC sends a copy to each person. A voice takes about 24 kbit/s each. A screen in 1080p at 30 frames per second takes up to 10 Mbit/s for each one who watches. It is compressed only once. A friend with a slow connection gets a lighter picture, up to 720p, and the others keep the full one.
+- **Upload**: there is no server in the middle, so your PC sends a copy to each person, also of a file. A voice takes about 24 kbit/s each. A screen in 1080p at 30 frames per second takes up to 10 Mbit/s for each one who watches. It is compressed only once. A friend with a slow connection gets a lighter picture, up to 720p, and the others keep the full one.
 - **Security**: messages, voices and screens travel in the encrypted tunnel of each pair, and count only when they come from a PC in the signed member list. A removed member is out of the call at once.
 - Two members that cannot connect to each other do not hear each other either, unless [a friend is their bridge](#the-bridge-of-a-friend). What the bridge carries it cannot read or hear.
 
@@ -227,6 +241,7 @@ The diagram above shows the Linux interfaces.
 | Linux kernel | Carries all the traffic. WireGuard encrypts it, and VXLAN on top gives you a network with broadcasts, so games find matches of friends by themselves. |
 | `elo` | Tray icon in C, without libraries. |
 | `elo-window` | Qt 6 window. It stays alive during calls, file transfers and while sharing the screen, even when hidden. |
+| `elo-media` | Opens the pictures, videos and sound of the chat, with FFmpeg and dav1d inside. It runs only while something is open. |
 
 Since the kernel does the heavy work, the service has nothing to do once friends are connected. In the lab it used about 150 KB of memory of its own and no measurable CPU with 1.6 Gbit/s passing through the network, the tray icon used 64 KB, and Elo added about 0.1 ms of delay.
 
@@ -240,6 +255,7 @@ On Windows, `elod.exe` runs WireGuard and VXLAN in user space so it can use the 
 | `wintun.dll` | The network card, made and signed by the authors of WireGuard. It exists only while Elo is connected |
 | `elo.exe` | Icon next to the clock, in C |
 | `elo-window.exe` | The same window, with Qt 6 inside. It stays alive during calls, file transfers and while sharing the screen, even when hidden |
+| `elo-media.exe` | Opens the pictures, videos and sound of the chat. It runs only while something is open |
 
 In a local test with Windows 10 x64 in a virtual machine and a Linux peer, the tunnel carried 439 Mbit/s to Windows and 342 Mbit/s to Linux. The Windows service used about 13 MB of private memory. These figures depend on the CPU and network.
 
@@ -352,6 +368,8 @@ The rules are the same for IPv4 and IPv6. Messages that announce IPv6 routers or
 
 Allow the port of a game only on the PC that hosts it. For example, `25565` for Minecraft Java.
 
+A picture or a video can be made to attack the program that opens it. So the window never opens one. `elo-media` does, with the file already open and nothing else: before it reads the first byte it gives up everything but memory and time. On Linux a seccomp filter refuses every other call to the system, so it cannot open a file, use the network or start a program. On Windows it runs in an AppContainer without any permission, at low integrity, and cannot start other programs. When it falls or does not answer, the window goes on and the file stays a file.
+
 If the system uses firewalld or ufw, Elo opens only what it needs while it is open, and undoes it when you quit.
 
 **On Windows** the rules are the same, and Elo checks them before Windows sees a packet. Shared folders, remote desktop and everything else stay closed to friends until you allow the port. Windows Firewall stays on. While connected, Elo adds temporary rules for its virtual adapter and service. The installer also adds a TCP rule for files and shared screens to `elo-window.exe` on local Elo addresses (`10.66.0.0/16`). Uninstalling removes that rule.
@@ -370,7 +388,7 @@ Every update has a list of its files signed with a key that is only on the maint
 
 Elo checks GitHub and GitLab in parallel when you open the window. Either site can provide the update. Versions through 0.8.0 find 0.9.0 on the releases pages. Starting with 0.9.0, Elo checks the `updates` branch on both sites. To check manually, turn off automatic checks and use **Check now**.
 
-For manual verification, download [SHA256SUMS](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.14.0/SHA256SUMS) and [SHA256SUMS.sig](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.14.0/SHA256SUMS.sig) beside the package and run these commands on Linux.
+For manual verification, download [SHA256SUMS](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.15.0/SHA256SUMS) and [SHA256SUMS.sig](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.15.0/SHA256SUMS.sig) beside the package and run these commands on Linux.
 
 ```sh
 printf -- '-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEACCNkvNoRlGDDMkC3THKO9n6DkgBsJ7RmFPY1xqDcV5M=\n-----END PUBLIC KEY-----\n' > elo.pem
@@ -413,7 +431,7 @@ On Windows, `Get-FileHash` in PowerShell shows the SHA256 of the installer, to c
 
 ## Build and test
 
-You need a C and C++ compiler, `make`, `pkg-config`, `curl`, `sha256sum`, `nasm`, `perl`, and the development files of Qt 6 (Widgets and DBus), libopus and libpipewire. The first build downloads a pinned [miniaudio](https://github.com/mackron/miniaudio) header (MIT No Attribution) for device I/O and the source of [libvpx](https://www.webmproject.org), the VP9 codec, which becomes part of the window. Windows also builds [Opus](https://opus-codec.org/) from a checksum-verified source archive.
+You need a C and C++ compiler, `make`, `pkg-config`, `curl`, `sha256sum`, `nasm`, `perl`, `meson`, `ninja`, and the development files of Qt 6 (Widgets and DBus), libopus, libpipewire and zlib. The first build downloads a pinned [miniaudio](https://github.com/mackron/miniaudio) header (MIT No Attribution) for device I/O and the source of [libvpx](https://www.webmproject.org), the VP9 codec, which becomes part of the window. It also builds the parts of [FFmpeg](https://ffmpeg.org) that read files, and [dav1d](https://code.videolan.org/videolan/dav1d), for `elo-media`. Windows also builds [Opus](https://opus-codec.org/) from a checksum-verified source archive.
 
 ```sh
 make                 # service, tray icon and window
@@ -431,6 +449,7 @@ Install Podman and run the following from the repository root. The first build c
 ```sh
 packaging/audio.sh windows
 packaging/video.sh fetch
+packaging/media.sh fetch
 podman build -t elo-build-win packaging/windows
 mkdir -p dist
 podman run --rm --network none -e SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)" \
@@ -453,6 +472,7 @@ From a clean commit run `packaging/build.sh` and `packaging/sign.sh` with the ma
 | `tests/distros.sh` | Install, use, update and remove in 14 distros |
 | `tests/podman.sh` | Two PCs with systemd and firewalld, the window used with a mouse |
 | `pkexec sh tests/root.sh build/elod` | The cases that need real root |
+| `tests/media.sh` | The pictures, videos and songs of every kind, the player and its sound, and hundreds of damaged files. It needs `ffmpeg` and `bwrap` |
 | `tests/t_capture.cpp` | What the screen capture of the system brings, picture and sound |
 | `tests/fuzz.c`, `tests/fuzz_chat.c`, `tests/fuzz_group.c`, `tests/fuzz_join.c` | Damaged and hostile codes and messages |
 | `tests/t_online.c` | When a friend who comes online is announced, and when not |
@@ -477,7 +497,7 @@ for arch in i686 x86_64; do
     "$arch-w64-mingw32-gcc" -O2 -s -static -o "build/win/$arch/wintool.exe" tests/wintool.c -lws2_32
 done
 export WINVMS=/path/to/Windows
-export WINSETUP="$PWD/dist/elo-vpn-0.14.0-windows-setup.exe"
+export WINSETUP="$PWD/dist/elo-vpn-0.15.0-windows-setup.exe"
 tests/winlab.sh win11 build easy ipv6 chat photo voice games protect inside6 back
 ```
 
@@ -487,4 +507,4 @@ Found a problem? Open an issue on [GitHub](https://github.com/Kxinha/Elo-VPN/iss
 
 ## License
 
-[MIT](LICENSE). Monocypher has its [own license](vendor/LICENCE.md) (BSD 2 clause or CC0). The window contains libvpx and libyuv (BSD 3 clause). The version for Windows also contains Qt (LGPL 3), Opus and Wintun; their terms are in `licenses.txt`, next to the program. The sounds are made from the [Versilian Community Sample Library](https://github.com/sgossner/VCSL) (CC0).
+[MIT](LICENSE). Monocypher has its [own license](vendor/LICENCE.md) (BSD 2 clause or CC0). The window contains libvpx and libyuv (BSD 3 clause). `elo-media` contains FFmpeg (LGPL 2.1 or later, without any part under the GPL) and dav1d (BSD 2 clause), both built from the unchanged source by [`packaging/media.sh`](packaging/media.sh). The video in the picture of the chat is the trailer of [Sintel](https://durian.blender.org), © Blender Foundation, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). The version for Windows also contains Qt (LGPL 3), Opus and Wintun; their terms are in `licenses.txt`, next to the program. The sounds are made from the [Versilian Community Sample Library](https://github.com/sgossner/VCSL) (CC0).

@@ -1,5 +1,6 @@
 #include "audio.h"
 #include <algorithm>
+#include <chrono>
 #include <cstring>
 #include <map>
 #include <memory>
@@ -754,4 +755,81 @@ void ScreenSound::fill(int16_t *pcm, unsigned frames)
         pcm[0] = int16_t(s.ring[s.head * 2] * gain / 100), pcm[1] = int16_t(s.ring[s.head * 2 + 1] * gain / 100);
         s.head = (s.head + 1) % all, s.held--;
     }
+}
+
+struct MediaSound::State {
+    mutable std::mutex lock;
+    std::vector<int16_t> ring = std::vector<int16_t>(size_t(Room) * 2);
+    size_t head = 0, held = 0;
+    int64_t count = 0;       // samples given to the device
+    unsigned last = 0;       // of those, how many the last time
+    std::chrono::steady_clock::time_point when;
+    bool goes = false;
+    int gain = 0;            // follows the volume without a click
+    int64_t late = 0;        // microseconds from here to the ears
+    Stereo device;
+    ~State() { device.close(); }
+};
+MediaSound::MediaSound() : impl(new State) {}
+MediaSound::~MediaSound() = default;
+bool MediaSound::play(const std::string &device)
+{
+    impl->device.work = [this](int16_t *out, const int16_t *, unsigned n) { fill(out, n); };
+    if (!impl->device.open(ma_device_type_playback, device) && (device.empty() || !impl->device.open(ma_device_type_playback, {}))) return false;
+    const auto &p = impl->device.device.playback;
+    std::lock_guard<std::mutex> guard(impl->lock);
+    impl->late = std::min<int64_t>(200000, int64_t(p.internalPeriodSizeInFrames) * p.internalPeriods * 1000000 / std::max<int64_t>(1, p.internalSampleRate));
+    return true;
+}
+void MediaSound::on(bool goes)
+{
+    std::lock_guard<std::mutex> guard(impl->lock);
+    impl->goes = goes;
+}
+unsigned MediaSound::room() const
+{
+    std::lock_guard<std::mutex> guard(impl->lock);
+    return unsigned(Room - impl->held);
+}
+unsigned MediaSound::held() const
+{
+    std::lock_guard<std::mutex> guard(impl->lock);
+    return unsigned(impl->held);
+}
+void MediaSound::put(const int16_t *pcm, unsigned frames)
+{
+    auto &s = *impl;
+    std::lock_guard<std::mutex> guard(s.lock);
+    frames = unsigned(std::min<size_t>(frames, Room - s.held));
+    for (size_t i = 0, to = (s.head + s.held) % Room; i < frames; i++, to = (to + 1) % Room) s.ring[to * 2] = pcm[i * 2], s.ring[to * 2 + 1] = pcm[i * 2 + 1];
+    s.held += frames;
+}
+void MediaSound::empty()
+{
+    std::lock_guard<std::mutex> guard(impl->lock);
+    impl->head = impl->held = 0, impl->count = 0, impl->last = 0;
+}
+int64_t MediaSound::heard() const
+{
+    auto &s = *impl;
+    std::lock_guard<std::mutex> guard(s.lock);
+    // between two calls of the device the time goes on too
+    int64_t since = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - s.when).count(), piece = int64_t(s.last) * 1000000 / Rate;
+    return std::max<int64_t>(0, (s.count - s.last) * 1000000 / Rate + (s.last ? std::min(since, piece) : 0) - s.late);
+}
+void MediaSound::fill(int16_t *pcm, unsigned frames)
+{
+    auto &s = *impl;
+    std::lock_guard<std::mutex> guard(s.lock);
+    unsigned n = s.goes ? unsigned(std::min<size_t>(frames, s.held)) : 0;
+    int to = volume * 256 / 100;
+    if (n < frames && s.goes) dry++;
+    for (unsigned i = 0; i < n; i++, pcm += 2) {
+        s.gain += s.gain < to ? 1 : s.gain > to ? -1 : 0;
+        pcm[0] = int16_t(s.ring[s.head * 2] * s.gain / 256), pcm[1] = int16_t(s.ring[s.head * 2 + 1] * s.gain / 256);
+        s.head = (s.head + 1) % Room, s.held--;
+    }
+    std::fill_n(pcm, (frames - n) * 2, int16_t(0));
+    if (n) s.count += n, s.last = n, s.when = std::chrono::steady_clock::now();
+    else s.gain = 0;
 }

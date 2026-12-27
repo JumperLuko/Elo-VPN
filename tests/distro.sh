@@ -13,6 +13,9 @@ ok "service answers" wait_ 60 "elod status | grep '\"on\":true.*\"error\":\"\"'"
 ok "socket enabled" systemctl -q is-enabled elo.socket
 ok "network is there" sh -c 'ip -br addr show elo0 | grep -q 10.66.'
 elod create Test >/dev/null
+# asks elo-media for the size and for a picture, 320 x 180, of a file of each kind
+shows() { truncate -s 921600 /dev/shm/m; printf 'V\0\0\0\0\0\0\0\100\001\0\0\264\0\0\0\0\0\0\0\0\0\0\0' | /usr/lib/elo/elo-media 3 4 230400 "$1" 3<"/t/samples/$1" 4<>/dev/shm/m 2>/tmp/log | cat >/tmp/media; [ "$(cut -zc1 /tmp/media | tr -d '\0' | head -c1)$(tail -c +33 /tmp/media | head -c1)" = IV ] && [ "$(head -c 230400 /dev/shm/m | tr -d '\0\377' | head -c 999 | wc -c)" = 999 ]; }
+for f in photo.jpg photo.avif moving.webp h264.mp4 hevc.mp4 vp8.webm; do ok "media: $f" shows $f; done
 ok "ports are allowed" sh -c 'elod allow 25565,7777-7780 >/tmp/log && elod deny 7777-7780 >>/tmp/log && nft list table inet elo | grep -q "tcp dport 25565 accept"'
 elod status | grep -o '"ip":"[^"]*"' >/tmp/ip
 for x in bad forged; do ok "elo-update refuses: $x" sh -c "! /usr/lib/elo/elo-update install /t/$x >/tmp/log 2>&1 && [ \"\$(elod --version)\" = 'elo $v' ]"; done

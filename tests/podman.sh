@@ -94,7 +94,7 @@ x xdotool key Escape; sleep .4; W=$(x xdotool search --onlyvisible --name '^Elo$
 must "a click opens the chat" wait_ 20 "podman exec -e DISPLAY=:7 elo-bob xdotool search --onlyvisible --name '^ana$'"
 C=$(x xdotool search --onlyvisible --name '^ana$' | tail -1); sleep .3; x xdotool type --delay 8 'oi ana, bora?'; x xdotool key Return; sleep .6; pic 4-chat
 ok "Ana gets the message" sh -c "podman exec elo-ana timeout 1 elod watch | grep '\"text\":\"oi ana, bora?\"'"
-x xdotool key --window "$C" alt+F4; sleep .5; ok "closing the chat leaves Elo open" in_ bob pgrep -x elo-window
+x xdotool windowactivate --sync "$C" key alt+F4; sleep .8; ok "closing the chat leaves Elo open" in_ bob pgrep -x elo-window
 x xdotool windowactivate "$W" key alt+F4; ok "closing the last window ends the program" wait_ 12 "! podman exec elo-bob pgrep -x elo-window"
 # Bob restarts the PC
 podman restart -t 3 elo-bob >/dev/null; wait_ 80 "podman exec elo-bob systemctl is-system-running | grep -E 'running|degraded'"

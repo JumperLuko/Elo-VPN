@@ -7,6 +7,9 @@
 #elif defined WINDOW
 #define NAME "elo-window.exe"
 #define ABOUT "Elo"
+#elif defined MEDIA
+#define NAME "elo-media.exe"
+#define ABOUT "Elo media reader"
 #else
 #define NAME "elod.exe"
 #define ABOUT "Elo VPN service"

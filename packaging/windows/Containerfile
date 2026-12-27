@@ -8,3 +8,4 @@ RUN dnf -y -q install --setopt=install_weak_deps=False \
 COPY qt.sh /opt/elo/
 RUN sh /opt/elo/qt.sh
 RUN dnf -y -q install --setopt=install_weak_deps=False nasm make && dnf clean all
+RUN dnf -y -q install --setopt=install_weak_deps=False meson mingw32-zlib-static mingw64-zlib-static && dnf clean all

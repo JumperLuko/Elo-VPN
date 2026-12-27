@@ -83,7 +83,7 @@ for _ in range(3): s.sendto(struct.pack('!BBHBBHII',134,0,0,64,0,1800,0,0)+struc
 class Win:
     """A window without a screen: hears everything the service of that PC says."""
     def __init__(self, s):
-        self.k = socket.socket(socket.AF_UNIX); self.k.connect(f'{T}/{s}.sock'); self.b = b''; self.chat = {}; self.log = []; self.now = {}; self.said = []; self.k.sendall(b'watch\n'); self.hear(.2)
+        self.k = socket.socket(socket.AF_UNIX); self.k.connect(f'{T}/{s}.sock'); self.b = b''; self.chat = {}; self.log = []; self.now = {}; self.said = []; self.group = {}; self.k.sendall(b'watch\n'); self.hear(.2)
     def hear(self, t=.05):
         e = time.time() + t
         while (w := e - time.time()) > 0:
@@ -96,7 +96,9 @@ class Win:
             for x in map(bytes.decode, l):
                 if x.startswith('{'): self.now = json.loads(x)
                 elif x.startswith('chat '): m = json.loads(x[5:]); self.log.append(m); self.chat[m['key']] = m
-                else: self.said.append(x)
+                else:
+                    self.said.append(x)
+                    if x.startswith('group {'): m = json.loads(x[6:]); self.group[m['key']] = m
         return self
     def ask(self, l):
         self.said = []; self.k.sendall(l.encode() + b'\n'); e = time.time() + 5
@@ -600,6 +602,32 @@ def part_icon():
     A.ask('voice end ' + str(tag)); result('icon: only the screen', is_(2, 0), str(seen)); A.ask(f'drop {toB} {k}'); result('icon: over', is_(0, 0), str(seen))
     A.ask('gcall ' + n); result('icon: a group call', is_(1, 0), str(seen)); B.ask('gcall ' + n); B.ask(f'gshare {n} 00000000000000d2 0'); result('icon: a screen in the group', is_(1, 3), str(seen))
     B.k.close(); B = Win('b'); result('icon: the window that shares closes', is_(1, 0), str(seen)); A.ask('gleave'); result('icon: out of the group call', is_(0, 0), str(seen))
+def part_gfiles():
+    # a file for everybody of a network: who wants it asks for a copy, the others are left alone
+    three(); join('b'); meet('ab', 15); join('c'); meet('abc', 20)
+    W = {s: Win(s) for s in 'abc'}; n = net('a')['id']; ids = {p['name']: p['id'] for s in 'abc' for p in st(s)['peers']}; ia, ib, ic = ids['Ana'], ids['Bob'], ids['Cid']
+    A, B, C = W['a'], W['b'], W['c']; result('files: all three are there', all(w.until(lambda w: next(x for x in w.now['nets'] if x['id'] == n)['group']['can'] == 2, 8) for w in W.values()))
+    f = lambda w, k: w.group.get(k, {})
+    is_ = lambda w, k, s: bool(w.until(lambda w: f(w, k).get('state') == s, 8))
+    tray = socket.socket(socket.AF_UNIX); tray.settimeout(3); tray.connect(f'{T}/b.sock'); tray.sendall(b'tray\n'); tray.recv(999)
+    k = '00000000000000f1'; t = 'ab' * 16
+    A.ask(f'goffer {n} {k} 5 ../../fim "de" semana.mp4'); result('files: both are asked', is_(B, k, 'wait') and is_(C, k, 'wait') and f(B, k)['file'] == 'fim _de_ semana.mp4' and f(B, k)['size'] == 5 and f(B, k)['peer'] == ia, str(f(B, k)))
+    result('files: who offers knows how many', is_(A, k, 'sent') and f(A, k)['reach'] == 2, str(f(A, k)))
+    r = tray.recv(9999).decode(); result('files: the notice says it is a file', f'file {n}\tSexta à noite\tAna: fim _de_' in r, repr(r))
+    B.ask(f'gsay {n} depois'); result('files: messages go on', bool(A.until(lambda w: 'depois' in ''.join(w.said))))
+    bg('pb', 'python3 -m http.server 7001', 'g.log'); time.sleep(.6); b = st('b')['ip']; result('files: nothing is open before the yes', tcp_try(b, 7001) == 'shut')
+    result('files: Bob wants it', B.ask(f'gfetch {n} {ia} {k} 7001 {t}') == 'ok' and is_(B, k, 'going') and bool(A.until(lambda w: f'gwant {ib} {n} {k} 7001 {t}' in w.said)), str([l for l in A.said if l.startswith('gwant')]))
+    A.hear(1); result('files: the port opens for who has it', tcp_try(b, 7001) == 'open'); result('files: asked once', sum(l.startswith('gwant') for l in A.said) == 1); result('files: Cid is left alone', f(C, k)['state'] == 'wait' and not any('gwant' in l for l in C.said))
+    B.ask(f'gfiled {n} {ia} {k} 1'); B.ask(f'gpath {n} {ia} {k} /home/bob/fim "de" \\ semana.mp4'); result('files: done, and where it is', is_(B, k, 'done') and f(B, k)['path'] == '/home/bob/fim "de" \\ semana.mp4', str(f(B, k)))
+    N = Win('b'); N.hear(.5); result('files: a window that opens later knows it too', f(N, k).get('path', '').startswith('/home/bob/') and f(N, k)['state'] == 'done'); result('files: nobody else hears where', 'path' not in f(A, k) and 'path' not in f(C, k))
+    C.ask(f'gdrop {n} {ia} {k}'); result('files: Cid says no', is_(C, k, 'refused') and C.ask(f'gfetch {n} {ia} {k} 7001 {t}') == 'err gone')
+    k = '00000000000000f2'; A.ask(f'goffer {n} {k} 9 b.zip'); is_(C, k, 'wait'); C.ask(f'gfetch {n} {ia} {k} 7001 ' + 'cd' * 16); C.ask(f'gfiled {n} {ia} {k} 0'); result('files: one that did not finish', is_(C, k, 'failed')); result('files: can be fetched again', C.ask(f'gfetch {n} {ia} {k} 7001 ' + 'ce' * 16) == 'ok' and bool(A.until(lambda w: any('ce' * 16 in l for l in w.said))))
+    A.ask(f'gunoffer {n} {k}'); result('files: taken back', is_(A, k, 'gone') and is_(B, k, 'gone') and is_(C, k, 'gone') and B.ask(f'gfetch {n} {ia} {k} 7001 {t}') == 'err gone')
+    k = '00000000000000f3'; B.ask(f'goffer {n} {k} 9 c.zip'); is_(A, k, 'wait'); result('files: nobody takes back what is of another', A.ask(f'gunoffer {n} {k}') == 'err gone' and A.ask(f'gfiled {n} {ib} {k} 1') == 'ok' and f(A.hear(.3), k)['state'] == 'wait')
+    B.k.close(); result('files: the window that has it closes', is_(A, k, 'gone') and is_(C, k, 'gone'))
+    bad = (A.ask(f'goffer {n} zz 5 x'), A.ask(f'goffer {n} {k} 5'), A.ask(f'gfetch {n} {ib} 0000000000000001 1 x'), A.ask(f'gpath {n} {ib} {k} '), A.ask(f'gfiled {n} x')); result('files: bad orders', bad == ('err command', 'err command', 'err gone', 'err command', 'err command'), str(bad))
+    elo('c', 'off'); k = '00000000000000f4'; until(lambda: not pr('a', 'Cid')['up']); A.ask(f'goffer {n} {k} 1 d.txt'); elo('b', 'off'); elo('c', 'on'); until(lambda: pr('a', 'Cid')['up']); result('files: to who is there, no more', is_(A, k, 'part') or f(A, k)['state'] in ('sent', 'lost'), str(f(A, k)))
+
 def part_group_bridge():
     # Bob and Cid only reach each other through Ana; then the way opens in the middle of the call
     far(); n = net('b')['id']; B, C = Win('b'), Win('c'); ib, ic = pr('c', 'Bob')['id'], pr('b', 'Cid')['id']
@@ -643,6 +671,19 @@ def part_groups():
         try: said = p.communicate(timeout=max(1, end - time.time()))[0]
         except sp.TimeoutExpired: p.kill(); said = p.communicate()[0] + 'took too long\n'
         print(said, end='', flush=True); result('group window ends well', p.returncode == 0)
+    sh(f'rm -rf {d}')
+
+def part_files():
+    # three windows, each in its own PC, with files for all of them
+    three(); join('b'); meet('ab', 15); join('c'); meet('abc', 20); here = os.path.dirname(ELOD)
+    d = os.environ.get('TMPDIR', '/tmp') + f'/elo-files.{os.getpid()}'; q = []
+    for s, who in (('b', 'bob'), ('c', 'cid'), ('a', 'ana')):
+        os.makedirs(f'{d}/{who}/run', 0o700); q.append(sp.Popen(f'exec ip netns exec p{s} env -u DISPLAY -u WAYLAND_DISPLAY -u PULSE_SERVER ASAN_OPTIONS=detect_leaks=0 LANG=en_US.UTF-8 XDG_RUNTIME_DIR={d}/{who}/run HOME={d}/{who} XDG_CONFIG_HOME={d}/{who} QT_QPA_PLATFORM={SCREEN} {here}/t_files {T}/{s}.sock {who} {d}/{who} {here}/samples', shell=True, text=True, stdout=sp.PIPE, stderr=sp.STDOUT))
+    end = time.time() + 100
+    for p in reversed(q):
+        try: said = p.communicate(timeout=max(1, end - time.time()))[0]
+        except sp.TimeoutExpired: p.kill(); said = p.communicate()[0] + 'took too long\n'
+        print(said, end='', flush=True); result('files window ends well', p.returncode == 0)
     sh(f'rm -rf {d}')
 
 def part_window():

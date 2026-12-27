@@ -455,15 +455,16 @@ static Job::End watch_screen(const std::shared_ptr<ScreenJob> &job, int door, qu
 class Awake {
 #ifdef Q_OS_WIN
 public:
-    Awake() { SetThreadExecutionState(ES_CONTINUOUS | ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED); }
-    ~Awake() { SetThreadExecutionState(ES_CONTINUOUS); }
+    static int &all() { static int n = 0; return n; }
+    explicit Awake(const QString & = {}) { if (!all()++) SetThreadExecutionState(ES_CONTINUOUS | ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED); }
+    ~Awake() { if (!--all()) SetThreadExecutionState(ES_CONTINUOUS); }
 #else
     std::shared_ptr<uint> cookie = std::make_shared<uint>(0);
     static QDBusMessage call(const char *m) { return QDBusMessage::createMethodCall("org.freedesktop.ScreenSaver", "/org/freedesktop/ScreenSaver", "org.freedesktop.ScreenSaver", m); }
 public:
-    Awake()
+    explicit Awake(const QString &why = T("Watching the screen of a friend", "Assistindo à tela de um amigo"))
     {
-        auto *w = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(call("Inhibit") << QString("Elo") << T("Watching the screen of a friend", "Assistindo à tela de um amigo")), qApp);
+        auto *w = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(call("Inhibit") << QString("Elo") << why), qApp);
         QObject::connect(w, &QDBusPendingCallWatcher::finished, w, [w, k = std::weak_ptr<uint>(cookie)] {
             QDBusPendingReply<uint> r = *w;
             w->deleteLater();

@@ -14,12 +14,26 @@
  *     'M' call[8] sequence[4] Opus    voice, only between those in the call
  *     'A' key[8] port[2] token[16]    let me see the screen: call this port,
  *                           say this; comes again until 'a' key[8] token[16]
+ *     'F' key[8] size[8] name    a file for whoever wants it, answered like 'T'
+ *                           (since 0.15.0; older ones say nothing to it)
+ *     'D' key[8] port[2] token[16]    I want that file: as 'A', until 'd'
+ *     'X' key[8] file[8]    the file is not there any more, answered like 'T'
  *
  * Whoever starts a call picks its number. When two people start one at the
  * same time, the smaller number stays and both are in it. */
 enum { GROUP_KEEP = 500, GROUP_TRIES = 20, GROUP_SEATS = 8, GROUP_SCREENS = 16, GROUP_LOST = 10000, GROUP_RINGS = 30000, GROUP_OUTS = 200 };
-enum { G_SENDING, G_SENT, G_PART, G_NONE };
-struct gitem { struct gitem *next; uint8_t key[8], from[4], state; int mine; int64_t at; char name[NAME_MAX_LEN + 1], text[]; };
+/* a message, or a file of mine: on its way, everybody has it, some, nobody. A
+ * file of a friend from G_WAIT on. G_GONE: whoever offered it took it back. */
+enum { G_SENDING, G_SENT, G_PART, G_NONE, G_WAIT, G_GOING, G_REFUSED, G_CANCELLED, G_DONE, G_FAILED, G_GONE };
+struct gitem {
+    struct gitem *next;
+    uint8_t key[8], from[4], state, file;
+    int mine, reach;         /* reach: how many friends the offer got to */
+    struct client *owner;    /* the window that has the file, or is bringing it */
+    int64_t at;
+    uint64_t size;
+    char *path, name[NAME_MAX_LEN + 1], text[];
+};
 struct gout {                /* a message on its way, and who still has to say that it came */
     struct gout *next;
     uint8_t wait[MAX_PEERS / 8 + 1], who[MAX_PEERS][4];
@@ -38,7 +52,7 @@ static struct {
 static struct { uint8_t net[8], call[8]; int64_t until, next; } bell; /* rings here */
 static uint8_t bell_last[8];                                          /* never twice for the same call */
 static struct { int on; uint8_t net[8]; } greading[MAX_CLIENTS];
-static struct gtake { struct peer *to; int64_t again; int tries; uint8_t b[36]; } gtakes[8]; /* the screens that I asked to see, until each one answers */
+static struct gtake { struct peer *to; int64_t again; int tries; uint8_t b[36]; } gtakes[8]; /* the screens and files that I asked for, until each one answers */
 
 static struct net *group_net(const uint8_t id[8])
 {
@@ -60,23 +74,21 @@ static int group_busy(void) { return group_doing(G_CALL); }
 /* ------------------------------------------------------------- messages */
 static void group_show(int client, const struct gtalk *t, const struct gitem *i)
 {
-    static const char *const names[] = {"sending", "sent", "part", "lost"};
-    char l[2 * CHAT_TEXT + 600];
+    static const char *const names[] = {"sending", "sent", "part", "lost", "wait", "going", "refused", "cancelled", "done", "failed", "gone"};
+    char l[2 * (CHAT_TEXT + CHAT_PATH) + 700];
     int n = snprintf(l, sizeof l, "group {\"net\":\"%02x%02x%02x%02x\",\"key\":\"", t->net[0], t->net[1], t->net[2], t->net[3]);
     for (int k = 0; k < 8; k++) n += snprintf(l + n, sizeof l - (size_t)n, "%02x", i->key[k]);
     n += snprintf(l + n, sizeof l - (size_t)n, "\",\"peer\":\"%02x%02x%02x%02x\",\"mine\":%s,\"at\":%lld,\"state\":\"%s\"", i->from[0], i->from[1], i->from[2], i->from[3],
                   i->mine ? "true" : "false", (long long)i->at, names[i->state]);
-    for (int part = 0; part < 2; part++) {
-        n += snprintf(l + n, sizeof l - (size_t)n, part ? "\",\"text\":\"" : ",\"name\":\"");
-        for (const char *c = part ? i->text : i->name; *c && n < (int)sizeof l - 32; c++) {
-            if (*c == '"' || *c == '\\' || *c == '\n') l[n++] = '\\';
-            l[n++] = *c == '\n' ? 'n' : *c;
-        }
-    }
+    if (i->file) n += snprintf(l + n, sizeof l - (size_t)n, ",\"size\":%llu,\"reach\":%d", (unsigned long long)i->size, i->reach);
+    n += snprintf(l + n, sizeof l - (size_t)n, ",\"name\":\""), chat_quote(l, sizeof l, &n, i->name);
+    n += snprintf(l + n, sizeof l - (size_t)n, i->file ? "\",\"file\":\"" : "\",\"text\":\""), chat_quote(l, sizeof l, &n, i->text);
+    if (i->path) n += snprintf(l + n, sizeof l - (size_t)n, "\",\"path\":\""), chat_quote(l, sizeof l, &n, i->path);
     strcpy(l + n, "\"}\n");
     chat_tell(client, l);
 }
 static void group_all(int client) { for (struct gtalk *t = gtalks; t; t = t->next) for (struct gitem *i = t->first; i; i = i->next) group_show(client, t, i); }
+static void gitem_free(struct gitem *i) { free(i->path), free(i); }
 static struct gitem *group_add(struct gtalk *t, const uint8_t k8[8], const uint8_t from[4], const char *name, const char *text, int mine)
 {
     struct gitem *i = calloc(1, sizeof *i + strlen(text) + 1);
@@ -89,7 +101,7 @@ static struct gitem *group_add(struct gtalk *t, const uint8_t k8[8], const uint8
     t->last = i;
     if (++t->count > GROUP_KEEP) {
         struct gitem *o = t->first;
-        t->first = o->next, t->count--, free(o);
+        t->first = o->next, t->count--, gitem_free(o);
     }
     return i;
 }
@@ -103,7 +115,7 @@ static void group_done(struct gtalk *t, struct gout **at)
 {
     struct gout *o = *at;
     struct gitem *i = group_item(t, o->b + 10, my_id);
-    if (i) i->state = !o->got ? G_NONE : o->left || o->missed ? G_PART : G_SENT, group_show(-1, t, i);
+    if (i && i->state == G_SENDING) i->state = !o->got ? G_NONE : o->left || o->missed ? G_PART : G_SENT, i->reach = o->got, group_show(-1, t, i);
     *at = o->next, t->outs--, free(o);
 }
 /* the oldest message that each friend still misses, so that they come in order */
@@ -121,8 +133,10 @@ static int64_t group_push(struct gtalk *t)
                 o->wait[k / 8] &= (uint8_t)~(1 << k % 8), o->left--, o->missed++;
                 continue;
             }
-            if (busy[k / 8] >> k % 8 & 1) continue;
-            busy[k / 8] |= (uint8_t)(1 << k % 8), turn = 1;
+            /* a friend with an older version never answers to a file: no message waits for that */
+            if (o->b[1] == 'T' && busy[k / 8] >> k % 8 & 1) continue;
+            if (o->b[1] == 'T') busy[k / 8] |= (uint8_t)(1 << k % 8);
+            turn = 1;
             if (due && online(p)) ctl_send(p, o->b, (size_t)o->len);
         }
         if (due) o->tries += turn, o->again = now + (o->tries < 3 ? 250 : o->tries < 6 ? 500 : 900);
@@ -132,9 +146,24 @@ static int64_t group_push(struct gtalk *t)
     }
     return next;
 }
+/* to everybody who is there, until each one says that it came */
+static const char *group_post(struct net *n, struct gtalk *t, char type, const uint8_t k8[8], const void *a, size_t an, const void *b, size_t bn)
+{
+    if (t->outs >= GROUP_OUTS) return "full";
+    struct gout *o = calloc(1, sizeof *o + 18 + an + bn), **at = &t->out;
+    if (!o) return "memory";
+    for (int k = 0; k < MAX_PEERS; k++) if (in_group(n, &peers[k])) o->wait[k / 8] |= (uint8_t)(1 << k % 8), memcpy(o->who[k], peers[k].id, 4), o->left++;
+    if (!o->left) return free(o), "nobody";
+    o->b[0] = 'G', o->b[1] = (uint8_t)type, memcpy(o->b + 2, n->id, 8), memcpy(o->b + 10, k8, 8), memcpy(o->b + 18, a, an), o->len = 18 + (int)(an + bn);
+    if (bn) memcpy(o->b + 18 + an, b, bn);
+    while (*at) at = &(*at)->next;
+    *at = o, t->outs++;
+    return 0;
+}
 static const char *group_say(struct net *n, char *arg)
 {
     struct gtalk *t = gtalk_of(n->id, 1);
+    const char *e;
     char *w = arg;
     uint8_t k8[8];
     if (!t) return "memory";
@@ -142,16 +171,8 @@ static const char *group_say(struct net *n, char *arg)
     *w = 0;
     text_clean(arg, CHAT_TEXT, 1);
     if (!arg[strspn(arg, " \n")]) return "empty";
-    if (t->outs >= GROUP_OUTS) return "full";
-    size_t len = strlen(arg);
-    struct gout *o = calloc(1, sizeof *o + 18 + len), **at = &t->out;
-    if (!o) return "memory";
-    for (int k = 0; k < MAX_PEERS; k++) if (in_group(n, &peers[k])) o->wait[k / 8] |= (uint8_t)(1 << k % 8), memcpy(o->who[k], peers[k].id, 4), o->left++;
-    if (!o->left) return free(o), "nobody";
     rnd(k8, 8);
-    o->b[0] = 'G', o->b[1] = 'T', memcpy(o->b + 2, n->id, 8), memcpy(o->b + 10, k8, 8), memcpy(o->b + 18, arg, len), o->len = 18 + (int)len;
-    while (*at) at = &(*at)->next;
-    *at = o, t->outs++;
+    if ((e = group_post(n, t, 'T', k8, arg, strlen(arg), 0, 0))) return e;
     struct gitem *i = group_add(t, k8, my_id, my_name, arg, 1);
     if (i) group_show(-1, t, i);
     group_push(t);
@@ -164,7 +185,7 @@ static void group_tell(struct gtalk *t)
     if (!t->untold || !t->last || !n || now < t->told) return;
     snprintf(s, sizeof s, "%s: %.*s", t->last->name, 60, t->last->text), text_clean(s, sizeof s - 1, 1);
     for (char *c = s; *c; c++) if (*c == '\n') *c = ' ';
-    snprintf(l, sizeof l, "msg %02x%02x%02x%02x\t%s\t%s\n", t->net[0], t->net[1], t->net[2], t->net[3], n->name, s);
+    snprintf(l, sizeof l, "%s %02x%02x%02x%02x\t%s\t%s\n", t->last->file ? "file" : "msg", t->net[0], t->net[1], t->net[2], t->net[3], n->name, s);
     clients_event(l);
     t->untold = 0, t->told = now + 1000;
 }
@@ -173,7 +194,14 @@ static void group_text(struct net *n, struct peer *p, const uint8_t *b, int len)
     struct gtalk *t = gtalk_of(n->id, 1);
     uint8_t ack[18] = {'G', 't'};
     char s[CHAT_TEXT + 1];
-    if (!t || len < 19 || len > 18 + CHAT_TEXT) return;
+    int file = b[1] == 'F', gone = b[1] == 'X', head = 18 + 8 * file;
+    if (!t || (gone ? len != 26 : len <= head || len > head + (file ? CHAT_NAME : CHAT_TEXT))) return;
+    if (gone) {
+        struct gitem *i = group_item(t, b + 18, p->id);
+        memcpy(ack + 2, b + 2, 16), ctl_send(p, ack, sizeof ack);
+        if (i && i->file && i->state != G_DONE && i->state != G_REFUSED && i->state != G_GONE) i->state = G_GONE, group_show(-1, t, i);
+        return;
+    }
     int again = !!group_item(t, b + 10, p->id);
     if (!again) { /* a program gone wild on the other side does not fill the memory here */
         p->group_budget += (double)(now - p->group_at) / 50, p->group_at = now;
@@ -183,14 +211,82 @@ static void group_text(struct net *n, struct peer *p, const uint8_t *b, int len)
     }
     memcpy(ack + 2, b + 2, 16), ctl_send(p, ack, sizeof ack);
     if (again) return;
-    memcpy(s, b + 18, (size_t)len - 18), s[len - 18] = 0, text_clean(s, CHAT_TEXT, 1);
+    memcpy(s, b + head, (size_t)(len - head)), s[len - head] = 0;
+    if (file) file_clean(s, CHAT_NAME);
+    else text_clean(s, CHAT_TEXT, 1);
     if (!s[strspn(s, " \n")]) return;
     struct gitem *i = group_add(t, b + 10, p->id, p->card.name, s, 0);
     if (!i) return;
+    if (file) i->file = 1, i->state = G_WAIT;
+    for (int k = 18; k < head; k++) i->size = i->size << 8 | b[k];
     group_show(-1, t, i);
     for (int k = 0; k < MAX_CLIENTS; k++) if (greading[k].on && !memcmp(greading[k].net, t->net, 8)) return;
     t->unread++, t->untold = 1, dirty = 1;
     group_tell(t);
+}
+
+/* ------------------------------------------------------------- files
+ * One offer for everybody. Who wants it asks for a copy of its own, which goes
+ * from one window to the other as between two friends. */
+static struct gitem *group_file(struct gtalk *t, const char **s, const uint8_t from[4])
+{
+    uint8_t k8[8];
+    if (unhex(s, k8, 8) != 8 || (**s && **s != ' ')) return 0;
+    if (**s) ++*s;
+    struct gitem *i = t ? group_item(t, k8, from) : 0;
+    return i && i->file ? i : 0;
+}
+static const char *group_offer(struct client *c, struct net *n, const char *s)
+{
+    struct gtalk *t = gtalk_of(n->id, 1);
+    uint8_t k8[8], z[8];
+    char *e, nm[CHAT_NAME + 1];
+    const char *bad;
+    if (!t) return "memory";
+    if (!c->watch || unhex(&s, k8, 8) != 8 || *s != ' ' || group_item(t, k8, my_id)) return "command";
+    unsigned long long size = strtoull(++s, &e, 10);
+    if (e == s || *e != ' ' || !e[1]) return "command";
+    snprintf(nm, sizeof nm, "%s", e + 1), file_clean(nm, CHAT_NAME);
+    for (int k = 0; k < 8; k++) z[k] = (uint8_t)(size >> (56 - 8 * k));
+    if ((bad = group_post(n, t, 'F', k8, z, 8, nm, strlen(nm)))) return bad;
+    struct gitem *i = group_add(t, k8, my_id, my_name, nm, 1);
+    if (i) i->file = 1, i->size = size, i->owner = c, group_show(-1, t, i);
+    group_push(t);
+    return 0;
+}
+static void group_unoffer(struct gtalk *t, struct gitem *i)
+{
+    struct net *n = group_net(t->net);
+    uint8_t k8[8];
+    if (i->state == G_GONE) return;
+    i->state = G_GONE, i->owner = 0, group_show(-1, t, i);
+    for (struct gout *o = t->out; o; o = o->next) if (o->b[1] == 'F' && !memcmp(o->b + 10, i->key, 8)) o->left = 0;
+    rnd(k8, 8);
+    if (n) group_post(n, t, 'X', k8, i->key, 8, 0, 0);
+    group_push(t);
+}
+/* a friend wants the file: the window that has it calls the one of the friend */
+static void group_wanted(struct net *t, struct peer *p, const uint8_t *b)
+{
+    static uint8_t told[32][16];
+    static int k_;
+    struct gtalk *g = gtalk_of(t->id, 0);
+    struct gitem *i = g ? group_item(g, b + 10, my_id) : 0;
+    uint8_t m[34] = {'G', 'd'};
+    if (!i || !i->file || !i->owner || i->state == G_GONE) {
+        m[1] = 'X', memcpy(m + 2, b + 2, 8), rnd(m + 10, 8), memcpy(m + 18, b + 10, 8), ctl_send(p, m, 26);
+        return;
+    }
+    memcpy(m + 2, b + 2, 16), memcpy(m + 18, b + 20, 16), ctl_send(p, m, sizeof m);
+    for (int k = 0; k < 32; k++) if (!memcmp(told[k], b + 20, 16)) return;
+    memcpy(told[k_], b + 20, 16), k_ = (k_ + 1) % 32;
+    char l[128];
+    int off = snprintf(l, sizeof l, "gwant %02x%02x%02x%02x %02x%02x%02x%02x ", p->id[0], p->id[1], p->id[2], p->id[3], t->id[0], t->id[1], t->id[2], t->id[3]);
+    for (int k = 10; k < 18; k++) off += snprintf(l + off, sizeof l - (size_t)off, "%02x", b[k]);
+    off += snprintf(l + off, sizeof l - (size_t)off, " %d ", b[18] << 8 | b[19]);
+    for (int k = 20; k < 36; k++) off += snprintf(l + off, sizeof l - (size_t)off, "%02x", b[k]);
+    l[off++] = '\n', l[off] = 0;
+    client_send(i->owner, l);
 }
 
 /* ------------------------------------------------- who is in the call */
@@ -333,7 +429,8 @@ static void group_in(struct peer *p, const uint8_t *b, int n)
     if (!t || !p->group || !online(p) || member(t, p->card.pub) < 0) return;
     if (b[1] == 'M') group_voice(p, b, n);
     else if (b[1] == 'P') group_presence_in(t, p, b, n);
-    else if (b[1] == 'T') group_text(t, p, b, n);
+    else if (b[1] == 'T' || b[1] == 'F' || b[1] == 'X') group_text(t, p, b, n);
+    else if (b[1] == 'D' && n == 36) group_wanted(t, p, b);
     else if (b[1] == 't' && n == 18) {
         struct gtalk *g = gtalk_of(t->id, 0);
         int k = (int)(p - peers);
@@ -353,9 +450,26 @@ static void group_in(struct peer *p, const uint8_t *b, int n)
         for (int i = 20; i < 36; i++) off += snprintf(l + off, sizeof l - (size_t)off, "%02x", b[i]);
         l[off++] = '\n', l[off] = 0;
         client_send(here.owner, l);
-    } else if (b[1] == 'a' && n == 34) for (int i = 0; i < 8; i++) if (gtakes[i].to == p && !memcmp(gtakes[i].b + 20, b + 18, 16)) gtakes[i].to = 0;
+    } else if ((b[1] == 'a' || b[1] == 'd') && n == 34) for (int i = 0; i < 8; i++) if (gtakes[i].to == p && !memcmp(gtakes[i].b + 20, b + 18, 16)) gtakes[i].to = 0;
 }
-/* gsay NET TEXT | gcall NET | gdecline NET | gleave | gshare NET KEY WHAT | gunshare | gtake NET PEER KEY PORT TOKEN */
+/* asks for a screen ('A') or a file ('D') of a friend: "PORT TOKEN" */
+static const char *group_ask(struct net *t, struct peer *p, char type, const uint8_t k8[8], const char *s)
+{
+    uint8_t b[36] = {'G', (uint8_t)type};
+    char *e;
+    long to = strtol(s, &e, 10);
+    s = e + (*e == ' ');
+    if (to < 1 || to > 65535 || unhex(&s, b + 20, 16) != 16 || *s) return "command";
+    struct gtake *g = gtakes;
+    for (int i = 0; i < 8; i++) if (!gtakes[i].to) { g = &gtakes[i]; break; } else if (gtakes[i].tries > g->tries) g = &gtakes[i];
+    if (chat_door(p->id, (uint16_t)to)) return "firewall";
+    memcpy(b + 2, t->id, 8), memcpy(b + 10, k8, 8), b[18] = (uint8_t)(to >> 8), b[19] = (uint8_t)to;
+    memcpy(g->b, b, sizeof b), g->to = p, g->tries = 1, g->again = now + 300, ctl_send(p, b, sizeof b);
+    return 0;
+}
+/* gsay NET TEXT | gcall NET | gdecline NET | gleave | gshare NET KEY WHAT | gunshare | gtake NET PEER KEY PORT TOKEN |
+ * goffer NET KEY SIZE NAME | gunoffer NET KEY | gfetch NET PEER KEY PORT TOKEN | gdrop NET PEER KEY |
+ * gfiled NET PEER KEY 0|1 | gpath NET PEER KEY WHERE (PEER: whose file it is, maybe my own) */
 static const char *group_command(struct client *c, const char *what, char *arg)
 {
     if (!strcmp(what, "gleave")) {
@@ -388,24 +502,47 @@ static const char *group_command(struct client *c, const char *what, char *arg)
         return 0;
     }
     if (!strcmp(what, "gtake")) {
-        char *e;
         char *k = strchr(rest, ' ');
         if (!k) return "command";
         *k++ = 0;
         struct peer *p = peer_find(rest);
-        uint8_t b[36] = {'G', 'A'};
+        uint8_t k8[8];
         s = k;
         if (!p || !seated(p, t->id, G_SHARE)) return "gone";
-        if (unhex(&s, b + 10, 8) != 8 || *s != ' ') return "command";
-        long to = strtol(s + 1, &e, 10);
-        s = e + (*e == ' ');
-        if (to < 1 || to > 65535 || unhex(&s, b + 20, 16) != 16 || *s) return "command";
-        if (memcmp(b + 10, p->seat_key, 8)) return "gone";
-        struct gtake *g = gtakes;
-        for (int i = 0; i < 8; i++) if (!gtakes[i].to) { g = &gtakes[i]; break; } else if (gtakes[i].tries > g->tries) g = &gtakes[i];
-        if (chat_door(p->id, (uint16_t)to)) return "firewall";
-        memcpy(b + 2, t->id, 8), b[18] = (uint8_t)(to >> 8), b[19] = (uint8_t)to;
-        memcpy(g->b, b, sizeof b), g->to = p, g->tries = 1, g->again = now + 300, ctl_send(p, b, sizeof b);
+        if (unhex(&s, k8, 8) != 8 || *s != ' ') return "command";
+        return memcmp(k8, p->seat_key, 8) ? "gone" : group_ask(t, p, 'A', k8, s + 1);
+    }
+    if (!strcmp(what, "goffer")) return group_offer(c, t, s);
+    struct gtalk *g = gtalk_of(t->id, 0);
+    if (!strcmp(what, "gunoffer")) {
+        struct gitem *i = group_file(g, &s, my_id);
+        return i ? group_unoffer(g, i), (const char *)0 : "gone";
+    }
+    if (!strcmp(what, "gfetch") || !strcmp(what, "gdrop") || !strcmp(what, "gfiled") || !strcmp(what, "gpath")) {
+        uint8_t from[4];
+        if (unhex(&s, from, 4) != 4 || *s != ' ') return "command";
+        s++;
+        struct gitem *i = group_file(g, &s, from);
+        if (!i) return "gone";
+        if (!strcmp(what, "gpath")) {
+            if (!chat_path(&i->path, s)) return "command";
+        } else if (i->mine) return "gone";
+        else if (!strcmp(what, "gdrop")) {
+            if (i->state != G_WAIT && i->state != G_GOING) return 0;
+            i->state = i->state == G_WAIT ? G_REFUSED : G_CANCELLED, i->owner = 0;
+        } else if (!strcmp(what, "gfiled")) {
+            if (i->state != G_GOING) return 0;
+            i->state = *s == '1' ? G_DONE : G_FAILED, i->owner = 0;
+        } else {
+            struct peer *p = 0;
+            for (int k = 0; k < MAX_PEERS; k++) if (peers[k].used && !memcmp(peers[k].id, from, 4)) p = &peers[k];
+            if (i->state != G_WAIT && i->state != G_CANCELLED && i->state != G_FAILED) return "gone";
+            if (!p || !in_group(t, p)) return "not_up";
+            const char *e = group_ask(t, p, 'D', i->key, s);
+            if (e) return e;
+            i->state = G_GOING, i->owner = c;
+        }
+        group_show(-1, g, i);
         return 0;
     }
     return "command";
@@ -422,6 +559,10 @@ static void group_client_gone(struct client *c)
 {
     greading[c - clients].on = 0;
     if (here.owner == c) here.owner = 0, group_end(G_CALL | G_SHARE, 0);
+    for (struct gtalk *t = gtalks; t; t = t->next) for (struct gitem *i = t->first; i; i = i->next) if (i->owner == c) {
+        if (i->mine) group_unoffer(t, i);
+        else i->state = G_CANCELLED, i->owner = 0, group_show(-1, t, i);
+    }
 }
 static void group_peer_gone(struct peer *p)
 {
@@ -432,7 +573,7 @@ static void gtalk_free(struct gtalk **at)
 {
     struct gtalk *t = *at;
     *at = t->next;
-    for (struct gitem *i = t->first, *n; i; i = n) n = i->next, free(i);
+    for (struct gitem *i = t->first, *n; i; i = n) n = i->next, gitem_free(i);
     for (struct gout *o = t->out, *n; o; o = n) n = o->next, free(o);
     free(t);
 }

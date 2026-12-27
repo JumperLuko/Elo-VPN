@@ -14,7 +14,7 @@ target_compile_definitions(elo-window PRIVATE _WIN32_WINNT=0x0A00 WINVER=0x0A00 
 target_compile_definitions(elo-window PRIVATE ELO_ASSETS="${CMAKE_CURRENT_SOURCE_DIR}/../../assets")
 target_include_directories(elo-window PRIVATE ${MADE} ../../build ${VIDEO}/include)
 target_compile_options(elo-window PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-Wall -Wextra -ffunction-sections -fstack-protector-strong>)
-target_link_libraries(elo-window PRIVATE Qt6::Widgets opus ${VIDEO}/libelovideo.a dwmapi advapi32 shell32 ole32 windowscodecs ws2_32)
+target_link_libraries(elo-window PRIVATE Qt6::Widgets opus ${VIDEO}/libelovideo.a dwmapi advapi32 shell32 ole32 windowscodecs ws2_32 userenv)
 target_link_options(elo-window PRIVATE -static -Wl,--gc-sections,--dynamicbase,--nxcompat,--no-insert-timestamp)
 if(CMAKE_SIZEOF_VOID_P EQUAL 8)
   target_link_options(elo-window PRIVATE -Wl,--high-entropy-va)

@@ -2957,7 +2957,7 @@ int chat_send(const uint8_t id[4], const void *b, size_t n)
 }
 static struct net *net_by_id(const char *h);
 #include "group.h"
-/* "WHO TEXT", for say, offer, share, take, drop and filed */
+/* "WHO TEXT", for say, offer, share, take, drop, filed and path */
 static const char *chat_order(struct client *c, const char *what, char *arg)
 {
     char *rest = strchr(arg, ' ');
@@ -3177,7 +3177,7 @@ static void command(struct client *c, char *l)
             firewall();
         }
         if (!err) save_state();
-    } else if (!strcmp(l, "say") || !strcmp(l, "offer") || !strcmp(l, "share") || !strcmp(l, "take") || !strcmp(l, "drop") || !strcmp(l, "filed")) {
+    } else if (!strcmp(l, "say") || !strcmp(l, "offer") || !strcmp(l, "share") || !strcmp(l, "take") || !strcmp(l, "drop") || !strcmp(l, "filed") || !strcmp(l, "path")) {
         err = chat_order(c, l, arg);
         if (!err) {
             client_send(c, "ok\n");

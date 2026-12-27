@@ -20,6 +20,7 @@ struct item {
     uint16_t port;
     int64_t at;
     uint64_t size;
+    char *path;              /* where the file is on this PC, once the window said so */
     char text[];             /* or the name of the file */
 };
 struct out { struct out *next; int len, tries; int64_t again; uint8_t b[]; };
@@ -65,9 +66,26 @@ static int of_hex(const char **s, uint8_t *b, int n)
     else if (**s) return -1;
     return 0;
 }
+void chat_quote(char *to, size_t cap, int *n, const char *s)
+{
+    for (; *s && *n < (int)cap - 32; s++) { /* there are no other control characters */
+        if (*s == '"' || *s == '\\' || *s == '\n') to[(*n)++] = '\\';
+        to[(*n)++] = *s == '\n' ? 'n' : *s;
+    }
+    to[*n] = 0;
+}
+int chat_path(char **at, const char *s)
+{
+    if (!*s || strlen(s) > CHAT_PATH) return 0;
+    for (const char *c = s; *c; c++) if ((unsigned char)*c < 32 || *c == 127) return 0;
+    char *p = strdup(s);
+    if (p) free(*at), *at = p;
+    return !!p;
+}
+static void item_free(struct item *i) { free(i->path), free(i); }
 static void show(int client, const struct talk *t, const struct item *i)
 {
-    char l[2 * CHAT_TEXT + 400], id[9], key[17];
+    char l[2 * (CHAT_TEXT + CHAT_PATH) + 500], id[9], key[17];
     hex_of(id, t->id, 4), hex_of(key, i->key, 8);
     int n = snprintf(l, sizeof l, "chat {\"peer\":\"%s\",\"key\":\"%s\",\"mine\":%s,\"at\":%lld,\"state\":\"%s\",", id, key, i->mine ? "true" : "false", (long long)i->at, state_name[i->state]);
     if (i->file == 1) n += snprintf(l + n, sizeof l - (size_t)n, "\"size\":%llu,", (unsigned long long)i->size);
@@ -76,10 +94,8 @@ static void show(int client, const struct talk *t, const struct item *i)
         hex_of(tk, i->token, 16), n += snprintf(l + n, sizeof l - (size_t)n, "\"port\":%d,\"token\":\"%s\",", i->port, tk);
     }
     n += snprintf(l + n, sizeof l - (size_t)n, "\"%s\":\"", i->file == 2 ? "screen" : i->file ? "file" : "text");
-    for (const char *c = i->text; *c && n < (int)sizeof l - 8; c++) { /* there are no other control characters */
-        if (*c == '"' || *c == '\\' || *c == '\n') l[n++] = '\\';
-        l[n++] = *c == '\n' ? 'n' : *c;
-    }
+    chat_quote(l, sizeof l, &n, i->text);
+    if (i->path) n += snprintf(l + n, sizeof l - (size_t)n, "\",\"path\":\""), chat_quote(l, sizeof l, &n, i->path);
     strcpy(l + n, "\"}\n");
     chat_tell(client, l);
 }
@@ -108,7 +124,7 @@ static struct item *add(struct talk *t, const uint8_t key[8], int mine, int stat
             continue;
         }
         *p = o->next, t->count--, t->bytes -= strlen(o->text) + 1;
-        free(o);
+        item_free(o);
     }
     for (t->last = t->first; t->last && t->last->next;) t->last = t->last->next;
     struct item *i = calloc(1, sizeof *i + n);
@@ -223,6 +239,11 @@ const char *chat_command(int client, const char *what, const uint8_t id[4], cons
     }
     if (!strcmp(what, "drop")) {
         if (OPEN_FILE(i)) close_file(t, i, !i->mine && i->state == WAIT ? REFUSED : CANCELLED);
+        return 0;
+    }
+    if (!strcmp(what, "path")) {
+        if (i->file != 1 || !chat_path(&i->path, s)) return "command";
+        show(-1, t, i);
         return 0;
     }
     if (!strcmp(what, "filed")) {
@@ -344,7 +365,7 @@ void chat_forget(const uint8_t id[4])
     for (struct talk **p = &talks; *p; p = &(*p)->next) if (!memcmp((*p)->id, id, 4)) {
         struct talk *t = *p;
         *p = t->next;
-        for (struct item *i = t->first, *n; i; i = n) n = i->next, free(i);
+        for (struct item *i = t->first, *n; i; i = n) n = i->next, item_free(i);
         for (struct out *o = t->q, *n; o; o = n) n = o->next, free(o);
         free(t);
         return;
