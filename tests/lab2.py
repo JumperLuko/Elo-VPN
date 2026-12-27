@@ -51,6 +51,28 @@ def part_firewall():
     result('no passage to the home network', 'bytes from' not in ns('pa', 'ping -c2 -i.2 -W1 192.168.77.1', ok=False))
     for bad in ('allow tcp/0', 'allow tcp/70000', 'allow x', 'allow tcp/5-2', 'allow tcp/80;drop', 'allow both/', 'allow 80,', 'allow 1-2-3', 'allow tcp/ 80', 'allow sctp/80', 'allow -5', 'allow tcp/99999999999999999999', 'paste elo-abc', 'nope', 'kick 12', 'create', 'leave 12345678'):
         result('refuses ' + bad, elo('b', *bad.split(), ok=False).startswith('err'))
+def part_own_ports():
+    # Ana has one network with Bob and another one with Cid, and a port for the first one only
+    three(); join('b'); elo('a', 'create', 'Trabalho'); join('c', i=1); time.sleep(3); one, two = (n['id'] for n in st('a')['nets']); a = st('a')['ip']
+    bg('pa', 'python3 -m http.server 8000', 'h.log'); bg('pa', 'python3 -m http.server 8001', 'h2.log'); time.sleep(.6)
+    def gets(s, port, ip=a): return ns('p' + s, f"""python3 -c "import socket
+try: socket.create_connection(('{ip}',{port}),1.2); print('open')
+except Exception as e: print('shut')\"""").strip() == 'open'
+    have = lambda: st('a')['allow']; both = lambda port: (gets('b', port), gets('c', port))
+    result('closed for both', both(8000) == (False, False))
+    result('open for one network', elo('a', 'allow', 'tcp/8000', one) == 'ok\n' and both(8000) == (True, False) and have() == [f'tcp/8000 {one}'], str(have()))
+    elo('a', 'allow', 'tcp/8001'); result('another for everybody', both(8001) == (True, True) and both(8000) == (True, False))
+    if six := st('a')['ip6']:
+        bg('pa', 'python3 -m http.server --bind :: 8002', 'h6.log'); time.sleep(.6); elo('a', 'allow', 'tcp/8002', one)
+        result('and by IPv6', (gets('b', 8002, six), gets('c', 8002, six)) == (True, False)); elo('a', 'deny', 'tcp/8002', one)
+    elo('a', 'deny', 'tcp/8000'); result('closing it for everybody is another rule', both(8000) == (True, False) and len(have()) == 2)
+    elo('a', 'quit'); time.sleep(.6); start('a', keep=True); meet('ab', 20); until(lambda: pr('c', 'Ana')['up']); result('survives a restart', both(8000) == (True, False), str(have()))
+    code = elo('a', 'invite', one, st('c')['code']).split()[-1]; elo('c', 'paste', code); time.sleep(1)
+    for q in st('a')['nets'][0]['asks']: elo('a', 'admit', one, q['id'])
+    until(lambda: len(st('c')['nets']) == 2 and net('c', 1)['state'] == 'member', 8); time.sleep(.5); result('who joins later gets it too', both(8000) == (True, True))
+    elo('a', 'kick', one, pr('a', 'Bob')['id']); time.sleep(.7); elo('a', 'kick', one, pr('a', 'Cid')['id']); time.sleep(.7); result('and who leaves loses it, still a friend elsewhere', pr('a', 'Cid')['up'] and not gets('c', 8000) and gets('c', 8001))
+    result('bad orders', elo('a', 'allow', 'tcp/80', 'ffffffff', ok=False) == 'err unknown\n' and elo('a', 'allow', 'tcp/0', one, ok=False) == 'err port\n')
+    elo('a', 'leave', one); time.sleep(.5); result('gone with the network', have() == ['tcp/8001'], str(have()))
 def part_inside6():
     # IPv6 inside the network, between two homes that have none
     topo({'pcfw': 1}, {'pcfw': 1}); start('a', name='Ana'); start('b', name='Bob da Silva'); pair(); wait_up(15); time.sleep(3)

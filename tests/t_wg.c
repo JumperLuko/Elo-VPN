@@ -311,8 +311,8 @@ static void filter(void)
 {
     const uint32_t me = 0x0a420101, he = 0x0a420202, all = 0x0a42ffff;
     int64_t t = 1000000;
-    struct rule r[2] = {{R_TCP, 80, 90}, {R_UDP, 7777, 7777}};
-    filter_rules(0, 1, r, 2);
+    struct rule r[2] = {{.proto = R_TCP, .lo = 80, .hi = 90}, {.proto = R_UDP, .lo = 7777, .hi = 7777}};
+    filter_rules(0, 1, r, 2, 0, 0);
     check("closed port", !filter_in(q, packet(6, he, me, 5000, 22, 2), 0, t));
     check("open port", filter_in(q, packet(6, he, me, 5000, 85, 2), 0, t));
     check("only its protocol", !filter_in(q, packet(17, he, me, 5000, 85, 0), 0, t) && filter_in(q, packet(17, he, me, 5000, 7777, 0), 0, t));
@@ -343,13 +343,22 @@ static void filter(void)
     memcpy(d6, s6, 100), addr6((uint8_t[4]){9, 9, 9, 9}, d6 + 8), addr6((uint8_t[4]){1, 2, 3, 4}, d6 + 24), d6[6] = 6, d6[40] = 200, d6[43] = 80, d6[53] = 2;
     filter_out(d6, 60, 0, t), check("IPv6 answer", filter_in(SIX(6, 80, 51200, 0x12), 60, 0, t) && !filter_in(SIX(6, 80, 51201, 0x12), 60, 0, t) && !filter_in(SIX(6, 80, 51200, 2), 60, 0, t));
     int nd = 0;
-    for (int i = 0; i < 2; i++) for (int k = 133; k <= 137; k++) filter_rules(i, 1, r, 2), nd += filter_in(ICMP_(k), 60, i, t);
-    check("no routers or neighbours, not even when open", !nd), filter_rules(0, 1, r, 2);
+    for (int i = 0; i < 2; i++) for (int k = 133; k <= 137; k++) filter_rules(i, 1, r, 2, 0, 0), nd += filter_in(ICMP_(k), 60, i, t);
+    check("no routers or neighbours, not even when open", !nd), filter_rules(0, 1, r, 2, 0, 0);
     memcpy(d6, s6, 100), d6[6] = 60, d6[40] = 6, d6[41] = 0, d6[48] = 0, d6[49] = 9, d6[51] = 22, d6[61] = 2, d6[5] = 28;
     check("behind another header, closed", !filter_in(d6, 68, 0, t)), d6[51] = 85, check("and open", filter_in(d6, 68, 0, t));
-    filter_rules(0, 0, r, 2), check("games off", !filter_in(q, packet(17, he, all, 5000, 27015, 0), 1, t));
-    filter_rules(1, 0, r, 2), check("open to all", filter_in(q, packet(6, he, me, 5000, 22, 2), 0, t));
-    filter_rules(0, 1, r, 2), filter_forget();
+    filter_rules(0, 0, r, 2, 0, 0), check("games off", !filter_in(q, packet(17, he, all, 5000, 27015, 0), 1, t));
+    filter_rules(1, 0, r, 2, 0, 0), check("open to all", filter_in(q, packet(6, he, me, 5000, 22, 2), 0, t));
+    filter_rules(0, 1, r, 2, 0, 0), filter_forget();
+    /* a port for the members of one network, by both kinds of address */
+    struct rule only[2] = {{.proto = R_BOTH, .lo = 25565, .hi = 25565, .net = {1}}, {.proto = R_TCP, .lo = 80, .hi = 80}};
+    struct guest who = {.ip = he, .id = 0x11223344, .rules = 1};
+    filter_rules(0, 1, only, 2, &who, 1);
+    check("a member gets in", filter_in(q, packet(6, he, me, 5000, 25565, 2), 0, t) && filter_in(q, packet(17, he, me, 5000, 25565, 0), 0, t));
+    check("another friend does not", !filter_in(q, packet(6, he + 1, me, 5000, 25565, 2), 0, t) && !filter_in(q, packet(17, he + 1, me, 5000, 25565, 0), 0, t));
+    check("the port for everybody is for both", filter_in(q, packet(6, he, me, 5000, 80, 2), 0, t) && filter_in(q, packet(6, he + 1, me, 5000, 80, 2), 0, t));
+    filter_rules(0, 1, only, 2, 0, 0), check("nobody in it, nobody gets in", !filter_in(q, packet(6, he, me, 5000, 25565, 2), 0, t));
+    filter_rules(0, 1, r, 2, 0, 0), filter_forget();
     /* one friend with many connections does not take the places of the others */
     int64_t hour = t + 3600000;
     filter_out(q, packet(6, me, he, 40000, 443, 2), 0, t), filter_in(q, packet(6, he, me, 443, 40000, 0x12), 0, t), filter_out(q, packet(6, me, he, 40000, 443, 0x10), 0, t);

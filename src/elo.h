@@ -29,7 +29,10 @@ struct ep { uint8_t v6, a[16], via; uint16_t port; };
 /* a port that friends may reach */
 enum { R_TCP = 1, R_UDP, R_BOTH };
 #define MAX_RULES 32
-struct rule { uint8_t proto; uint16_t lo, hi; };
+#define MAX_PEERS 512
+struct rule { uint8_t proto; uint16_t lo, hi; uint8_t net[8]; }; /* net: only for its members; zeros, for every friend */
+static inline int rule_all(const struct rule *r) { for (int i = 0; i < 8; i++) if (r->net[i]) return 0; return 1; }
+struct guest { uint32_t ip, id, rules; };                          /* which rules, by their place, are for this friend */
 
 /* ---- the system: elod.c for Linux, win/port.c for Windows ---- */
 int64_t mono(void);               /* milliseconds since the PC started, asleep or not */

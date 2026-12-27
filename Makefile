@@ -123,7 +123,7 @@ check: build/samples.ok build/t_media build/t_files build/elod build/elod-user b
 	tests/run.sh $(CURDIR)/build/elod "both easy" "8 s apart" "ipv6 both" "ipv6 one side" "blocked, tcp" "blocked one side" "both hard"
 	# Rewriting ports with nftables requires real root. Test the Windows engine here and the kernel in tests/root.sh.
 	USER_NET=ab tests/run.sh $(CURDIR)/build/elod "hard nat A" "hard nat B"
-	LAB=lab2.py tests/run.sh $(CURDIR)/build/elod voice voices group groups gfiles files online photo screen slow fast chat crowd lossy inside6 firewall return again rejoin net two_nets reach knock secret fraud window talk router pcp
+	LAB=lab2.py tests/run.sh $(CURDIR)/build/elod voice voices group groups gfiles files online photo screen slow fast chat crowd lossy inside6 firewall own_ports return again rejoin net two_nets reach knock secret fraud window talk router pcp
 clean:
 	rm -rf build
 .PHONY: all check clean

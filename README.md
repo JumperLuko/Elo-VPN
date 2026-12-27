@@ -382,7 +382,7 @@ Your virtual addresses (IPv4 and IPv6) and hardware address are computed from yo
 
 A friend is not a stranger, but the PC of a friend can be infected. With **Protect this PC** on, which is the default:
 
-- friends reach only the ports that you allow, for TCP, UDP or both;
+- friends reach only the ports that you allow, for TCP, UDP or both. When you are in more than one network, you also choose whether a port is for all friends or only for the members of one of them;
 - answers to connections that you started, `ping`, the chat, and the search for games still work. That search never reaches services of the system, like remote desktop;
 - nothing passes through your PC to your home network. From one friend to another only [the bridge](#the-bridge-of-a-friend) does, encrypted, and you can turn it off.
 
@@ -447,6 +447,7 @@ On Windows, `Get-FileHash` in PowerShell shows the SHA256 of the installer, to c
 | `elod say ADDRESS TEXT` | Send a message to a friend |
 | `elod allow 25565` | Allow a port, TCP and UDP |
 | `elod allow tcp/80,8000-8010` | Several ports, only TCP |
+| `elod allow 25565 NET` | Only for the members of one network. `elod deny 25565 NET` closes it |
 | `elod deny 25565` | Close it again |
 | `elod carry 1`, `elod carry 0` | [Help friends connect](#the-bridge-of-a-friend), or stop |
 | `elod --help` | All the others |

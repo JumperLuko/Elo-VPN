@@ -1697,6 +1697,7 @@ public:
     Hint *why_help = new Hint(T("What is this?", "O que é isto?"), bridge_text());
     Pick *proto = new Pick({"TCP + UDP", "TCP", "UDP"});
     QListWidget *list = new QListWidget;
+    QComboBox *whose = new QComboBox; // who the ports are for: every friend, or one network
     QLabel *msg = label("", look::trouble), *net = label("", look::faint, .92);
     QPushButton *add = button(T("Allow", "Liberar")), *del = button(T("Remove", "Remover"));
     QWidget *ports = new QWidget;
@@ -1770,8 +1771,9 @@ public:
         pv->setContentsMargins(0, 6, 0, 0), pv->setSpacing(8);
         auto *ph = new QHBoxLayout;
         ph->setSpacing(8), port->setPlaceholderText("25565, 7777-7780"), port->setMaxLength(300);
-        ph->addWidget(port, 1), ph->addWidget(add);
-        list->setFixedHeight(74);
+        ph->addWidget(port, 1), ph->addWidget(whose, 1), ph->addWidget(add);
+        whose->setAccessibleName(T("Who for", "Para quem")), whose->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon), whose->hide();
+        list->setFixedHeight(74), list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
         auto *pl = new QHBoxLayout;
         pl->setSpacing(8), pl->addWidget(list, 1), pl->addWidget(del, 0, Qt::AlignTop);
         pv->addWidget(proto), pv->addLayout(ph), pv->addWidget(msg), msg->hide(), pv->addLayout(pl);
@@ -1851,7 +1853,7 @@ public:
         auto allow = [this] {
             QString t = ports_of(port->text());
             port->setFocus();
-            if (!t.isEmpty()) go("allow " + QStringList{"both/", "tcp/", "udp/"}[proto->g->checkedId()] + t, [this] { port->clear(); });
+            if (!t.isEmpty()) go("allow " + QStringList{"both/", "tcp/", "udp/"}[proto->g->checkedId()] + t + (whose->currentIndex() > 0 ? " " + whose->currentData().toString() : QString()), [this] { port->clear(); });
         };
         connect(add, &QPushButton::clicked, this, allow);
         connect(port, &QLineEdit::returnPressed, this, allow);
@@ -1924,11 +1926,21 @@ public:
         const QJsonObject tell = o["tell"].toObject();
         arrives->set(tell["online"].toBool()), joins->set(tell["joined"].toBool()), arrives->setEnabled(o.contains("tell")), joins->setEnabled(o.contains("tell"));
         if (QString t = helps(o["carrying"].toInt()); t != helping->text()) helping->setText(t), isVisible() ? fit() : void();
-        QStringList l;
+        QStringList l, nets;
         for (const auto &a : o["allow"].toArray()) l << a.toString();
-        if (l != list->property("have").toStringList() || !list->property("have").isValid()) {
-            list->setProperty("have", l), list->clear();
-            for (const QString &a : l) (new QListWidgetItem((a.startsWith("both") ? QString("TCP + UDP") : a.section('/', 0, 0).toUpper()) + "   " + a.section('/', 1), list))->setData(Qt::UserRole, a);
+        for (const auto &x : o["nets"].toArray()) if (QJsonObject n = x.toObject(); n["state"] == "member") nets << n["id"].toString() + '\t' + n["name"].toString();
+        if (QStringList all = l + nets; all != list->property("have").toStringList() || !list->property("have").isValid()) {
+            list->setProperty("have", all), list->clear();
+            for (const QString &a : l) {
+                QString ports_ = a.section('/', 1).section(' ', 0, 0), in = a.section(' ', 1);
+                auto *i = new QListWidgetItem((a.startsWith("both") ? QString("TCP + UDP") : a.section('/', 0, 0).toUpper()) + "   " + ports_ + (in.isEmpty() ? QString() : "   ·   " + net_of(s, in)["name"].toString()), list);
+                i->setSizeHint({1, list->sizeHintForRow(list->count() - 1)}); // a long name is cut, instead of a bar to roll sideways
+                i->setData(Qt::UserRole, a), i->setToolTip(in.isEmpty() ? QString() : T("Only for ", "Só para ") + net_of(s, in)["name"].toString());
+            }
+            QVariant was = whose->currentData();
+            whose->clear(), whose->addItem(T("Everybody", "Todos"), QString());
+            for (const QString &n : nets) whose->addItem(n.section('\t', 1), n.section('\t', 0, 0));
+            whose->setCurrentIndex(qMax(0, whose->findData(was))), whose->setVisible(nets.size() > 1 || whose->currentIndex() > 0);
             del->setEnabled(false);
         }
         QStringList n;

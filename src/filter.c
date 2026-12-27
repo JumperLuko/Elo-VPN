@@ -18,7 +18,8 @@ static struct { uint32_t src, until, id, turn; uint8_t proto, v6; } parts[32]; /
 static uint32_t turns;
 static struct { uint32_t ip, until; uint16_t port; } doors[16];  /* where the window waits for a file */
 static struct rule rules[MAX_RULES];
-static int nrules, everything, lan = 1;
+static struct guest guests[MAX_PEERS];                           /* who has a rule that is not for everybody */
+static int nrules, nguests, everything, lan = 1;
 
 struct pkt { uint32_t src, dst, id; uint16_t sport, dport; uint8_t proto, v6, more; int at, n; const uint8_t *b; };
 static uint16_t be16(const uint8_t *b) { return (uint16_t)(b[0] << 8 | b[1]); }
@@ -97,9 +98,10 @@ static void learn(int v6, uint8_t proto, uint32_t ip, uint16_t his, uint16_t min
  * game has: not for friends, and not from them either. */
 static int noise(uint16_t p) { return p < 1024 || p == 1900 || p == 3389 || p == 3702 || p == 5353 || p == 5355; }
 
-void filter_rules(int open, int games, const struct rule *r, int n)
+void filter_rules(int open, int games, const struct rule *r, int n, const struct guest *g, int ng)
 {
-    everything = open, lan = games, nrules = n;
+    everything = open, lan = games, nrules = n, nguests = ng;
+    if (ng) memcpy(guests, g, (size_t)ng * sizeof *g);
     memcpy(rules, r, (size_t)n * sizeof *r);
 }
 void filter_door(uint32_t from, uint16_t port, int64_t until)
@@ -134,9 +136,12 @@ void filter_out(const uint8_t *b, int n, int all, int64_t now)
     else if (k.proto != (k.v6 ? ICMP6 : ICMP)) learn(k.v6, k.proto, k.dst, 0, 0, 0, t);
     else if (k.n >= 8 && k.b[0] == (k.v6 ? 128 : 8)) learn(k.v6, k.proto, k.dst, 0, be16(k.b + 4), 0, t);
 }
-static int allowed(int proto, uint16_t port)
+static int allowed(int proto, const struct pkt *k)
 {
-    for (int i = 0; i < nrules; i++) if (rules[i].proto & proto && port >= rules[i].lo && port <= rules[i].hi) return 1;
+    for (int i = 0; i < nrules; i++) if (rules[i].proto & proto && k->dport >= rules[i].lo && k->dport <= rules[i].hi) {
+        if (rule_all(&rules[i])) return 1;
+        for (int j = 0; j < nguests; j++) if ((k->v6 ? guests[j].id : guests[j].ip) == k->src && guests[j].rules >> i & 1) return 1;
+    }
     return 0;
 }
 /* the first piece of a packet, or the whole of it */
@@ -145,7 +150,7 @@ static int judge(const struct pkt *k, int all, uint32_t t)
     if (k->proto == UDP) {
         if (k->n < 8) return 0;
         if (all) return lan && !noise(k->dport);
-        if (allowed(R_UDP, k->dport) || known(k->v6, UDP, k->src, k->sport, k->dport, t)) return 1;
+        if (allowed(R_UDP, k) || known(k->v6, UDP, k->src, k->sport, k->dport, t)) return 1;
         for (int i = 0; i < 32; i++) if (asked[i].port == k->dport && asked[i].until > t) return 1;
         return 0;
     }
@@ -154,7 +159,7 @@ static int judge(const struct pkt *k, int all, uint32_t t)
         if (k->n < 20) return 0;
         int opens = (k->b[13] & 0x12) == 2; /* SYN alone: a new connection is never an answer */
         for (int i = 0; i < 16; i++) if (!k->v6 && doors[i].until > t && doors[i].ip == k->src && doors[i].port == k->dport) return 1;
-        return allowed(R_TCP, k->dport) || (!opens && known(k->v6, TCP, k->src, k->sport, k->dport, t));
+        return allowed(R_TCP, k) || (!opens && known(k->v6, TCP, k->src, k->sport, k->dport, t));
     }
     if (k->proto != (k->v6 ? ICMP6 : ICMP)) return known(k->v6, k->proto, k->src, 0, 0, t);
     if (k->n < 8) return 0;

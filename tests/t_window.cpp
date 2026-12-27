@@ -217,6 +217,15 @@ int main(int argc, char **argv)
     ok("bad port explained", until([&] { return st->msg->text().contains("65535"); }));
     QTest::keyClick(st->port, Qt::Key_Backspace);
     ok("the error goes away on typing", !st->msg->isVisible());
+    ok("with one network there is nothing to choose", !st->whose->isVisible());
+    a.order("create Work");
+    ok("with two, who the port is for", until([&] { return st->whose->isVisible() && st->whose->count() == 3; }));
+    st->whose->setCurrentIndex(st->whose->findText("Work")), st->port->setText("8000"), st->add->click();
+    ok("only for one network", until([&] { return st->list->count() == 5 && st->list->item(4)->text() == "TCP + UDP   8000   ·   Work"; }));
+    st->list->setCurrentRow(4), st->del->click();
+    ok("and removed", until([&] { return st->list->count() == 4; }) && st->whose->currentText() == "Work");
+    a.order("leave " + st->whose->currentData().toString());
+    ok("the network goes, and the choice with it", until([&] { return !st->whose->isVisible() && st->whose->currentIndex() == 0; }));
     st->close();
     b.power->click();
     ok("disconnect", until([&] { return !b.s->now["on"].toBool() && !up(a); }));
