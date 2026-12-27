@@ -222,6 +222,24 @@ int main(int argc, char **argv)
     ok("disconnect", until([&] { return !b.s->now["on"].toBool() && !up(a); }));
     b.power->click();
     ok("connect again", until([&] { return up(a) && up(b); }, 20000));
+    // a network can be off here while the rest goes on
+    auto choose = [&](Window &w, const char *what) {
+        bool found = false;
+        QTimer::singleShot(200, &w, [&] {
+            auto *m = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+            for (QAction *x : m ? m->actions() : QList<QAction *>()) if (x->text() == what) x->trigger(), found = true;
+            if (m) m->close();
+        });
+        w.menu(w.tree->visualItemRect(w.tree->topLevelItem(0)).center());
+        return found;
+    };
+    auto state = [&](Window &w) { return w.s->now["nets"].toArray()[0].toObject()["state"].toString(); };
+    ok("turn off one network", choose(b, "Turn off on this PC") && until([&] { return state(b) == "paused" && !up(a); }));
+    QTreeWidgetItem *off = b.tree->topLevelItem(0);
+    ok("one line says so, with a button", until([&] { off = b.tree->topLevelItem(0); return off->childCount() == 1 && off->child(0)->data(0, Data).toJsonObject()["text"] == "1 friend, not connected" && b.tree->itemWidget(off->child(0), 0); }));
+    ok("the other one still has it", state(a) == "member" && a.tree->topLevelItem(0)->childCount() == 1);
+    if (auto *w = b.tree->itemWidget(off->child(0), 0)) w->findChild<QAbstractButton *>()->click();
+    ok("and turn on again", until([&] { return state(b) == "member" && up(a) && up(b); }, 20000));
     a.order("leave " + a.s->now["nets"].toArray()[0].toObject()["id"].toString());
     ok("deleted network", until([&] { return a.s->now["nets"].toArray().isEmpty() && b.s->now["nets"].toArray()[0].toObject()["state"] == "out"; }));
     return bad;
