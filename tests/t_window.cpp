@@ -127,6 +127,9 @@ int main(int argc, char **argv)
     auto *clear = new PhotoDialog(a.s, &a);
     clear->show(), clear->remove->click(), clear->save->click();
     ok("initials return", until([&] { return a.avatar->image.isNull() && bobSees().isNull() && b.s->now["peers"].toArray()[0].toObject()["photo"].toString().isEmpty(); }));
+    auto friend_line = [](Window &w) { return w.tree->topLevelItem(0)->child(0); };
+    ok("the friend sees who owns the network", friend_line(b)->data(0, Data).toJsonObject()["owner"].toBool() && friend_line(b)->toolTip(0).startsWith("Owner of this network\nDirect"));
+    ok("and the owner that it is his", !friend_line(a)->data(0, Data).toJsonObject()["owner"].toBool() && a.tree->topLevelItem(0)->toolTip(0) == "This network is yours");
     QString bob = a.s->now["peers"].toArray()[0].toObject()["id"].toString();
     { // accepted, and it takes long or does not work
         qputenv("ELO_SOCK", "/nonexistent");

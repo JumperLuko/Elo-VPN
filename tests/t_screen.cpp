@@ -148,7 +148,8 @@ int main(int argc, char **argv)
         auto names = [](Pick *p) { QStringList l; for (auto *b : p->g->buttons()) l << b->text(); return l.join(", "); };
         OK("sizes and speeds", d && names(d->size) == "720p, 1080p, Native" && names(d->speed) == "15 fps, 30 fps, 60 fps, 120 fps", d ? names(d->size) + "; " + names(d->speed) : QString());
         OK("1080p at 30 fps at first", d && d->size->g->checkedId() == 1 && d->speed->g->checkedId() == 1);
-        OK("full at first, and it says how much", d && names(d->take) == "Light, Balanced, Full" && d->take->g->checkedId() == Full && d->cost->text().contains("9.8 Mbit/s"), d ? d->cost->text() : QString());
+        OK("balanced at first, and it says how much", d && names(d->take) == "Light, Balanced, Full" && d->take->g->checkedId() == Balanced && d->cost->text().contains("4.9 Mbit/s"), d ? d->cost->text() : QString());
+        if (d) d->take->g->button(Full)->click();
         if (d) { // each one reaches the capture, and stays for the next time
             auto real = d->go;
             QList<int> asked;

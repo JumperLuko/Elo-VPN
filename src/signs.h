@@ -1,0 +1,28 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Enlace: the small signs in the list of friends.
+#pragma once
+
+// The same as a sign, 14 points wide around the middle of c: a house for the
+// local network, the number of the protocol, or the friend in the middle.
+static void draw_way(QPainter *g, const QPointF &c, const QColor &ink, const QString &via, const QFont &f)
+{
+    g->save(), g->translate(c), g->setPen(QPen(ink, 1.2, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin)), g->setBrush(Qt::NoBrush);
+    if (via == "LAN") g->drawPolyline(QPolygonF{{-6, -.3}, {0, -5.4}, {6, -.3}}), g->drawPolyline(QPolygonF{{-4.2, -1.4}, {-4.2, 4.8}, {4.2, 4.8}, {4.2, -1.4}});
+    else if (via == "bridge") {
+        g->drawLine(QPointF(-6.3, 3), QPointF(6.3, 3)), g->drawArc(QRectF(-4.6, -3.6, 9.2, 13.2), 0, 180 * 16);
+        for (double x : {-2.4, 0., 2.4}) g->drawLine(QPointF(x, x ? -2.4 : -3.4), QPointF(x, 3));
+    } else {
+        QFont small = f;
+        small.setPixelSize(9), small.setBold(true);
+        g->drawRoundedRect(QRectF(-5.5, -5.5, 11, 11), 3, 3), g->setFont(small);
+        g->drawText(QRectF(-5.5, -5.5, 11, 11), Qt::AlignCenter, via.right(1) == "P" ? QString("T") : via.right(1)); // IPv6, IPv4, TCP
+    }
+    g->restore();
+}
+// who owns a network
+static void draw_crown(QPainter *g, const QPointF &c)
+{
+    g->save(), g->translate(c), g->setPen(QPen(QColor(0xd8, 0xb4, 0x62), 1, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin)), g->setBrush(g->pen().color());
+    g->drawPolygon(QPolygonF{{-4.6, 3.8}, {-5.8, -2.6}, {-2.6, -.2}, {0, -4.4}, {2.6, -.2}, {5.8, -2.6}, {4.6, 3.8}});
+    g->restore();
+}

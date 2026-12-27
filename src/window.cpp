@@ -502,6 +502,7 @@ static QString net_help(const QJsonObject &me, const QJsonObject &p)
     return "<table width='420'><tr><td><table cellspacing='0'>" + line("", "<b>" + T("You", "Você") + "</b>", "<b>" + called(p).toHtmlEscaped() + "</b>")
          + line("IPv6", have(six), have(his)) + line("IPv4", kind(mine), kind(nat)) + "</table><br><br>" + l.join("<br>") + "</td></tr></table>";
 }
+#include "signs.h"
 
 // ---------------------------------------------------------------- widgets
 #include "photo_ui.h"
@@ -824,7 +825,9 @@ public:
             }
             put(QRect(right - nw, r.top(), nw + 1, r.height()), small, look::faint, n);
             if (d["mute"].toBool()) draw_silence(g, QPointF(right - nw - 15, r.center().y() + .5)), right -= 22;
-            put(QRect(r.left() + 34, r.top(), right - nw - 10 - r.left() - 34, r.height()), bold, d["state"] == "paused" ? look::soft : look::text, d["name"].toString());
+            int room = right - nw - 10 - r.left() - 34, crown = d["mine"].toBool() ? 20 : 0, long_ = qMin(QFontMetrics(bold).horizontalAdvance(d["name"].toString()), room - crown);
+            put(QRect(r.left() + 34, r.top(), room - crown, r.height()), bold, d["state"] == "paused" ? look::soft : look::text, d["name"].toString());
+            if (crown) draw_crown(g, QPointF(r.left() + 34 + long_ + 13, r.center().y() + .5));
         } else if (k == KPeer) {
             bool up = d["up"].toBool();
             if (hot || sel) g->setBrush(sel ? look::raised : look::over), g->drawRoundedRect(r.adjusted(6, 1, -6, -1), 9, 9);
@@ -843,8 +846,17 @@ public:
             QString t = !up || ms < 0 ? QString() : ms ? QString::number(ms) + " ms" : QString("< 1 ms");
             int tw = QFontMetrics(o.font).horizontalAdvance(t), w = right - x - tw - (tw ? 10 : 0), h = o.fontMetrics.height(), y = r.center().y() - h + 1;
             put(QRect(right - tw, r.top(), tw + 1, r.height()), o.font, look::soft, t);
-            put(QRect(x, y - 1, w, h), up ? bold : o.font, up ? look::text : look::soft, nm);
-            put(QRect(x, y + h, w, h), small, !up && (hint == "both_hard" || hint == "no_way") ? look::trouble : look::faint, up ? d["ip"].toString() + "  ·  " + way(d) : why(hint));
+            int crown = d["owner"].toBool() ? 20 : 0;
+            const QFont &nf = up ? bold : o.font;
+            put(QRect(x, y - 1, w - crown, h), nf, up ? look::text : look::soft, nm);
+            if (crown) draw_crown(g, QPointF(x + qMin(QFontMetrics(nf).horizontalAdvance(nm), w - crown) + 13, y - 1 + h / 2.));
+            if (!up) put(QRect(x, y + h, w, h), small, hint == "both_hard" || hint == "no_way" ? look::trouble : look::faint, why(hint));
+            else {
+                QString ip = d["ip"].toString() + "  ·  ";
+                int iw = QFontMetrics(small).horizontalAdvance(ip);
+                put(QRect(x, y + h, w, h), small, look::faint, ip);
+                if (w > iw + 40) draw_way(g, QPointF(x + iw + 7, y + h + h / 2.), look::soft, d["via"].toString(), o.font), put(QRect(x + iw + 18, y + h, w - iw - 18, h), small, look::faint, way(d));
+            }
         } else {
             int x = r.left() + 20;
             if (k == KAsk) draw_photo(*g, QRectF(r.left() + 14, r.center().y() - 15.5, 32, 32), service->photo(d), d["name"].toString(), bold), x = r.left() + 58;
@@ -1483,7 +1495,7 @@ public:
         QString six = p["ip6"].toString();
         put("ip6", !six.isEmpty() ? six : up && ver.isEmpty() ? T("needs Elo 0.5.0 there", "precisa do Elo 0.5.0 lá") : up ? T("IPv6 is off on that PC", "IPv6 desligado nesse PC") : none, six);
         QStringList in;
-        for (const auto &x : s->now["nets"].toArray()) if (x.toObject()["members"].toArray().contains(id)) in << x.toObject()["name"].toString();
+        for (const auto &x : s->now["nets"].toArray()) if (x.toObject()["members"].toArray().contains(id)) in << x.toObject()["name"].toString() + (x.toObject()["owner"] == id ? T(" (owner)", " (dono)") : QString());
         put("nets", in.isEmpty() ? none : in.join(", "));
         connection(p, up);
         put("carry", !p["carry"].isBool() ? !up ? none : T("needs Elo 0.21.0 there", "precisa do Elo 0.21.0 lá") : p["carry"].toBool() ? T("Yes, accepted to be a relay", "Sim, aceitou ser relay") : T("No", "Não"));
@@ -2687,7 +2699,7 @@ public:
             for (const auto &m : n["members"].toArray()) up += peers[m.toString()]["up"].toBool();
             n.remove("code");
             n["count"] = st == "member" ? QString("%1/%2").arg(up + on).arg(all + 1) : st == "paused" ? T("off", "desligada") : QString();
-            t->setData(0, Kind, KNet), t->setData(0, Data, n);
+            t->setData(0, Kind, KNet), t->setData(0, Data, n), t->setToolTip(0, n["mine"].toBool() ? T("This network is yours", "Esta rede é sua") : QString());
             if (again && n["mine"].toBool() && st != "paused") {
                 auto *w = new QWidget;
                 auto *l = new QHBoxLayout(w);
@@ -2750,12 +2762,20 @@ public:
             else {
                 // who is online first, then by name; the place of each line may change, the lines do not
                 QList<QJsonObject> l;
-                for (const auto &m : n["members"].toArray()) l << peers[m.toString()];
+                for (const auto &m : n["members"].toArray()) {
+                    QJsonObject p = peers[m.toString()];
+                    if (n["owner"] == m) p["owner"] = true;
+                    l << p;
+                }
                 std::stable_sort(l.begin(), l.end(), [](const QJsonObject &a, const QJsonObject &b) {
                     if (a["up"].toBool() != b["up"].toBool()) return a["up"].toBool();
                     return a["name"].toString().localeAwareCompare(b["name"].toString()) < 0;
                 });
-                for (const QJsonObject &p : l) line(KPeer, p)->setToolTip(0, details(o, p));
+                for (const QJsonObject &p : l) {
+                    QString tip = details(o, p);
+                    if (p["owner"].toBool()) tip.prepend(T("Owner of this network", "Dono desta rede") + (tip.isEmpty() ? "" : "\n"));
+                    line(KPeer, p)->setToolTip(0, tip);
+                }
                 for (const auto &b : n["blocked"].toArray()) {
                     QJsonObject p = b.toObject();
                     p["hint"] = "barred"; // in the list only so that it can be undone
