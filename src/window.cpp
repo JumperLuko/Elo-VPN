@@ -66,7 +66,7 @@ QScrollBar::handle:vertical:hover { background: #565a64; } QScrollBar::add-line,
 QComboBox { background: #131416; color: #f0f0f2; border: 1px solid #2f3238; border-radius: 9px; padding: 7px 10px; } QComboBox:hover { border-color: #4a4e57; } QComboBox:focus { border-color: #747780; }
 QComboBox::drop-down { border: 0; width: 28px; } QComboBox QAbstractItemView { background: #292b30; color: #f0f0f2; border: 1px solid #3a3d45; selection-background-color: #3a3d45; selection-color: #f0f0f2; outline: 0; padding: 4px; }
 QMenu { background: #292b30; color: #f0f0f2; border: 1px solid #3a3d45; border-radius: 10px; padding: 5px; }
-QMenu::item { padding: 7px 18px 7px 12px; border-radius: 6px; } QMenu::item:selected { background: #3a3d45; } QMenu::separator { height: 1px; background: #3a3d45; margin: 5px 8px; }
+QMenu::item { padding: 7px 18px 7px 12px; border-radius: 6px; } QMenu::item:selected { background: #3a3d45; } QMenu::item:disabled { color: #747780; background: transparent; } QMenu::separator { height: 1px; background: #3a3d45; margin: 5px 8px; }
 QToolTip { background: #292b30; color: #f0f0f2; border: 1px solid #3a3d45; padding: 5px; }
 )";
 #ifdef Q_OS_WIN
@@ -2098,6 +2098,30 @@ public:
     {
         show_dialog(new SureDialog(this, title, q, more, yes, [this, cmd] { order(cmd); }));
     }
+    // The networks in the order that the person gave them, on this PC only. One
+    // that is not in it yet, new or never moved, comes after the others.
+    static QSettings &file() { static QSettings f("elo", "elo"); return f; }
+    static QJsonArray ordered(const QJsonArray &nets)
+    {
+        const QStringList order = file().value("nets/order").toStringList();
+        QList<QJsonObject> l;
+        for (const auto &n : nets) l << n.toObject();
+        auto place = [&](const QJsonObject &n) { qsizetype i = order.indexOf(n["id"].toString()); return i < 0 ? order.size() : i; };
+        std::stable_sort(l.begin(), l.end(), [&](const QJsonObject &a, const QJsonObject &b) { return place(a) < place(b); });
+        QJsonArray out;
+        for (const QJsonObject &n : l) out << n;
+        return out;
+    }
+    void shift(const QString &id, int by)
+    {
+        QStringList l;
+        for (const auto &n : ordered(s->now["nets"].toArray())) l << n.toObject()["id"].toString();
+        qsizetype from = l.indexOf(id), to = from + by;
+        if (from < 0 || to < 0 || to >= l.size()) return;
+        l.move(from, to), file().setValue("nets/order", l), fill();
+        for (int i = 0; i < tree->topLevelItemCount(); i++)
+            if (auto *t = tree->topLevelItem(i); t->data(0, Data).toJsonObject()["id"] == id) tree->setCurrentItem(t), tree->scrollToItem(t);
+    }
     void menu(const QPoint &at)
     {
         QTreeWidgetItem *i = tree->itemAt(at);
@@ -2111,6 +2135,11 @@ public:
             if (Lines::gathers(d)) {
                 act(T("Group chat…", "Conversa do grupo…"), [=, this] { chats->show(id); });
                 if (!chats->voice->busy() && d["group"].toObject()["can"].toInt()) act(Lines::calls(d) ? T("Join the call", "Entrar na chamada") : T("Call the group", "Ligar para o grupo"), [=, this] { chats->show(id), chats->voice->join(id); });
+                m.addSeparator();
+            }
+            if (int n = tree->topLevelItemCount(), here = tree->indexOfTopLevelItem(i); n > 1) {
+                act(T("Move up", "Subir"), [=, this] { shift(id, -1); }), m.actions().constLast()->setEnabled(here > 0);
+                act(T("Move down", "Descer"), [=, this] { shift(id, 1); }), m.actions().constLast()->setEnabled(here < n - 1);
                 m.addSeparator();
             }
             if (d["mine"].toBool()) {
@@ -2191,7 +2220,8 @@ public:
         // lines are made again only when who is there changes, so that a menu
         // or the selection never jumps
         QStringList sh;
-        for (const auto &x : o["nets"].toArray()) {
+        const QJsonArray nets = ordered(o["nets"].toArray());
+        for (const auto &x : nets) {
             QJsonObject n = x.toObject();
             sh << n["id"].toString() + n["state"].toString();
             for (const auto &m : n["members"].toArray()) sh << m.toString();
@@ -2200,7 +2230,7 @@ public:
         bool again = sh.join(' ') != shape;
         if (again) shape = sh.join(' '), tree->clear();
         int ni = 0;
-        for (const auto &x : o["nets"].toArray()) {
+        for (const auto &x : nets) {
             QJsonObject n = x.toObject();
             QString id = n["id"].toString(), st = n["state"].toString();
             auto *t = again ? new QTreeWidgetItem(tree) : tree->topLevelItem(ni);
