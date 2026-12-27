@@ -9,6 +9,7 @@ src=$1 out=$2; cd "$src"
 v=$(sed -n 's/^#define ELO_VERSION "\(.*\)".*/\1/p' src/elo.h)
 w=$(mktemp -d); made=$w/made
 tar -xzf build/opus.tar.gz -C "$w"
+tar -xzf build/rnnoise.tar.gz -C "$w"
 python3 -I packaging/windows/icons.py "$made"
 printf '#define VERSION "%s"\n#define VERSION_NUMBERS %s,0\n' "$v" "$(echo "$v" | tr . ,)" > "$made/version.h"
 
@@ -25,7 +26,7 @@ programs() { # ARCH
   MEDIA_OUT=$w/media-$a packaging/media.sh $a-w64-mingw32
   $cc $common -O2 -o "$o/elo-media.exe" src/media.c "$w/MEDIA-$a.o" -I"$w/media-$a/include" -L"$w/media-$a/lib" \
     -lavformat -lavcodec -lswresample -lswscale -lavutil -ldav1d -lz $link -lbcrypt -lpthread
-  cmake -S packaging/windows -B "$w/window-$a" -G Ninja -DCMAKE_TOOLCHAIN_FILE=/opt/elo/$a/lib/cmake/Qt6/qt.toolchain.cmake -DCMAKE_BUILD_TYPE=Release -DMADE="$made" -DOPUS_SRC="$w/opus-1.6.1" -DVIDEO="$w/video-$a"
+  cmake -S packaging/windows -B "$w/window-$a" -G Ninja -DCMAKE_TOOLCHAIN_FILE=/opt/elo/$a/lib/cmake/Qt6/qt.toolchain.cmake -DCMAKE_BUILD_TYPE=Release -DMADE="$made" -DOPUS_SRC="$w/opus-1.6.1" -DNOISE_SRC="$w/rnnoise-0.1.1" -DVIDEO="$w/video-$a"
   cmake --build "$w/window-$a" --parallel 6
   mv "$w/window-$a/elo-window.exe" "$o/"
   $a-w64-mingw32-strip "$o"/*.exe # not by the linker: with -s it can leave the icons unsorted
@@ -40,6 +41,7 @@ t() { printf '\n\n======== %s\n\n' "$1"; shift; cat "$@"; }
   t "Elo" LICENSE
   t "Monocypher, the cryptography library, inside elod.exe" vendor/LICENCE.md
   t "Opus, inside elo-window.exe" "$w/opus-1.6.1/COPYING"
+  t "RNNoise, which takes the noise out of the microphone, inside elo-window.exe" "$w/rnnoise-0.1.1/COPYING"
   t "libvpx, the VP9 codec, inside elo-window.exe" "$w/video-x86_64/LICENSE.libvpx"
   t "libyuv, inside elo-window.exe" "$w/video-x86_64/LICENSE.libyuv"
   t "FFmpeg, which opens the pictures and videos of the chat, inside elo-media.exe" "$w/media-x86_64/LICENSE.ffmpeg"

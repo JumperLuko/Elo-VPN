@@ -32,7 +32,7 @@ PW_LIBS := $(shell pkg-config --libs libpipewire-0.3 2>/dev/null)
 MOC := $(firstword $(wildcard $(shell pkg-config --variable=libexecdir Qt6Core 2>/dev/null)/moc /usr/lib/qt6/moc /usr/lib/qt6/libexec/moc /usr/lib64/qt6/libexec/moc))
 
 # The sound, and the screen: the parts of the window that are compiled apart.
-AUDIO = build/audio.o build/video.o build/capture.o build/video/libelovideo.a
+AUDIO = build/audio.o build/video.o build/capture.o build/video/libelovideo.a build/rnnoise/rnnoise.a
 SOUND_LIBS = -lopus $(PW_LIBS) -ldl -pthread -Wl,--gc-sections
 UI = src/window.cpp src/voice_ui.h src/audio.h src/capture.h src/video.h src/chat_ui.h src/screen_ui.h src/room_ui.h src/group_ui.h src/media_ui.h src/media.h src/photo_ui.h src/elo.h build/window.moc
 PART = $(CXX) $(CPPFLAGS) -O2 $(CXXFLAGS) -std=c++17 -fPIC -ffunction-sections -fdata-sections -Ibuild -Ibuild/video/include
@@ -46,11 +46,15 @@ build/capture_linux.moc: src/capture_linux.cpp
 	$(MOC) $< -o $@
 build/capture.o: src/capture_linux.cpp src/talk_apps.h src/capture.h src/audio.h src/video.h build/capture_linux.moc
 	$(PART) $(WARN) $(QT_CFLAGS) $(PW_CFLAGS) -c $< -o $@
-build/miniaudio.h: packaging/audio.sh
+build/miniaudio.h build/rnnoise.tar.gz: packaging/audio.sh
 	packaging/audio.sh
 	@touch $@
-build/audio.o: src/audio.cpp src/talk_apps.h src/audio.h src/elo.h build/miniaudio.h assets/sounds/message.opus assets/sounds/calling.opus assets/sounds/ringing.opus assets/sounds/joined.opus assets/sounds/online.opus
-	$(PART) -DELO_ASSETS='"$(CURDIR)/assets"' -c $< -o $@
+build/rnnoise/rnnoise.a: build/rnnoise.tar.gz
+	rm -rf build/rnnoise && mkdir build/rnnoise && tar -xzf $< -C build/rnnoise --strip-components=1
+	cd build/rnnoise && for f in denoise rnn rnn_data pitch kiss_fft celt_lpc; do $(CC) -O2 $(CFLAGS) -fPIC -ffunction-sections -fdata-sections -w -Iinclude -c src/$$f.c -o $$f.o || exit 1; done
+	ar rcs $@ build/rnnoise/*.o
+build/audio.o: src/audio.cpp src/talk_apps.h src/audio.h src/elo.h build/miniaudio.h build/rnnoise/rnnoise.a assets/sounds/message.opus assets/sounds/calling.opus assets/sounds/ringing.opus assets/sounds/joined.opus assets/sounds/online.opus
+	$(PART) -Ibuild/rnnoise/include -DELO_ASSETS='"$(CURDIR)/assets"' -c $< -o $@
 .DEFAULT_GOAL := all
 all: build/elod build/elo $(if $(QT_LIBS),build/elo-window build/elo-media)
 build/window.moc: src/window.cpp
@@ -146,5 +150,6 @@ install: all
 	install -Dm644 LICENSE $(SHARE)/licenses/elo/LICENSE
 	install -Dm644 vendor/LICENCE.md $(SHARE)/licenses/elo/MONOCYPHER
 	if [ -f build/video/LICENSE.libvpx ]; then install -m644 build/video/LICENSE.libvpx build/video/LICENSE.libyuv $(SHARE)/licenses/elo/; fi
+	if [ -f build/rnnoise/COPYING ]; then install -Dm644 build/rnnoise/COPYING $(SHARE)/licenses/elo/LICENSE.rnnoise; fi
 	if [ -f build/media/LICENSE.ffmpeg ]; then install -m644 build/media/LICENSE.ffmpeg build/media/LICENSE.dav1d $(SHARE)/licenses/elo/; fi
 .PHONY: install

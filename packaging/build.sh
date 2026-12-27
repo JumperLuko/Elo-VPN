@@ -49,7 +49,7 @@ if [ "${WINDOWS:-1}" = 1 ]; then packaging/audio.sh windows; else packaging/audi
 packaging/video.sh fetch
 packaging/media.sh fetch
 mkdir -p "$work/$name/build"
-cp build/miniaudio.h build/vpx.tar.gz build/ffmpeg.tar.xz build/dav1d.tar.xz "$work/$name/build/"
+cp build/miniaudio.h build/rnnoise.tar.gz build/vpx.tar.gz build/ffmpeg.tar.xz build/dav1d.tar.xz "$work/$name/build/"
 # ---- Windows, at the same time as the rest
 if [ "${WINDOWS:-1}" = 1 ]; then
   image=localhost/elo-build-win:$(cat packaging/windows/{Containerfile,qt.sh} | sha256sum | cut -c1-12)
@@ -117,7 +117,7 @@ P
 
 # ---- deb
 d=$work/deb; cp -a "$stage" "$d"; mkdir -p "$d/DEBIAN" "$d/usr/share/doc/elo-vpn"
-{ cat LICENSE; echo; echo "vendor/monocypher (the cryptography library):"; echo; cat vendor/LICENCE.md; echo; echo "libvpx (the VP9 codec):"; echo; cat "$work/$name/build/video/LICENSE.libvpx"; echo; echo "libyuv:"; echo; cat "$work/$name/build/video/LICENSE.libyuv"; echo; echo "FFmpeg (opens the pictures and videos of the chat, inside elo-media; built by packaging/media.sh):"; echo; cat "$work/$name/build/media/LICENSE.ffmpeg"; echo; echo "dav1d (AV1, inside elo-media):"; echo; cat "$work/$name/build/media/LICENSE.dav1d"; } > "$d/usr/share/doc/elo-vpn/copyright"
+{ cat LICENSE; echo; echo "vendor/monocypher (the cryptography library):"; echo; cat vendor/LICENCE.md; echo; echo "libvpx (the VP9 codec):"; echo; cat "$work/$name/build/video/LICENSE.libvpx"; echo; echo "RNNoise (takes the noise out of the microphone):"; echo; cat "$work/$name/build/rnnoise/COPYING"; echo; echo "libyuv:"; echo; cat "$work/$name/build/video/LICENSE.libyuv"; echo; echo "FFmpeg (opens the pictures and videos of the chat, inside elo-media; built by packaging/media.sh):"; echo; cat "$work/$name/build/media/LICENSE.ffmpeg"; echo; echo "dav1d (AV1, inside elo-media):"; echo; cat "$work/$name/build/media/LICENSE.dav1d"; } > "$d/usr/share/doc/elo-vpn/copyright"
 rm -r "$d/usr/share/licenses"
 cat > "$d/DEBIAN/control" <<P
 Package: elo-vpn

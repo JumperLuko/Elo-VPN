@@ -176,7 +176,8 @@ Open a friend's chat and click the phone beside their name. Both computers need 
 
 - Use the microphone and speaker buttons to mute either side. Under audio settings, choose input and output devices, adjust the volume or enable **Hold to talk**. Hold the button in the chat while speaking.
 - Closing the chat and main window keeps the call running. Click the tray icon, then **Return to call** to bring back the controls. Click **Hang up** or quit Elo to end it. Disconnecting the VPN or losing the connection for 15 seconds also ends the call.
-- Use headphones to prevent echo. Elo does no echo cancellation, noise suppression or recording. One call at a time. For more people, see [Groups](#groups).
+- **Reduce the noise around me**, also in the audio settings, takes the sound of a fan, of the street or of an air conditioner out of your microphone. It is off by default, and uses about 1% of one processor core during the call. Your friends do not need a new version.
+- Use headphones to prevent echo. Elo does no echo cancellation or recording. One call at a time. For more people, see [Groups](#groups).
 
 Voice uses mono Opus at a target of 24 kbit/s in 20 ms frames. It uses the same direct WireGuard tunnel as chat, with no extra listening port. Audio devices run only during a call. Windows uses WASAPI. On Linux use PipeWire with the PulseAudio service or PulseAudio itself.
 
@@ -453,7 +454,7 @@ On Windows, `Get-FileHash` in PowerShell shows the SHA256 of the installer, to c
 
 ## Build and test
 
-You need a C and C++ compiler, `make`, `pkg-config`, `curl`, `sha256sum`, `nasm`, `perl`, `meson`, `ninja`, and the development files of Qt 6 (Widgets and DBus), libopus, libpipewire and zlib. The first build downloads a pinned [miniaudio](https://github.com/mackron/miniaudio) header (MIT No Attribution) for device I/O and the source of [libvpx](https://www.webmproject.org), the VP9 codec, which becomes part of the window. It also builds the parts of [FFmpeg](https://ffmpeg.org) that read files, and [dav1d](https://code.videolan.org/videolan/dav1d), for `elo-media`. Windows also builds [Opus](https://opus-codec.org/) from a checksum-verified source archive.
+You need a C and C++ compiler, `make`, `pkg-config`, `curl`, `sha256sum`, `nasm`, `perl`, `meson`, `ninja`, and the development files of Qt 6 (Widgets and DBus), libopus, libpipewire and zlib. The first build downloads a pinned [miniaudio](https://github.com/mackron/miniaudio) header (MIT No Attribution) for device I/O, the source of [RNNoise](https://github.com/xiph/rnnoise), which takes the noise out of the microphone, and the source of [libvpx](https://www.webmproject.org), the VP9 codec, which becomes part of the window. It also builds the parts of [FFmpeg](https://ffmpeg.org) that read files, and [dav1d](https://code.videolan.org/videolan/dav1d), for `elo-media`. Windows also builds [Opus](https://opus-codec.org/) from a checksum-verified source archive.
 
 ```sh
 make                 # service, tray icon and window
@@ -529,4 +530,4 @@ Found a problem? Open an issue on [GitHub](https://github.com/Kxinha/Elo-VPN/iss
 
 ## License
 
-[MIT](LICENSE). Monocypher has its [own license](vendor/LICENCE.md) (BSD 2 clause or CC0). The window contains libvpx and libyuv (BSD 3 clause). `elo-media` contains FFmpeg (LGPL 2.1 or later, without any part under the GPL) and dav1d (BSD 2 clause), both built from the unchanged source by [`packaging/media.sh`](packaging/media.sh). The video in the picture of the chat is the trailer of [Sintel](https://durian.blender.org), © Blender Foundation, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). The version for Windows also contains Qt (LGPL 3), Opus and Wintun; their terms are in `licenses.txt`, next to the program. The sounds are made from the [Versilian Community Sample Library](https://github.com/sgossner/VCSL) (CC0).
+[MIT](LICENSE). Monocypher has its [own license](vendor/LICENCE.md) (BSD 2 clause or CC0). The window contains libvpx, libyuv and RNNoise (BSD 3 clause). `elo-media` contains FFmpeg (LGPL 2.1 or later, without any part under the GPL) and dav1d (BSD 2 clause), both built from the unchanged source by [`packaging/media.sh`](packaging/media.sh). The video in the picture of the chat is the trailer of [Sintel](https://durian.blender.org), © Blender Foundation, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). The version for Windows also contains Qt (LGPL 3), Opus and Wintun; their terms are in `licenses.txt`, next to the program. The sounds are made from the [Versilian Community Sample Library](https://github.com/sgossner/VCSL) (CC0).

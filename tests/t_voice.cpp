@@ -66,6 +66,23 @@ static int run(QApplication &app, char **argv)
         return loud > 100;
     };
     check("Opus over the tunnel", speaks(x, y) && speaks(y, x));
+    auto hiss = [&] { // how much of the noise of a fan gets to the other side
+        int64_t sum = 0;
+        for (int j = 0; j < 70; j++) {
+            for (int16_t &v : out) v = int16_t(QRandomGenerator::global()->bounded(-3000, 3000));
+            x->audio->capture(out, n);
+            QTest::qWait(20);
+            y->audio->play(out, n);
+            if (j >= 40) for (int16_t v : out) sum += std::abs(int(v));
+        }
+        return sum;
+    };
+    int64_t with = hiss();
+    check("noise reduction is off from the start", !x->quiet && with > 1000000);
+    x->setQuiet(true);
+    int64_t without = hiss();
+    check("on, the noise stays here", without < with / 5);
+    x->setQuiet(false);
     two->bar->speaker->click();
     check("mute output", !speaks(x, y));
     two->bar->speaker->click();

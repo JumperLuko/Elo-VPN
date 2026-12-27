@@ -93,6 +93,9 @@ public:
         auto *push = new QCheckBox(T("Hold button to talk", "Segurar botão para falar"));
         push->setChecked(v->push), box->addWidget(push);
         connect(push, &QCheckBox::toggled, v, &VoiceCall::setPush);
+        auto *quiet = new QCheckBox(T("Reduce the noise around me", "Reduzir o ruído em volta"));
+        quiet->setChecked(v->quiet), box->addWidget(quiet);
+        connect(quiet, &QCheckBox::toggled, v, &VoiceCall::setQuiet);
         box->addWidget(label(T("Use headphones to prevent echo.", "Use fones de ouvido para evitar eco."), look::soft, .91));
         auto *done = button(T("Done", "Pronto"), true);
         box->addWidget(done);
