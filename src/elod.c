@@ -145,7 +145,7 @@ struct ask {
     int64_t next;
 };
 struct net {
-    int used, state, mine, n, rn, nask;
+    int used, state, mine, n, rn, nask, mute; /* mute: no notices of what happens in it */
     uint8_t npub[32], nsec[64], secret[16], owner[32], id[8];
     uint32_t ver;
     char name[NAME_MAX_LEN + 1];
@@ -362,6 +362,7 @@ static int save_state(void)
         fprintf(f, "net %d ", t->state);
         hex(f, t->npub, 32), hex(f, t->secret, 16), hex(f, t->owner, 32), hex(f, t->nsec, t->mine ? 64 : 0);
         fprintf(f, "%s\n", t->name);
+        if (t->mute) fputs("mute\n", f);
         if (t->state == N_JOIN && t->tagged) fputs("guest ", f), hex(f, t->tag, 32), fputs("\n", f);
         if (t->rn) fputs("roster ", f), hex(f, t->ros, t->rn), fputs("\n", f);
     }
@@ -374,7 +375,7 @@ static int save_state(void)
     }
     return 0;
 }
-static void load_net(const char *l), load_guest(const char *l), load_roster(const char *l), load_card(const char *l), peers_sync(void);
+static void load_net(const char *l), load_mute(void), load_guest(const char *l), load_roster(const char *l), load_card(const char *l), peers_sync(void);
 static void load_state(void)
 {
     char *l = 0;
@@ -407,6 +408,7 @@ static void load_state(void)
             if (sscanf(l + 10, "%d %d", &lo, &hi) == 2 && lo > 0 && hi >= lo && hi < 65536)
                 rule_add((struct rule){l[6] == 't' ? R_TCP : R_UDP, (uint16_t)lo, (uint16_t)hi});
         } else if (!strncmp(l, "net ", 4) && have) load_net(l + 4);
+        else if (!strcmp(l, "mute")) load_mute();
         else if (!strncmp(l, "guest ", 6)) load_guest(l + 6);
         else if (!strncmp(l, "roster ", 7)) load_roster(l + 7);
         else if (!strncmp(l, "card ", 5)) load_card(l + 5);
@@ -2169,6 +2171,7 @@ static void load_net(const char *l)
     t->used = 1, t->since = now, t->faces = 8 * PHOTO_PARTS;
     net_ids(t);
 }
+static void load_mute(void) { if (loaded) loaded->mute = 1; }
 static void load_guest(const char *l)
 {
     if (loaded && loaded->used && unhex(&l, loaded->tag, 32) == 32) loaded->tagged = 1;
@@ -2307,11 +2310,21 @@ static void echo(struct peer *p)
  * up, and none for a friend that only lost the way for a moment. */
 enum { ONLINE_QUIET = 60000, ONLINE_BACK = 120000, ONLINE_GATHER = 1500 };
 static int64_t quiet_until, online_at;
+/* only when every network with that friend is */
+static int muted(const struct peer *p)
+{
+    int all = 0;
+    for (int i = 0; i < MAX_NETS; i++) if (nets[i].used && nets[i].state == N_MEMBER && member(&nets[i], p->card.pub) >= 0) {
+        if (!nets[i].mute) return 0;
+        all = 1;
+    }
+    return all;
+}
 static void friend_up(struct peer *p)
 {
     int back = p->seen_up && now - p->seen_up < ONLINE_BACK;
     p->seen_up = now;
-    if (back || now < quiet_until) return;
+    if (back || now < quiet_until || muted(p)) return;
     p->news = 1;
     if (!online_at) online_at = now + ONLINE_GATHER;
 }
@@ -2338,7 +2351,7 @@ static int64_t online_tick(void)
     }
     if (!n) return later;
     if (n > 3) snprintf(names + at, sizeof names - (size_t)at, "…");
-    for (int i = 0; n == 1 && !t && i < MAX_NETS; i++) if (nets[i].used && nets[i].state == N_MEMBER && member(&nets[i], one->card.pub) >= 0) t = &nets[i];
+    for (int i = 0; n == 1 && !t && i < MAX_NETS; i++) if (nets[i].used && nets[i].state == N_MEMBER && !nets[i].mute && member(&nets[i], one->card.pub) >= 0) t = &nets[i];
     snprintf(l, sizeof l, "online %d %d %02x%02x%02x%02x\t%s\t%s\n", tell_online, n, one->id[0], one->id[1], one->id[2], one->id[3], names, t ? t->name : "");
     clients_event(l);
     return later;
@@ -2796,7 +2809,7 @@ static char *status(void)
         for (int k = 0; k < 4; k++) ADD("%02x", t->id[k]);
         ADD("\",\"name\":\"");
         jstr(b, cap, &n, t->name);
-        ADD("\",\"mine\":%s,\"state\":\"%s\",\"code\":\"%s\"", t->mine ? "true" : "false",
+        ADD("\",\"mine\":%s,\"mute\":%s,\"state\":\"%s\",\"code\":\"%s\"", t->mine ? "true" : "false", t->mute ? "true" : "false",
             t->state == N_JOIN ? "joining" : t->state == N_OUT ? "out" : "member", code);
         ADD(",\"heard\":%s,\"asked\":%lld,\"members\":[", t->heard ? "true" : "false", t->state == N_JOIN ? (long long)(now - t->since) / 1000 : 0LL);
         for (int k = 0, f = 1; k < (t->state == N_JOIN ? 1 : t->n); k++) {
@@ -3102,6 +3115,11 @@ static void command(struct client *c, char *l)
         err = net_create(arg);
     } else if (!strcmp(l, "paste")) {
         err = paste(arg);
+    } else if (!strcmp(l, "mute")) { /* NET 1, or NET 0 to hear of it again */
+        struct net *t = net_by_id(arg);
+        char *on = strchr(arg, ' ');
+        if (!t || !on || (on[1] != '0' && on[1] != '1')) err = "unknown";
+        else t->mute = on[1] == '1', save_state();
     } else if (!strcmp(l, "leave") || !strcmp(l, "invite") || !strcmp(l, "reinvite") || !strcmp(l, "rename") || !strcmp(l, "kick") ||
                !strcmp(l, "admit") || !strcmp(l, "refuse")) {
         struct net *t = net_by_id(arg);
@@ -3483,7 +3501,7 @@ int main(int argc, char **argv)
         else {
             fprintf(stderr, "usage: elod [--stay] [-v]           run the service\n"
                             "       elod status | on | off | name TEXT | open 0|1 | lan 0|1 | create NAME | paste CODE\n"
-                            "            leave NET | rename NET NAME | invite NET CODE | reinvite NET | kick NET ID | admit NET ID | refuse NET ID\n"
+                            "            leave NET | mute NET 0|1 | rename NET NAME | invite NET CODE | reinvite NET | kick NET ID | admit NET ID | refuse NET ID\n"
                             "            allow 25565 | allow tcp/80,8000-8010 | deny udp/7777 | carry 1 | retry | watch | quit\n"
                             "            ping NAME, or an address or id | say WHO TEXT\n"
                             "            verify SHA256SUMS SHA256SUMS.sig\n");

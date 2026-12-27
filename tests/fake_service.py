@@ -9,11 +9,11 @@ P = lambda i, n, ip, up=False, hint='', via='', ms=-1, **k: dict(id=i, name=n, i
 S = dict(version='0.1.0', on=True, ready=True, error='', name='Alice', ip='10.66.83.17', ip6='fd66:e10::7c1e:90ab',
          v4=True, v6=True, udp=True, nat='easy', map='UPnP', pin=False, port=24601, open=False, lan=True, carry=True, carrying=0, tell=dict(online=True, joined=True), code='elo-' + 'at45c2g6flwzqjsrnmr62yg7fn6ab4mn2yrqiw7uqwpn52pw6ott5epoab5q', allow=['both/25565', 'udp/16261-16262', 'tcp/8080'], peers=[], nets=[])
 CODE = 'elo-' + 'aebcq7xk2m5wz3nd' * 15
-N = lambda i, n, st='member', mine=False, members=(), asks=(), code='': dict(id=i, name=n, state=st, mine=mine, members=list(members), asks=list(asks), code=code)
+N = lambda i, n, st='member', mine=False, members=(), asks=(), code='', mute=False: dict(id=i, name=n, state=st, mine=mine, mute=mute, members=list(members), asks=list(asks), code=code)
 if kind == 'full':
     S['peers'] = [P('a1b2c3d4', 'Bob', '10.66.12.9', True, via='IPv6', ms=14), P('51b2c3d4', 'Carol', '10.66.140.77', True, via='IPv4', ms=31), P('01b2c3d4', 'Office laptop with a very long name', '10.66.3.4', True, via='bridge', ms=52),
                   P('91b2c3d4', 'Dave', '10.66.3.5', hint='connecting'), P('e1b2c3d4', 'Erin', '10.66.3.6', hint='waiting'), P('71b2c3d4', 'João', '10.66.3.7', hint='both_hard')]
-    S['nets'] = [N('n1', 'Friday night', mine=True, members=['a1b2c3d4', '51b2c3d4', '91b2c3d4'], asks=[dict(id='x', name='Grace', photo='')]), N('n2', 'Minecraft at Erin', members=['e1b2c3d4', '01b2c3d4', '71b2c3d4']),
+    S['nets'] = [N('n1', 'Friday night', mine=True, members=['a1b2c3d4', '51b2c3d4', '91b2c3d4'], asks=[dict(id='x', name='Grace', photo='')]), N('n2', 'Minecraft at Erin', mute=True, members=['e1b2c3d4', '01b2c3d4', '71b2c3d4']),
                  N('n3', 'Studio', 'joining', members=['e1b2c3d4'], code=CODE[:200]) | dict(heard=kind2 == 'heard', asked=0 if kind2 == 'fresh' else 60)]
 if kind == 'off': S.update(on=False, ready=False, peers=[P('a1b2c3d4', 'Bob', '10.66.12.9', hint='starting')], nets=[N('n1', 'Friday night', mine=True, members=['a1b2c3d4'])])
 if kind == 'error': S.update(on=False, ready=False, error='WireGuard: Operation not supported')

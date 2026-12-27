@@ -573,6 +573,16 @@ public:
 
 enum { Kind = Qt::UserRole, Data }; // of each line of the list
 enum { KNet, KPeer, KAsk, KNote };
+// a bell with a line through it: this network gives no notices
+static void draw_silence(QPainter *g, QPointF c)
+{
+    g->save(), g->translate(c), g->setBrush(Qt::NoBrush);
+    g->setPen(QPen(look::faint, 1.3, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    QPainterPath p({-5, 3});
+    p.lineTo(5, 3), p.quadTo(3.6, 1.4, 3.6, -1), p.arcTo(QRectF(-3.6, -4.8, 7.2, 7.2), 0, 180), p.quadTo(-3.6, 1.4, -5, 3);
+    g->drawPath(p), g->drawLine(QPointF(-1.2, 5.4), QPointF(1.2, 5.4)), g->drawLine(QPointF(-5.5, -5.5), QPointF(5.5, 5.5));
+    g->restore();
+}
 
 // The chat of a friend; with news, how many.
 static void draw_chat(QPainter *g, const QPointF &c, const QColor &ink, int news, const QFont &f)
@@ -673,6 +683,7 @@ public:
                 right -= 2 * Spot;
             }
             put(QRect(right - nw, r.top(), nw + 1, r.height()), small, look::faint, n);
+            if (d["mute"].toBool()) draw_silence(g, QPointF(right - nw - 15, r.center().y() + .5)), right -= 22;
             put(QRect(r.left() + 34, r.top(), right - nw - 10 - r.left() - 34, r.height()), bold, look::text, d["name"].toString());
         } else if (k == KPeer) {
             bool up = d["up"].toBool();
@@ -2111,6 +2122,11 @@ public:
             if (Lines::gathers(d)) {
                 act(T("Group chat…", "Conversa do grupo…"), [=, this] { chats->show(id); });
                 if (!chats->voice->busy() && d["group"].toObject()["can"].toInt()) act(Lines::calls(d) ? T("Join the call", "Entrar na chamada") : T("Call the group", "Ligar para o grupo"), [=, this] { chats->show(id), chats->voice->join(id); });
+                m.addSeparator();
+            }
+            if (d["state"] == "member") {
+                bool mute = d["mute"].toBool();
+                act(mute ? T("Turn on notices", "Ligar avisos") : T("Turn off notices", "Desligar avisos"), [=, this] { order("mute " + id + (mute ? " 0" : " 1")); });
                 m.addSeparator();
             }
             if (d["mine"].toBool()) {

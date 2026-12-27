@@ -660,6 +660,25 @@ def part_online():
     join('c'); meet('abc', 20); hear(4); i = pr('a', 'Cid')['id']; result('one that comes later is announced', got == [f'online 1 1 {i}\tCid\tSexta à noite'], str(got))
     elo('c', 'off'); until(lambda: not pr('a', 'Cid')['up']); elo('c', 'on'); until(lambda: pr('a', 'Cid')['up']); hear(3); result('not again when it was only gone for a moment', len(got) == 1, str(got))
 
+def part_muted():
+    # Bob wants no notices of this network. Cid does.
+    three(); join('b'); meet('ab', 15); join('c'); meet('abc', 20); W = {s: Win(s) for s in 'abc'}; n = net('a')['id']; tray = {}
+    g = lambda w: next(x for x in w.now['nets'] if x['id'] == n)
+    for w in W.values(): w.until(lambda w: g(w)['group']['can'] == 2, 8)
+    for s in 'bc': tray[s] = socket.socket(socket.AF_UNIX); tray[s].connect(f'{T}/{s}.sock'); tray[s].sendall(b'tray\n')
+    def heard(s, t=1.5):
+        out, end = '', time.time() + t; tray[s].settimeout(.2)
+        while time.time() < end:
+            try: out += tray[s].recv(9999).decode()
+            except OSError: pass
+        return out
+    heard('b', .3), heard('c', .3)
+    result('turned off', W['b'].ask(f'mute {n} 1') == 'ok' and W['b'].until(lambda w: g(w)['mute']) and not g(W['a'])['mute'])
+    W['a'].ask(f'gsay {n} oi'); b, c = heard('b'), heard('c'); result('a message: no notice here, but it is there to read', 'msg ' not in b and 'msg ' in c and W['b'].until(lambda w: g(w)['unread'] == 1), repr(b))
+    W['a'].ask(f'gcall {n}'); b, c = heard('b'), heard('c'); result('a call does not ring here, and can be joined', 'ring ' not in b and 'ring ' in c and W['b'].until(lambda w: len(g(w)['group']['who']) == 1) and not g(W['b'])['group']['ring'], repr(b)); W['a'].ask('gleave')
+    i = st('b')['peers'][0]['id']; a = pr('b', 'Ana')['id']; elo('a', 'say', next(p['id'] for p in st('a')['peers'] if p['name'] == 'Bob'), 'só para você'); result('what a friend writes only to me still comes', f'msg {a}' in heard('b'))
+    elo('b', 'quit'); time.sleep(.6); start('b', keep=True); meet('ab', 15); result('also after a restart', net('b')['mute'])
+    result('and on again', elo('b', 'mute', n, '0') == 'ok\n' and not net('b')['mute']); result('bad orders', elo('b', 'mute', n, ok=False) == 'err unknown\n' == elo('b', 'mute', 'ffffffff', '1', ok=False))
 def part_groups():
     # three windows, each in its own PC; the last one has 4 Mbit/s down
     three(); join('b'); meet('ab', 15); join('c'); meet('abc', 20); ns('rc', 'tc qdisc add dev lan root netem rate 4mbit delay 20ms limit 60')
