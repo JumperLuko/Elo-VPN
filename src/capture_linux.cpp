@@ -242,14 +242,40 @@ private:
         pw_stream_queue_buffer(stream, b);
     }
 };
-std::vector<QString> Capture::programs()
+class LinuxHearing : public Hearing {
+    std::unique_ptr<Listener> listener;
+    std::unique_ptr<ScreenSound> monitor;
+public:
+    bool hear(const QString &what, quintptr, QString *why) override
+    {
+        if (what.isEmpty()) return listener.reset(), monitor.reset(), true;
+        auto l = std::make_unique<Listener>();
+        l->out = &out, l->quiet = what == NoTalk, l->only = what == All || l->quiet ? std::string() : what.toStdString();
+        if (l->start()) return monitor.reset(), listener = std::move(l), true;
+        // the output of PulseAudio has everybody in it: better no sharing than the voices of others by surprise
+        if (what == NoTalk) {
+            if (why) *why = T("Leaving out the talk apps needs PipeWire for the sound. Choose another sound.", "Deixar de fora os apps de conversa precisa do PipeWire no som. Escolha outra opção de som.");
+            return false;
+        }
+        listener.reset();
+        if (monitor) return true;
+        monitor = std::make_unique<ScreenSound>();
+        monitor->raw = [this](const int16_t *pcm, unsigned n) { out(pcm, n); };
+        monitor->listen();
+        return true;
+    }
+};
+Hearing *Hearing::make() { return new LinuxHearing; }
+std::vector<Hearing::Program> Hearing::programs()
 {
     Listener l;
     l.out = nullptr; // only looks
     l.start();
     auto n = l.names();
     std::sort(n.begin(), n.end(), [](const QString &a, const QString &b) { return a.localeAwareCompare(b) < 0; });
-    return n;
+    std::vector<Program> all;
+    for (const QString &p : n) all.push_back({p, p});
+    return all;
 }
 std::vector<Capture::Target> Capture::targets() { return {}; }
 
@@ -267,8 +293,15 @@ class LinuxCapture : public QObject, public Capture {
     pw_stream *stream = nullptr;
     spa_hook hook{};
     spa_video_info_raw format{};
-    std::unique_ptr<Listener> listener;
-    std::unique_ptr<ScreenSound> monitor;
+    std::atomic<int> rate{30};
+    // The portal of wlroots ends when the speed changes in the middle, and of
+    // others it is not known. There as many come as the screen has, from the
+    // start, and what is too much is left where it is.
+    bool fixed = false;
+    enum { Top = 120 };
+    pw_buffer *held = nullptr; // the newest one, until its time comes
+    spa_source *alarm = nullptr;
+    qint64 due = 0;
 public:
     ~LinuxCapture() override
     {
@@ -277,17 +310,27 @@ public:
         if (core) pw_core_disconnect(core);
         if (context) pw_context_destroy(context);
         if (loop) pw_thread_loop_destroy(loop);
-        listener.reset(), monitor.reset();
         if (!request.isEmpty()) bus.asyncCall(QDBusMessage::createMethodCall(PORTAL, request, "org.freedesktop.portal.Request", "Close"));
         if (!session.isEmpty()) bus.asyncCall(QDBusMessage::createMethodCall(PORTAL, session, "org.freedesktop.portal.Session", "Close"));
     }
     void start(const Want &w) override
     {
-        want = w;
+        want = w, rate = w.fps;
         // so that the question says who is asking; Qt does it only since 6.10, and older portals do not know it
         QDBusMessage m = QDBusMessage::createMethodCall(PORTAL, "/org/freedesktop/portal/desktop", "org.freedesktop.host.portal.Registry", "Register");
         m << QGuiApplication::desktopFileName() << QVariantMap(), bus.send(m);
         next();
+    }
+    void speed(int fps) override
+    {
+        rate = fps;
+        if (!stream || fixed) return;
+        pw_thread_loop_lock(loop);
+        uint8_t b[2048];
+        spa_pod_builder pod = SPA_POD_BUILDER_INIT(b, sizeof b);
+        const spa_pod *params[] = {offer(pod)};
+        pw_stream_update_params(stream, params, 1);
+        pw_thread_loop_unlock(loop);
     }
 private:
     void fail(const QString &why) { if (!told) told = true, QMetaObject::invokeMethod(this, [this, why] { if (failed) failed(why); }, Qt::QueuedConnection); }
@@ -357,24 +400,27 @@ private slots:
         m << QVariant::fromValue(QDBusObjectPath(session)) << QVariantMap();
         QDBusReply<QDBusUnixFileDescriptor> fd = bus.call(m, QDBus::Block, 5000);
         if (!fd.isValid() || !fd.value().isValid() || !connect_to(fcntl(fd.value().fileDescriptor(), F_DUPFD_CLOEXEC, 5), node)) return fail(T("PipeWire did not hand over the picture.", "O PipeWire não entregou a imagem."));
-        if (!want.sound.isEmpty() && sound) {
-            listener = std::make_unique<Listener>();
-            listener->out = &sound, listener->quiet = want.sound == NoTalk, listener->only = want.sound == "*" || listener->quiet ? std::string() : want.sound.toStdString();
-            if (!listener->start()) {
-                // the output of PulseAudio has everybody in it: better no sharing than the voices of others by surprise
-                if (want.sound == NoTalk) return fail(T("Leaving out the talk apps needs PipeWire for the sound. Choose another sound.", "Deixar de fora os apps de conversa precisa do PipeWire no som. Escolha outra opção de som."));
-                listener.reset(), monitor = std::make_unique<ScreenSound>();
-                hear_output();
-            }
-        }
         if (ready) ready(is_window);
     }
 private:
-    void hear_output(); // below, since it needs the inside of ScreenSound
+    // what this side can take: any size, and as many pictures a second as were asked for
+    const spa_pod *offer(spa_pod_builder &pod) const
+    {
+        spa_rectangle size = SPA_RECTANGLE(1920, 1080), least = SPA_RECTANGLE(1, 1), most = SPA_RECTANGLE(16384, 16384);
+        spa_fraction any = SPA_FRACTION(0, 1), fast = SPA_FRACTION(uint32_t(fixed ? +Top : rate.load()), 1), slow = SPA_FRACTION(1, 1);
+        return static_cast<spa_pod *>(spa_pod_builder_add_object(&pod, SPA_TYPE_OBJECT_Format, SPA_PARAM_EnumFormat,
+            SPA_FORMAT_mediaType, SPA_POD_Id(SPA_MEDIA_TYPE_video), SPA_FORMAT_mediaSubtype, SPA_POD_Id(SPA_MEDIA_SUBTYPE_raw),
+            SPA_FORMAT_VIDEO_format, SPA_POD_CHOICE_ENUM_Id(5, SPA_VIDEO_FORMAT_BGRx, SPA_VIDEO_FORMAT_BGRx, SPA_VIDEO_FORMAT_BGRA, SPA_VIDEO_FORMAT_RGBx, SPA_VIDEO_FORMAT_RGBA),
+            SPA_FORMAT_VIDEO_size, SPA_POD_CHOICE_RANGE_Rectangle(&size, &least, &most),
+            SPA_FORMAT_VIDEO_framerate, SPA_POD_Fraction(&any),
+            SPA_FORMAT_VIDEO_maxFramerate, SPA_POD_CHOICE_RANGE_Fraction(&fast, &slow, &fast)));
+    }
     bool connect_to(int fd, uint32_t node)
     {
         pipewire();
         if (fd < 0) return false;
+        const QString desk = qEnvironmentVariable("XDG_CURRENT_DESKTOP");
+        fixed = !(desk.contains("KDE") || desk.contains("GNOME")) || bus.interface()->isServiceRegistered("org.freedesktop.impl.portal.desktop.wlr").value();
         if (!(loop = pw_thread_loop_new("elo-screen", nullptr)) || !(context = pw_context_new(pw_thread_loop_get_loop(loop), nullptr, 0))) return ::close(fd), false;
         if (!(core = pw_context_connect_fd(context, fd, nullptr, 0))) return false; // it closes the descriptor itself
         static const pw_stream_events events = [] { pw_stream_events e{}; e.version = PW_VERSION_STREAM_EVENTS;
@@ -382,20 +428,15 @@ private:
                 if (now == PW_STREAM_STATE_ERROR || (now == PW_STREAM_STATE_UNCONNECTED && old > PW_STREAM_STATE_CONNECTING)) static_cast<LinuxCapture *>(d)->end();
             };
             e.param_changed = [](void *d, uint32_t id, const spa_pod *p) { static_cast<LinuxCapture *>(d)->agreed(id, p); };
-            e.process = [](void *d) { static_cast<LinuxCapture *>(d)->picture(); }; return e; }();
+            e.remove_buffer = [](void *d, pw_buffer *b) { auto *c = static_cast<LinuxCapture *>(d); if (c->held == b) c->held = nullptr; };
+            e.process = [](void *d) { static_cast<LinuxCapture *>(d)->came(); }; return e; }();
         stream = pw_stream_new(core, "Elo screen", pw_properties_new(PW_KEY_MEDIA_TYPE, "Video", PW_KEY_MEDIA_CATEGORY, "Capture", PW_KEY_MEDIA_ROLE, "Screen", nullptr));
         if (!stream) return false;
         pw_stream_add_listener(stream, &hook, &events, this);
+        if (fixed) alarm = pw_loop_add_timer(pw_thread_loop_get_loop(loop), [](void *d, uint64_t) { static_cast<LinuxCapture *>(d)->picture(); }, this);
         uint8_t b[2048];
         spa_pod_builder pod = SPA_POD_BUILDER_INIT(b, sizeof b);
-        spa_rectangle size = SPA_RECTANGLE(1920, 1080), least = SPA_RECTANGLE(1, 1), most = SPA_RECTANGLE(16384, 16384);
-        spa_fraction any = SPA_FRACTION(0, 1), fast = SPA_FRACTION(uint32_t(want.fps), 1), slow = SPA_FRACTION(1, 1);
-        const spa_pod *params[] = {static_cast<spa_pod *>(spa_pod_builder_add_object(&pod, SPA_TYPE_OBJECT_Format, SPA_PARAM_EnumFormat,
-            SPA_FORMAT_mediaType, SPA_POD_Id(SPA_MEDIA_TYPE_video), SPA_FORMAT_mediaSubtype, SPA_POD_Id(SPA_MEDIA_SUBTYPE_raw),
-            SPA_FORMAT_VIDEO_format, SPA_POD_CHOICE_ENUM_Id(5, SPA_VIDEO_FORMAT_BGRx, SPA_VIDEO_FORMAT_BGRx, SPA_VIDEO_FORMAT_BGRA, SPA_VIDEO_FORMAT_RGBx, SPA_VIDEO_FORMAT_RGBA),
-            SPA_FORMAT_VIDEO_size, SPA_POD_CHOICE_RANGE_Rectangle(&size, &least, &most),
-            SPA_FORMAT_VIDEO_framerate, SPA_POD_Fraction(&any),
-            SPA_FORMAT_VIDEO_maxFramerate, SPA_POD_CHOICE_RANGE_Fraction(&fast, &slow, &fast)))};
+        const spa_pod *params[] = {offer(pod)};
         return !pw_stream_connect(stream, PW_DIRECTION_INPUT, node, pw_stream_flags(PW_STREAM_FLAG_AUTOCONNECT | PW_STREAM_FLAG_MAP_BUFFERS), params, 1) && !pw_thread_loop_start(loop);
     }
     void agreed(uint32_t id, const spa_pod *p)
@@ -412,14 +453,26 @@ private:
             static_cast<spa_pod *>(spa_pod_builder_add_object(&pod, SPA_TYPE_OBJECT_ParamMeta, SPA_PARAM_Meta, SPA_PARAM_META_type, SPA_POD_Id(MetaTurn), SPA_PARAM_META_size, SPA_POD_Int(sizeof(uint32_t))))};
         pw_stream_update_params(stream, params, 4);
     }
+    static qint64 now() { timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1000000000ll + t.tv_nsec; }
+    // a little more than asked for, so that a screen of about that speed loses none
+    qint64 gap() const { return 900000000 / rate; }
+    void came()
+    {
+        while (pw_buffer *n = pw_stream_dequeue_buffer(stream)) { // the newest one
+            if (held) pw_stream_queue_buffer(stream, held);
+            held = n;
+        }
+        qint64 wait = due - now();
+        if (!alarm || wait < gap() / 4) return picture();
+        wait += gap() / 2; // the next one is newer. If none comes, this is how the screen stays
+        timespec t{time_t(wait / 1000000000), long(wait % 1000000000)};
+        pw_loop_update_timer(pw_thread_loop_get_loop(loop), alarm, &t, nullptr, false);
+    }
     void picture()
     {
-        pw_buffer *b = nullptr;
-        while (pw_buffer *n = pw_stream_dequeue_buffer(stream)) { // the newest one
-            if (b) pw_stream_queue_buffer(stream, b);
-            b = n;
-        }
+        pw_buffer *b = std::exchange(held, nullptr);
         if (!b) return;
+        due = qMax(due + gap(), now());
         const spa_data &d = b->buffer->datas[0];
         auto *head = static_cast<spa_meta_header *>(spa_buffer_find_meta_data(b->buffer, SPA_META_Header, sizeof(spa_meta_header)));
         auto *crop = static_cast<spa_meta_region *>(spa_buffer_find_meta_data(b->buffer, SPA_META_VideoCrop, sizeof(spa_meta_region)));
@@ -435,11 +488,6 @@ private:
         pw_stream_queue_buffer(stream, b);
     }
 };
-void LinuxCapture::hear_output()
-{
-    monitor->raw = [this](const int16_t *pcm, unsigned n) { sound(pcm, n); };
-    monitor->listen(0, false);
-}
 Capture *Capture::make() { return new LinuxCapture; }
 bool Capture::possible(QString *) { return true; } // the portal says it when there is none
 #include "capture_linux.moc"

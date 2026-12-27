@@ -5,7 +5,8 @@
 //                              A 20 ms of sound, H still here
 // and back one 'a' for every picture that was shown. Those answers tell how
 // far behind the friend is: the picture gets simpler, or some are left out,
-// before it gets late. Included by chat_ui.h.
+// before it gets late. From 0.16.0 on also 'p', out of sight there, so that a
+// group sends nothing until 'r'; older ones go on. Included by chat_ui.h.
 #ifdef Q_OS_WIN
 #include <ws2tcpip.h>
 #else
@@ -16,8 +17,16 @@
 #endif
 
 struct ScreenJob : Job {
-    int height = 1080, fps = 30;       // the most that goes out
+    // who shares. All of it can change while it goes on
+    std::atomic<int> height{1080}, fps{30}; // the most that goes out
+    std::shared_ptr<Capture> from;     // where the picture comes from
+    std::shared_ptr<Capture> source() { std::lock_guard<std::mutex> g(lock); return from; }
+    void shows(std::shared_ptr<Capture> c) { std::lock_guard<std::mutex> g(lock); from.swap(c); }
+    bool next(Capture::Frame &f, int ms) { auto c = source(); return c ? c->take(f, ms) : (QThread::msleep(3), false); }
     ScreenSound sound;
+    std::atomic<bool> away{false};     // who watches: it is out of sight there
+    std::atomic<bool> heard{false};    // some sound came
+    std::function<void()> first_sound; // and what to do then, in the thread of the interface
     std::atomic<int> kbit{0}, w{0}, h{0}, rate{0}; // what is going on, for the person
     // who watches: the newest picture, as large as its window
     std::mutex lock;
@@ -91,6 +100,9 @@ public:
     bool idle() { std::lock_guard<std::mutex> g(lock); return at >= large.size(); }
     void run(int fd, ScreenJob &j)
     {
+#ifdef Q_OS_WIN
+        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST); // the sound goes through here, also while a game takes the whole processor
+#endif
         while (!j.stop && !dead) {
             QByteArray out;
             {
@@ -125,6 +137,8 @@ public:
     int kbit, most;
     Pace(int height, int fps) { most = int(height * qint64(height) * 16 / 9 * fps / 1000 / 8) + 2000, most = qBound(3000, most, 40000), kbit = qMin(qMax(4000, most / 4), most); }
     void other(int k, int top) { std::lock_guard<std::mutex> g(lock); kbit = k, most = top, started = hold = 0, skipped = 0, worst = 0; } // a lighter picture from now on
+    // another size or speed. What was learned of the connection stays, unless the picture was what set the limit
+    void change(int height, int fps) { Pace n(height, fps); other(qMin(kbit > most * 9 / 10 ? qMax(kbit, n.kbit) : kbit, n.most), n.most); }
     void sent() { std::lock_guard<std::mutex> g(lock); flying.push_back(ticks()); }
     void answered()
     {
@@ -159,7 +173,7 @@ private:
     qint64 started = 0, hold = 0;
 };
 
-static Job::End send_screen(const std::shared_ptr<ScreenJob> &job, Capture &from, quint32 to, quint16 port)
+static Job::End send_screen(const std::shared_ptr<ScreenJob> &job, quint32 to, quint16 port)
 {
     ScreenJob &j = *job;
     Mirror mirror;
@@ -168,7 +182,8 @@ static Job::End send_screen(const std::shared_ptr<ScreenJob> &job, Capture &from
     quick(fd);
     if (!move_all(fd, j.token.data(), j.token.size(), true, j)) return hang_up(fd), Job::Broken;
     Outlet out;
-    Pace pace(qMin(j.height, 2160), j.fps);
+    int height = j.height, fps = j.fps;
+    Pace pace(qMin(height, 2160), fps);
     bool left = false; // the friend closed the window
     j.sound.send_to([&out](const uint8_t *b, int n) { out.sound(b, n); });
     std::thread writer([&] { out.run(fd, j); }), reader([&] {
@@ -183,16 +198,19 @@ static Job::End send_screen(const std::shared_ptr<ScreenJob> &job, Capture &from
     VideoEncoder enc;
     Capture::Frame frame;
     std::vector<uint8_t> bytes;
-    const double gap = 1000. / j.fps;
-    double due = 0;
+    double gap = 1000. / fps, due = 0;
     qint64 start = ticks(), judged = start, beat = start, moved = start, sum = 0;
     int polish = 0, count = 0;
     bool have = false, fresh = false, ok = true;
-    enc.goal(j.height, j.fps, pace.kbit);
+    enc.goal(height, fps, pace.kbit);
     while (!j.stop && !out.dead && ok) {
+        if (height != j.height || fps != j.fps) { // chosen meanwhile: the next one is a full picture
+            height = j.height, fps = j.fps, gap = 1000. / fps, due = 0;
+            pace.change(qMin(height, 2160), fps), enc.goal(height, fps, pace.kbit), fresh = have, polish = 0;
+        }
         qint64 now = ticks() - start;
         if (double(now) < due) { QThread::usleep(ulong(qMin(due - double(now), 8.) * 1000)); continue; }
-        if (from.take(frame, have && !fresh ? 40 : fresh ? 0 : 100)) have = fresh = true, polish = 0, moved = ticks(), mirror.show(job, frame.p);
+        if (j.next(frame, have && !fresh ? 40 : fresh ? 0 : 100)) have = fresh = true, polish = 0, moved = ticks(), mirror.show(job, frame.p);
         now = ticks();
         if (now - judged >= 500) {
             j.kbit = int(sum * 8 / (now - judged)), j.rate = int(count * 1000 / (now - judged));
@@ -234,11 +252,11 @@ class Seat {
 public:
     Outlet out;
     Pace pace;
-    std::atomic<bool> ready{false};
+    std::atomic<bool> ready{false}, away{false}; // away: out of sight there, it gets nothing
     bool lost = true;               // needs a full picture before anything else
     int lane = 0, falls = 0;
     qint64 at = 0, slow = 0, fine = 0;
-    Seat(ScreenJob &j, const Crowd::Ask &a, bool room) : pace(qMin(j.height, 2160), j.fps)
+    Seat(ScreenJob &j, const Crowd::Ask &a, bool room) : pace(qMin(j.height.load(), 2160), j.fps)
     {
         work = std::thread([this, &j, a, room] {
             int fd = reach(j, a.to, a.port);
@@ -253,7 +271,7 @@ public:
                     qint64 n = take(fd, b, sizeof b);
                     if (n < 0 && later()) continue;
                     if (n <= 0) out.dead = true; // closed the window
-                    for (qint64 i = 0; i < n; i++) if (b[i] == 'a') pace.answered();
+                    for (qint64 i = 0; i < n; i++) if (b[i] == 'a') pace.answered(); else if (b[i] == 'p' || b[i] == 'r') away = b[i] == 'p';
                 }
                 out.dead = true, writer.join();
             }
@@ -277,6 +295,11 @@ struct Lane {
         Pace p(qMin(height, 2160), fps);
         most = p.most, kbit = n ? 1200 : p.kbit, enc.goal(height, fps, kbit);
     }
+    void change(int h, int f)
+    {
+        Pace p(qMin(h, 2160), f);
+        height = h, fps = f, most = p.most, kbit = qMin(kbit, most), due = 0, polish = 0, enc.goal(height, fps, kbit);
+    }
     // true when it did something
     bool step(std::vector<std::unique_ptr<Seat>> &seats, const Capture::Frame &frame, qint64 now, qint64 still, bool &ok)
     {
@@ -284,6 +307,7 @@ struct Lane {
         int can = 0, wait = 0, all = 0;
         bool full = false;
         for (auto &s : seats) if (s->ready && s->lane == which) {
+            if (s->away) { s->lost = true, s->at = 0; continue; } // back with a full picture
             bool free = s->free();
             all++;
             if (s->lost) { if (free && now >= s->at) full = true; continue; }
@@ -296,16 +320,15 @@ struct Lane {
         if (!all || (!fresh && !again) || wait || (!can && !full)) return false;
         if (full) enc.restart();
         bool key;
-        ok = fresh ? enc.encode(frame.p, now, bytes, key) : enc.again(now, bytes, key);
+        // one that only starts now has nothing to do again
+        ok = fresh || !enc.width() ? enc.encode(frame.p, now, bytes, key) : enc.again(now, bytes, key);
         if (!ok) return true;
-        // a light one that only starts now has nothing to do again
-        if (again && bytes.empty() && !enc.width()) ok = enc.encode(frame.p, now, bytes, key);
         polish = fresh ? 0 : polish + 1, fresh = false;
         const double gap = 1000. / fps;
         due = qMax(due + gap, double(now) - gap);
         if (bytes.empty()) return true;
         sum += qint64(bytes.size()), count++;
-        for (auto &s : seats) if (s->ready && s->lane == which) {
+        for (auto &s : seats) if (s->ready && !s->away && s->lane == which) {
             if (s->lost ? !key || now < s->at || !s->out.idle() : !s->out.idle()) {
                 if (!s->lost) fell(*s, now); // became busy just now: it misses this one
                 continue;
@@ -339,13 +362,13 @@ private:
         if (!which && s.falls >= 2) s.lane = 1, s.falls = 0, s.at = now, s.pace.other(1200, Pace(720, 30).most);
     }
 };
-static Job::End send_crowd(const std::shared_ptr<ScreenJob> &job, Capture &from, Crowd &crowd)
+static Job::End send_crowd(const std::shared_ptr<ScreenJob> &job, Crowd &crowd)
 {
     ScreenJob &j = *job;
     Mirror mirror;
     std::mutex lock; // of the list, for the thread of the sound
     std::vector<std::unique_ptr<Seat>> seats;
-    j.sound.send_to([&](const uint8_t *b, int n) { std::lock_guard<std::mutex> g(lock); for (auto &s : seats) if (s->ready) s->out.sound(b, n); });
+    j.sound.send_to([&](const uint8_t *b, int n) { std::lock_guard<std::mutex> g(lock); for (auto &s : seats) if (s->ready && !s->away) s->out.sound(b, n); });
     Lane full(0, j.height, j.fps);
     std::unique_ptr<Lane> light;
     Capture::Frame frame;
@@ -365,9 +388,13 @@ static Job::End send_crowd(const std::shared_ptr<ScreenJob> &job, Capture &from,
             for (auto s = seats.begin(); s != seats.end();) if ((*s)->out.dead || (*s)->pace.oldest() > Silence) gone.push_back(std::move(*s)), s = seats.erase(s); else ++s;
         }
         gone.clear();
+        if (full.height != j.height || full.fps != j.fps) { // chosen meanwhile
+            full.change(j.height, j.fps), full.fresh = have, light.reset();
+            for (auto &s : seats) if (!s->lane) s->pace.change(qMin(full.height, 2160), full.fps);
+        }
         int ready = 0;
-        bool slow = false;
-        for (auto &s : seats) ready += s->ready, slow |= s->ready && s->lane;
+        bool slow = false, away = false;
+        for (auto &s : seats) if (s->ready) away |= s->away, ready += !s->away, slow |= s->lane && !s->away;
         crowd.watching = ready;
         if (slow && !light) light = std::make_unique<Lane>(1, j.height, j.fps);
         else if (!slow) light.reset();
@@ -375,19 +402,19 @@ static Job::End send_crowd(const std::shared_ptr<ScreenJob> &job, Capture &from,
         qint64 now = ticks() - start;
         double due = light ? qMin(full.due, light->due) : full.due;
         if (!ready || double(now) >= due) {
-            if (from.take(frame, ready ? 0 : 100)) {
+            if (j.next(frame, ready ? 0 : 100)) {
                 have = full.fresh = true, full.polish = 0, moved = ticks(), mirror.show(job, frame.p);
                 if (light) light->fresh = true, light->polish = 0;
             }
         }
-        if (!ready) { j.kbit = j.rate = 0, judged = ticks(), full.sum = full.count = 0; continue; }
         now = ticks();
+        if (now - beat > (away ? 250 : 1000)) { beat = now; for (auto &s : seats) if (s->ready) s->out.beat(); } // to each beat one who was away can say that it is back
+        if (!ready) { j.kbit = j.rate = 0, judged = now, full.sum = full.count = 0; continue; }
         if (now - judged >= 500) {
             full.judge(seats, now - judged, j);
             if (light) light->judge(seats, now - judged, j);
             judged = now;
         }
-        if (now - beat > 1000) { beat = now; for (auto &s : seats) if (s->ready) s->out.beat(); }
         bool did = have && full.step(seats, frame, now - start, now - moved, ok);
         if (have && ok && light) did |= light->step(seats, frame, ticks() - start, now - moved, ok);
         if (!did) QThread::usleep(1000);
@@ -413,6 +440,7 @@ static Job::End watch_screen(const std::shared_ptr<ScreenJob> &job, int door, qu
     qint64 sum = 0;
     QSize drawn;
     QImage spare; // the one before, to be painted over
+    bool away = false; // what the other side knows
     Job::End r = Job::Broken;
     auto draw = [&] {
         int w, h;
@@ -432,7 +460,10 @@ static Job::End watch_screen(const std::shared_ptr<ScreenJob> &job, int door, qu
         body.resize(int(n));
         if (n && !move_all(fd, body.data(), n, false, j, Silence)) break;
         j.done += n + 5, sum += n + 5;
-        if (*head == 'A') j.sound.receive(reinterpret_cast<const uint8_t *>(body.constData()), int(n));
+        if (*head == 'A') {
+            j.sound.receive(reinterpret_cast<const uint8_t *>(body.constData()), int(n));
+            if (!j.heard.exchange(true)) QMetaObject::invokeMethod(qApp, [w = std::weak_ptr<ScreenJob>(job)] { if (auto k = w.lock()) if (k->view && k->first_sound) k->first_sound(); }, Qt::QueuedConnection);
+        }
         else if (*head == 'v' || *head == 'V') {
             if (picture.size() + n > size_t(PictureMost)) break;
             picture.insert(picture.end(), body.constBegin(), body.constEnd());
@@ -440,11 +471,17 @@ static Job::End watch_screen(const std::shared_ptr<ScreenJob> &job, int door, qu
                 bool ok = dec.decode(picture.data(), picture.size());
                 picture.clear();
                 if (!ok) break;
-                draw(), shown++;
+                if (away) drawn = {};
+                else draw();
+                shown++;
                 char a = 'a';
                 if (!move_all(fd, &a, 1, true, j, Silence)) break;
             }
-        } else if (*head == 'H' && drawn != QSize(j.view_w, j.view_h)) draw(); // nothing moves there, but the window here changed
+        } else if (*head == 'H' && !away && drawn != QSize(j.view_w, j.view_h)) draw(); // nothing moves there, but the window here changed
+        if (away != j.away) {
+            char c = (away = !away) ? 'p' : 'r';
+            if (!move_all(fd, &c, 1, true, j, Silence)) break;
+        }
         if (qint64 t = second.elapsed(); t >= 1000) j.rate = int(shown * 1000 / t), j.kbit = int(sum * 8 / t), shown = 0, sum = 0, second.restart();
     }
     hang_up(fd);
@@ -479,30 +516,41 @@ public:
 
 static QString minutes(qint64 s) { return s < 3600 ? QString("%1:%2").arg(s / 60, 2, 10, QChar('0')).arg(s % 60, 2, 10, QChar('0')) : QString("%1:%2:%3").arg(s / 3600).arg(s / 60 % 60, 2, 10, QChar('0')).arg(s % 60, 2, 10, QChar('0')); }
 
-// What to show, how, and with which sound.
+// The list of sounds looks who plays each time that it opens.
+class Sounds : public Choice {
+public:
+    std::function<void()> look;
+    void showPopup() override { if (look) look(); Choice::showPopup(); }
+};
+// What to show, how, and with which sound. Also of what goes out already: then
+// the quality and the sound change with a click, without stopping it.
 class ShareDialog : public QDialog {
 public:
-    std::function<void(Capture::Want, int height)> go;
+    std::function<void(const Capture::Want &, int height, bool other)> go; // other: a screen or window that does not go out yet
     static constexpr int Heights[] = {720, 1080, 4320}, Speeds[] = {15, 30, 60, 120};
+    Capture::Want want;       // what goes out now
+    const bool live;
     Pick *size = new Pick({"720p", "1080p", T("Native", "Nativa")}), *speed = new Pick({"15 fps", "30 fps", "60 fps", "120 fps"});
     QLabel *use = label("", look::soft, .93);
-    QPushButton *yes = button("", true);
+    QPushButton *yes = button("", true), *no = button("");
 #ifdef Q_OS_WIN
     QListWidget *list = new QListWidget;
     std::vector<Capture::Target> all;
-    int kind = -1; // whether the list of sounds is the one of a window
 #endif
-    QComboBox *sound = new QComboBox;
+    Sounds *sound = new Sounds;
+    std::vector<Hearing::Program> programs;
+    int kind = -1;            // whether the list of sounds is the one of a window
     static QSettings &file() { static QSettings f("elo", "elo"); return f; }
-    ShareDialog(QWidget *p, const QString &who) : QDialog(p)
+    ShareDialog(QWidget *p, const QString &who, const Capture::Want *now = nullptr, int height = 0) : QDialog(p), want(now ? *now : Capture::Want()), live(now)
     {
-        setWindowTitle(T("Share screen", "Compartilhar tela"));
+        setWindowTitle(live ? T("Change what you share", "Trocar o que você mostra") : T("Share screen", "Compartilhar tela"));
         auto *v = new QVBoxLayout(this);
         v->setContentsMargins(18, 18, 18, 18), v->setSpacing(12);
-        v->addWidget(label(who.isEmpty() ? T("Whoever in the group clicks Watch sees it. It goes straight to each of them, encrypted, so each one uses upload.", "Vê quem do grupo clicar em Assistir. Vai direto para cada um, criptografado, então cada pessoa usa upload.")
+        v->addWidget(label(live ? T("It changes at once and goes on: nobody has to click Watch again.", "Muda na hora e continua: ninguém precisa clicar em Assistir de novo.")
+                         : who.isEmpty() ? T("Whoever in the group clicks Watch sees it. It goes straight to each of them, encrypted, so each one uses upload.", "Vê quem do grupo clicar em Assistir. Vai direto para cada um, criptografado, então cada pessoa usa upload.")
                                          : T("%1 sees it after accepting. Everything goes straight to that PC, encrypted.", "%1 vê depois de aceitar. Tudo vai direto para esse PC, criptografado.").arg(who), look::soft, .95));
 #ifdef Q_OS_WIN
-        list->setViewMode(QListView::IconMode), list->setIconSize({168, 95}), list->setGridSize({188, 132}), list->setResizeMode(QListView::Adjust), list->setMovement(QListView::Static), list->setUniformItemSizes(true), list->setWordWrap(false), list->setTextElideMode(Qt::ElideRight), list->setMinimumHeight(146);
+        list->setViewMode(QListView::IconMode), list->setIconSize({168, 95}), list->setGridSize({184, 132}), list->setResizeMode(QListView::Adjust), list->setMovement(QListView::Static), list->setUniformItemSizes(true), list->setWordWrap(false), list->setTextElideMode(Qt::ElideRight), list->setMinimumHeight(146);
         all = Capture::targets();
         for (const auto &t : all) {
             QPixmap m(168, 95);
@@ -514,89 +562,122 @@ public:
             }
             auto *i = new QListWidgetItem(QIcon(m), t.name, list);
             i->setToolTip(t.name);
+            if (live ? t.id == want.target : list->count() == 1) list->setCurrentItem(i);
         }
         connect(list, &QListWidget::itemSelectionChanged, this, &ShareDialog::fill);
         connect(list, &QListWidget::itemDoubleClicked, this, [this] { done_(); });
         v->addWidget(list, 1);
-        if (list->count()) list->setCurrentRow(0);
 #endif
         auto *c = new Card;
         c->in->addWidget(label(T("Picture", "Imagem"), look::text, 1, true)), c->in->addWidget(size), c->in->addWidget(speed), c->in->addWidget(use);
         c->in->addSpacing(4), v->addWidget(c);
-        size->g->button(qBound(0, file().value("screen/size", 1).toInt(), 2))->setChecked(true);
-        int fps = file().value("screen/fps", file().value("screen/speed", 0).toInt() ? 60 : 30).toInt(); // screen/speed is from before 0.11.0
+        int fps = live ? want.fps : file().value("screen/fps", file().value("screen/speed", 0).toInt() ? 60 : 30).toInt(); // screen/speed is from before 0.11.0
+        size->g->button(live ? qMax(0, int(std::find(std::begin(Heights), std::end(Heights), height) - Heights) % 3) : qBound(0, file().value("screen/size", 1).toInt(), 2))->setChecked(true);
         speed->g->button(qMax(0, int(std::find(std::begin(Speeds), std::end(Speeds), fps) - Speeds) % 4))->setChecked(true);
-        connect(speed->g, &QButtonGroup::idClicked, this, &ShareDialog::fill);
+        for (auto *g : {size->g, speed->g}) connect(g, &QButtonGroup::idClicked, this, [this] { fill(), at_once(); });
         c->in->addWidget(label(T("Sound", "Som"), look::text, 1, true)), c->in->addWidget(sound);
-        sound->setAccessibleName(T("Sound", "Som")), sound->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+        sound->setAccessibleName(T("Sound", "Som"));
+        sound->look = [this] { sounds(); };
 #ifdef Q_OS_WIN
         resize(620, fits(this, 617));
 #else
-        whole_pc();
-        for (const QString &n : Capture::programs()) sound->addItem(T("Only ", "Só ") + n, n);
-        c->in->addWidget(label(T("Your desktop now asks which screen or window to show.", "O seu ambiente vai perguntar qual tela ou janela mostrar."), look::soft, .93));
+        c->in->addWidget(label(live ? T("For another screen or window your desktop asks again which one.", "Para outra tela ou janela, o seu ambiente pergunta de novo qual é.")
+                                    : T("Your desktop now asks which screen or window to show.", "O seu ambiente vai perguntar qual tela ou janela mostrar."), look::soft, .93));
         resize(410, 10);
 #endif
-        connect(sound, &QComboBox::activated, this, [this] { remember(); });
+        connect(sound, &QComboBox::activated, this, [this] { remember(), at_once(); });
         auto *b = new QHBoxLayout;
-        auto *no = button(T("Cancel", "Cancelar"));
-        b->setSpacing(8), b->addWidget(no, 1), b->addWidget(yes, 1), v->addLayout(b);
+        no->setText(live ? T("Close", "Fechar") : T("Cancel", "Cancelar"));
+        b->setSpacing(8), b->addWidget(no, 1), b->addWidget(yes, live ? 2 : 1), v->addLayout(b);
         connect(no, &QPushButton::clicked, this, &QDialog::reject);
         connect(yes, &QPushButton::clicked, this, &ShareDialog::done_);
-        fill(), yes->setFocus();
+        fill(), (live ? no : yes)->setFocus();
     }
-    void whole_pc()
+    // the last choice, where it makes sense
+    QString usual() const
     {
-        sound->addItem(T("This PC, without the talk apps", "Este PC, sem os apps de conversa"), Capture::NoTalk);
-        sound->setItemData(0, T("Leaves out Discord, Vesktop, Fluxer, Element and others like them, so that nobody there hears their own voice. In a browser they cannot be told apart.",
-                                "Deixa de fora Discord, Vesktop, Fluxer, Element e parecidos, para ninguém lá ouvir a própria voz. No navegador não dá para separar."), Qt::ToolTipRole);
-        sound->addItem(T("The whole PC, without this call", "O PC inteiro, sem esta chamada"), "*"), sound->addItem(T("No sound", "Sem som"), QString());
-        sound->setCurrentIndex(!file().value("screen/sound", true).toBool() ? 2 : file().value("screen/talk", false).toBool() ? 1 : 0);
+        if (!file().value("screen/sound", true).toBool()) return {};
+        if (kind == 1) return Hearing::Window;
+        QString p = file().value("screen/program").toString();
+        if (std::any_of(programs.begin(), programs.end(), [&](const auto &x) { return x.key == p; })) return p;
+        return file().value("screen/talk", false).toBool() ? Hearing::All : Hearing::NoTalk;
+    }
+    // what can be heard now. The chosen one stays, also when that program is silent now
+    void sounds(bool again = true)
+    {
+        auto had = std::exchange(programs, Hearing::programs());
+        QString is = again ? sound->currentData().toString() : live ? want.sound : usual();
+        auto add = [this](const QString &text, const QString &key, const QString &tip = {}) { sound->addItem(text, key), sound->setItemData(sound->count() - 1, tip, Qt::ToolTipRole); };
+        sound->clear();
+        if (kind == 1) add(T("Only this program", "Só este programa"), Hearing::Window);
+        add(T("This PC, without the talk apps", "Este PC, sem os apps de conversa"), Hearing::NoTalk, T("Leaves out Discord, Vesktop, Fluxer, Element and others like them, so that nobody there hears their own voice. In a browser they cannot be told apart.",
+                "Deixa de fora Discord, Vesktop, Fluxer, Element e parecidos, para ninguém lá ouvir a própria voz. No navegador não dá para separar."));
+        add(T("The whole PC, without this call", "O PC inteiro, sem esta chamada"), Hearing::All
+#ifdef Q_OS_WIN
+            , T("Also the talk apps, but Windows may keep the voices of their calls to itself.", "Também os apps de conversa, mas o Windows pode não entregar as vozes das chamadas deles.")
+#endif
+        );
+        for (const auto &p : programs) add(T("Only %1", "Só %1").arg(p.name), p.key);
+        if (sound->findData(is) < 0 && !is.isEmpty() && is != Hearing::Window) {
+            auto x = std::find_if(had.begin(), had.end(), [&](const auto &p) { return p.key == is; });
+            if (x != had.end()) programs.push_back(*x);
+            add(T("Only %1", "Só %1").arg(x != had.end() ? x->name : is), is);
+        }
+        add(T("No sound", "Sem som"), QString());
+        sound->setCurrentIndex(qMax(0, sound->findData(is)));
     }
     void remember()
     {
         QString w = sound->currentData().toString();
         file().setValue("screen/sound", !w.isEmpty());
-        if (w == "*" || w == Capture::NoTalk) file().setValue("screen/talk", w == "*");
+        if (w == Hearing::Window || w.isEmpty()) return;
+        file().setValue("screen/program", w == Hearing::All || w == Hearing::NoTalk ? QString() : w);
+        if (w == Hearing::All || w == Hearing::NoTalk) file().setValue("screen/talk", w == Hearing::All);
     }
     void fill()
     {
         const QString uses[] = {T("Light, for texts and slides.", "Leve, para textos e apresentações."), T("Good for almost everything.", "Bom para quase tudo."), T("Smooth, for videos and games.", "Fluido, para vídeos e jogos."),
                                 T("For games, on a screen of 120 Hz or more.", "Para jogos, em tela de 120 Hz ou mais.")};
         use->setText(uses[speed->g->checkedId()]);
+        int w = want.window;
 #ifdef Q_OS_WIN
-        int at = list->currentRow();
-        yes->setText(T("Share", "Compartilhar")), yes->setEnabled(at >= 0 && !list->selectedItems().isEmpty());
-        int w = at >= 0 && all[size_t(at)].window;
-        if (w == kind) return;
-        kind = w, sound->clear();
-        if (!w) return whole_pc();
-        sound->addItem(T("Only this program", "Só este programa"), "window"), sound->addItem(T("No sound", "Sem som"), QString());
-        sound->setCurrentIndex(file().value("screen/sound", true).toBool() ? 0 : 1);
+        const Capture::Target *t = chosen();
+        yes->setText(live ? T("Show this one", "Mostrar esta") : T("Share", "Compartilhar")), yes->setEnabled(t && !(live && t->id == want.target));
+        if (!live) w = t && t->window;
 #else
-        yes->setText(T("Choose…", "Escolher…"));
+        yes->setText(live ? T("Another screen or window…", "Outra tela ou janela…") : T("Choose…", "Escolher…"));
 #endif
+        if (w != kind) kind = w, sounds(false);
     }
+#ifdef Q_OS_WIN
+    const Capture::Target *chosen() const { int at = list->currentRow(); return at >= 0 && !list->selectedItems().isEmpty() ? &all[size_t(at)] : nullptr; }
+#endif
     void showEvent(QShowEvent *) override
     {
 #ifndef Q_OS_WIN
         fit_to(this);
 #endif
     }
+    int asked() // what is chosen here, into want
+    {
+        want.fps = Speeds[speed->g->checkedId()], want.sound = sound->currentData().toString();
+        file().setValue("screen/size", size->g->checkedId()), file().setValue("screen/fps", want.fps);
+        return Heights[size->g->checkedId()];
+    }
+    void at_once() { if (live && go) { int height = asked(); go(want, height, false); } }
     void done_()
     {
-        Capture::Want w;
-        w.fps = Speeds[speed->g->checkedId()];
 #ifdef Q_OS_WIN
-        if (!yes->isEnabled()) return;
-        const auto &t = all[size_t(list->currentRow())];
-        w.target = t.id, w.window = t.window;
+        const Capture::Target *t = chosen();
+        if (!yes->isEnabled() || !t) return;
+        want.target = t->id, want.window = t->window;
+        if (live && !t->window && sound->currentData() == Hearing::Window) kind = 0, sounds(false), sound->setCurrentIndex(sound->findData(usual())); // of the program of a window, but this is none
 #endif
-        w.sound = sound->currentData().toString(), remember();
-        file().setValue("screen/size", size->g->checkedId()), file().setValue("screen/fps", w.fps);
+        int height = asked();
+        remember();
         auto f = go;
-        int height = Heights[size->g->checkedId()];
+        auto w = want;
         accept();
-        if (f) f(w, height);
+        if (f) f(w, height, true);
     }
 };

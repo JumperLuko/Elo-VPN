@@ -9,6 +9,7 @@ public:
     VoiceCall *voice;
     QString net;
     QStringList who; // the first one is me, when I am in it
+    bool away = false; // one screen has all the place
     QSet<QString> loud;
     QTimer look_;
     static constexpr int Side = 38, Step = 58;
@@ -33,7 +34,7 @@ public:
         QStringList names;
         for (const QString &w : now) names << called(w == "me" ? s->now : friend_of(s, w));
         who = now, setToolTip(names.join("\n")), setAccessibleName(T("In the call: ", "Na chamada: ") + names.join(", "));
-        setVisible(!who.isEmpty()), setFixedHeight(qMax(1, rows()) * (Side + 26));
+        setVisible(!who.isEmpty() && !away), setFixedHeight(qMax(1, rows()) * (Side + 26));
         bool mine = g["in"].toBool();
         if (mine != look_.isActive()) mine ? look_.start(120) : look_.stop();
         if (!mine) loud.clear();
@@ -68,7 +69,7 @@ public:
     CallBar *bar;
     QFrame *ring = new QFrame, *live = new QFrame, *shown_ = new QFrame;
     QLabel *ring_text = label("", look::text, .96, true), *live_text = label("", look::text, .96, true), *shown_text = label("", look::text, .96, true);
-    QPushButton *yes = button(T("Join", "Entrar"), true, true), *no = button(T("Decline", "Recusar"), false, true), *halt = button(T("Stop", "Parar"), false, true), *see = button(T("Watch", "Assistir"), true, true);
+    QPushButton *yes = button(T("Join", "Entrar"), true, true), *no = button(T("Decline", "Recusar"), false, true), *tune = MyScreen::tune_button(), *halt = MyScreen::halt_button(), *see = button(T("Watch", "Assistir"), true, true);
     QTimer clock;
     Glyph *face = new Glyph(Glyph::Face, "Emoji"), *clip = new Glyph(Glyph::Clip, T("Send a file", "Mandar um arquivo")), *go = new Glyph(Glyph::Send, T("Send", "Enviar"));
     Faces *faces = nullptr;
@@ -82,7 +83,7 @@ public:
         for (QLabel *l : {title, sub}) l->setWordWrap(false), l->setTextFormat(Qt::PlainText), l->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
         phone->setFocusPolicy(Qt::TabFocus), screen_->setFocusPolicy(Qt::TabFocus);
         connect(phone, &QAbstractButton::clicked, this, [this] { c->voice->join(id); });
-        connect(screen_, &QAbstractButton::clicked, this, [this] { c->ask_share(id, this); });
+        connect(screen_, &QAbstractButton::clicked, this, [this] { c->mine ? c->ask_change(this) : c->ask_share(id, this); });
         under->addWidget(there);
         bar = new CallBar(c->voice, id);
         for (auto *b : bar->findChildren<QPushButton *>()) b->setFocusPolicy(Qt::TabFocus);
@@ -95,11 +96,11 @@ public:
             for (auto *b : bs) r->addWidget(b), b->setFocusPolicy(Qt::TabFocus);
             o->setContentsMargins(12, 0, 12, 0), o->addWidget(f), column->addLayout(o);
         };
-        strip(ring, ring_text, {yes, no}), strip(live, live_text, {halt}), strip(shown_, shown_text, {see});
-        for (auto *b : {no, halt}) b->setStyleSheet("QPushButton { color: #ffb7b8; background: #4e2c32; padding: 5px 9px; } QPushButton:hover { background: #67343c; }");
-        halt->setObjectName("halt");
+        strip(ring, ring_text, {yes, no}), strip(live, live_text, {tune, halt}), strip(shown_, shown_text, {see});
+        no->setStyleSheet(halt->styleSheet());
         connect(yes, &QPushButton::clicked, this, [this] { pen->setFocus(), c->voice->join(id); });
         connect(no, &QPushButton::clicked, this, [this] { pen->setFocus(), s->send("gdecline " + id); });
+        connect(tune, &QPushButton::clicked, this, [this] { c->ask_change(this); });
         connect(halt, &QPushButton::clicked, this, [this] { pen->setFocus(), c->unshare(); });
         connect(see, &QPushButton::clicked, this, [this] { // one starts at once; of several the person picks
             const QJsonArray l = screens();
@@ -112,14 +113,14 @@ public:
         none->setAlignment(Qt::AlignCenter), lines->addWidget(none), lines->addStretch(), column->addWidget(area, 1);
         auto *b = new QHBoxLayout;
         b->setContentsMargins(10, 0, 10, 0), b->setSpacing(4);
-        b->addWidget(face, 0, Qt::AlignBottom), b->addWidget(clip, 0, Qt::AlignBottom), b->addWidget(pen, 1), b->addWidget(go, 0, Qt::AlignBottom), column->addLayout(b);
+        b->addWidget(face, 0, Qt::AlignBottom), b->addWidget(clip, 0, Qt::AlignBottom), b->addWidget(pen, 1), b->addWidget(go, 0, Qt::AlignBottom), column->addWidget(waits), column->addLayout(b);
         for (Glyph *g : {face, clip, go}) g->setFixedSize(34, 38), g->setFocusPolicy(Qt::TabFocus);
         toast = new Toast(this);
         pen->enter = [this] { send(); };
-        pen->files = [this](const QStringList &l) { offer(l); };
         connect(clip, &QAbstractButton::clicked, this, &Room::browse);
         connect(go, &QAbstractButton::clicked, this, [this] { send(); });
-        connect(pen, &QPlainTextEdit::textChanged, this, [this] { go->setEnabled(pen->isEnabled() && !pen->toPlainText().trimmed().isEmpty()); });
+        connect(pen, &QPlainTextEdit::textChanged, this, [this] { go->setEnabled(ready()); });
+        basket->news = [this] { waits->setVisible(!basket->all.empty()), go->setEnabled(ready()); };
         connect(face, &QAbstractButton::clicked, this, [this] {
             if (!faces) faces = new Faces(this), faces->pick = [this](const QString &e) { pen->insertPlainText(e); };
             faces->move(side->mapToGlobal(QPoint(10, pen->y() - faces->height() - 6))), faces->show();
@@ -156,7 +157,7 @@ public:
         auto *m = stage->first<MyScreen>();
         if (m && (!opened || !sharing() || m->j != c->mine->job)) stage->drop(m), m = nullptr;
         if (opened && sharing() && !m) {
-            m = new MyScreen(s, c->mine->job, [this] { c->unshare(), pen->setFocus(); });
+            m = new MyScreen(s, c->mine->job, [this] { c->ask_change(this); }, [this] { c->unshare(), pen->setFocus(); });
             m->how = [this] { return watchers(); };
             stage->put(m);
         }
@@ -190,16 +191,18 @@ public:
             shown.remove(o->i->key), lines->removeWidget(o), o->deleteLater();
         }
     }
+    void bare(bool on) override { if (there->away != on) there->away = on, there->fill(); }
     void send()
     {
         QString t = pen->toPlainText().replace('\t', "    ").remove('\r').trimmed();
-        if (t.isEmpty() || !pen->isEnabled()) return;
+        if (!ready()) return;
         down = true, pen->clear();
         for (const QString &p : ChatWindow::pieces(t)) s->send("gsay " + id + " " + QString(p).replace('\\', "\\\\").replace('\n', "\\n"), [w = QPointer<GroupWindow>(this), p](const QString &e) {
             if (!w || e.isEmpty()) return;
             w->toast->say(problem(e), true);
             if (w->pen->toPlainText().isEmpty()) w->pen->setPlainText(p);
         });
+        post();
     }
     void fill() override
     {
@@ -226,8 +229,8 @@ public:
         shown_text->setText(l.size() == 1 ? T("%1 shows the screen", "%1 mostra a tela").arg(names[0]) : T("%1 screens live", "%1 telas ao vivo").arg(l.size()) + "  ·  " + names.join(", "));
         shown_text->setToolTip(names.join("\n")), see->setText(l.size() == 1 ? T("Watch", "Assistir") : T("View", "Ver"));
         bool mine = c->mine && c->mine->peer == id;
-        screen_->setEnabled(can && !c->mine);
-        screen_->setToolTip(c->mine ? T("Already sharing the screen", "A tela já está sendo compartilhada") : T("Share screen", "Compartilhar tela")), screen_->setAccessibleName(screen_->toolTip());
+        screen_->setEnabled(mine ? sharing() : can && !c->mine);
+        screen_->setToolTip(mine ? T("Change what you share", "Trocar o que você mostra") : c->mine ? T("Already sharing the screen", "A tela já está sendo compartilhada") : T("Share screen", "Compartilhar tela")), screen_->setAccessibleName(screen_->toolTip());
         fill_live();
         if (mine != clock.isActive()) mine ? clock.start() : clock.stop();
         none->setText(T("Only who is in this network can read this.\nIt is gone when Elo closes.", "Só quem está nesta rede lê isto.\nSome quando o Elo fecha."));
@@ -237,7 +240,7 @@ public:
             if (can && isActiveWindow()) pen->setFocus();
         }
         for (Bubble *b : shown) if (auto *f = dynamic_cast<FileBubble *>(b)) if (!f->i->mine && !f->yes->isHidden() && f->i->state != "done" && f->yes->isEnabled() != f->there()) f->fill(); // who offers it came or went
-        face->setEnabled(can), clip->setEnabled(can), go->setEnabled(can && !pen->toPlainText().trimmed().isEmpty());
+        face->setEnabled(can), clip->setEnabled(can), go->setEnabled(ready());
         sync();
     }
     void fill_live()

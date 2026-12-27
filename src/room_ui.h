@@ -1,7 +1,8 @@
 // The window of a chat, of one friend or of a whole network, with the screens
 // inside it: beside the chat where there is room, else above it. Each screen is
-// a tile; a click makes one large and the others wait below it. Included by
-// chat_ui.h.
+// a tile; a click makes one large and the others wait below it. The arrow at the
+// edge puts the chat and the others out of sight, for one screen alone. Included
+// by chat_ui.h.
 
 // One screen, or the place for one: a rounded rectangle.
 class Tile : public QWidget {
@@ -77,9 +78,10 @@ public:
     std::function<void()> bye;            // it is gone, whoever ended it
     std::function<void(bool)> fills;      // the whole screen, or back
     std::function<void()> all;            // back to all of them side by side
+    std::function<void(bool)> alone_;     // the others out of sight, or back
     QString who, note;
     QWidget *bar = new QWidget(this);
-    Glyph *speaker = new Glyph(Glyph::Speaker, {}), *grid = new Glyph(Glyph::Grid, T("Show all side by side", "Mostrar todas lado a lado")), *full = new Glyph(Glyph::Full, {}), *leave = new Glyph(Glyph::Close, T("Stop watching", "Parar de assistir"));
+    Glyph *speaker = new Glyph(Glyph::Speaker, {}), *one = new Glyph(Glyph::One, {}), *grid = new Glyph(Glyph::Grid, T("Show all side by side", "Mostrar todas lado a lado")), *full = new Glyph(Glyph::Full, {}), *leave = new Glyph(Glyph::Close, T("Stop watching", "Parar de assistir"));
     QSlider *level = new QSlider(Qt::Horizontal);
     QLabel *info = label("", look::soft, .9);
     QTimer hide_bar, clock;
@@ -92,12 +94,13 @@ public:
         auto *h = new QHBoxLayout(bar);
         bar->setObjectName("over"), bar->setAttribute(Qt::WA_StyledBackground), bar->setStyleSheet("QWidget#over { background: rgba(24,25,28,225); border-radius: 12px; }"), bar->setCursor(Qt::ArrowCursor);
         h->setContentsMargins(10, 4, 6, 4), h->setSpacing(5);
-        info->setWordWrap(false), h->addWidget(info), h->addWidget(speaker), h->addWidget(level), h->addWidget(grid), h->addWidget(full), h->addWidget(leave);
+        info->setWordWrap(false), h->addWidget(info), h->addWidget(speaker), h->addWidget(level), h->addWidget(one), h->addWidget(grid), h->addWidget(full), h->addWidget(leave);
         level->setFixedWidth(100), level->setRange(0, 100), level->setValue(qBound(0, file().value("screen/volume", 100).toInt(), 100)), level->setAccessibleName("Volume");
-        speaker->setCheckable(true), grid->hide();
-        for (QWidget *w : {static_cast<QWidget *>(speaker), static_cast<QWidget *>(full), static_cast<QWidget *>(leave), static_cast<QWidget *>(level), static_cast<QWidget *>(grid)}) w->setFocusPolicy(Qt::NoFocus);
+        speaker->setCheckable(true), one->setCheckable(true), one->hide(), grid->hide();
+        for (QWidget *w : std::initializer_list<QWidget *>{speaker, level, one, grid, full, leave}) w->setFocusPolicy(Qt::NoFocus);
         connect(level, &QSlider::valueChanged, this, [this](int n) { file().setValue("screen/volume", n), muted = false, sounds(); });
         connect(speaker, &QAbstractButton::clicked, this, [this](bool on) { muted = on, sounds(); });
+        connect(one, &QAbstractButton::clicked, this, [this](bool on) { if (alone_) alone_(on); });
         connect(grid, &QAbstractButton::clicked, this, [this] { if (all) all(); });
         connect(full, &QAbstractButton::clicked, this, &ScreenView::flip);
         connect(leave, &QAbstractButton::clicked, this, [this] { if (alone) flip(); close(); });
@@ -105,15 +108,25 @@ public:
         connect(&hide_bar, &QTimer::timeout, this, [this] { if (bar->underMouse() && isActiveWindow()) return hide_bar.start(); bar->hide(), update(); if (alone) setCursor(Qt::BlankCursor); });
         connect(&clock, &QTimer::timeout, this, &ScreenView::look);
         clock.start(1000), j->view = this, sounds(), names(), bar->hide(), look();
+        j->first_sound = [this] { // it began without one, and now there is
+            if (sound) return;
+            sound = true, j->sound.play(file().value("voice/output").toByteArray().toStdString()), place();
+        };
     }
     ~ScreenView() override { j->stop = true; if (bye) bye(); }
     QSize shape() const override { return j->w > 0 && j->h > 0 ? QSize(j->w, j->h) : QSize(16, 9); }
     void sounds()
     {
-        j->sound.volume = muted ? 0 : level->value();
+        j->sound.volume = muted || j->away ? 0 : level->value();
         speaker->setChecked(muted || !level->value()), speaker->setToolTip(speaker->isChecked() ? T("Turn the sound on", "Ligar o som") : T("Mute", "Silenciar")), speaker->setAccessibleName(speaker->toolTip());
     }
-    void names() { full->setToolTip(alone ? T("Leave full screen", "Sair da tela cheia") : T("Full screen", "Tela cheia")), full->setAccessibleName(full->toolTip()); }
+    // out of sight and silent, and its owner does not send it meanwhile
+    void away(bool on) { if (on != j->away) j->away = on, sounds(); }
+    void names()
+    {
+        full->setToolTip(alone ? T("Leave full screen", "Sair da tela cheia") : T("Full screen", "Tela cheia")), full->setAccessibleName(full->toolTip());
+        one->setToolTip(one->isChecked() ? T("Show the other screens", "Mostrar as outras telas") : T("Only this screen", "Só esta tela")), one->setAccessibleName(one->toolTip());
+    }
     void look() override
     {
         QString t;
@@ -131,7 +144,7 @@ public:
     void wake() { if (!ended) setCursor(alone ? Qt::ArrowCursor : Qt::PointingHandCursor), bar->show(), place(), hide_bar.start(), update(); }
     void place() // what does not fit goes, the least useful first
     {
-        info->setVisible(!info->text().isEmpty() && width() >= (sound ? 520 : 380)), speaker->setVisible(sound), level->setVisible(sound && width() >= 330);
+        info->setVisible(!info->text().isEmpty() && width() >= (sound ? 550 : 410)), speaker->setVisible(sound), level->setVisible(sound && width() >= 360);
         bar->layout()->invalidate();
         QSize n = bar->sizeHint();
         int gap = small() ? 6 : 10;
@@ -167,13 +180,27 @@ class MyScreen : public Tile {
 public:
     std::shared_ptr<ScreenJob> j;
     std::function<QString()> how; // who watches
-    QPushButton *halt = button(T("Stop", "Parar"), false, true);
+    QPushButton *tune = tune_button(), *halt = halt_button();
     QTimer clock;
-    MyScreen(Service *sv, std::shared_ptr<ScreenJob> job, std::function<void()> stop) : Tile(sv, "mine", "me"), j(std::move(job))
+    // for the tile and for the line above the chat
+    static QPushButton *tune_button()
+    {
+        auto *b = button(T("Change", "Trocar"), false, true);
+        b->setObjectName("tune"), b->setToolTip(T("Quality, sound, or another screen, without stopping", "Qualidade, som ou outra tela, sem parar"));
+        b->setStyleSheet("QPushButton { padding: 5px 9px; }");
+        return b;
+    }
+    static QPushButton *halt_button()
+    {
+        auto *b = button(T("Stop", "Parar"), false, true);
+        b->setObjectName("halt"), b->setStyleSheet("QPushButton { color: #ffb7b8; background: #4e2c32; padding: 5px 9px; } QPushButton:hover { background: #67343c; }");
+        return b;
+    }
+    MyScreen(Service *sv, std::shared_ptr<ScreenJob> job, std::function<void()> other, std::function<void()> stop) : Tile(sv, "mine", "me"), j(std::move(job))
     {
         setAttribute(Qt::WA_OpaquePaintEvent), setAccessibleName(T("Your screen", "Sua tela"));
-        halt->setParent(this), halt->setObjectName("halt"), halt->setFocusPolicy(Qt::NoFocus), halt->setCursor(Qt::ArrowCursor);
-        halt->setStyleSheet("QPushButton { color: #ffb7b8; background: #4e2c32; padding: 5px 9px; } QPushButton:hover { background: #67343c; }");
+        for (auto *b : {tune, halt}) b->setParent(this), b->setFocusPolicy(Qt::NoFocus), b->setCursor(Qt::ArrowCursor);
+        connect(tune, &QPushButton::clicked, this, [other] { other(); });
         connect(halt, &QPushButton::clicked, this, [stop] { stop(); }, Qt::QueuedConnection); // it takes this tile away
         connect(&clock, &QTimer::timeout, this, [this] { look(); });
         clock.start(1000), j->view = this, j->shown = true;
@@ -182,9 +209,11 @@ public:
     void look() override { place(), update(); }
     void place()
     {
-        QSize n = halt->sizeHint();
-        int gap = small() ? 6 : 10;
-        halt->setVisible(!small() || underMouse()), halt->setGeometry(width() - n.width() - gap, height() - n.height() - gap, n.width(), n.height());
+        QSize n = halt->sizeHint(), m = tune->sizeHint();
+        int gap = small() ? 6 : 10, x = width() - n.width() - gap, y = height() - n.height() - gap;
+        bool over = width() < n.width() + m.width() + gap * 3; // one above the other
+        for (auto *b : {tune, halt}) b->setVisible(!small() || underMouse());
+        halt->setGeometry(x, y, n.width(), n.height()), tune->setGeometry(over ? width() - m.width() - gap : x - m.width() - 6, over ? y - m.height() - 6 : y, m.width(), m.height());
     }
     void resizeEvent(QResizeEvent *) override { room_for(*j), place(); }
     void enterEvent(QEnterEvent *) override { look(); }
@@ -195,7 +224,7 @@ public:
         g.fillRect(rect(), QColor(0x0d, 0x0e, 0x10));
         picture(g, *j), corners(g);
         QString t = T("Your screen", "Sua tela"), x = how ? how() : QString();
-        plate(g, small() || x.isEmpty() ? t : t + "  ·  " + x, halt->isHidden() ? width() - 20 : halt->x() - 16);
+        plate(g, small() || x.isEmpty() ? t : t + "  ·  " + x, halt->isHidden() ? width() - 20 : qMin(halt->x(), tune->x()) - 16);
     }
 };
 
@@ -249,8 +278,16 @@ public:
     QString chosen;          // the one that the person made large; "-" for none
     Tile *alone = nullptr;   // fills the window
     bool slim = false;       // above the chat, not beside it
-    std::function<void()> news;
-    Stage() { setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding), hide(); }
+    bool only = false;       // the large one has the place of all, and the others are out of sight
+    std::function<void()> news, moved; // moved: another one is large, or they are back
+    QPushButton *more = new QPushButton(this); // brings them back
+    Stage()
+    {
+        setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding), hide();
+        more->setFocusPolicy(Qt::NoFocus), more->setCursor(Qt::PointingHandCursor), more->hide();
+        more->setStyleSheet("QPushButton { background: transparent; color: #a6a8b0; border: 0; border-radius: 7px; padding: 2px 12px; font-weight: 600; } QPushButton:hover { background: #2f3238; color: #f0f0f2; }");
+        connect(more, &QPushButton::clicked, this, [this] { only = false, moved ? moved() : place(); });
+    }
     ~Stage() override { auto l = std::exchange(tiles, {}); for (Tile *t : l) t->disconnect(this), delete t; }
     template <class C> C *first() const { for (Tile *t : tiles) if (auto *v = dynamic_cast<C *>(t)) return v; return nullptr; }
     template <class C> int count() const { int n = 0; for (Tile *t : tiles) n += !!dynamic_cast<C *>(t); return n; }
@@ -268,13 +305,15 @@ public:
         tiles.insert(at < 0 || at > tiles.size() ? tiles.size() : at, t);
         t->setParent(this);
         connect(t, &QObject::destroyed, this, [this, t] { tiles.removeAll(t); if (alone == t) alone = nullptr; place(); if (news) news(); });
-        if (!t->pressed) t->pressed = [this, t] { choose(large() == t ? QString("-") : t->key); };
+        if (!t->pressed) t->pressed = [this, t] { if (!only) choose(large() == t ? QString("-") : t->key); };
         t->show(), place();
     }
     void drop(Tile *t) { tiles.removeAll(t), t->hide(), t->disconnect(this), t->deleteLater(), place(); }
-    void choose(const QString &k) { if (tiles.size() > 1) chosen = k, place(); }
+    void choose(const QString &k) { if (tiles.size() > 1) chosen = k, moved ? moved() : place(); }
     int strip(int h) const { return slim ? 74 : qBound(72, h * 22 / 100, 118); }
-    int tall(int w) const { return w * 9 / 16 + (large() ? Gap + 74 : 0); } // above the chat
+    int hidden() const { int k = 0; for (Tile *t : tiles) k += t != large() && !dynamic_cast<Invited *>(t); return only ? k : 0; }
+    int tall(int w) const { return w * 9 / 16 + (only ? (hidden() ? Row : 0) : large() ? Gap + 74 : 0); } // above the chat
+    static constexpr int Row = 28;
     static QRect inside(const QRect &r, QSize s)
     {
         s.scale(r.size(), Qt::KeepAspectRatio);
@@ -285,12 +324,20 @@ public:
         int n = int(tiles.size()), W = width(), H = height();
         if (!n || W < 20 || H < 20) return;
         Tile *big = large();
+        if (!big) only = false; // the one that had the place of all is gone
         for (Tile *t : tiles) {
-            bool on = !alone || t == alone;
-            t->alone = t == alone, t->setVisible(on);
-            if (auto *v = dynamic_cast<ScreenView *>(t)) v->grid->setVisible(big == t && !alone), v->names();
+            t->alone = t == alone, t->setVisible(alone ? t == alone : !only || t == big);
+            if (auto *m = dynamic_cast<MyScreen *>(t)) m->j->shown = !only || t == big;
+            if (auto *v = dynamic_cast<ScreenView *>(t)) v->away(only && t != big && t != alone), v->one->setVisible(n > 1 && !alone), v->one->setChecked(only), v->grid->setVisible(big == t && !only && !alone), v->names();
         }
+        int out = hidden();
+        more->setVisible(out && !alone);
         if (alone) return alone->setGeometry(rect()), alone->look(), alone->update();
+        if (only) {
+            more->setText(QString("⌃  ") + (out == 1 ? T("1 more screen", "Mais 1 tela") : T("%1 more screens", "Mais %1 telas").arg(out)));
+            more->setGeometry((W - more->sizeHint().width()) / 2, H - Row + 4, more->sizeHint().width(), Row - 4);
+            return big->setGeometry(inside(QRect(0, 0, W, H - (out ? Row : 0)), big->shape())), big->look(), big->update();
+        }
         if (big) {
             int h = qMin(strip(H), H / 3), k = n - 1, w = qMin(h * 16 / 9, (W - Gap * (k - 1)) / k);
             h = w * 9 / 16;
@@ -321,6 +368,27 @@ public:
     void resizeEvent(QResizeEvent *) override { place(); }
 };
 
+// The arrow between the screens and the chat: puts away all but the large one,
+// and brings it back.
+class Edge : public QAbstractButton {
+public:
+    bool out = false, lying = false; // out: the chat is out of sight. lying: the chat is below, not beside
+    int news = 0;
+    enum { Thick = 14, Long = 46 };
+    explicit Edge(QWidget *p) : QAbstractButton(p) { setCursor(Qt::PointingHandCursor), setFocusPolicy(Qt::NoFocus), hide(); }
+    void paintEvent(QPaintEvent *) override
+    {
+        QPainter g(this);
+        g.setRenderHint(QPainter::Antialiasing), g.setPen(Qt::NoPen), g.setBrush(underMouse() ? look::raised : look::over), g.drawRoundedRect(rect(), 5, 5);
+        g.translate(width() / 2., height() / 2.);
+        if (lying) g.rotate(90);
+        if (out) g.rotate(180);
+        g.setBrush(Qt::NoBrush), g.setPen(QPen(underMouse() ? look::text : look::soft, 1.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        for (double x : {-3.6, .6}) g.drawPolyline(QPolygonF{{x, -3.8}, {x + 3.2, 0}, {x, 3.8}});
+        if (out && news) g.setPen(Qt::NoPen), g.setBrush(QColor(0xec, 0xec, 0xef)), g.drawEllipse(QPointF(0, 14), 2.6, 2.6);
+    }
+};
+
 class Room : public QWidget {
 public:
     enum { Beside = 820, Column = 322 }; // from this width on the chat goes beside the screens
@@ -339,7 +407,10 @@ public:
     QVBoxLayout *lines = new QVBoxLayout(page);
     QHash<QString, Bubble *> shown;
     Pen *pen = new Pen;
+    Basket *basket = new Basket;
+    QWidget *waits = new QWidget; // around it
     Toast *toast = nullptr;
+    Edge *edge = new Edge(this);
     QTimer beat;             // who speaks, and whether a picture changed its shape
     bool down = true;        // the end is in sight: stay there when something comes
     bool talk = true;        // the chat is in sight, beside the screens
@@ -359,9 +430,15 @@ public:
         under->setContentsMargins(0, 0, 0, 0), under->setSpacing(10), column->setContentsMargins(0, 0, 0, 0), column->setSpacing(10);
         for (Glyph *g : {words, shut}) g->setFocusPolicy(Qt::TabFocus), g->hide();
         words->setCheckable(true), words->setChecked(true);
-        connect(words, &QAbstractButton::clicked, this, [this](bool on) { talk = on, words->news = 0, arrange(); if (on) pen->setFocus(); });
+        connect(words, &QAbstractButton::clicked, this, [this](bool on) { chat(on); });
+        connect(edge, &QAbstractButton::clicked, this, [this] { focus(talk); });
         connect(shut, &QAbstractButton::clicked, this, [this] { pen->setFocus(), close_screens(); });
+        auto *w = new QVBoxLayout(waits);
+        w->setContentsMargins(14, 0, 14, 0), w->addWidget(basket), waits->hide();
+        pen->things = [this](const QMimeData *m) { take_in(m); };
+        pen->undo = [this] { if (!basket->all.empty()) basket->remove(basket->all.size() - 1); };
         stage->news = [this] { QTimer::singleShot(0, this, [this] { sync(); }); };
+        stage->moved = [this] { arrange(); };
         beat.setInterval(120);
         connect(&beat, &QTimer::timeout, this, &Room::watch_tiles);
         lines->setContentsMargins(14, 4, 8, 4), lines->setSpacing(5), lines->addStretch();
@@ -385,8 +462,58 @@ public:
         if (!pen->isEnabled()) return;
         down = true, c->offer(id, l, [w = QPointer<Room>(this)](const QString &e) { if (w) w->toast->say(e, true); });
     }
-    void dragEnterEvent(QDragEnterEvent *e) override { if (pen->isEnabled() && !Pen::local(e->mimeData()).isEmpty()) e->acceptProposedAction(); }
-    void dropEvent(QDropEvent *e) override { e->acceptProposedAction(), offer(Pen::local(e->mimeData())); }
+    // something to send: text, or what was pasted
+    bool ready() const { return pen->isEnabled() && (!basket->all.empty() || !pen->toPlainText().trimmed().isEmpty()); }
+    // files or a picture from the clipboard: they wait for Enter, since to send the wrong one cannot be undone
+    void take_in(const QMimeData *m)
+    {
+        if (!pen->isEnabled()) return;
+        bool room = true;
+        if (const QStringList l = Pen::local(m); !l.isEmpty()) for (const QString &p : l) {
+            QFileInfo f(p);
+            if (f.isDir()) { toast->say(T("A folder does not go as it is. Compress it first.", "Pasta não vai direto. Compacte ela antes."), true); continue; }
+            Basket::Thing t;
+            t.path = p, t.name = f.fileName(), t.tip = t.name + "  ·  " + bytes_of(double(f.size()));
+            if (media_kind(p) == PictureFile && f.size() < 30 << 20) { // small, and without waiting long: only for the eye
+                QImageReader r(p);
+                r.setAutoTransform(true);
+                if (QSize z = r.size(); z.isValid()) r.setScaledSize(z.scaled(400, 400, Qt::KeepAspectRatioByExpanding)), t.face = r.read();
+            }
+            room = basket->add(std::move(t));
+        } else {
+            Basket::Thing t;
+            QString kind = "png";
+            for (const char *k : {"png", "gif", "jpeg", "webp"}) if (QByteArray b = m->data(QString("image/") + k); !b.isEmpty() && t.face.loadFromData(b)) { t.bytes = b, kind = k == QByteArray("jpeg") ? "jpg" : k; break; }
+            if (t.bytes.isEmpty()) {
+                t.image = qvariant_cast<QImage>(m->imageData());
+                if (t.image.isNull()) return toast->say(T("This picture could not be read", "Não deu para ler esta imagem"), true);
+                if (t.image.hasAlphaChannel() && clear(t.image)) t.image = t.image.convertToFormat(QImage::Format_RGB32); // some programs of Windows leave that part empty
+                t.face = t.image;
+            }
+            QSize z = t.face.size();
+            t.name = T("Picture", "Imagem") + QDateTime::currentDateTime().toString(" yyyy-MM-dd HH.mm.ss.") + kind;
+            t.tip = t.name + QString("  ·  %1 × %2").arg(z.width()).arg(z.height()), room = basket->add(std::move(t));
+        }
+        if (!room) toast->say(T("Up to 20 at a time", "Até 20 por vez"), true);
+        pen->setFocus();
+    }
+    static bool clear(const QImage &i) // nothing of it would be seen
+    {
+        QImage a = i.scaled(64, 64).convertToFormat(QImage::Format_ARGB32);
+        for (int y = 0; y < 64; y++) for (int x = 0; x < 64; x++) if (qAlpha(a.pixel(x, y))) return false;
+        return true;
+    }
+    void post()
+    {
+        for (auto &t : basket->give()) c->send_pasted(id, std::move(t), [w = QPointer<Room>(this)](const QString &e) { if (w) w->toast->say(e, true); });
+    }
+    void dragEnterEvent(QDragEnterEvent *e) override { if (pen->isEnabled() && Pen::holds(e->mimeData())) e->acceptProposedAction(); }
+    void dropEvent(QDropEvent *e) override
+    {
+        e->acceptProposedAction();
+        if (QStringList l = Pen::local(e->mimeData()); !l.isEmpty()) offer(l);
+        else take_in(e->mimeData());
+    }
     FileBubble *file_bubble(const ItemP &i)
     {
         std::function<bool()> up;
@@ -406,12 +533,21 @@ public:
     bool wide() const { return !stage->isHidden() && width() >= Beside; }
     int most() const { return qMax(200, (area->viewport()->width() - 22) * 4 / 5); }
     void fit() { for (Bubble *b : shown) b->fit(most()); }
+    void chat(bool on)
+    {
+        talk = on, words->setChecked(on), words->news = edge->news = 0, arrange();
+        if (on) pen->setFocus();
+        else if (Tile *t = stage->large() ? stage->large() : stage->first<ScreenView>()) t->setFocus();
+    }
+    virtual void bare(bool) {} // or not: only the screen that was chosen, without who is in the call
+    // the large screen alone: the chat and the others out of sight. Or all of it back
+    void focus(bool on) { stage->only = on && stage->large(), chat(!on); }
     // the screens come into the window, or leave it
     void open(bool on)
     {
         if (on == !stage->isHidden()) return arrange();
         stage->setVisible(on), words->setVisible(on), shut->setVisible(on);
-        if (on) talk = true, words->setChecked(true), words->news = 0, beat.start();
+        if (on) talk = true, stage->only = false, words->setChecked(true), words->news = edge->news = 0, beat.start();
         else {
             beat.stop(), stage->chosen.clear();
             if (stage->alone) fills(nullptr);
@@ -444,6 +580,7 @@ public:
     {
         bool on = !stage->isHidden(), alone = !!stage->alone, w = wide(), chat = !alone && (talk || !on);
         bool called_ = false;
+        bare(on && !talk && stage->only);
         for (int i = 0; i < under->count(); i++) if (QWidget *x = under->itemAt(i)->widget()) called_ |= !x->isHidden();
         body->setDirection(w ? QBoxLayout::LeftToRight : QBoxLayout::TopToBottom), body->setSpacing(w ? 0 : 10);
         body->setStretch(0, w || !chat ? 1 : 0), body->setStretch(2, w ? 0 : 1);
@@ -457,6 +594,20 @@ public:
         else stage->setMinimumHeight(0), stage->setMaximumHeight(QWIDGETSIZE_MAX);
         words->setToolTip(talk ? T("Hide the chat", "Esconder a conversa") : T("Show the chat", "Mostrar a conversa")), words->setAccessibleName(words->toolTip()), words->update();
         if (on) stage->place();
+        edge->setVisible(on && !alone), edge->out = !chat, edge->lying = !w;
+        bool more = stage->large() && !stage->only && stage->tiles.size() > 1 + stage->count<Invited>();
+        edge->setToolTip(!chat ? T("Bring back the chat and the other screens", "Trazer de volta a conversa e as outras telas") : more ? T("Only this screen: hide the chat and the others", "Só esta tela: esconder a conversa e as outras") : words->toolTip()), edge->setAccessibleName(edge->toolTip());
+        if (on && !alone) hang();
+    }
+    // the arrow stays in the middle of the edge
+    void hang()
+    {
+        all->activate();
+        QRect r = body->geometry();
+        int b = Edge::Thick, l = Edge::Long;
+        if (wide()) edge->setGeometry(edge->out ? width() - b : side->x() - b / 2 - 1, r.y() + (r.height() - l) / 2, b, l);
+        else edge->setGeometry((width() - l) / 2, edge->out ? height() - b : side->y() - b / 2 - 5, l, b);
+        edge->raise(), edge->update();
     }
     // one of them on the whole screen, or back
     void fills(ScreenView *v)
@@ -474,6 +625,7 @@ public:
     {
         v->fills = [this, v](bool on) { fills(on ? v : nullptr); };
         v->all = [this] { stage->choose("-"); };
+        v->alone_ = [this, v](bool on) { if (on) stage->choose(v->key); stage->only = on && stage->large() == v, arrange(); };
         stage->put(v);
         open(true), sync();
     }
@@ -485,7 +637,7 @@ public:
         QSize a = t->shape(), b = t->size();
         if (b.height() > 40 && std::abs(double(a.width()) / a.height() - double(b.width()) / b.height()) > .03 && t->property("shape").toSize() != a) t->setProperty("shape", a), stage->place();
     }
-    void said() { if (!wide() || talk) return; words->news = 1, words->update(); }
+    void said() { if (stage->isHidden() || talk) return; words->news = edge->news = 1, words->update(), edge->update(); }
     bool eventFilter(QObject *o, QEvent *e) override
     {
         if (o == area->viewport() && e->type() == QEvent::Resize) fit();
@@ -501,7 +653,10 @@ public:
     void resizeEvent(QResizeEvent *) override { arrange(), fit(), fill(); }
     void keyPressEvent(QKeyEvent *e) override
     {
-        if (e->key() == Qt::Key_Escape) { if (stage->alone) fills(nullptr); else if (stage->isHidden()) close(); }
+        if (e->matches(QKeySequence::Paste) && !stage->alone && pen->isEnabled()) { // wherever the last click was
+            if (!talk && !stage->isHidden()) chat(true);
+            pen->setFocus(), pen->paste();
+        } else if (e->key() == Qt::Key_Escape) { if (stage->alone) fills(nullptr); else if (!basket->all.empty()) basket->give(); else if (stage->isHidden()) close(); else if (!talk || stage->only) focus(false); }
         else if (e->key() == Qt::Key_F11 && !stage->isHidden()) {
             auto *v = dynamic_cast<ScreenView *>(stage->large());
             stage->alone ? fills(nullptr) : v || (v = stage->first<ScreenView>()) ? fills(v) : void();

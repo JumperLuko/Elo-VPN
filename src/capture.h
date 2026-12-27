@@ -7,16 +7,15 @@
 #include <vector>
 #include <QImage>
 
-// Where the picture and the sound of a shared screen come from. On Linux the
-// desktop itself asks the person what to show (the ScreenCast portal) and
-// PipeWire brings it; on Windows Elo shows the list. The newest picture waits
-// here for the encoder: one that nobody took is replaced, never queued.
+// Where the picture of a shared screen comes from. On Linux the desktop itself
+// asks the person what to show (the ScreenCast portal) and PipeWire brings it;
+// on Windows Elo shows the list. The newest picture waits here for the encoder:
+// one that nobody took is replaced, never queued.
 class Capture {
 public:
-    static constexpr const char *NoTalk = "!talk";
     struct Want {
         int fps = 30;
-        QString sound;       // empty: none. "*": the whole PC without Elo. NoTalk: also without the talk apps. Else one program (Linux)
+        QString sound;       // what Hearing gets
         quintptr target = 0; // Windows: the monitor or the window
         bool window = false;
     };
@@ -28,10 +27,9 @@ public:
     std::function<void(bool window)> ready;
     std::function<void(QString why)> failed; // no text: the person changed their mind
     std::function<void()> over;              // the window closed, or the desktop stopped it
-    // called from any thread: 48 kHz, two channels
-    std::function<void(const int16_t *pcm, unsigned frames)> sound;
     virtual ~Capture() = default;
     virtual void start(const Want &w) = 0;
+    virtual void speed(int fps) = 0;         // from now on
     bool take(Frame &f, int ms)
     {
         std::unique_lock<std::mutex> l(lock);
@@ -46,7 +44,6 @@ public:
 
     struct Target { quintptr id; bool window; QString name; QImage picture; };
     static std::vector<Target> targets();    // Windows
-    static std::vector<QString> programs();  // Linux: who is playing something now
 
 protected:
     // rows from top to bottom; turn: quarter turns clockwise that make it upright
@@ -55,4 +52,21 @@ protected:
     std::condition_variable news;
     Frame newest;
     bool fresh = false;
+};
+
+// Its sound, which does not depend on the picture: each one can change while the
+// other goes on.
+class Hearing {
+public:
+    // what: empty: nothing. All: the whole PC without Elo. NoTalk: also without
+    // the talk apps. Window: on Windows, the program of that window. Else one
+    // program, by the key that programs() gives.
+    static constexpr const char *All = "*", *NoTalk = "!talk", *Window = "!window";
+    std::function<void(const int16_t *pcm, unsigned frames)> out; // called from any thread: 48 kHz, two channels
+    virtual ~Hearing() = default;
+    // again, to change it. False, and why, when this PC cannot: then it stays as it was
+    virtual bool hear(const QString &what, quintptr window, QString *why) = 0;
+    static Hearing *make();
+    struct Program { QString key, name; };
+    static std::vector<Program> programs(); // who plays something now
 };

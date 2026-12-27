@@ -72,9 +72,8 @@ public:
         box->setContentsMargins(18, 18, 18, 16), box->setSpacing(10);
         for (bool input : {true, false}) {
             QString title = input ? T("Microphone", "Microfone") : T("Speakers or headphones", "Alto-falantes ou fones");
-            auto *pick = new QComboBox;
+            auto *pick = new Choice;
             pick->setAccessibleName(title);
-            pick->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
             pick->addItem(T("System default", "Padrão do sistema"), QByteArray());
             for (const auto &dev : v->audio->devices(input))
                 pick->addItem(QString::fromStdString(dev.name), QByteArray::fromStdString(dev.id));

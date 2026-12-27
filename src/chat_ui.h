@@ -502,8 +502,8 @@ public:
 // Where the person writes: grows up to six lines, Enter sends.
 class Pen : public QPlainTextEdit {
 public:
-    std::function<void()> enter;
-    std::function<void(QStringList)> files;
+    std::function<void()> enter, undo; // undo: Backspace where there is no text
+    std::function<void(const QMimeData *)> things; // files or a picture came in
     Pen()
     {
         setObjectName("pen"), setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded), setAcceptDrops(false), setTabChangesFocus(true);
@@ -519,6 +519,7 @@ public:
     void keyPressEvent(QKeyEvent *e) override
     {
         if ((e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter) && !(e->modifiers() & Qt::ShiftModifier)) return enter();
+        if (e->key() == Qt::Key_Backspace && !e->isAutoRepeat() && document()->isEmpty() && undo) return undo();
         QPlainTextEdit::keyPressEvent(e);
     }
     static QStringList local(const QMimeData *m)
@@ -527,10 +528,104 @@ public:
         for (const QUrl &u : m->urls()) if (u.isLocalFile()) l << u.toLocalFile();
         return l;
     }
-    void insertFromMimeData(const QMimeData *m) override // files copied in the file manager
+    // A screenshot, or a picture copied from a page: some browsers put its address
+    // beside it. A picture beside real text, as of the cells of a table, is not meant.
+    static bool picture(const QMimeData *m)
     {
-        if (QStringList l = local(m); !l.isEmpty()) return files(l);
+        if (!m->hasImage()) return false;
+        QString t = m->hasText() ? m->text().trimmed() : QString();
+        return t.isEmpty() || (!t.contains(QRegularExpression("\\s")) && QRegularExpression("^(https?|file|data|blob):").match(t).hasMatch());
+    }
+    static bool holds(const QMimeData *m) { return m && (!local(m).isEmpty() || picture(m)); } // files copied in the file manager, or a picture
+    bool canInsertFromMimeData(const QMimeData *m) const override { return holds(m) || QPlainTextEdit::canInsertFromMimeData(m); }
+    void insertFromMimeData(const QMimeData *m) override
+    {
+        if (holds(m)) return things(m);
         QPlainTextEdit::insertFromMimeData(m);
+    }
+};
+// What was pasted waits here, above the text, until Enter sends it.
+class Basket : public QWidget {
+public:
+    struct Thing {
+        QString path;       // a file that is there already
+        QByteArray bytes;   // or a picture as it was copied
+        QImage image;       // or one that still has to become a file
+        QImage face;        // what is seen of it here
+        QString name, tip;
+    };
+    std::vector<Thing> all;
+    std::function<void()> news;
+    enum { Tall = 58, Wide = 84, Chip = 168, Gap = 6, Most = 20 };
+    Basket() { setMouseTracking(true), setAccessibleName(T("Ready to send", "Pronto para enviar")), hide(); }
+    bool add(Thing t)
+    {
+        if (all.size() >= Most) return false;
+        if (!t.face.isNull()) {
+            qreal k = devicePixelRatioF();
+            QSize s(int(Wide * k), int(Tall * k));
+            t.face = t.face.scaled(s, Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation);
+            t.face = t.face.copy(QRect(QPoint((t.face.width() - s.width()) / 2, (t.face.height() - s.height()) / 2), s)), t.face.setDevicePixelRatio(k);
+        }
+        return all.push_back(std::move(t)), changed(), true;
+    }
+    void remove(size_t i) { if (i < all.size()) all.erase(all.begin() + qsizetype(i)), over = -1, changed(); }
+    std::vector<Thing> give() { auto l = std::move(all); all.clear(), over = -1, changed(); return l; }
+private:
+    int over = -1;
+    bool cross = false; // the mouse is on the cross of it
+    QRect place(size_t i) const
+    {
+        int x = 0, y = 0;
+        for (size_t k = 0;; k++) {
+            int w = all[k].face.isNull() ? Chip : Wide;
+            if (x && x + w > width()) x = 0, y += Tall + Gap;
+            if (k == i) return QRect(x, y, w, Tall);
+            x += w + Gap;
+        }
+    }
+    static QRect cross_of(const QRect &r) { return QRect(r.right() - 20, r.y() + 4, 17, 17); }
+    void changed()
+    {
+        setVisible(!all.empty()), tall(), update();
+        if (news) news();
+    }
+    void tall() { if (!all.empty()) setFixedHeight(place(all.size() - 1).bottom() + 1); }
+    void resizeEvent(QResizeEvent *) override { tall(); }
+    void at(const QPoint &p)
+    {
+        int was = over;
+        bool c = cross;
+        over = -1, cross = false;
+        for (size_t i = 0; i < all.size(); i++) if (QRect r = place(i); r.contains(p)) over = int(i), cross = cross_of(r).contains(p);
+        setCursor(cross ? Qt::PointingHandCursor : Qt::ArrowCursor), setToolTip(over < 0 ? QString() : cross ? T("Take it out", "Tirar") : all[size_t(over)].tip);
+        if (over != was || cross != c) update();
+    }
+    void mouseMoveEvent(QMouseEvent *e) override { at(e->position().toPoint()); }
+    void leaveEvent(QEvent *) override { over = -1, update(); }
+    void mousePressEvent(QMouseEvent *e) override { at(e->position().toPoint()); if (e->button() == Qt::LeftButton && cross) remove(size_t(over)); }
+    void paintEvent(QPaintEvent *) override
+    {
+        QPainter g(this);
+        g.setRenderHint(QPainter::Antialiasing);
+        for (size_t i = 0; i < all.size(); i++) {
+            const Thing &t = all[i];
+            const QRect r = place(i);
+            QPainterPath p;
+            p.addRoundedRect(r, 8, 8), g.save(), g.setClipPath(p);
+            if (!t.face.isNull()) g.drawImage(r.topLeft(), t.face);
+            else {
+                QFont a = sized(font(), .92, true), b = sized(font(), .85);
+                g.fillRect(r, look::card), g.setPen(look::text), g.setFont(a), g.drawText(r.adjusted(11, 9, -24, 0), Qt::AlignLeft | Qt::AlignTop, QFontMetrics(a).elidedText(t.name, Qt::ElideMiddle, r.width() - 36));
+                g.setPen(look::soft), g.setFont(b), g.drawText(r.adjusted(11, 0, -10, -9), Qt::AlignLeft | Qt::AlignBottom, t.tip.section("  ·  ", 1));
+            }
+            g.restore(), g.setPen(QPen(look::line, 1)), g.setBrush(Qt::NoBrush), g.drawPath(p);
+            const QRectF c = QRectF(cross_of(r));
+            bool hot = int(i) == over && cross;
+            g.setPen(Qt::NoPen), g.setBrush(hot ? look::text : QColor(24, 25, 28, 225)), g.drawEllipse(c);
+            g.setPen(QPen(hot ? look::back : look::text, 1.4, Qt::SolidLine, Qt::RoundCap));
+            for (double k : {-1., 1.}) g.drawLine(c.center() + QPointF(-2.8, -2.8 * k), c.center() + QPointF(2.8, 2.8 * k));
+        }
     }
 };
 
@@ -570,7 +665,7 @@ public:
     }
     bool busy() const
     {
-        if (voice->busy() || mine) return true;
+        if (voice->busy() || mine || !writing.isEmpty()) return true;
         for (const auto &l : all) for (const ItemP &i : l) if (i->open() && (i->mine || i->job)) return true;
         for (const auto &l : groups) for (const ItemP &i : l) {
             if (!i->sends.empty() || (i->state == "going" && i->job)) return true;
@@ -591,21 +686,29 @@ public:
     void show(const QString &peer);
     void look_again(); // which chat is in front of the person
     void offer(const QString &peer, const QStringList &files, std::function<void(QString)> bad);
+    // Pictures that were pasted become files in a folder of Elo, and stay there
+    // while a chat shows them.
+    static QString pasted() { return QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + "/pasted"; }
+    void send_pasted(const QString &peer, Basket::Thing t, std::function<void(QString)> bad);
+    void sweep();
+    QSet<QString> writing;          // the ones on their way to the disk
     void accept(const QString &peer, const ItemP &i, QWidget *over, std::function<void(QString)> bad);
     void start(const QString &peer, const ItemP &i, const QString &path, bool replace, std::function<void(QString)> bad);
     void drop(const QString &peer, const ItemP &i) { i->net.isEmpty() || !i->mine ? s->send(order("drop", peer, i)) : s->send("gunoffer " + i->net + " " + i->key.mid(8)); }
     // "take" and the others of a friend; of a group they say whose file it is
     static QString order(const QString &what, const QString &peer, const ItemP &i) { return i->net.isEmpty() ? what + " " + peer + " " + i->key : (what == "take" ? QString("gfetch") : "g" + what) + " " + i->net + " " + i->from() + " " + i->key.mid(8); }
-    // my screen, shown to one friend at a time
+    // my screen, shown to one friend or one group at a time
     struct Share {
-        QString peer, key;
+        QString peer, key;             // key: empty until the person chose what to show
         bool window = false;
-        int height = 1080, fps = 30;
-        std::shared_ptr<Capture> from; // ends in the thread of the interface, whoever lets go of it last
+        Capture::Want want;            // what goes out now
+        std::shared_ptr<Capture> from, next; // these end in the thread of the interface, whoever lets go of them last. next: takes the place of the other when it is ready
         std::shared_ptr<ScreenJob> job = std::make_shared<ScreenJob>();
         std::shared_ptr<Crowd> crowd;  // a group: peer is the network, and these are who watches
+        std::unique_ptr<Hearing> ear;  // its sound; the last one, since it speaks to the job
         QElapsedTimer began;
-        ~Share() { job->stop = true; }
+        Share() : ear(Hearing::make()) { ear->out = [j = job.get()](const int16_t *pcm, unsigned n) { j->sound.feed(pcm, n); }; }
+        ~Share() { job->stop = true, job->shows({}), ear.reset(); }
     };
     std::unique_ptr<Share> mine;
     struct Watching { QString net, key; std::shared_ptr<ScreenJob> job; QPointer<QWidget> view; bool opened = false; };
@@ -627,9 +730,13 @@ public:
     void ask_share(const QString &peer, QWidget *over);
     void share(const QString &peer, const Capture::Want &w, int height);
     void unshare();
+    void ask_change(QWidget *over); // of what goes out now
+    void change(const Capture::Want &w, int height, bool other); // without stopping it. other: from another screen or window
     void watch(const QString &peer, const ItemP &i, std::function<void(QString)> bad);
     qint64 sharing() const; // seconds that it is live; -1: nobody watches yet
 private:
+    void show_this(const Capture::Want &w);
+    void tell_group();
     void placed(const ItemP &i, const QJsonObject &o, const QString &key, const QString &tell);
     void complain(const QString &peer, const QString &e);
     bool open_door(const QString &peer, const ItemP &i, std::shared_ptr<Job> job, std::function<Job::End(Job &, int door, quint32 from)> f, std::function<void(QString)> bad);
@@ -669,15 +776,15 @@ public:
         head->setContentsMargins(18, 0, 18, 0), head->setSpacing(6), head->addWidget(avatar), head->addSpacing(4), head->addLayout(h, 1);
         h->setSpacing(1), h->addWidget(title), h->addWidget(sub), head->addWidget(phone), head->addWidget(screen_), head->addWidget(words), head->addWidget(shut);
         phone->setFocusPolicy(Qt::TabFocus), screen_->setFocusPolicy(Qt::TabFocus);
-        connect(screen_, &QAbstractButton::clicked, this, [this] { c->ask_share(id, this); });
+        connect(screen_, &QAbstractButton::clicked, this, [this] { c->mine ? c->ask_change(this) : c->ask_share(id, this); });
         bar = new CallBar(c->voice, id);
         for (auto *b : bar->findChildren<QPushButton *>()) b->setFocusPolicy(Qt::TabFocus); // they go away: the cursor stays in the text
         under->addWidget(bar);
         auto *lr = new QHBoxLayout, *lh = new QHBoxLayout(live);
-        auto *halt = button(T("Stop", "Parar"), false, true);
+        auto *tune = MyScreen::tune_button(), *halt = MyScreen::halt_button();
         live->setObjectName("call"), live->setStyleSheet("QFrame#call { background: #212327; border-radius: 10px; }"), live->hide();
-        halt->setStyleSheet("QPushButton { color: #ffb7b8; background: #4e2c32; padding: 5px 9px; } QPushButton:hover { background: #67343c; }"), halt->setObjectName("halt");
-        lh->setContentsMargins(9, 6, 9, 6), lh->addWidget(live_text, 1), lh->addWidget(halt);
+        lh->setContentsMargins(9, 6, 9, 6), lh->addWidget(live_text, 1), lh->addWidget(tune), lh->addWidget(halt);
+        connect(tune, &QPushButton::clicked, this, [this] { c->ask_change(this); }), tune->setFocusPolicy(Qt::TabFocus);
         lr->setContentsMargins(12, 0, 12, 0), lr->addWidget(live), column->addLayout(lr);
         connect(halt, &QPushButton::clicked, this, [this] { c->unshare(), pen->setFocus(); }), halt->setFocusPolicy(Qt::TabFocus);
         connect(&live_clock, &QTimer::timeout, this, &ChatWindow::fill_live), live_clock.setInterval(1000);
@@ -692,13 +799,13 @@ public:
         none->setAlignment(Qt::AlignCenter), lines->addWidget(none), lines->addStretch(), column->addWidget(area, 1);
         auto *b = new QHBoxLayout;
         b->setContentsMargins(10, 0, 10, 0), b->setSpacing(4);
-        b->addWidget(face, 0, Qt::AlignBottom), b->addWidget(clip, 0, Qt::AlignBottom), b->addWidget(pen, 1), b->addWidget(go, 0, Qt::AlignBottom), column->addLayout(b);
+        b->addWidget(face, 0, Qt::AlignBottom), b->addWidget(clip, 0, Qt::AlignBottom), b->addWidget(pen, 1), b->addWidget(go, 0, Qt::AlignBottom), column->addWidget(waits), column->addLayout(b);
         for (Glyph *g : {face, clip, go}) g->setFixedSize(34, 38), g->setFocusPolicy(Qt::TabFocus); // a click leaves the cursor in the text
         toast = new Toast(this);
         pen->enter = [this] { send(); };
-        pen->files = [this](const QStringList &l) { offer(l); };
         connect(go, &QAbstractButton::clicked, this, [this] { send(); });
-        connect(pen, &QPlainTextEdit::textChanged, this, [this] { go->setEnabled(pen->isEnabled() && !pen->toPlainText().trimmed().isEmpty()); });
+        connect(pen, &QPlainTextEdit::textChanged, this, [this] { go->setEnabled(ready()); });
+        basket->news = [this] { waits->setVisible(!basket->all.empty()), go->setEnabled(ready()); };
         connect(face, &QAbstractButton::clicked, this, [this] {
             if (!faces) faces = new Faces(this), faces->pick = [this](const QString &e) { pen->insertPlainText(e); };
             faces->move(side->mapToGlobal(QPoint(10, pen->y() - faces->height() - 6))), faces->show();
@@ -718,7 +825,7 @@ public:
         if (m && (!on || !here || m->j != c->mine->job)) stage->drop(m), m = nullptr;
         if (i && (!on || c->mine || !screen_->isEnabled())) stage->drop(i), i = nullptr;
         if (on && here && !m) {
-            m = new MyScreen(s, c->mine->job, [this] { c->unshare(), pen->setFocus(); });
+            m = new MyScreen(s, c->mine->job, [this] { c->ask_change(this); }, [this] { c->unshare(), pen->setFocus(); });
             m->how = [this] { return c->sharing() < 0 ? T("waiting", "esperando") : T("%1 watches", "%1 assistindo").arg(called(friend_of(s, id))); };
             stage->put(m);
         }
@@ -745,7 +852,7 @@ public:
     void send()
     {
         QString t = pen->toPlainText().replace('\t', "    ").remove('\r').trimmed();
-        if (t.isEmpty() || !pen->isEnabled()) return;
+        if (!ready()) return;
         down = true, pen->clear();
         const QStringList parts = pieces(t);
         for (const QString &p : parts) s->send("say " + id + " " + QString(p).replace('\\', "\\\\").replace('\n', "\\n"), [w = QPointer<ChatWindow>(this), p](const QString &e) {
@@ -753,6 +860,7 @@ public:
             w->toast->say(problem(e), true);
             if (w->pen->toPlainText().isEmpty()) w->pen->setPlainText(p);
         });
+        post();
     }
     // One message has up to 1000 bytes: a longer text goes as several, cut where it hurts least.
     static QStringList pieces(QString t)
@@ -782,8 +890,8 @@ public:
         phone->setVisible(!c->voice->busy());
         phone->setEnabled(up && p["voice"].toBool());
         bool screens = p["screen"].toBool(), here = c->mine && c->mine->peer == id;
-        screen_->setEnabled(up && screens && !c->mine), screen_->setAccessibleName(T("Share screen", "Compartilhar tela"));
-        screen_->setToolTip(up && !screens ? problem("no_screen") : c->mine ? T("Already sharing the screen", "A tela já está sendo compartilhada") : screen_->accessibleName());
+        screen_->setEnabled(here ? !c->mine->key.isEmpty() : up && screens && !c->mine), screen_->setAccessibleName(here ? T("Change what you share", "Trocar o que você mostra") : T("Share screen", "Compartilhar tela"));
+        screen_->setToolTip(up && !screens ? problem("no_screen") : c->mine && !here ? T("Already sharing the screen", "A tela já está sendo compartilhada") : screen_->accessibleName());
         fill_live();
         if (here != live_clock.isActive()) here ? live_clock.start() : live_clock.stop();
         phone->setToolTip(up && !p["voice"].toBool() ? problem("no_voice") : T("Voice call", "Chamada de voz"));
@@ -797,7 +905,7 @@ public:
             pen->setEnabled(can);
             if (can && isActiveWindow()) pen->setFocus();
         }
-        face->setEnabled(can), clip->setEnabled(can), go->setEnabled(can && !pen->toPlainText().trimmed().isEmpty());
+        face->setEnabled(can), clip->setEnabled(can), go->setEnabled(ready());
         sync();
     }
     void fill_live()
@@ -819,6 +927,7 @@ inline Chats::Chats(Service *sv) : QObject(sv), s(sv), voice(new VoiceCall(sv))
     });
     beat.setInterval(200);
     connect(&beat, &QTimer::timeout, this, &Chats::tick);
+    QTimer::singleShot(20000, this, &Chats::sweep); // by then the service said what every chat has
     connect(s, &Service::chat, this, &Chats::said);
     connect(s, &Service::wanted, this, &Chats::show);
     connect(s, &Service::group, this, &Chats::group_said);
@@ -892,7 +1001,7 @@ inline void Chats::said(const QJsonObject &o)
         QByteArray token = QByteArray::fromHex(o["token"].toString().toLatin1());
         if (mine && mine->key == key) {
             i->job = mine->job, i->job->token = token;
-            run(peer, i, [to, port, j = mine->job, from = mine->from](Job &) { return send_screen(j, *from, to, port); });
+            run(peer, i, [to, port, j = mine->job](Job &) { return send_screen(j, to, port); });
             return leave();
         }
         i->job = std::make_shared<Job>();
@@ -984,6 +1093,33 @@ inline void Chats::offer(const QString &peer, const QStringList &files, std::fun
         s->send(QString(is_group(peer) ? "goffer %1 %2 %3 " : "offer %1 %2 %3 ").arg(peer, key).arg(f.size()) + name, [bad](const QString &e) { if (!e.isEmpty()) bad(problem(e)); });
     }
 }
+inline void Chats::send_pasted(const QString &peer, Basket::Thing t, std::function<void(QString)> bad)
+{
+    if (!t.path.isEmpty()) return offer(peer, QStringList(t.path), bad);
+    QDir().mkpath(pasted()), QFile::setPermissions(pasted(), QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+    QString to = pasted() + "/" + t.name, name = to;
+    for (int n = 2; QFileInfo::exists(to) || writing.contains(to); n++) to = other_name(name, n);
+    writing << to; // a large one takes a moment
+    std::thread([this, peer, to, bad, t = std::move(t)] {
+        QFile f(to);
+        bool ok = f.open(QIODevice::WriteOnly) && f.setPermissions(QFile::ReadOwner | QFile::WriteOwner) && (t.bytes.isEmpty() ? t.image.save(&f, "PNG") : f.write(t.bytes) == t.bytes.size()) && f.flush();
+        if (f.close(); !ok) f.remove();
+        QMetaObject::invokeMethod(qApp, [this, peer, to, bad, ok] {
+            writing.remove(to);
+            if (ok) offer(peer, QStringList(to), bad);
+            else bad(T("Could not write the picture. Is the disk full?", "Não deu para gravar a imagem. O disco está cheio?"));
+            leave();
+        }, Qt::QueuedConnection);
+    }).detach();
+}
+inline void Chats::sweep()
+{
+    if (!s->alive) return QTimer::singleShot(20000, this, &Chats::sweep);
+    QSet<QString> used = writing;
+    for (const QString &p : paths) used << QFileInfo(p).absoluteFilePath();
+    for (const auto *h : {&all, &groups}) for (const auto &l : *h) for (const ItemP &i : l) if (!i->path.isEmpty()) used << QFileInfo(i->path).absoluteFilePath();
+    for (const QFileInfo &f : QDir(pasted()).entryInfoList(QDir::Files)) if (!used.contains(f.absoluteFilePath()) && f.lastModified().secsTo(QDateTime::currentDateTime()) > 60) QFile::remove(f.absoluteFilePath());
+}
 inline void Chats::accept(const QString &peer, const ItemP &i, QWidget *over, std::function<void(QString)> bad)
 {
     QString name = QFileInfo(i->file).fileName(), dir = ask() ? file().value("files/last", folder()).toString() : folder();
@@ -1040,41 +1176,88 @@ inline void Chats::ask_share(const QString &peer, QWidget *over)
     if (!Capture::possible(&why)) return complain(peer, why);
     auto *d = new ShareDialog(over, is_group(peer) ? QString() : called(friend_of(s, peer)));
     d->setAttribute(Qt::WA_DeleteOnClose), d->setModal(true);
-    d->go = [this, peer](const Capture::Want &w, int height) { share(peer, w, height); };
+    d->go = [this, peer](const Capture::Want &w, int height, bool) { share(peer, w, height); };
+    d->open();
+}
+inline void Chats::ask_change(QWidget *over)
+{
+    if (!mine || mine->key.isEmpty()) return;
+    auto *d = new ShareDialog(over, QString(), &mine->want, mine->job->height);
+    d->setAttribute(Qt::WA_DeleteOnClose), d->setModal(true);
+    d->go = [this](const Capture::Want &w, int height, bool other) { change(w, height, other); };
+    connect(s, &Service::changed, d, [this, d, j = mine->job.get()] { if (!mine || mine->job.get() != j) d->reject(); }); // it ended meanwhile
     d->open();
 }
 inline void Chats::share(const QString &peer, const Capture::Want &w, int height)
 {
     if (mine) return;
     mine = std::make_unique<Share>();
-    mine->peer = peer, mine->height = mine->job->height = height, mine->fps = mine->job->fps = w.fps;
-    mine->from = std::shared_ptr<Capture>(Capture::make(), [](Capture *c) { QMetaObject::invokeMethod(qApp, [c] { delete c; }, Qt::QueuedConnection); });
-    Capture *c = mine->from.get();
-    c->sound = [j = mine->job](const int16_t *pcm, unsigned n) { j->sound.feed(pcm, n); };
-    c->failed = [this, c, peer](const QString &e) {
-        if (!mine || mine->from.get() != c) return;
+    mine->peer = peer, mine->job->height = height, mine->job->fps = w.fps;
+    emit s->changed();
+    show_this(w);
+}
+// What this brings goes out as soon as it is ready: as the first one, or in the
+// place of the one before, which goes on until then.
+inline void Chats::show_this(const Capture::Want &w)
+{
+    mine->next = std::shared_ptr<Capture>(Capture::make(), [](Capture *c) { QMetaObject::invokeMethod(qApp, [c] { delete c; }, Qt::QueuedConnection); });
+    Capture *c = mine->next.get();
+    auto end = [this](const QString &e) {
+        QString peer = mine->peer;
         mine.reset(), emit s->changed();
         if (!e.isEmpty()) complain(peer, e);
         leave();
     };
-    c->over = [this, c] { if (mine && mine->from.get() == c) unshare(); };
-    c->ready = [this, c, peer, sound = !w.sound.isEmpty()](bool window) { // the person chose: now the friend hears of it
-        if (!mine || mine->from.get() != c || !mine->key.isEmpty()) return;
-        QByteArray k(8, 0);
+    c->failed = [this, c, end](const QString &e) {
+        if (!mine || mine->next.get() != c) return;
+        if (!mine->from) return end(e);
+        mine->next.reset(), emit s->changed(); // the person changed their mind, or it cannot be shown: the other one goes on
+        if (!e.isEmpty()) complain(mine->peer, e);
+    };
+    c->over = [this, c] {
+        if (mine && mine->from.get() == c) unshare();
+        else if (mine && mine->next.get() == c) mine->next.reset();
+    };
+    c->ready = [this, c, end, w](bool window) { // the person chose
+        if (!mine || mine->next.get() != c) return;
+        QString why;
+        bool first = !mine->from, hears = w.sound == mine->want.sound && w.sound != Hearing::Window && !first;
+        if (!hears && !mine->ear->hear(w.sound, w.target, &why)) {
+            if (first) return end(why);
+            complain(mine->peer, why); // the sound of before goes on
+        } else mine->want.sound = w.sound;
+        mine->want.fps = mine->job->fps, mine->want.target = w.target, mine->want.window = w.window, mine->window = window;
+        mine->from = std::move(mine->next), mine->job->shows(mine->from);
+        if (mine->want.fps != w.fps) mine->from->speed(mine->want.fps); // changed while the desktop was asking
+        if (!first) return tell_group(), emit s->changed();
+        QByteArray k(8, 0); // now the others hear of it
         QRandomGenerator::system()->generate(reinterpret_cast<quint32 *>(k.data()), reinterpret_cast<quint32 *>(k.data() + 8));
-        mine->key = QString::fromLatin1(k.toHex()), mine->window = window;
-        if (is_group(peer)) {
+        mine->key = QString::fromLatin1(k.toHex());
+        if (is_group(mine->peer)) {
             mine->crowd = std::make_shared<Crowd>(), mine->began.start();
-            std::thread([j = mine->job, crowd = mine->crowd, from = mine->from] { j->end = send_crowd(j, *from, *crowd); }).detach();
+            std::thread([j = mine->job, crowd = mine->crowd] { j->end = send_crowd(j, *crowd); }).detach();
         }
-        s->send(QString(mine->crowd ? "gshare %1 %2 %3" : "share %1 %2 %3").arg(peer, mine->key).arg((window ? 1 : 0) | (sound ? 2 : 0)), [this, c, peer](const QString &e) {
-            if (e.isEmpty() || !mine || mine->from.get() != c) return;
-            mine.reset(), emit s->changed(), complain(peer, problem(e));
+        s->send(QString(mine->crowd ? "gshare %1 %2 %3" : "share %1 %2 %3").arg(mine->peer, mine->key).arg((window ? 1 : 0) | (w.sound.isEmpty() ? 0 : 2)), [this, end, j = mine->job.get()](const QString &e) {
+            if (!e.isEmpty() && mine && mine->job.get() == j) end(problem(e));
         });
         emit s->changed();
     };
-    emit s->changed();
     c->start(w);
+}
+inline void Chats::change(const Capture::Want &w, int height, bool other)
+{
+    if (!mine || mine->key.isEmpty()) return;
+    mine->job->height = height, mine->job->fps = w.fps;
+    if (std::exchange(mine->want.fps, w.fps) != w.fps) mine->from->speed(w.fps);
+    if (other) return show_this(w);
+    if (w.sound == mine->want.sound) return;
+    if (QString why; !mine->ear->hear(w.sound, mine->want.target, &why)) return complain(mine->peer, why);
+    mine->want.sound = w.sound, tell_group();
+}
+// who looks at the group later sees what goes out now
+inline void Chats::tell_group()
+{
+    if (mine && mine->crowd) s->send(QString("gshare %1 %2 %3").arg(mine->peer, mine->key).arg((mine->window ? 1 : 0) | (mine->want.sound.isEmpty() ? 0 : 2)));
 }
 inline void Chats::unshare()
 {

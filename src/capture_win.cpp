@@ -1,7 +1,7 @@
 // The screen of Windows, with Windows.Graphics.Capture: any monitor or window,
 // also games and what the graphics card draws, on Windows 10 version 1903 or
-// newer. The sound comes from WASAPI: all that the PC plays without Elo, so
-// that nobody hears their own voice back, or only the program of the window.
+// newer. The sound comes from WASAPI (sound_win.h): all that the PC plays
+// without Elo, so that nobody hears their own voice back, or only one program.
 #include "capture.h"
 #include "audio.h"
 #include <QtWidgets>
@@ -82,7 +82,6 @@ bool Capture::possible(QString *why)
     if (!yes && why) *why = T("Sharing the screen needs Windows 10 version 1903 or newer.", "Compartilhar a tela precisa do Windows 10 versão 1903 ou mais novo.");
     return yes;
 }
-std::vector<QString> Capture::programs() { return {}; }
 
 // ------------------------------------------------------------ what can be shown
 static QImage shrink(HDC from, int x, int y, int w, int h, HWND window)
@@ -152,7 +151,7 @@ class WinCapture : public QObject, public Capture {
     Want want;
     std::thread work;
     std::atomic<bool> stop{false};
-    std::unique_ptr<ScreenSound> listener;
+    std::atomic<int> fps{30};
 public:
     ~WinCapture() override
     {
@@ -161,9 +160,10 @@ public:
     }
     void start(const Want &w) override
     {
-        want = w;
+        want = w, fps = w.fps;
         work = std::thread([this] { run(); });
     }
+    void speed(int n) override { fps = n; }
 private:
     void tell(std::function<void()> f) { QMetaObject::invokeMethod(this, std::move(f), Qt::QueuedConnection); }
     void run()
@@ -196,30 +196,23 @@ private:
         const auto format = dx::DirectXPixelFormat_B8G8R8A8UIntNormalized;
         if (SUCCEEDED(r)) r = pools->CreateFreeThreaded(direct.Get(), format, 2, size, &pool);
         if (SUCCEEDED(r)) r = pool->CreateCaptureSession(item.Get(), &session);
+        ComPtr<CaptureInterval> five;
+        int rate = fps;
+        auto often = [&] { if (five) five->put_MinUpdateInterval(qMax(10000, 5000000 / rate)); }; // half of the time between two pictures, so that none is missed
         if (SUCCEEDED(r)) {
             ComPtr<cap::IGraphicsCaptureSession3> three; // Windows 11 can leave the yellow border out
             if (SUCCEEDED(session.As(&three))) three->put_IsBorderRequired(FALSE);
-            ComPtr<CaptureInterval> five; // half of the time between two pictures, so that none is missed
-            if (SUCCEEDED(session.Get()->QueryInterface(CaptureIntervalId, reinterpret_cast<void **>(five.GetAddressOf())))) five->put_MinUpdateInterval(qMax(10000, 5000000 / want.fps));
+            session.Get()->QueryInterface(CaptureIntervalId, reinterpret_cast<void **>(five.GetAddressOf())), often();
             r = session->StartCapture();
         }
         if (FAILED(r)) {
             QString why = T("Windows did not let Elo capture this (%1).", "O Windows não deixou o Elo capturar isto (%1).").arg(quint32(r), 8, 16, QChar('0'));
             return tell([this, why] { if (failed) failed(why); });
         }
-        if (!want.sound.isEmpty() && sound) {
-            DWORD pid = GetCurrentProcessId();
-            if (window) GetWindowThreadProcessId(window, &pid);
-            listener = std::make_unique<ScreenSound>();
-            listener->raw = [this](const int16_t *pcm, unsigned n) { sound(pcm, n); };
-            if (window || want.sound != NoTalk) listener->listen(pid, !window);
-            else if (!listener->listen_quiet())
-                return tell([this] { if (failed) failed(T("Leaving out the talk apps needs Windows 10 version 2004 or later. Choose another sound.", "Deixar de fora os apps de conversa precisa do Windows 10 versão 2004 ou mais novo. Escolha outra opção de som.")); });
-        }
         tell([this] { if (ready) ready(want.window); });
         ComPtr<ID3D11Texture2D> copy;
         D3D11_TEXTURE2D_DESC have{};
-        const qint64 gap = 1000000 / want.fps;
+        qint64 gap = 1000000 / rate;
         QElapsedTimer clock;
         clock.start();
         qint64 due = 0;
@@ -227,6 +220,7 @@ private:
         mi.cbSize = sizeof mi;
         timeBegin();
         while (!stop) {
+            if (rate != fps) rate = fps, gap = 1000000 / rate, due = 0, often();
             qint64 now = clock.nsecsElapsed() / 1000;
             if (now < due) { Sleep(DWORD(std::clamp<qint64>((due - now) / 1000, 1, 15))); continue; }
             if (window ? !IsWindow(window) : !GetMonitorInfoW(reinterpret_cast<HMONITOR>(want.target), &mi)) {
@@ -236,7 +230,7 @@ private:
             ComPtr<cap::IDirect3D11CaptureFrame> frame, next;
             while (SUCCEEDED(pool->TryGetNextFrame(&next)) && next) shut(frame.Get()), frame = next, next.Reset(); // the newest one
             if (!frame) { // nothing new yet: look again soon, or a picture would wait for a whole turn
-                Sleep(want.fps > 60 ? 1 : 4);
+                Sleep(rate > 60 ? 1 : 4);
                 continue;
             }
             due = qMax(due + gap, now - gap);
@@ -268,7 +262,6 @@ private:
             }
         }
         timeEnd();
-        listener.reset();
         shut(session.Get()), shut(pool.Get());
     }
     static void shut(IUnknown *u)
@@ -289,3 +282,31 @@ private:
     }
 };
 Capture *Capture::make() { return new WinCapture; }
+
+// ------------------------------------------------------------------ the sound
+class WinHearing : public Hearing {
+    std::unique_ptr<ScreenSound> listener; // the last one, so that it stops before the rest goes
+public:
+    bool hear(const QString &what, quintptr window, QString *why) override
+    {
+        if (what.isEmpty()) return listener.reset(), true;
+        unsigned long tree = what == Window ? ScreenSound::owner(reinterpret_cast<void *>(window)) : 0;
+        auto l = listener ? nullptr : std::make_unique<ScreenSound>();
+        if (l) l->raw = [this](const int16_t *pcm, unsigned n) { out(pcm, n); };
+        if ((l ? l : listener)->listen(what.toStdString(), tree)) {
+            if (l) listener = std::move(l);
+            return true;
+        }
+        if (why) *why = what == NoTalk ? T("Leaving out the talk apps needs Windows 10 version 2004 or later. Choose another sound.", "Deixar de fora os apps de conversa precisa do Windows 10 versão 2004 ou mais novo. Escolha outra opção de som.")
+                      : what == All ? T("Windows did not let Elo hear what this PC plays.", "O Windows não deixou o Elo ouvir o que este PC toca.")
+                                    : T("The sound of only one program needs Windows 10 version 2004 or later. Choose another sound.", "O som de só um programa precisa do Windows 10 versão 2004 ou mais novo. Escolha outra opção de som.");
+        return false;
+    }
+};
+Hearing *Hearing::make() { return new WinHearing; }
+std::vector<Hearing::Program> Hearing::programs()
+{
+    std::vector<Program> l;
+    for (const auto &p : ScreenSound::players()) l.push_back({QString::fromStdString(p.key), QString::fromStdString(p.name)});
+    return l;
+}

@@ -495,6 +495,7 @@ static const char *group_command(struct client *c, const char *what, char *arg)
     if (!strcmp(what, "gshare")) {
         uint8_t k8[8];
         if (!c->watch || strlen(s) != 18 || unhex(&s, k8, 8) != 8 || *s != ' ' || s[1] < '0' || s[1] > '3') return "command";
+        if (here.flags & G_SHARE && here.owner == c && !memcmp(here.net, t->id, 8) && !memcmp(here.key, k8, 8)) return here.what = s[1] - '0', group_now(), (const char *)0; // the same one, now a window or with sound
         if (here.flags & G_SHARE || (here.flags && (memcmp(here.net, t->id, 8) || here.owner != c))) return "busy";
         memcpy(here.net, t->id, 8), memcpy(here.key, k8, 8), here.what = s[1] - '0', here.flags |= G_SHARE, here.owner = c;
         for (int i = 0; i < MAX_PEERS; i++) memset(peers[i].watch_token, 0, 16);

@@ -400,7 +400,7 @@ static QString ask_help() { return T("A friend connected to both can join them, 
 // Small drawn buttons, the same on every desktop.
 class Glyph : public QAbstractButton {
 public:
-    enum What { Copy, Tune, Plus, Close, Done, Face, Clip, Send, Phone, Mic, Speaker, Screen, Full, Grid, Chat, Why, Play, Pause } what;
+    enum What { Copy, Tune, Plus, Close, Done, Face, Clip, Send, Phone, Mic, Speaker, Screen, Full, Grid, One, Chat, Why, Play, Pause } what;
     int news = 0; // of the chat, while it is out of sight
     Glyph(What w, const QString &tip, QWidget *p = nullptr) : QAbstractButton(p), what(w)
     {
@@ -423,7 +423,7 @@ public:
     {
         QPainter g(this);
         g.setRenderHint(QPainter::Antialiasing);
-        if (underMouse() || hasFocus() || (what == Chat && isChecked())) g.setPen(Qt::NoPen), g.setBrush(isDown() ? look::over : look::raised), g.drawRoundedRect(rect(), 8, 8);
+        if (underMouse() || hasFocus() || ((what == Chat || what == One) && isChecked())) g.setPen(Qt::NoPen), g.setBrush(isDown() ? look::over : look::raised), g.drawRoundedRect(rect(), 8, 8);
         g.translate(width() / 2., height() / 2.);
         g.setBrush(Qt::NoBrush), g.setPen(QPen(!isEnabled() ? look::faint : underMouse() ? look::text : look::soft, 1.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
         switch (what) {
@@ -449,6 +449,10 @@ public:
             break;
         case Grid:
             for (double x : {-6.5, 1.2}) for (double y : {-6., 1.2}) g.drawRoundedRect(QRectF(x, y, 5.3, 4.8), 1.2, 1.2);
+            break;
+        case One: // one large, and the others under it, or not
+            g.drawRoundedRect(QRectF(-7, -6.5, 14, isChecked() ? 13 : 8), 1.6, 1.6);
+            for (int i = 0; i < 3 && !isChecked(); i++) g.drawLine(QPointF(-6.6 + i * 5.2, 5.4), QPointF(-3.8 + i * 5.2, 5.4));
             break;
         case Chat: {
             QPainterPath p, t(QPointF(-4, 3));
@@ -557,6 +561,19 @@ public:
             g->addButton(b, int(g->buttons().size())), h->addWidget(b, 1);
         }
         g->button(0)->setChecked(true);
+    }
+};
+// A list that opens; the arrow says that there is more.
+class Choice : public QComboBox {
+public:
+    Choice() { setSizeAdjustPolicy(AdjustToMinimumContentsLengthWithIcon); }
+    void paintEvent(QPaintEvent *e) override
+    {
+        QComboBox::paintEvent(e);
+        QPainter g(this);
+        double x = width() - 17, y = height() / 2. - 2;
+        g.setRenderHint(QPainter::Antialiasing), g.setPen(QPen(!isEnabled() ? look::faint : underMouse() ? look::text : look::soft, 1.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        g.drawPolyline(QPolygonF{{x - 4, y}, {x, y + 4}, {x + 4, y}});
     }
 };
 // A rounded surface that holds a part of a dialog.

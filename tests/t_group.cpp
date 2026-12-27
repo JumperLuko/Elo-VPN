@@ -108,13 +108,17 @@ int main(int argc, char **argv)
         k->screen_->click();
         ShareDialog *d = nullptr;
         until([&] { for (auto *x : k->findChildren<QDialog *>()) if (auto *y = dynamic_cast<ShareDialog *>(x)) d = y; return !!d; }, 3000);
-        DO("the button asks what to share, without the talk apps at first", d && d->isVisible() && d->sound->currentData() == Capture::NoTalk && d->sound->currentText() == "This PC, without the talk apps", d ? d->sound->currentText() : QString("no dialog"));
+        DO("the button asks what to share, without the talk apps at first", d && d->isVisible() && d->sound->currentData() == Hearing::NoTalk && d->sound->currentText() == "This PC, without the talk apps", d ? d->sound->currentText() : QString("no dialog"));
         if (d) shot(d, "share"), d->yes->click();
         else c.share(id, want, 1080);
         DO("shows the screen, nobody watches yet", until([&] { return c.mine && c.mine->crowd && k->live->isVisible(); }) && !c.mine->crowd->watching && !c.mine->job->done, k->live_text->text());
         DO("both watch", until([&] { return c.mine && c.mine->crowd->watching == 2; }, 10000));
         QTest::qWait(1500), shot(k, "live");
         until([&] { return both("measured"); }, 40000);
+        auto now = c.mine ? c.mine->want : want;
+        now.sound = "", now.fps = 60, c.change(now, 720, false);
+        DO("lighter and without sound, for all at once", c.mine && until([&] { return c.mine && c.mine->job->h == 720 && c.mine->job->kbit > 0; }) && until([&] { return said("Bob", "lighter") && said("Cid", "lighter"); }, 15000), c.mine ? QString("%1 x %2").arg(c.mine->job->w.load()).arg(c.mine->job->h.load()) : QString());
+        now.sound = "*", now.fps = 30, c.change(now, 1080, false);
         printf("INFO group screen: %d kbit/s for each, %d fps\n", c.mine ? c.mine->job->kbit.load() : 0, c.mine ? c.mine->job->rate.load() : 0);
         frozen = true, QTest::qWait(1500), say("still");
         DO("one closes and comes back to a still screen", until([&] { return said("Bob", "back"); }, 15000));
@@ -135,7 +139,10 @@ int main(int argc, char **argv)
         else DO("the poor connection gets a lighter one, in time", l.size() > 100 && l[l.size() / 2] < 700 && l[l.size() * 9 / 10] < 1500 && fps >= 8 && view()->j->h <= 720, how + QString(", %1 x %2").arg(view() ? view()->j->w.load() : 0).arg(view() ? view()->j->h.load() : 0));
         shot(view() ? static_cast<QWidget *>(view()) : k, "view");
         n = notes(); DO("and the voices go on", n[0] > 1200, text(n));
-        say("measured"), until([&] { return said("Ana", "still"); }, 30000);
+        auto *same = view();
+        say("measured");
+        DO("it changes while I watch, and the group knows", until([&] { return view() && view()->j->h == 720 && !(group()["screens"].toArray().at(0).toObject()["what"].toInt() & 2); }, 15000) && same == view());
+        say("lighter"), until([&] { return said("Ana", "still"); }, 30000);
         if (bob) {
             view()->leave->click();
             DO("closed here, can be watched again", until([&] { return c.seeing.empty() && k->see->isVisible() && k->stage->isHidden(); }));
@@ -158,7 +165,14 @@ int main(int argc, char **argv)
         DO("the one of the other and mine in the window", until([&] { auto *m = k->stage->first<MyScreen>(); return views().size() == 1 && has(views()[0]->j) && m && has(m->j) && !k->live->isVisible(); }, 15000), QString::number(k->stage->tiles.size()));
         DO("two watch mine", until([&] { return c.mine && c.mine->crowd->watching == 2; }, 20000));
         QTest::qWait(600), shot(k, "two");
-        say("saw"), until([&] { return said("Cid", "enough"); }, 40000);
+        say("saw");
+        if (ana) { // Cid looks only at the one of Bob for a while
+            until([&] { return said("Cid", "only Bob"); }, 40000);
+            DO("who put mine out of sight gets nothing", until([&] { return c.mine && c.mine->crowd->watching == 1; }, 5000));
+            say("one left");
+            DO("and everything again when it comes back", until([&] { return c.mine && c.mine->crowd->watching == 2; }, 15000));
+        }
+        until([&] { return said("Cid", "enough"); }, 40000);
         if (bob) {
             k->stage->first<MyScreen>()->halt->click();
             DO("mine stops from its tile", until([&] { return !c.mine && !k->stage->first<MyScreen>() && views().size() == 1; }));
@@ -186,6 +200,30 @@ int main(int argc, char **argv)
             DO("two clicks: the whole screen", k->isFullScreen() && b_->geometry() == k->rect() && !a_->isVisible());
             QTest::keyClick(k, Qt::Key_Escape), QTest::qWait(100);
             DO("and back", !k->isFullScreen() && a_->isVisible() && k->pen->isVisible());
+            // one of them alone: the others out of sight, silent, and not sent
+            b_->wake();
+            DO("a button for one alone", !b_->one->isHidden() && b_->one->toolTip() == "Only this screen");
+            b_->one->click(), QCoreApplication::processEvents();
+            DO("only that one, with the chat", b_->isVisible() && !a_->isVisible() && k->pen->isVisible() && a_->j->away && !a_->j->sound.volume && b_->j->sound.volume == 100 && k->stage->more->isVisible(), k->stage->more->text());
+            QTest::mouseClick(b_, Qt::LeftButton), QTest::qWait(400);
+            DO("a click there changes nothing", k->stage->only && !a_->isVisible()); shot(k, "only");
+            say("only Bob"), until([&] { return said("Ana", "one left"); }, 10000);
+            qint64 had = a_->j->done;
+            QTest::qWait(2000);
+            DO("the hidden one uses no Internet", a_->j->done - had < 600, QString("%1 bytes in 2 s").arg(a_->j->done - had));
+            QElapsedTimer back;
+            back.start(), k->stage->more->click();
+            DO("and comes back at once, live", a_->isVisible() && !a_->j->away && until([&] { return a_->j->done - had > 20000; }, 5000), QString("%1 ms").arg(back.elapsed()));
+            // the arrow at the edge: the chat goes too
+            DO("the arrow is at the edge of the chat", k->edge->isVisible() && std::abs(k->edge->geometry().center().x() - k->side->x()) < 6 && k->edge->toolTip().startsWith("Only this screen"), k->edge->toolTip());
+            int before = b_->width();
+            k->edge->click(), QTest::qWait(150);
+            DO("one click: the screen alone", !k->pen->isVisible() && !a_->isVisible() && b_->width() > before && k->edge->isVisible() && k->edge->geometry().right() >= k->width() - 2, QString("%1 to %2 wide").arg(before).arg(b_->width()));
+            shot(k, "focus"), k->edge->click(), QTest::qWait(150);
+            DO("and another one brings all back", k->pen->isVisible() && a_->isVisible() && k->stage->large() == b_);
+            k->edge->click(), QTest::keyClick(k, Qt::Key_Escape), QTest::qWait(100);
+            DO("Esc too", k->pen->isVisible() && a_->isVisible() && k->isVisible());
+            k->words->click(), QTest::keyClick(k, Qt::Key_Escape), QTest::qWait(100);
             a_->speaker->click();
             DO("each one has its own volume", !a_->j->sound.volume && b_->j->sound.volume == 100);
             say("typed while watching");

@@ -67,11 +67,15 @@ public:
     void send_to(std::function<void(const uint8_t *, int)> f);
     std::function<void(const int16_t *, unsigned)> raw; // instead of packets, what listen() hears
     void feed(const int16_t *pcm, unsigned frames);
-    // On Windows what one program plays, or all but that one. On Linux what the
-    // output of the system plays, for when PipeWire does not do the sound.
-    bool listen(unsigned long program, bool all_but);
-    // On Windows all but Elo and the talk apps. False when this Windows cannot.
-    bool listen_quiet();
+    // On Windows what the programs play. who: "*" all but Elo, "!talk" also
+    // without the talk apps, else one program, by the key that players() gives.
+    // tree: only that process, and what it starts. Again while it listens: from
+    // now on those. False when this Windows cannot. On Linux what the output of
+    // the system plays, for when PipeWire does not do the sound.
+    bool listen(const std::string &who = "*", unsigned long tree = 0);
+    struct Player { std::string key, name; };
+    static std::vector<Player> players(); // Windows: who plays something, or did
+    static unsigned long owner(void *window); // Windows: the program of a window
     // who watches
     bool play(const std::string &device);
     void receive(const uint8_t *data, int n);

@@ -27,3 +27,12 @@ inline bool talk_app(std::string name)
     }
     return false;
 }
+// Programs that play again what the others already play, over a virtual output:
+// with them everything would come twice, and the voices of a call as well.
+inline bool relay_app(std::string name)
+{
+    for (char &c : name) if (c >= 'A' && c <= 'Z') c = char(c + 32);
+    for (const char *k : {"steelseriessonar", "voicemeeter", "fxsound", "nvidia broadcast", "wavelink", "audiorepeater"})
+        if (!name.compare(0, std::string(k).size(), k)) return true;
+    return false;
+}
