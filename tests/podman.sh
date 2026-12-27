@@ -72,7 +72,7 @@ at() { eval "$(x xdotool getwindowgeometry --shell "$W")"; x xdotool mousemove $
 x xdotool getwindowgeometry --shell "$W" >"$out/g"; . "$out/g"; at $((WIDTH - 33)) 31
 must "settings open" wait_ 20 "podman exec -e DISPLAY=:7 elo-bob xdotool search --onlyvisible --name Configura"
 W=$(x xdotool search --onlyvisible --name Configura | tail -1); sleep .4
-pic 2-general; at 100 18; sleep .3; pic 2-network # the second tab
+pic 2-general; at 160 18; sleep .3; pic 2-network # the third tab
 type_() { at 150 186; x xdotool type --delay 8 "$1"; }
 both() { at 91 140; }; tcp() { at 200 140; }; udp() { at 308 140; }; allow() { at 324 186; sleep .3; }; row() { at 100 $((202 + 26 * $1)); }; remove() { at 319 230; sleep .3; }
 type_ 25565; allow; pic 2-both
