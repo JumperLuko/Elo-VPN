@@ -16,9 +16,34 @@
 #include <netinet/tcp.h>
 #endif
 
+// How much of the connection a screen may take. Full goes up to the most that
+// the picture can use. The other two stay well under it and step back as soon
+// as packets start to wait somewhere, so that a game, a call and the Wi-Fi of
+// everybody else at home still fit beside them.
+enum Take { Light, Balanced, Full };
+struct Budget {
+    int take = Balanced, limit = 0;    // limit: kbit/s for all who watch together, set by the person; 0 is none
+    int most(int height, int fps) const // for one who watches
+    {
+        qint64 h = qMin(height, 2160), m = h * h * 16 / 9 * fps / 1000 / 8 + 2000;
+        int k = int(qBound(qint64(3000), m, qint64(40000))) >> (Full - take);
+        return limit ? qMin(k, limit) : k;
+    }
+    int all(int height, int fps) const // together; 0 when nothing holds it
+    {
+        int k = take == Full ? 0 : 2 * most(height, fps);
+        return limit && (!k || limit < k) ? limit : k;
+    }
+    bool operator==(const Budget &b) const { return take == b.take && limit == b.limit; }
+    int each(int height, int fps, int people) const { int a = all(height, fps), m = most(height, fps); return a ? qMin(m, a / qMax(1, people)) : m; }
+};
+
 struct ScreenJob : Job {
     // who shares. All of it can change while it goes on
     std::atomic<int> height{1080}, fps{30}; // the most that goes out
+    std::atomic<int> share{Balanced}, limit{0};
+    Budget budget() const { Budget b; b.take = share, b.limit = limit; return b; }
+    void spend(const Budget &b) { share = b.take, limit = b.limit; }
     std::shared_ptr<Capture> from;     // where the picture comes from
     std::shared_ptr<Capture> source() { std::lock_guard<std::mutex> g(lock); return from; }
     void shows(std::shared_ptr<Capture> c) { std::lock_guard<std::mutex> g(lock); from.swap(c); }
@@ -135,10 +160,17 @@ private:
 class Pace {
 public:
     int kbit, most;
-    Pace(int height, int fps) { most = int(height * qint64(height) * 16 / 9 * fps / 1000 / 8) + 2000, most = qBound(3000, most, 40000), kbit = qMin(qMax(4000, most / 4), most); }
-    void other(int k, int top) { std::lock_guard<std::mutex> g(lock); kbit = k, most = top, started = hold = 0, skipped = 0, worst = 0; } // a lighter picture from now on
-    // another size or speed. What was learned of the connection stays, unless the picture was what set the limit
-    void change(int height, int fps) { Pace n(height, fps); other(qMin(kbit > most * 9 / 10 ? qMax(kbit, n.kbit) : kbit, n.most), n.most); }
+    Pace(int top, bool calm_) : most(top), calm(calm_) { kbit = calm ? qMin(most, qMax(1000, most / 2)) : qMin(qMax(4000, most / 4), most); }
+    void hold_to(int top) { std::lock_guard<std::mutex> g(lock); most = top, kbit = qMin(kbit, most); } // more people share the same upload now, or fewer
+    void other(int k, int top) { std::lock_guard<std::mutex> g(lock); kbit = k, most = top, started = hold = 0, skipped = heard = waited = 0, worst = 0; } // a lighter picture from now on
+    // another size or speed, or more or less of the connection. What was learned of it stays, unless the picture was what set the limit
+    void change(int top, bool calm_)
+    {
+        Pace n(top, calm_);
+        other(qMin(kbit > most * 9 / 10 ? qMax(kbit, n.kbit) : kbit, n.most), n.most);
+        std::lock_guard<std::mutex> g(lock);
+        calm = calm_;
+    }
     void sent() { std::lock_guard<std::mutex> g(lock); flying.push_back(ticks()); }
     void answered()
     {
@@ -147,6 +179,7 @@ public:
         double t = double(ticks() - flying.front());
         flying.pop_front();
         best = best < 0 ? t : qMin(best + .05, t), worst = qMax(worst, t - best);
+        heard++, waited += t - best > 50;
     }
     qint64 oldest() { std::lock_guard<std::mutex> g(lock); return flying.empty() ? 0 : ticks() - flying.front(); }
     // the friend is behind: leave this picture out
@@ -159,17 +192,21 @@ public:
         qint64 now = ticks();
         if (!started) started = now;
         if (now - started > 1500) { // the first picture is large and says little
-            if (skipped || worst > 160) kbit = qMax(300, int(kbit * (skipped > 4 || worst > 400 ? .6 : .8))), hold = now + 2500;
-            else if (now > hold && worst < 70 && used > kbit * .6) kbit = qMin(most, int(kbit * 1.18) + 50);
+            // Calm: down as soon as most pictures wait in a queue, which others at
+            // home wait in too. A Wi-Fi that stops for a moment delays only a few.
+            bool down = skipped || (calm ? waited * 2 > heard : worst > 160), up = calm ? waited * 4 <= heard : worst < 70;
+            if (down) kbit = qMin(most, qMax(300, int(kbit * (skipped > 4 || worst > 400 ? .6 : .8)))), hold = now + 2500;
+            else if (now > hold && up && used > kbit * .6) kbit = qMin(most, int(kbit * (calm ? 1.1 : 1.18)) + 50);
         }
-        skipped = 0, worst = 0;
+        skipped = heard = waited = 0, worst = 0;
         return kbit != was;
     }
 private:
+    bool calm;
     std::mutex lock;
     std::deque<qint64> flying;
     double best = -1, worst = 0;
-    int skipped = 0;
+    int skipped = 0, heard = 0, waited = 0;
     qint64 started = 0, hold = 0;
 };
 
@@ -183,7 +220,8 @@ static Job::End send_screen(const std::shared_ptr<ScreenJob> &job, quint32 to, q
     if (!move_all(fd, j.token.data(), j.token.size(), true, j)) return hang_up(fd), Job::Broken;
     Outlet out;
     int height = j.height, fps = j.fps;
-    Pace pace(qMin(height, 2160), fps);
+    Budget budget = j.budget();
+    Pace pace(budget.most(height, fps), budget.take != Full);
     bool left = false; // the friend closed the window
     j.sound.send_to([&out](const uint8_t *b, int n) { out.sound(b, n); });
     std::thread writer([&] { out.run(fd, j); }), reader([&] {
@@ -204,9 +242,11 @@ static Job::End send_screen(const std::shared_ptr<ScreenJob> &job, quint32 to, q
     bool have = false, fresh = false, ok = true;
     enc.goal(height, fps, pace.kbit);
     while (!j.stop && !out.dead && ok) {
-        if (height != j.height || fps != j.fps) { // chosen meanwhile: the next one is a full picture
-            height = j.height, fps = j.fps, gap = 1000. / fps, due = 0;
-            pace.change(qMin(height, 2160), fps), enc.goal(height, fps, pace.kbit), fresh = have, polish = 0;
+        if (bool same = height == j.height && fps == j.fps; !same || !(budget == j.budget())) { // chosen meanwhile
+            height = j.height, fps = j.fps, budget = j.budget();
+            pace.change(budget.most(height, fps), budget.take != Full);
+            if (same) enc.rate(pace.kbit);
+            else gap = 1000. / fps, due = 0, enc.goal(height, fps, pace.kbit), fresh = have, polish = 0; // the next one is a full picture
         }
         qint64 now = ticks() - start;
         if (double(now) < due) { QThread::usleep(ulong(qMin(due - double(now), 8.) * 1000)); continue; }
@@ -256,7 +296,7 @@ public:
     bool lost = true;               // needs a full picture before anything else
     int lane = 0, falls = 0;
     qint64 at = 0, slow = 0, fine = 0;
-    Seat(ScreenJob &j, const Crowd::Ask &a, bool room) : pace(qMin(j.height.load(), 2160), j.fps)
+    Seat(ScreenJob &j, const Crowd::Ask &a, bool room, int people) : pace(j.budget().each(j.height, j.fps, people), j.share != Full)
     {
         work = std::thread([this, &j, a, room] {
             int fd = reach(j, a.to, a.port);
@@ -286,19 +326,23 @@ private:
 // One of the two pictures: the full one, and the light one.
 struct Lane {
     VideoEncoder enc;
-    int which, height, fps, kbit, most, polish = 0, count = 0;
+    int which, height, fps, kbit, polish = 0, count = 0;
+    Budget budget;
     double due = 0;
     qint64 sum = 0;
     bool fresh = false;
-    Lane(int n, int h, int f) : which(n), height(n ? qMin(h, 720) : h), fps(n ? qMin(f, 30) : f)
+    Lane(int n, const ScreenJob &j) : which(n), height(n ? qMin(j.height.load(), 720) : j.height.load()), fps(n ? qMin(j.fps.load(), 30) : j.fps.load()), budget(j.budget())
     {
-        Pace p(qMin(height, 2160), fps);
-        most = p.most, kbit = n ? 1200 : p.kbit, enc.goal(height, fps, kbit);
+        kbit = n ? 1200 : Pace(budget.most(height, fps), budget.take != Full).kbit, enc.goal(height, fps, kbit);
     }
-    void change(int h, int f)
+    bool differs(const ScreenJob &j) const { return height != j.height || fps != j.fps; }
+    // of the full one: another size, or only more or less of the connection
+    void change(const ScreenJob &j)
     {
-        Pace p(qMin(h, 2160), f);
-        height = h, fps = f, most = p.most, kbit = qMin(kbit, most), due = 0, polish = 0, enc.goal(height, fps, kbit);
+        bool same = !differs(j);
+        height = j.height, fps = j.fps, budget = j.budget(), kbit = qMin(kbit, budget.most(height, fps));
+        if (same) enc.rate(kbit);
+        else due = 0, polish = 0, enc.goal(height, fps, kbit);
     }
     // true when it did something
     bool step(std::vector<std::unique_ptr<Seat>> &seats, const Capture::Frame &frame, qint64 now, qint64 still, bool &ok)
@@ -342,8 +386,11 @@ struct Lane {
     // two: a slow upload here slows them all. The light one follows the slowest.
     void judge(std::vector<std::unique_ptr<Seat>> &seats, qint64 ms, ScreenJob &j)
     {
-        int used = int(sum * 8 / ms);
+        int used = int(sum * 8 / ms), people = 0;
         std::vector<int> all;
+        for (auto &s : seats) people += s->ready && !s->away;
+        // both pictures come out of one budget
+        for (auto &s : seats) if (s->ready && s->lane == which) s->pace.hold_to(qMin(budget.most(height, fps), budget.each(j.height, j.fps, people)));
         for (auto &s : seats) if (s->ready && s->lane == which) s->pace.judge(double(used)), all.push_back(s->pace.kbit);
         if (!all.empty()) {
             std::sort(all.begin(), all.end(), std::greater<int>());
@@ -359,7 +406,7 @@ private:
     {
         s.lost = true, s.slow = 0, s.fine = now, s.falls++;
         s.at = now + (s.falls < 2 ? 300 : 2000);
-        if (!which && s.falls >= 2) s.lane = 1, s.falls = 0, s.at = now, s.pace.other(1200, Pace(720, 30).most);
+        if (!which && s.falls >= 2) s.lane = 1, s.falls = 0, s.at = now, s.pace.other(1200, budget.most(720, 30));
     }
 };
 static Job::End send_crowd(const std::shared_ptr<ScreenJob> &job, Crowd &crowd)
@@ -369,7 +416,7 @@ static Job::End send_crowd(const std::shared_ptr<ScreenJob> &job, Crowd &crowd)
     std::mutex lock; // of the list, for the thread of the sound
     std::vector<std::unique_ptr<Seat>> seats;
     j.sound.send_to([&](const uint8_t *b, int n) { std::lock_guard<std::mutex> g(lock); for (auto &s : seats) if (s->ready && !s->away) s->out.sound(b, n); });
-    Lane full(0, j.height, j.fps);
+    Lane full(0, j);
     std::unique_ptr<Lane> light;
     Capture::Frame frame;
     qint64 start = ticks(), judged = start, beat = start, moved = start;
@@ -378,7 +425,7 @@ static Job::End send_crowd(const std::shared_ptr<ScreenJob> &job, Crowd &crowd)
         std::vector<Crowd::Ask> asks;
         { std::lock_guard<std::mutex> g(crowd.lock); asks.swap(crowd.asks); }
         for (auto &a : asks) {
-            auto s = std::make_unique<Seat>(j, a, seats.size() < Crowd::Most);
+            auto s = std::make_unique<Seat>(j, a, seats.size() < Crowd::Most, int(seats.size()) + 1);
             std::lock_guard<std::mutex> g(lock);
             seats.push_back(std::move(s));
         }
@@ -388,15 +435,18 @@ static Job::End send_crowd(const std::shared_ptr<ScreenJob> &job, Crowd &crowd)
             for (auto s = seats.begin(); s != seats.end();) if ((*s)->out.dead || (*s)->pace.oldest() > Silence) gone.push_back(std::move(*s)), s = seats.erase(s); else ++s;
         }
         gone.clear();
-        if (full.height != j.height || full.fps != j.fps) { // chosen meanwhile
-            full.change(j.height, j.fps), full.fresh = have, light.reset();
-            for (auto &s : seats) if (!s->lane) s->pace.change(qMin(full.height, 2160), full.fps);
+        if (bool size = full.differs(j), spend = !(full.budget == j.budget()); size || spend) { // chosen meanwhile
+            full.change(j);
+            if (size) full.fresh = have, light.reset();
+            else if (light) light->budget = full.budget;
+            for (auto &s : seats) if (!s->lane || spend)
+                s->pace.change(qMin(s->lane ? full.budget.most(720, 30) : full.budget.most(full.height, full.fps), full.budget.each(full.height, full.fps, int(seats.size()))), full.budget.take != Full);
         }
         int ready = 0;
         bool slow = false, away = false;
         for (auto &s : seats) if (s->ready) away |= s->away, ready += !s->away, slow |= s->lane && !s->away;
         crowd.watching = ready;
-        if (slow && !light) light = std::make_unique<Lane>(1, j.height, j.fps);
+        if (slow && !light) light = std::make_unique<Lane>(1, j);
         else if (!slow) light.reset();
         // a new picture is taken only when one can go out, so that it is the newest
         qint64 now = ticks() - start;
@@ -531,8 +581,10 @@ public:
     Capture::Want want;       // what goes out now
     const bool live;
     Pick *size = new Pick({"720p", "1080p", T("Native", "Nativa")}), *speed = new Pick({"15 fps", "30 fps", "60 fps", "120 fps"});
-    QLabel *use = label("", look::soft, .93);
+    Pick *take = new Pick({T("Light", "Econômica"), T("Balanced", "Equilibrada"), T("Full", "Máxima")});
+    QLabel *use = label("", look::soft, .93), *cost = label("", look::soft, .93);
     QPushButton *yes = button("", true), *no = button("");
+    const bool group;
 #ifdef Q_OS_WIN
     QListWidget *list = new QListWidget;
     std::vector<Capture::Target> all;
@@ -541,7 +593,9 @@ public:
     std::vector<Hearing::Program> programs;
     int kind = -1;            // whether the list of sounds is the one of a window
     static QSettings &file() { static QSettings f("elo", "elo"); return f; }
-    ShareDialog(QWidget *p, const QString &who, const Capture::Want *now = nullptr, int height = 0) : QDialog(p), want(now ? *now : Capture::Want()), live(now)
+    static constexpr int Limits[] = {0, 2, 5, 10, 20, 50}; // Mbit/s, in the settings
+    static Budget budget() { Budget b; b.take = qBound(0, file().value("screen/take", int(Balanced)).toInt(), 2), b.limit = qBound(0, file().value("screen/limit", 0).toInt(), 1000) * 1000; return b; }
+    ShareDialog(QWidget *p, const QString &who, const Capture::Want *now = nullptr, int height = 0) : QDialog(p), want(now ? *now : Capture::Want()), live(now), group(who.isEmpty())
     {
         setWindowTitle(live ? T("Change what you share", "Trocar o que você mostra") : T("Share screen", "Compartilhar tela"));
         auto *v = new QVBoxLayout(this);
@@ -570,16 +624,18 @@ public:
 #endif
         auto *c = new Card;
         c->in->addWidget(label(T("Picture", "Imagem"), look::text, 1, true)), c->in->addWidget(size), c->in->addWidget(speed), c->in->addWidget(use);
+        c->in->addSpacing(4), c->in->addWidget(label(T("Connection", "Conexão"), look::text, 1, true)), c->in->addWidget(take), c->in->addWidget(cost);
+        take->g->button(budget().take)->setChecked(true);
         c->in->addSpacing(4), v->addWidget(c);
         int fps = live ? want.fps : file().value("screen/fps", file().value("screen/speed", 0).toInt() ? 60 : 30).toInt(); // screen/speed is from before 0.11.0
         size->g->button(live ? qMax(0, int(std::find(std::begin(Heights), std::end(Heights), height) - Heights) % 3) : qBound(0, file().value("screen/size", 1).toInt(), 2))->setChecked(true);
         speed->g->button(qMax(0, int(std::find(std::begin(Speeds), std::end(Speeds), fps) - Speeds) % 4))->setChecked(true);
-        for (auto *g : {size->g, speed->g}) connect(g, &QButtonGroup::idClicked, this, [this] { fill(), at_once(); });
+        for (auto *g : {size->g, speed->g, take->g}) connect(g, &QButtonGroup::idClicked, this, [this] { fill(), at_once(); });
         c->in->addWidget(label(T("Sound", "Som"), look::text, 1, true)), c->in->addWidget(sound);
         sound->setAccessibleName(T("Sound", "Som"));
         sound->look = [this] { sounds(); };
 #ifdef Q_OS_WIN
-        resize(620, fits(this, 617));
+        resize(620, fits(this, 690));
 #else
         c->in->addWidget(label(live ? T("For another screen or window your desktop asks again which one.", "Para outra tela ou janela, o seu ambiente pergunta de novo qual é.")
                                     : T("Your desktop now asks which screen or window to show.", "O seu ambiente vai perguntar qual tela ou janela mostrar."), look::soft, .93));
@@ -639,6 +695,16 @@ public:
         const QString uses[] = {T("Light, for texts and slides.", "Leve, para textos e apresentações."), T("Good for almost everything.", "Bom para quase tudo."), T("Smooth, for videos and games.", "Fluido, para vídeos e jogos."),
                                 T("For games, on a screen of 120 Hz or more.", "Para jogos, em tela de 120 Hz ou mais.")};
         use->setText(uses[speed->g->checkedId()]);
+        QSize real = screen()->size() * screen()->devicePixelRatio(); // the native size, before the person chose which screen
+        int h = qMin(Heights[size->g->checkedId()], qMin(real.width(), real.height())), fps = Speeds[speed->g->checkedId()];
+        Budget b = budget();
+        b.take = take->g->checkedId();
+        auto mbit = [](int k) { return QLocale().toString(k / 1000., 'f', k < 9950 && k % 1000 >= 50 ? 1 : 0); };
+        int one = b.most(h, fps), all = b.all(h, fps);
+        cost->setText((!group ? T("Uses up to %1 Mbit/s of your upload.", "Usa até %1 Mbit/s do seu upload.").arg(mbit(one))
+                       : all ? T("Up to %1 Mbit/s for each one, and %2 in all.", "Até %1 Mbit/s por pessoa e %2 no total.").arg(mbit(one), mbit(all))
+                             : T("Up to %1 Mbit/s for each one who watches.", "Até %1 Mbit/s por pessoa que assiste.").arg(mbit(one))) + " " +
+                      (b.take == Full ? T("It can fill the connection.", "Pode encher a conexão.") : T("Leaves room for the rest.", "Deixa folga.")));
         int w = want.window;
 #ifdef Q_OS_WIN
         const Capture::Target *t = chosen();
@@ -661,7 +727,7 @@ public:
     int asked() // what is chosen here, into want
     {
         want.fps = Speeds[speed->g->checkedId()], want.sound = sound->currentData().toString();
-        file().setValue("screen/size", size->g->checkedId()), file().setValue("screen/fps", want.fps);
+        file().setValue("screen/size", size->g->checkedId()), file().setValue("screen/fps", want.fps), file().setValue("screen/take", take->g->checkedId());
         return Heights[size->g->checkedId()];
     }
     void at_once() { if (live && go) { int height = asked(); go(want, height, false); } }

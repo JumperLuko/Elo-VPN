@@ -1182,7 +1182,7 @@ inline void Chats::ask_share(const QString &peer, QWidget *over)
 inline void Chats::ask_change(QWidget *over)
 {
     if (!mine || mine->key.isEmpty()) return;
-    auto *d = new ShareDialog(over, QString(), &mine->want, mine->job->height);
+    auto *d = new ShareDialog(over, is_group(mine->peer) ? QString() : called(friend_of(s, mine->peer)), &mine->want, mine->job->height);
     d->setAttribute(Qt::WA_DeleteOnClose), d->setModal(true);
     d->go = [this](const Capture::Want &w, int height, bool other) { change(w, height, other); };
     connect(s, &Service::changed, d, [this, d, j = mine->job.get()] { if (!mine || mine->job.get() != j) d->reject(); }); // it ended meanwhile
@@ -1192,7 +1192,7 @@ inline void Chats::share(const QString &peer, const Capture::Want &w, int height
 {
     if (mine) return;
     mine = std::make_unique<Share>();
-    mine->peer = peer, mine->job->height = height, mine->job->fps = w.fps;
+    mine->peer = peer, mine->job->height = height, mine->job->fps = w.fps, mine->job->spend(ShareDialog::budget());
     emit s->changed();
     show_this(w);
 }
@@ -1247,7 +1247,7 @@ inline void Chats::show_this(const Capture::Want &w)
 inline void Chats::change(const Capture::Want &w, int height, bool other)
 {
     if (!mine || mine->key.isEmpty()) return;
-    mine->job->height = height, mine->job->fps = w.fps;
+    mine->job->height = height, mine->job->fps = w.fps, mine->job->spend(ShareDialog::budget());
     if (std::exchange(mine->want.fps, w.fps) != w.fps) mine->from->speed(w.fps);
     if (other) return show_this(w);
     if (w.sound == mine->want.sound) return;
