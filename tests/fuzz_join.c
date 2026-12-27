@@ -27,7 +27,7 @@ int main(void)
     mine_photo = calloc(1, sizeof *mine_photo), memset(mine_photo->rgb, 77, PHOTO_BYTES), photo_id(mine_photo);
 
     who_am_i(2), guest_code(code);
-    who_am_i(1), assert(!net_create("Rede")), assert(!invite_code(&nets[0], code, inv));
+    who_am_i(1), assert(!net_create("Rede")), assert(!invite_code(&nets[0], code, 0, inv));
     owner = nets[0], memset(&nets[0], 0, sizeof *nets), peers_sync();
     who_am_i(3), assert(!strcmp(paste_(inv), "other_code"));
     who_am_i(2);
@@ -42,7 +42,7 @@ int main(void)
         code_write(b, n, x);
         opened += !paste_(x);
         char y[CODE_MAX];
-        assert(invite_code(&owner, x, y) || b[0] == C_CODE);
+        assert(invite_code(&owner, x, 0, y) || b[0] == C_CODE);
     }
     assert(!opened && !paste_(inv) && nets[0].tagged && nets[0].state == N_JOIN);
     reply_code(&nets[0], rep), guest = nets[0];

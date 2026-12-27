@@ -8,6 +8,7 @@
  * that does not know them skips them:
  *   ask AT SEEN CODE CARD     waits for my answer; SEEN: when it asked for the last time
  *   spent CODE                an invitation that was used
+ *   until CODE TIME           an invitation that only takes requests before that
  *   past WHAT AT NET CODE ID NAME <tab> NETWORK
  * What is over keeps no address of anybody. */
 enum { PAST_MAX = 60, SPENT_MAX = 1000 };
@@ -16,6 +17,34 @@ static struct past { int what; int64_t at; uint8_t net[8], tag[32], id[4]; char 
 static int npast;
 static unsigned past_news = 1;   /* tells the window that there is something new to ask for */
 
+/* -1: that one has no end */
+static int term_at(const struct net *t, const uint8_t tag[32])
+{
+    for (int i = 0; i < t->nterms; i++) if (!memcmp(t->terms[i].tag, tag, 32)) return i;
+    return -1;
+}
+static void term_drop(struct net *t, const uint8_t tag[32])
+{
+    int i = term_at(t, tag);
+    if (i >= 0) t->terms[i] = t->terms[--t->nterms];
+}
+/* until: 0 for ever. An end that nobody remembers would be none, so no list that is full. */
+static const char *term_set(struct net *t, const uint8_t tag[32], int64_t until)
+{
+    term_drop(t, tag);
+    if (!until) return 0;
+    void *more = t->nterms < SPENT_MAX ? realloc(t->terms, (size_t)(t->nterms + 1) * sizeof *t->terms) : 0;
+    if (!more) return "full";
+    t->terms = more, memcpy(t->terms[t->nterms].tag, tag, 32), t->terms[t->nterms++].until = until;
+    return 0;
+}
+/* who already asked is not late: that one waits for me, for as long as it takes */
+static int term_over(struct net *t, const uint8_t tag[32], const uint8_t who[32])
+{
+    int i = term_at(t, tag);
+    return i >= 0 && wall() > t->terms[i].until && !ask_of(t, who);
+}
+
 static int spent_at(const struct net *t, const uint8_t tag[32])
 {
     for (int i = 0; i < t->nspent; i++) if (!memcmp(t->spent[i], tag, 32)) return i;
@@ -23,6 +52,7 @@ static int spent_at(const struct net *t, const uint8_t tag[32])
 }
 static void spend(struct net *t, const uint8_t tag[32])
 {
+    term_drop(t, tag);
     if (spent_at(t, tag) >= 0) return;
     if (t->nspent == SPENT_MAX) memmove(t->spent, t->spent + 1, (size_t)(--t->nspent) * 32);
     void *more = realloc(t->spent, (size_t)(t->nspent + 1) * 32);
@@ -34,7 +64,7 @@ static void unspend(struct net *t, const uint8_t tag[32])
     if (i >= 0) memmove(t->spent + i, t->spent + i + 1, (size_t)(--t->nspent - i) * 32);
 }
 /* the secret of the network changed: no invitation of before works */
-static void spent_forget(struct net *t) { free(t->spent), t->spent = 0, t->nspent = 0; }
+static void spent_forget(struct net *t) { free(t->spent), free(t->terms), t->spent = 0, t->terms = 0, t->nspent = t->nterms = 0; }
 static int spent_by_other(struct net *t, const uint8_t tag[32], const uint8_t who[32])
 {
     if (spent_at(t, tag) >= 0) return 1;
@@ -105,6 +135,7 @@ static void box_save(FILE *f, struct net *t)
 {
     uint8_t b[CARD_MAX];
     for (int i = 0; i < t->nspent; i++) fputs("spent ", f), hex(f, t->spent[i], 32), fputs("\n", f);
+    for (int i = 0; i < t->nterms; i++) fputs("until ", f), hex(f, t->terms[i].tag, 32), fprintf(f, "%lld\n", (long long)t->terms[i].until);
     for (int i = 0; i < MAX_ASK; i++) if (t->ask[i].used) {
         struct ask *k = &t->ask[i];
         k->saved = k->seen;
@@ -136,6 +167,11 @@ static void load_spent(const char *l, struct net *t)
 {
     uint8_t tag[32];
     if (t && t->mine && unhex(&l, tag, 32) == 32) spend(t, tag);
+}
+static void load_until(const char *l, struct net *t)
+{
+    uint8_t tag[32];
+    if (t && t->mine && unhex(&l, tag, 32) == 32 && atoll(l) > 0) term_set(t, tag, atoll(l));
 }
 static void load_past(const char *l)
 {

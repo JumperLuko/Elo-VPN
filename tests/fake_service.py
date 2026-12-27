@@ -64,7 +64,7 @@ def respond(c):
         print(l.strip(), flush=True)
         if l == 'tray\n': tray = c
         if l.startswith('! '): tray.sendall(l[2:].encode()); continue  # the test speaks as the service
-        c.send((json.dumps(S) + '\n').encode() if l.startswith(('watch', 'status')) else b'state 1 2 6\n' if l == 'tray\n' else (CODE + '\n').encode() if l.startswith('invite ') else b'err code\n' if l.startswith('paste') else b'ok\n')
+        c.send((json.dumps(S) + '\n').encode() if l.startswith(('watch', 'status')) else b'state 1 2 6\n' if l == 'tray\n' else (CODE + '\n').encode() if l.startswith('invite') else b'err code\n' if l.startswith('paste') else b'ok\n')
         if l == 'watch\n':
             for m in CHAT: c.send(b'chat ' + json.dumps(m).encode() + b'\n')
 while True: threading.Thread(target=serve, args=(s.accept()[0],), daemon=True).start()

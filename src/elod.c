@@ -159,7 +159,8 @@ struct net {
     uint32_t part_ver, part_have;
     int part_n, part_len;
     uint8_t (*spent)[32]; /* the codes of the invitations that were used: box.h */
-    int nspent;
+    struct term { uint8_t tag[32]; int64_t until; } *terms; /* and of those that end */
+    int nspent, nterms;
 };
 static struct net nets[MAX_NETS];
 static struct peer peers[MAX_PEERS];
@@ -380,7 +381,7 @@ static int save_state(void)
     return 0;
 }
 static void load_net(const char *l), load_guest(const char *l), load_roster(const char *l), load_card(const char *l), peers_sync(void);
-static void load_ask(const char *l, struct net *t), load_spent(const char *l, struct net *t), load_past(const char *l);
+static void load_ask(const char *l, struct net *t), load_spent(const char *l, struct net *t), load_until(const char *l, struct net *t), load_past(const char *l);
 static struct net *loaded;
 static void load_state(void)
 {
@@ -419,6 +420,7 @@ static void load_state(void)
         else if (!strncmp(l, "guest ", 6)) load_guest(l + 6);
         else if (!strncmp(l, "ask ", 4)) load_ask(l + 4, loaded);
         else if (!strncmp(l, "spent ", 6)) load_spent(l + 6, loaded);
+        else if (!strncmp(l, "until ", 6)) load_until(l + 6, loaded);
         else if (!strncmp(l, "past ", 5)) load_past(l + 5);
         else if (!strncmp(l, "roster ", 7)) load_roster(l + 7);
         else if (!strncmp(l, "card ", 5)) load_card(l + 5);
@@ -1743,6 +1745,7 @@ static void on_roster_part(struct peer *p, const uint8_t *b, int n)
 static void guest_secret(const struct net *t, const uint8_t tag[32], uint8_t out[16]);
 static void seal_key(const uint8_t secret[16], const struct net *t, uint8_t k[32]);
 static void ask_clear(struct ask *k);
+static struct ask *ask_of(struct net *t, const uint8_t who[32]);
 static void jstr(char *b, size_t cap, size_t *n, const char *s);
 static struct net *net_by_id(const char *h);
 #include "box.h"
@@ -1829,7 +1832,7 @@ static void guest_code(char out[CODE_MAX])
 /* key made for this invitation 32, mac 16, then sealed: key of the network 32,
  * secret 16, name, card */
 #define INVITE_HEAD 49
-static const char *invite_code(struct net *t, const char *text, char out[CODE_MAX])
+static const char *invite_code(struct net *t, const char *text, int64_t until, char out[CODE_MAX])
 {
     uint8_t g[BLOB_MAX], b[BLOB_MAX], p[BLOB_MAX], one[32], k[32];
     int n = code_read(g, text), nl = (int)strlen(t->name);
@@ -1838,6 +1841,8 @@ static const char *invite_code(struct net *t, const char *text, char out[CODE_MA
     if (!memcmp(g + 1, once_pub, 32)) return "own_code";
     if (!ready || !have_card) return "starting";
     if (spent_at(t, g + 1) >= 0) unspend(t, g + 1), save_soon(); /* a new invitation for the same code */
+    const char *no = term_set(t, g + 1, until);
+    if (no) return no;
     b[0] = C_INVITE;
     rnd(one, 32);
     crypto_x25519_public_key(b + 1, one);
@@ -2007,7 +2012,7 @@ static void on_ask(const uint8_t *b, int n, const struct ep *from)
             if (p && !from) send_roster(p, t); /* asks through the tunnel: the list got lost */
             return;
         }
-        if (spent_by_other(t, b + 8, c.pub)) return;
+        if (spent_by_other(t, b + 8, c.pub) || term_over(t, b + 8, c.pub)) return;
         int known = ask_of(t, c.pub) != 0;
         struct ask *k = ask_put(t, &c, face, key_, b + 8, from);
         if (!k) return;
@@ -2122,6 +2127,7 @@ static const char *paste(const char *text)
             if (b[0] == C_OLD || unseal(t, &c, face, k, b + 1, n - 1)) continue;
             if (!memcmp(c.pub, pub, 32)) return "own";
             if (member(t, c.pub) >= 0) return admit(t, &c, 0);
+            if (term_over(t, b + 9, c.pub)) return "late";
             unspend(t, b + 9); /* the owner brings it, also after a no */
             struct ask *a = spent_by_other(t, b + 9, c.pub) ? 0 : ask_put(t, &c, face, k, b + 9, 0);
             if (!a) return "full";
@@ -3126,7 +3132,7 @@ static void command(struct client *c, char *l)
         err = net_create(arg);
     } else if (!strcmp(l, "paste")) {
         err = paste(arg);
-    } else if (!strcmp(l, "leave") || !strcmp(l, "invite") || !strcmp(l, "reinvite") || !strcmp(l, "rename") || !strcmp(l, "kick") ||
+    } else if (!strcmp(l, "leave") || !strcmp(l, "invite") || !strcmp(l, "invite_for") || !strcmp(l, "reinvite") || !strcmp(l, "rename") || !strcmp(l, "kick") ||
                !strcmp(l, "admit") || !strcmp(l, "refuse")) {
         struct net *t = net_by_id(arg);
         char *rest = strchr(arg, ' ');
@@ -3134,10 +3140,13 @@ static void command(struct client *c, char *l)
         if (!t) err = "unknown";
         else if (*l == 'l') net_leave(t);
         else if (!t->mine) err = "not_owner";
-        else if (!strcmp(l, "invite")) {
-            char code[CODE_MAX + 1];
-            err = invite_code(t, rest, code);
+        else if (!strncmp(l, "invite", 6)) { /* invite_for NET SECONDS CODE: for requests that come before that */
+            char code[CODE_MAX + 1], *end = rest;
+            long long s = l[6] ? strtoll(rest, &end, 10) : 0;
+            if (l[6] && (s < 60 || s > 366 * 86400 || *end != ' ')) err = "command";
+            else err = invite_code(t, end, s ? wall() + s * 1000 : 0, code);
             if (!err) { /* the answer is the invitation */
+                save_soon();
                 client_send(c, strcat(code, "\n"));
                 return;
             }
@@ -3519,7 +3528,7 @@ int main(int argc, char **argv)
         else {
             fprintf(stderr, "usage: elod [--stay] [-v]           run the service\n"
                             "       elod status | on | off | name TEXT | open 0|1 | lan 0|1 | create NAME | paste CODE\n"
-                            "            leave NET | rename NET NAME | invite NET CODE | reinvite NET | kick NET ID | admit NET ID | refuse NET ID | past | past clear | again NET ID | ask_days N\n"
+                            "            leave NET | rename NET NAME | invite NET CODE | invite_for NET SECONDS CODE | reinvite NET | kick NET ID | admit NET ID | refuse NET ID | past | past clear | again NET ID | ask_days N\n"
                             "            allow 25565 | allow tcp/80,8000-8010 | deny udp/7777 | carry 1 | retry | watch | quit\n"
                             "            ping NAME, or an address or id | say WHO TEXT\n"
                             "            verify SHA256SUMS SHA256SUMS.sig\n");

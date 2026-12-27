@@ -471,6 +471,23 @@ def part_requests():
     s = open(f'{T}/a.state').read(); open(f'{T}/a.state', 'w').write(re.sub(r'(?m)^ask (\d+) (\d+)', lambda m: f'ask {int(m[1]) - 8 * 86400000} {int(m[2]) - 8 * 86400000}', s)); start('a', keep=True); ready('a'); time.sleep(.5)
     result('who does not ask for a week is forgotten', not names() and [x['what'] for x in past()] == ['late', 'no'], str(past()))
     elo('a', 'ask_days', '0'); result('bad orders', st('a')['ask_days'] == 0 and all(elo('a', *x.split(), ok=False).startswith('err') for x in ('ask_days x', 'ask_days 999', f'again {n} 00000000', f'again {n}', 'again x', 'tell asks 2')))
+def part_until():
+    # an invitation with an end: who asks before it waits for Ana, who asks after it is too late
+    topo({'pcfw': 1}, {'pcfw': 1}, {'pcfw': 1}); [start(s, name=n) for s, n in (('a', 'Ana'), ('b', 'Bob'), ('c', 'Cid'))]; j = ready('a'); ready('b'), ready('c')
+    nft('ra', f'table inet z {{ chain d {{ type nat hook prerouting priority -99; iifname wan udp dport {j["port"]} dnat ip to 192.168.1.10; }}\n}}')
+    nft('pa', f'insert rule inet pcfw i udp dport {j["port"]} accept')
+    ns('ra', 'nft insert rule inet r in_ accept'); elo('a', 'create', 'Aberta'); n = net('a')['id']; names = lambda: [x['name'] for x in net('a')['asks']]
+    until_ = lambda who, sec: elo('a', 'invite_for', n, sec, st(who)['code']).strip()
+    def back(sec): # as if that time had gone by
+        elo('a', 'quit'); time.sleep(.7); s = open(f'{T}/a.state').read(); m = re.findall(r'(?m)^until [0-9a-f]{64} (\d+)$', s)
+        open(f'{T}/a.state', 'w').write(re.sub(r'(?m)^(until [0-9a-f]{64}) (\d+)$', lambda x: f'{x[1]} {int(x[2]) - sec * 1000}', s)); start('a', keep=True); ready('a'); return m
+    i, late = until_('b', '3600'), until_('c', '900'); elo('b', 'paste', i); t = until(names, 6); result('in time', t is not None and names() == ['Bob'], f'{t}s')
+    m = back(7200); result('the end is kept', len(m) == 2 and all(abs(int(x) / 1000 - time.time() - s) < 60 for x, s in zip(sorted(m), (900, 3600))), str(m)); time.sleep(4); result('who asked before it still waits', names() == ['Bob'])
+    elo('c', 'paste', late); time.sleep(5); result('too late', names() == ['Bob'] and elo('a', 'paste', net('c')['code'], ok=False) == 'err late\n' and names() == ['Bob'])
+    until_('c', '900'); t = until(lambda: len(names()) == 2, 8); result('another invitation for the same code gives it more time', t is not None, f'{t}s')
+    for x in net('a')['asks']: elo('a', 'admit', n, x['id'])
+    t = meet('abc', 25); time.sleep(1.2); result('both get in, and no end is left behind', bool(t) and '\nuntil ' not in open(f'{T}/a.state').read())
+    result('bad orders', all(elo('a', 'invite_for', n, x, st('b')['code'], ok=False) == 'err command\n' for x in ('0', '59', '-5', 'x', '99999999999')) and elo('a', 'invite_for', n, '60', ok=False) == 'err command\n')
 def raw(code):
     import base64
     b = code[4:].upper(); return base64.b32decode(b + '=' * (-len(b) % 8))

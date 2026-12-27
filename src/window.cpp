@@ -356,6 +356,7 @@ static QString problem(const QString &e)
     if (e == "other_code") return T("This invitation was made for another code. The code changes each time Elo opens: send the one above again and ask for a new invitation.", "Este convite foi feito para outro código. O código muda toda vez que o Elo abre: mande de novo o que está acima e peça outro convite.");
     if (e == "starting") return T("Elo is still getting ready. Try again in a moment.", "O Elo ainda está se preparando. Tente de novo em instantes.");
     if (e == "own_reply") return T("This is your own reply. Send it to whoever invited you.", "Esta é a sua própria resposta. Mande para quem convidou você.");
+    if (e == "late") return T("The time of this invitation is over. Make a new one.", "O prazo deste convite acabou. Faça um novo.");
     if (e == "old") return T("This reply is for an invitation that is no longer valid. Send a new one.", "Esta resposta é de um convite que não vale mais. Mande um novo.");
     if (e == "other") return T("This reply is for a network of somebody else.", "Esta resposta é da rede de outra pessoa.");
     if (e == "already") return T("You are already in this network.", "Você já está nesta rede.");
@@ -843,13 +844,28 @@ public:
     QPushButton *make = button(T("Create invitation", "Criar convite"), true), *copy, *see = button(T("Continue", "Continuar"), true),
         *yes = button(T("Accept", "Aceitar"), true), *no = button(T("Refuse", "Recusar")), *more = button(T("Invite somebody else", "Convidar outra pessoa"), true);
     Avatar *face = new Avatar(56);
+    QComboBox *life = new QComboBox, *unit = new QComboBox; // how long the invitation takes requests
+    QLineEdit *many = new QLineEdit("2");
+    QWidget *custom = new QWidget;
+    QLabel *ends = label("", look::soft, .95);
     QLabel *name = label("", look::text, 1.2, true), *wants = label("", look::soft, .95), *in = label("", look::text, 1.08, true);
     InviteDialog(Service *sv, QWidget *p, const QString &n) : CodeDialog(sv, p, T("Invite friends", "Convidar amigos")), id(n)
     {
         head(one, T("1. Paste the code of your friend", "1. Cole o código do seu amigo"), T("Your friend presses Join in Elo and sends you the code that appears.", "Seu amigo clica em Entrar no Elo e manda para você o código que aparece."));
+        auto *w = new QHBoxLayout, *cu = new QHBoxLayout(custom);
+        w->setSpacing(8), cu->setContentsMargins(0, 0, 0, 0), cu->setSpacing(8);
+        for (auto [t, sec] : {std::pair{T("No time limit", "Sem prazo"), 0}, {T("15 minutes", "15 minutos"), 900}, {T("1 hour", "1 hora"), 3600}, {T("24 hours", "24 horas"), 86400}, {T("7 days", "7 dias"), 604800}, {T("Another time…", "Outro prazo…"), -1}}) life->addItem(t, sec);
+        for (auto [t, sec] : {std::pair{T("minutes", "minutos"), 60}, {T("hours", "horas"), 3600}, {T("days", "dias"), 86400}}) unit->addItem(t, sec);
+        unit->setCurrentIndex(1), many->setValidator(new QIntValidator(1, 999, many)), many->setFixedWidth(60);
+        life->setAccessibleName(T("The invitation is good for", "O convite vale por")), many->setAccessibleName(T("How many", "Quantos")), unit->setAccessibleName(T("Unit of time", "Unidade de tempo"));
+        cu->addWidget(many), cu->addWidget(unit, 1), custom->hide();
+        w->addWidget(label(T("Good for", "Vale por"), look::soft, .95)), w->addWidget(life, 1), w->addWidget(custom, 1);
+        connect(life, &QComboBox::currentIndexChanged, this, [this] { custom->setVisible(life->currentData().toInt() < 0), fit(); });
         paster(one, code, make);
+        one->in->insertLayout(one->in->count() - 1, w);
         head(two, T("2. Send this invitation", "2. Mande este convite"), T("Only the Elo of your friend can open it. Nobody else can read your IP address in it.", "Só o Elo do seu amigo consegue abrir. Ninguém mais consegue ler seu IP nele."));
         copy = copier(two, mine, T("Copy invitation", "Copiar convite"));
+        two->in->addWidget(ends), ends->hide();
         head(three, T("3. Wait for your friend here", "3. Espere seu amigo aqui"), T("The request shows up by itself. If your friend gets a reply code, paste it here.", "O pedido aparece sozinho. Se aparecer um código de resposta para o seu amigo, cole aqui."));
         paster(three, his, see);
         auto *h = new QHBoxLayout;
@@ -862,7 +878,11 @@ public:
         for (auto *c : {one, two, three, four, five}) v->addWidget(c);
         v->addStretch();
         connect(make, &QPushButton::clicked, this, [this] {
-            s->send("invite " + id + " " + code->text().left(3000), [w = QPointer<InviteDialog>(this)](const QString &e) {
+            int sec = life->currentData().toInt();
+            if (sec < 0) sec = qMin(many->text().toInt() * unit->currentData().toInt(), 365 * 86400);
+            if (life->currentData().toInt() && !sec) return many->setFocus();
+            ends->setVisible(sec > 0), ends->setText(T("Good until ", "Vale até ") + QLocale().toString(QDateTime::currentDateTime().addSecs(sec), QLocale::ShortFormat) + T(". Who asked before that still waits for you.", ". Quem pedir antes disso continua esperando você."));
+            s->send((sec ? "invite_for " + id + " " + QString::number(sec) : "invite " + id) + " " + code->text().left(3000), [w = QPointer<InviteDialog>(this)](const QString &e) {
                 if (!w) return;
                 if (!e.isEmpty()) return w->say(problem(e), true);
                 w->mine->setText(w->s->made), w->mine->setCursorPosition(0), w->code->clear(), w->go(Send);

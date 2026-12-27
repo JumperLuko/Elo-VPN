@@ -55,8 +55,12 @@ int main(int argc, char **argv)
     j->inv->setText(j->mine->text()), j->join->click();
     ok("the code in the wrong field is explained", until([&] { return j->msg->text().contains("Invite friends"); }));
     j->send->click();
+    ok("an invitation has no end unless it is asked for", i->life->currentIndex() == 0 && !i->custom->isVisible());
+    i->life->setCurrentIndex(5), i->many->setText("3"), i->unit->setCurrentIndex(2);
+    ok("any time can be chosen", i->custom->isVisible());
     i->code->setText("meu codigo\n" + QGuiApplication::clipboard()->text() + " valeu"), i->make->click();
     ok("the invitation comes out", until([&] { return i->two->isVisible() && i->three->isVisible() && !i->one->isVisible() && i->mine->text().startsWith("elo-"); }));
+    ok("and until when is told", i->ends->isVisible() && i->ends->text().startsWith("Good until " + QLocale().toString(QDateTime::currentDateTime().addDays(3).date(), QLocale::ShortFormat)));
     i->his->setText(i->mine->text()), i->see->click();
     ok("own invitation is explained", until([&] { return i->msg->isVisible() && i->msg->text().contains("your own"); }));
     i->copy->click();

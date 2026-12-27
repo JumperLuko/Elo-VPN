@@ -360,6 +360,8 @@ The chat still matters. Whoever can change your messages on the way could put an
 
 **Who asks waits for you.** The tray at the top of the window, with a number, has the requests of all your networks. They stay there when you close Elo, and you can accept a friend who is offline at that moment. An invitation is for one PC: after your yes or no it is spent, so the same person cannot ask again and again. **History** says who got in, who was refused and who stopped asking, and there you can let somebody you refused ask again. A request that is not repeated for 7 days goes to the history, and you can change that time. You can also turn off the notice, and only the number shows it.
 
+**An invitation can end.** When you make it, choose how long it is good for: 15 minutes, 1 hour, 24 hours, 7 days, or any other time. Without a choice it has no end. Who asks in time waits for you as long as it takes, also after the end. Who asks later needs a new invitation.
+
 This is kept only on your PC. A request that waits has the addresses of the friend, which are needed to connect. The history has none.
 
 **To cancel invitations**, right click the network and choose **Cancel sent invitations**. Removing a member does the same by itself.
@@ -450,6 +452,7 @@ On Windows, `Get-FileHash` in PowerShell shows the SHA256 of the installer, to c
 | `elod on`, `elod off` | Connect, disconnect |
 | `elod create NAME` | New network |
 | `elod invite NET CODE` | Invitation for the code of a friend. The ids and your own code are in `elod status` |
+| `elod invite_for NET SECONDS CODE` | The same, for requests that come before that time is over |
 | `elod paste CODE` | Use an invitation or a reply |
 | `elod admit NET ID`, `elod refuse NET ID` | Let in who asks, or not |
 | `elod past`, `elod past clear` | What was decided before, or forget it |
