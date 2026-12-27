@@ -68,6 +68,7 @@
 #define COOKIE 0x2112A442u
 #define PROBE_LEN 56
 #define KEEPALIVE 25
+#define PROOF 3000 /* how long a connection has to show that it goes on after an address of this PC changed */
 #define BRIDGE_HALF 1200 /* what one message of the bridge carries */
 
 enum { S_SEARCH, S_TRY, S_UP };
@@ -123,6 +124,7 @@ struct peer {
     int bridge, seen;    /* 1 + place of the friend that carries mine to this one, and of who brought the last */
     int moving, had;     /* changing to a better path; a bridge worked before */
     int64_t next_bridge, quiet, gone_at, carry_at;
+    int64_t doubt, asked; /* an address of this PC changed: until when this way has to prove itself, and the last question */
     uint16_t seq;
     struct half *halves;
 };
@@ -185,7 +187,7 @@ static pid_t helper_pid;
 static int if_net, if_wg, dirty, card_dirty, stay, no_auth, verbose, quitting;
 static struct stun stuns[4];
 static int nstun, stun_tries, resolved, ready, udp_dead, have4, have6, hard, pin_ok;
-static struct ep tcp_srv, local4, local6, mapped;
+static struct ep tcp_srv, local4, local6, was4, was6, mapped; /* was: the ones before the last change */
 static char map_how[16];
 static struct ep tcp_seen;
 static int64_t now, next_stun, next_helper, next_wg, next_push, idle_since, net_check, save_at;
@@ -746,7 +748,7 @@ static void search(struct peer *p, int64_t burst)
      * path yet would make the real one wait 5 seconds */
     if (p->state != S_SEARCH) nl_wg_peer(if_wg, p->card.pub, 0, NL_NO_ADDR, 0), p->since = now;
     if (p->state == S_UP || p->moving) dirty = 1;
-    p->moving = 0, p->next_bridge = 0;
+    p->moving = 0, p->next_bridge = 0, p->doubt = 0;
     p->state = S_SEARCH, p->first_ok = 0, p->ms = -1;
     for (int i = 0; i < p->nc; i++) p->cand[i].ok = p->cand[i].bad = 0;
     rnd(p->txid, 8);
@@ -765,6 +767,7 @@ static void wg_path(struct peer *p, const struct ep *e, int kind)
     int r = nl_wg_peer(if_wg, p->card.pub, e, 0, 0);
     dbg("%s: trying %s (%d)", p->card.name, eps(e), r);
     p->moving = p->state == S_UP; /* the friend does not go away meanwhile */
+    p->doubt = 0;
     if (!p->bridge) p->quiet = now + 3000; /* what still comes over the bridge must not pull WireGuard back to it */
     p->cur = *e, p->cur_kind = kind, p->state = S_TRY, p->set_at = now, p->rx_set = p->rx;
     /* two handshakes that cross cancel each other: one side starts, the other
@@ -1052,7 +1055,21 @@ static int local_addrs(void)
     have4 = !source_for(&a, &local4);
     have6 = !source_for(&b, &local6) && ep_public(&local6);
     if (!have6) memset(&local6, 0, sizeof local6);
-    return memcmp(&o4, &local4, sizeof o4) || memcmp(&o6, &local6, sizeof o6);
+    int changed = memcmp(&o4, &local4, sizeof o4) || memcmp(&o6, &local6, sizeof o6);
+    if (changed) was4 = o4, was6 = o6;
+    return changed;
+}
+/* A PC can have several addresses. The one for new connections changes while
+ * the old one goes on, as the temporary ones of IPv6 do every day. */
+static int still_mine(struct ep e)
+{
+    struct sockaddr_storage s;
+    e.port = 0;
+    socklen_t n = ep_sa(&e, &s);
+    int fd = socket(e.v6 ? AF_INET6 : AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+    int ok = fd >= 0 && !bind(fd, (void *)&s, n);
+    if (fd >= 0) close(fd);
+    return ok;
 }
 static void ctl_send(struct peer *p, const void *b, size_t n);
 static void sync_with(struct peer *p), ask_soon(struct peer *p);
@@ -1181,7 +1198,14 @@ static void refresh(void)
     for (int i = 0; i < nstun; i++) stuns[i].ok = 0;
     helper_start();
     next_stun = now + 100;
-    for (int i = 0; i < MAX_PEERS; i++) if (peers[i].used) search(&peers[i], 120000);
+    /* A connection that works is not thrown away: it may be on an address that
+     * did not change, or on one that is still there. It has a moment to prove it. */
+    for (int i = 0; i < MAX_PEERS; i++) if (peers[i].used) {
+        struct peer *p = &peers[i];
+        int inside = p->over_tcp || p->bridge; /* its address is a socket of this PC */
+        if (p->state == S_UP && (inside || still_mine(p->cur.v6 ? was6 : was4))) p->doubt = now + PROOF, p->asked = 0;
+        else search(p, 120000);
+    }
     dirty = 1;
 }
 static void helper_line(char *l)
@@ -2242,6 +2266,7 @@ static void ctl_in(uint32_t under, uint8_t *b, int n)
     } else if (b[0] == 'R' && n == 9) {
         int64_t t;
         memcpy(&t, b + 1, 8);
+        if (p->doubt && t >= p->doubt - PROOF) p->doubt = 0; /* asked after the change, and answered */
         t = mono() - t;
         if (t >= 0 && t < 10000 && p->ms != (int)t) p->ms = (int)t, dirty = 1;
     } else if (b[0] == 'H' || b[0] == 'M') { /* newest addresses, for now or for the next time */
@@ -2343,6 +2368,15 @@ static int64_t online_tick(void)
     clients_event(l);
     return later;
 }
+static void way_lost(struct peer *p)
+{
+    if (p->alt) p->alt = 0, firewall();
+    bridge_lost(p);
+    tcp_close_peer(p);
+    search(p, 120000);
+    for (int i = 0; i < MAX_PEERS; i++) /* another friend may know where it is now */
+        if (peers[i].used && peers[i].state == S_UP && together(&peers[i], p)) ask_soon(&peers[i]);
+}
 static void wg_news(struct peer *p)
 {
     const struct ep *e = &p->w_ep;
@@ -2385,12 +2419,7 @@ static void wg_news(struct peer *p)
         if (now - p->rx_at > 30000) echo(p);
         if (now - p->rx_at > 70000) {
             say("%s: connection lost", p->card.name);
-            if (p->alt) p->alt = 0, firewall();
-            bridge_lost(p);
-            tcp_close_peer(p);
-            search(p, 120000);
-            for (int i = 0; i < MAX_PEERS; i++) /* another friend may know where it is now */
-                if (peers[i].used && peers[i].state == S_UP && together(&peers[i], p)) ask_soon(&peers[i]);
+            way_lost(p);
         }
     }
 }
@@ -2439,6 +2468,16 @@ static int64_t peer_tick(struct peer *p)
 #define SOON(t) do { if ((t) < next) next = (t); } while (0)
     int burst = now < p->burst;
     if (p->state == S_UP) {
+        if (p->doubt) {
+            if (now >= p->doubt) {
+                say("%s: the address of this PC changed, looking for another way", p->card.name);
+                way_lost(p);
+                return now;
+            }
+            if (now - p->asked >= 500) p->asked = now, echo(p);
+            SOON(p->asked + 500);
+            SOON(p->doubt);
+        }
         if (p->request_at || p->sending) {
             photo_tick(p);
             if (p->request_at) SOON(p->request_at);
