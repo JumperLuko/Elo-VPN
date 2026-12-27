@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.16.1
+
+- Windows: when the antivirus stops a new version, Elo says so, and not that the download did not finish. Your Elo goes on working as it was.
+- Windows: Elo downloads new versions by itself, without starting curl.exe in the background, which looked suspicious to antivirus programs. It also uses the proxy of Windows now.
+- Windows: if the antivirus takes a file away in the middle of an update, the installer notices it and puts the version you had back, whole.
+
 ## 0.16.0
 
 - One screen at a time. When several are open, the arrow at the edge of the chat leaves only the one you chose, large, without the chat and the others. Click it again and everything comes back. The button Only this screen, on the picture, puts away just the other screens.

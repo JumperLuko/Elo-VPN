@@ -19,6 +19,7 @@
 #include <wrl/client.h>
 #include "win/link.h"
 #include "win/names.h"
+#include "win/download.h"
 #undef small
 #undef near
 #undef far
@@ -1523,6 +1524,7 @@ public:
         if (state != Found && state != Failed) return;
         set(Working, T("Downloading…", "Baixando…"));
 #ifdef Q_OS_WIN
+        barred = false;
         download(0, "elo-vpn-" + version + "-windows-setup.exe");
 #else
         run(QString::fromLocal8Bit(helper()), {"name", found[0].dir + "/SHA256SUMS"}, [this](int code, const QString &out) {
@@ -1540,8 +1542,8 @@ private:
     QTimer daily;
     int left = 0;
 #ifdef Q_OS_WIN
+    bool barred = false; // the antivirus stopped the new version
     static QString elod() { return QCoreApplication::applicationDirPath() + "/elod.exe"; }
-    static QString curl() { return qEnvironmentVariable("SystemRoot", "C:\\Windows") + "\\System32\\curl.exe"; }
     // "elod update", as administrator; done gets its exit code, or -1 when that was not allowed
     void elevate(const QString &from, std::function<void(int)> done)
     {
@@ -1563,7 +1565,13 @@ private:
     }
 #else
     static QString elod() { return "elod"; }
-    static QString curl() { return "curl"; }
+#endif
+#ifdef Q_OS_WIN
+    static QString barred_text()
+    {
+        return T("The antivirus stopped the new version, and nothing was changed. This can happen by mistake while a version is still new. Your Elo goes on working. Try again in a few hours, or tell us on the project page, github.com/Kxinha/Elo-VPN",
+                 "O antivírus barrou a versão nova, e nada foi mudado. Isso pode acontecer por engano enquanto a versão ainda é nova. O seu Elo continua funcionando. Tente de novo daqui a algumas horas, ou avise na página do projeto, github.com/Kxinha/Elo-VPN");
+    }
 #endif
     static QByteArray helper() { return qEnvironmentVariableIsSet("ELO_UPDATE") ? qgetenv("ELO_UPDATE") : QByteArray("/usr/lib/elo/elo-update"); }
     // where the newest release is, and where a certain one is (%1)
@@ -1583,17 +1591,28 @@ private:
         connect(p, &QProcess::errorOccurred, this, [p, done](QProcess::ProcessError e) { if (e == QProcess::FailedToStart) p->deleteLater(), done(-1, p->errorString()); });
         p->start(program, args);
     }
+    // from a site into the folder to; done hears whether all of them came
+#ifdef Q_OS_WIN
+    void fetch(const QString &base, const QString &to, const QStringList &names, std::function<void(bool)> done, int seconds = 20)
+    {
+        auto why = std::make_shared<DWORD>(0);
+        QThread *t = QThread::create([=, plain = qEnvironmentVariableIsSet("ELO_UPDATE_URL")] {
+            for (const QString &n : names)
+                if (!*why) *why = elo_download(reinterpret_cast<const wchar_t *>((base + n).utf16()), reinterpret_cast<const wchar_t *>(QDir::toNativeSeparators(to + "/" + n).utf16()), plain, seconds, 100000000);
+        });
+        connect(t, &QThread::finished, this, [this, t, why, done] { t->deleteLater(), barred = barred || elo_barred(*why), done(!*why); });
+        t->start();
+    }
+#else
     void fetch(const QString &base, const QString &to, const QStringList &names, std::function<void(bool)> done, int seconds = 20)
     {
         QStringList a{"-fsSL", "--connect-timeout", "10", "--max-time", QString::number(seconds), "--max-filesize", "100000000"};
         if (!qEnvironmentVariableIsSet("ELO_UPDATE_URL")) a << "--proto" << "=https" << "--proto-redir" << "=https";
-#ifdef Q_OS_WIN
-        a << "--ssl-no-revoke"; // some networks block the lists of revoked certificates; the signature decides anyway
-#endif
         a << "--fail-early";
         for (const QString &n : names) a << "-o" << to + "/" + n << base + n;
-        run(curl(), a, [done](int code, const QString &) { done(!code); });
+        run("curl", a, [done](int code, const QString &) { done(!code); });
     }
+#endif
     void checked()
     {
         if (--left) return;
@@ -1619,12 +1638,18 @@ private:
     {
         if (at >= found.size()) return fail(T("The download did not finish. Try again in a moment.", "O download não terminou. Tente de novo daqui a pouco."));
         fetch(found[at].by_version.arg(version), found[at].dir, {name}, [this, at, name](bool ok) {
-            if (!ok || !matches(found[at].dir, name)) return download(at + 1, name);
+            bool good = ok && matches(found[at].dir, name);
+#ifdef Q_OS_WIN
+            if (ok && !good && elo_taken(reinterpret_cast<const wchar_t *>(QDir::toNativeSeparators(found[at].dir + "/" + name).utf16()))) barred = true;
+            if (barred) return fail(barred_text()); // the other site has the same file
+#endif
+            if (!good) return download(at + 1, name);
 #ifdef Q_OS_WIN
             set(Working, T("Installing. Windows asks for your permission…", "Instalando. O Windows pede a sua permissão…"));
             elevate(found[at].dir, [this](int code) {
                 if (!code) return set(Done);
                 fail(code < 0 ? T("Without the permission nothing was changed.", "Sem a permissão, nada foi mudado.")
+                     : code == ELO_BARRED ? barred_text()
                               : T("Nothing was installed. Try again, or download the installer from the project page: ", "Nada foi instalado. Tente de novo, ou baixe o instalador na página do projeto: ") + "github.com/Kxinha/Elo-VPN");
             });
 #else

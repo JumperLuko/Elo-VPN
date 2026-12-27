@@ -82,6 +82,8 @@ LangString FAILED ${EN} "Elo could not be installed, and nothing was changed.$\r
 LangString FAILED ${PT} "Não foi possível instalar o Elo, e nada foi mudado.$\r$\n$\r$\n$0"
 LangString BUSY ${EN} "Its files cannot be written. Restart Windows and try again."
 LangString BUSY ${PT} "Os arquivos dele não podem ser gravados. Reinicie o Windows e tente de novo."
+LangString BARRED ${EN} "The antivirus of this PC removed one of its files. This can happen by mistake while a version is still new. Try again in a few hours."
+LangString BARRED ${PT} "O antivírus deste PC removeu um dos arquivos dele. Isso pode acontecer por engano enquanto a versão ainda é nova. Tente de novo daqui a algumas horas."
 LangString REMOVE ${EN} "Uninstall Elo"
 LangString REMOVE ${PT} "Desinstalar o Elo"
 LangString REMOVE_TEXT ${EN} "Elo and its network card will be removed from this PC."
@@ -184,7 +186,23 @@ FunctionEnd
 !macro back name
   ${If} ${FileExists} "$INSTDIR\${name}.$R0.old"
     Delete "$INSTDIR\${name}"
+    ${If} ${FileExists} "$INSTDIR\${name}" ; the new one is already running
+      Rename "$INSTDIR\${name}" "$INSTDIR\${name}.$R0.new.old"
+    ${EndIf}
     Rename "$INSTDIR\${name}.$R0.old" "$INSTDIR\${name}"
+  ${EndIf}
+!macroend
+!macro there name
+  ${IfNot} ${FileExists} "$INSTDIR\${name}"
+    StrCpy $R3 9 ; ELO_BARRED in src/win/names.h
+  ${EndIf}
+!macroend
+; an antivirus may have taken one of the new files away
+!macro check
+  !insertmacro each there
+  ${If} $R3 = 9
+    StrCpy $0 "$(BARRED)"
+    Goto undo
   ${EndIf}
 !macroend
 !macro drop name
@@ -216,6 +234,7 @@ Section
   ${EndIf}
   ClearErrors
   !insertmacro each aside
+  StrCpy $R3 3 ; what the installer ends with when it fails
   SetOverwrite try
   ${If} ${RunningX64}
     !insertmacro programs x86_64
@@ -226,10 +245,12 @@ Section
     StrCpy $0 "$(BUSY)"
     Goto undo
   ${EndIf}
+  !insertmacro check ; before the service stops: the old one deletes *.old when it ends
   ; the service, the menu entry and the private folder for the keys
   nsExec::ExecToStack '"$INSTDIR\elod.exe" install'
   Pop $1
   Pop $0
+  !insertmacro check
   ${If} $1 != "0" ; or "error", when it did not even start
     Goto undo
   ${EndIf}
@@ -262,7 +283,7 @@ undo:
     nsExec::Exec '"$INSTDIR\elod.exe" install'
     Pop $1
   ${EndIf}
-  !insertmacro stop 3 "$(FAILED)"
+  !insertmacro stop $R3 "$(FAILED)"
 SectionEnd
 
 Function open ; as the person, not as administrator: Explorer starts it

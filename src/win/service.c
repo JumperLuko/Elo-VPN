@@ -409,11 +409,17 @@ static DWORD WINAPI control(DWORD what, DWORD type, void *d, void *c)
 }
 static int args;
 static char **arg;
-/* what an update could not delete, because it was still running */
+/* what an update could not delete, because it was still running. Not while the
+ * installer is open: it goes back to these files when something fails. */
 static void forget_old(void)
 {
     WIN32_FIND_DATAW f;
     wchar_t p[MAX_PATH * 3];
+    HANDLE setup = OpenMutexW(SYNCHRONIZE, FALSE, L"Global\\EloSetup");
+    if (setup) {
+        CloseHandle(setup);
+        return;
+    }
     path(p, MAX_PATH * 3, L"*.old");
     HANDLE h = FindFirstFileW(p, &f);
     if (h == INVALID_HANDLE_VALUE) return;
@@ -621,6 +627,7 @@ static int sha256(const wchar_t *file, char hex[65])
     free(b);
     return ok ? 0 : -1;
 }
+static int barred(DWORD e) { return e == ERROR_VIRUS_INFECTED || e == ERROR_VIRUS_DELETED; }
 static long version(const char *s)
 {
     long v = 0;
@@ -671,19 +678,23 @@ static int update(const wchar_t *from)
     if (!*setup) return fprintf(stderr, "elo: there is no installer for Windows in this version\n"), 1;
     if (version(setup + 8) <= version(ELO_VERSION)) return fprintf(stderr, "elo: this version is not newer\n"), 1;
     _snwprintf(a, MAX_PATH * 3 - 1, L"%ls\\%hs", from, setup), _snwprintf(b, MAX_PATH * 3 - 1, L"%ls\\%hs", to, setup);
-    if (!CopyFileW(a, b, FALSE)) return complain(setup);
-    if (sha256(b, hex) || strcmp(hex, want)) fprintf(stderr, "elo: %s is damaged\n", setup);
-    else {
+    if (!CopyFileW(a, b, FALSE)) return barred(GetLastError()) ? ELO_BARRED : complain(setup);
+    if (sha256(b, hex) || strcmp(hex, want)) {
+        fprintf(stderr, "elo: %s is damaged\n", setup);
+        HANDLE h = CreateFileW(b, GENERIC_READ, FILE_SHARE_READ, 0, OPEN_EXISTING, 0, 0);
+        if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
+        else if (barred(GetLastError()) || GetLastError() == ERROR_FILE_NOT_FOUND) r = ELO_BARRED; /* it was whole when it was copied */
+    } else {
         STARTUPINFOW si = {.cb = sizeof si};
         PROCESS_INFORMATION pi;
         DWORD code = 1;
         wchar_t cmd[MAX_PATH * 3 + 20];
         _snwprintf(cmd, MAX_PATH * 3 + 19, L"\"%ls\" /S /UPDATE", b), cmd[MAX_PATH * 3 + 19] = 0;
-        if (!CreateProcessW(b, cmd, 0, 0, FALSE, 0, 0, to, &si, &pi)) complain(setup);
+        if (!CreateProcessW(b, cmd, 0, 0, FALSE, 0, 0, to, &si, &pi)) r = barred(GetLastError()) ? ELO_BARRED : complain(setup);
         else {
             WaitForSingleObject(pi.hProcess, INFINITE), GetExitCodeProcess(pi.hProcess, &code);
             CloseHandle(pi.hThread), CloseHandle(pi.hProcess);
-            r = code != 0;
+            r = code == ELO_BARRED ? ELO_BARRED : code != 0;
             if (r) fprintf(stderr, "elo: the installer ended with %lu\n", code);
         }
     }

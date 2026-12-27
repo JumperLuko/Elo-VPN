@@ -7,6 +7,7 @@
 #define ELO_MUTEX L"Local\\EloTray"
 #define ELO_SHOW_EVENT L"Local\\EloShow"
 #define ELO_QUIT_EVENT L"Local\\EloQuit"
+#define ELO_BARRED 9 /* what "elod update" ends with when the antivirus stopped the new version */
 #define WM_SHOW_ELO (WM_APP + 10)
 #define WM_QUIT_ELO (WM_APP + 11)
 #endif
