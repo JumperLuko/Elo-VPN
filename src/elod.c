@@ -167,7 +167,7 @@ static struct rule rules[MAX_RULES];
 static struct door doors[16];
 static char show_id[9];
 static int64_t show_at;
-static int nrules, fw_open, lan_on = 1, carry_on = 1, want_on = 1, is_on, tell_online = 1, tell_joined = 1; /* tell_*: which notices the person wants */
+static int nrules, fw_open, door_on = 1, lan_on = 1, carry_on = 1, want_on = 1, is_on, tell_online = 1, tell_joined = 1; /* tell_*: which notices the person wants */
 static uint8_t key[32], pub[32], my_id[4], my_mac[6];
 static uint8_t once[32], once_pub[32]; /* the code to be invited: new each time Elo opens, never saved */
 static uint32_t my_ip, my_under;
@@ -186,10 +186,12 @@ static int if_net, if_wg, dirty, card_dirty, stay, no_auth, verbose, quitting;
 static struct stun stuns[4];
 static int nstun, stun_tries, resolved, ready, udp_dead, have4, have6, hard, pin_ok;
 static struct ep tcp_srv, local4, local6, mapped;
-static char map_how[16];
+static char map_how[16], pin_how[16], map_no[10]; /* how the router opened the port, or why it did not */
+static int pin_id;
 static struct ep tcp_seen;
 static int64_t now, next_stun, next_helper, next_wg, next_push, idle_since, net_check, save_at;
 static char helper_buf[512];
+static int helper_closing;
 static int helper_len;
 
 /* ------------------------------------------------------------- basics */
@@ -353,7 +355,7 @@ static int save_state(void)
     }
     fputs("key ", f);
     for (int i = 0; i < 32; i++) fprintf(f, "%02x", key[i]);
-    fprintf(f, "\nport %d\non %d\nopen %d\nlan %d\nbridge %d\ntell_online %d\ntell_joined %d\nname %s\n", port, want_on, fw_open, lan_on, carry_on, tell_online, tell_joined, my_name);
+    fprintf(f, "\nport %d\non %d\nopen %d\nlan %d\nrouter %d\nbridge %d\ntell_online %d\ntell_joined %d\nname %s\n", port, want_on, fw_open, lan_on, door_on, carry_on, tell_online, tell_joined, my_name);
     if (mine_photo) fputs(photo_line(mine_photo), f);
     for (int i = 0; i < nrules; i++)
         for (int p = R_TCP; p <= R_UDP; p++) if (rules[i].proto & p) fprintf(f, "allow %s %d %d\n", p == R_TCP ? "tcp" : "udp", rules[i].lo, rules[i].hi);
@@ -396,6 +398,7 @@ static void load_state(void)
         else if (!strncmp(l, "on ", 3)) want_on = l[3] == '1';
         else if (!strncmp(l, "open ", 5)) fw_open = l[5] == '1';
         else if (!strncmp(l, "lan ", 4)) lan_on = l[4] == '1';
+        else if (!strncmp(l, "router ", 7)) door_on = l[7] == '1';
         /* 0.11.1 and 0.12.0 wrote "carry 0" for everybody, also who never chose: not read */
         else if (!strncmp(l, "bridge ", 7)) carry_on = l[7] == '1';
         else if (!strncmp(l, "tell_online ", 12)) tell_online = l[12] == '1';
@@ -997,9 +1000,8 @@ static void tcp_dial(struct peer *p)
         struct ep e = p->card.c[i].e;
         int k = p->card.c[i].kind;
         if (k == K_LAN && !same_home(p)) continue;
-        if (k == K_MAPPED) continue;
         if (k == K_V4 && p->card.tcp) e.port = p->card.tcp, to[n++] = e;
-        if (k != K_V4) e.port = p->card.port;
+        if (k != K_V4 && k != K_MAPPED) e.port = p->card.port; /* the router opens the same number for TCP */
         if (!n || !ep_eq(&to[n - 1], &e)) to[n++] = e;
     }
     for (int i = 0; i < n; i++) {
@@ -1126,11 +1128,10 @@ static void on_stun(const uint8_t *b, int n)
 }
 #ifdef _WIN32
 static void helper_stop(void) { helper_kill(), helper_fd = -1; }
-static void helper_start(void)
+static void helper_go(const char *job)
 {
-    if (helper_fd >= 0 || helper_spawn(port, stun_arg)) return;
+    if (helper_fd >= 0 || helper_spawn(port, stun_arg, job)) return;
     helper_fd = 0, helper_len = 0;
-    next_helper = now + 25 * 60000;
 }
 #else
 #define helper_read(b, n) read(helper_fd, b, n)
@@ -1139,7 +1140,12 @@ static void helper_stop(void)
     if (helper_fd >= 0) close(helper_fd), helper_fd = -1;
     if (helper_pid > 0) kill(helper_pid, SIGKILL);
 }
-static void helper_start(void)
+static void helper_wait(int ms)
+{
+    struct pollfd p = {helper_fd, POLLIN, 0};
+    if (helper_fd >= 0) poll(&p, 1, ms); /* it says nothing, and hangs up at the end */
+}
+static void helper_go(const char *job)
 {
     int p[2];
     if (helper_fd >= 0 || pipe2(p, O_CLOEXEC) < 0) return;
@@ -1153,7 +1159,7 @@ static void helper_start(void)
         close(p[0]);
         /* nothing else of this process: a copy of a socket would keep its port busy */
         if (dup2(p[1], 3) == 3) p[1] = 3, close_range(4, ~0u, 0);
-        helper_run(p[1], port, stun_arg);
+        helper_run(p[1], port, stun_arg, job);
         _exit(0);
     }
     close(p[1]);
@@ -1164,17 +1170,43 @@ static void helper_start(void)
     helper_fd = p[0], helper_len = 0;
     fcntl(helper_fd, F_SETFL, O_NONBLOCK);
     watch_fd(helper_fd, T_HELPER, 0, 0);
-    next_helper = now + 25 * 60000;
 }
 #endif
+/* The same number for as long as this PC has its key: after a restart too, the
+ * router knows who opened the port. */
+static const char *helper_job(const char *what)
+{
+    static char b[96];
+    uint8_t k[12];
+    crypto_blake2b_keyed(k, 12, key, 32, (const uint8_t *)"router", 6);
+    int n = snprintf(b, sizeof b, "%s ", what);
+    for (int i = 0; i < 12; i++) n += snprintf(b + n, sizeof b - (size_t)n, "%02x", k[i]);
+    if (*what == 'c') snprintf(b + n, sizeof b - (size_t)n, " %s %d %s %d", *map_how ? map_how : "-", mapped.port, *pin_how ? pin_how : "-", pin_id);
+    return b;
+}
+static void helper_start(void)
+{
+    if (helper_closing) helper_stop();
+    helper_closing = 0;
+    helper_go(door_on ? helper_job("open") : "names");
+    next_helper = now + 25 * 60000;
+}
+static void door_forget(void) { memset(&mapped, 0, sizeof mapped), *map_how = *pin_how = *map_no = 0, pin_ok = pin_id = 0; }
+/* the port in the router goes with the program, not an hour later */
+static void door_shut(void)
+{
+    helper_stop();
+    if (*map_how || *pin_how) helper_go(helper_job("close")), helper_closing = 1;
+    door_forget();
+}
 static void refresh(void)
 {
     /* the network changed: everything known about it is old */
     dbg("network: looking again");
-    ready = 0, resolved = 0, nstun = 0, stun_tries = 0, udp_dead = 0, pin_ok = 0;
+    ready = 0, resolved = 0, nstun = 0, stun_tries = 0, udp_dead = 0;
     memset(&tcp_seen, 0, sizeof tcp_seen);
-    memset(&mapped, 0, sizeof mapped), memset(&tcp_srv, 0, sizeof tcp_srv);
-    *map_how = 0;
+    memset(&tcp_srv, 0, sizeof tcp_srv);
+    door_forget();
     if (tstun >= 0) close(tstun), tstun = -1;
     helper_stop();
     local_addrs();
@@ -1203,11 +1235,15 @@ static void helper_line(char *l)
         if (!tcp_srv.port || tcp_srv.v6) ep_parse(&tcp_srv, a, p); /* IPv4 is what needs it */
     } else if (sscanf(l, "map %15s %79s %d", h, a, &p) == 3) {
         ep_parse(&mapped, a, p);
-        strcpy(map_how, h);
+        strcpy(map_how, h), *map_no = 0;
         dbg("router: %s opened %s", h, eps(&mapped));
-        card_dirty = 1;
-    } else if (sscanf(l, "pin %15s", h) == 1) {
-        pin_ok = 1, dirty = 1;
+        card_dirty = dirty = 1;
+    } else if (sscanf(l, "shut %15s", h) == 1) {
+        dbg("router: no port, %s", h);
+        if (*h == 'r') memset(&mapped, 0, sizeof mapped), *map_how = 0, card_dirty = 1;
+        if (!*map_how) snprintf(map_no, sizeof map_no, "%.9s", h), dirty = 1; /* silent this time: what it opened may still be there */
+    } else if (sscanf(l, "pin %15s %d", h, &p) == 2) {
+        pin_ok = 1, pin_id = p, dirty = 1, strcpy(pin_how, h);
         dbg("router: %s opened IPv6", h);
     }
 }
@@ -1217,6 +1253,7 @@ static void on_helper(void)
     if (n < 0 && (errno == EAGAIN || errno == EINTR)) return;
     if (n <= 0 || helper_len + n >= (int)sizeof helper_buf - 1) {
         helper_stop();
+        if (helper_closing) { helper_closing = 0; return; }
         if (!resolved) resolved = 1, next_stun = now;
         if (!nstun && next_helper > now + 30000) next_helper = now + 30000; /* no DNS yet */
         return;
@@ -2633,7 +2670,8 @@ static void net_down(void)
     tcp_listen(0);
     int *f[] = {&ctl, &raw4, &raw6, &tstun};
     for (int i = 0; i < 4; i++) if (*f[i] >= 0) close(*f[i]), *f[i] = -1;
-    helper_stop();
+    door_shut();
+    if (quitting && helper_closing) helper_wait(3000), helper_stop();
     nl_link_del(IF_NET), nl_link_del(IF_WG);
 #ifndef USER_NET
     nft("table inet elo\ndelete table inet elo\ntable ip elo4\ndelete table ip elo4\n");
@@ -2778,9 +2816,10 @@ static char *status(void)
     ADD("\",\"ip6\":\"%s", in6_on ? ip6s(my_id) : "");
     int carrying = 0; /* friends that talk through this PC; a silent one says something every 25 s */
     for (int i = 0; i < MAX_PEERS; i++) carrying += peers[i].used && peers[i].carry_at && now - peers[i].carry_at < 40000;
-    ADD("\",\"ip\":\"%s\",\"v4\":%s,\"v6\":%s,\"udp\":%s,\"nat\":\"%s\",\"map\":\"%s\",\"pin\":%s,\"port\":%d,\"open\":%s,\"lan\":%s,\"carry\":%s,\"carrying\":%d,\"tell\":{\"online\":%s,\"joined\":%s},\"allow\":[",
+    ADD("\",\"ip\":\"%s\",\"v4\":%s,\"v6\":%s,\"udp\":%s,\"nat\":\"%s\",\"map\":\"%s\",\"pin\":%s,\"router\":{\"want\":%s,\"door\":\"%s\"},\"port\":%d,\"open\":%s,\"lan\":%s,\"carry\":%s,\"carrying\":%d,\"tell\":{\"online\":%s,\"joined\":%s},\"allow\":[",
         ip4s(my_ip), have4 ? "true" : "false", have6 ? "true" : "false", udp_dead ? "false" : "true",
-        !ready ? "" : have4 && ep_public(&local4) ? "none" : hard ? "hard" : "easy", map_how, pin_ok ? "true" : "false", port,
+        !ready ? "" : have4 && ep_public(&local4) ? "none" : hard ? "hard" : "easy", map_how, pin_ok ? "true" : "false",
+        door_on ? "true" : "false", !door_on ? "off" : *map_how ? ep_public(&mapped) ? "open" : "inside" : have4 && ep_public(&local4) ? "public" : map_no, port,
         fw_open ? "true" : "false", lan_on ? "true" : "false", carry_on ? "true" : "false", carrying, tell_online ? "true" : "false", tell_joined ? "true" : "false");
     for (int i = 0; i < nrules; i++)
         ADD("%s\"%s/%d%s%.0d\"", i ? "," : "", rules[i].proto == R_BOTH ? "both" : rules[i].proto == R_TCP ? "tcp" : "udp", rules[i].lo, rules[i].hi > rules[i].lo ? "-" : "",
@@ -3156,6 +3195,16 @@ static void command(struct client *c, char *l)
         *(*l == 'o' ? &fw_open : &lan_on) = v;
         save_state();
         if (is_on && firewall()) err = "firewall";
+    } else if (!strcmp(l, "router")) { /* whether to ask it for an open port */
+        int on = *arg == '1';
+        if (on != door_on) {
+            door_on = on, save_state();
+            if (is_on && on) helper_stop(), helper_closing = 0, helper_start();
+            else if (is_on) {
+                door_shut(), card_dirty = 1;
+                if (!resolved) helper_start(); /* it was still looking up the names */
+            }
+        }
     } else if (!strcmp(l, "carry")) {
         carry_on = *arg == '1', save_state();
         for (int i = 0; i < MAX_PEERS; i++) if (peers[i].used && peers[i].state == S_UP) about(&peers[i], 0), ask_soon(&peers[i]);
@@ -3484,7 +3533,7 @@ int main(int argc, char **argv)
             fprintf(stderr, "usage: elod [--stay] [-v]           run the service\n"
                             "       elod status | on | off | name TEXT | open 0|1 | lan 0|1 | create NAME | paste CODE\n"
                             "            leave NET | rename NET NAME | invite NET CODE | reinvite NET | kick NET ID | admit NET ID | refuse NET ID\n"
-                            "            allow 25565 | allow tcp/80,8000-8010 | deny udp/7777 | carry 1 | retry | watch | quit\n"
+                            "            allow 25565 | allow tcp/80,8000-8010 | deny udp/7777 | carry 1 | router 0|1 | retry | watch | quit\n"
                             "            ping NAME, or an address or id | say WHO TEXT\n"
                             "            verify SHA256SUMS SHA256SUMS.sig\n");
             return 2;

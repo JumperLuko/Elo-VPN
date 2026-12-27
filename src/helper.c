@@ -2,7 +2,13 @@
  * (PCP, NAT-PMP, UPnP). It runs in a child process that ends after a few
  * seconds, so the memory of the resolver and any trouble reading what a
  * router answered never stay in the service. Results are lines on a pipe:
- *   stun IP PORT | tcpstun IP PORT | map METHOD IP PORT | pin METHOD */
+ *   stun IP PORT | tcpstun IP PORT | map METHOD IP PORT | pin METHOD ID |
+ *   shut refused, or silent when no router answers to any of the three
+ * What it has to do comes as text:
+ *   open KEY                          the names, and the port
+ *   names                             only the names: the person wants no port
+ *   close KEY METHOD PORT METHOD ID   the port that was opened, "-" for none
+ * KEY goes with a request of PCP: who does not have it cannot change the port. */
 #include "os.h"
 #include "elo.h"
 #include <errno.h>
@@ -100,17 +106,23 @@ static int ask(int s, const void *q, size_t n, uint8_t *a, size_t cap)
 static void put32(uint8_t *p, uint32_t v) { v = htonl(v), memcpy(p, &v, 4); }
 static void put16(uint8_t *p, uint16_t v) { v = htons(v), memcpy(p, &v, 2); }
 
-static int pcp(int v6)
+/* What the router said: OPENED, or why not. */
+enum { OPENED, SILENT, REFUSED };
+enum { LEASE = 3600 };
+static uint8_t nonce[12];
+
+/* life 0 closes it. want: the port outside, 0 when any will do. */
+static int pcp(int v6, int proto, int want, uint32_t life, struct ep *e)
 {
     uint8_t q[60] = {2, 1}, a[1100];
     int s = socket(v6 ? AF_INET6 : AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0), n = -1;
-    if (s < 0) return -1;
-    put32(q + 4, 3600);
+    if (s < 0) return SILENT;
+    put32(q + 4, life);
     if (v6) memcpy(q + 8, &lan6_a.sin6_addr, 16);
     else q[18] = q[19] = 0xff, memcpy(q + 20, &lan_a, 4);
-    rnd(q + 24, 12);
-    q[36] = IPPROTO_UDP;
-    put16(q + 40, port), put16(q + 42, port);
+    memcpy(q + 24, nonce, 12);
+    q[36] = (uint8_t)proto;
+    put16(q + 40, port), put16(q + 42, (uint16_t)want);
     if (!v6) q[54] = q[55] = 0xff;
     if (v6) {
         struct sockaddr_in6 g = gw6, me = lan6_a;
@@ -121,31 +133,28 @@ static int pcp(int v6)
         if (!connect(s, (void *)&g, sizeof g)) n = ask(s, q, 60, a, sizeof a);
     }
     close(s);
-    if (n < 60 || a[0] != 2 || a[1] != 0x81 || a[3] || memcmp(a + 24, q + 24, 12)) return -1;
-    if (v6) {
-        say("pin PCP\n");
-        return 0;
-    }
-    struct ep e = {.port = (uint16_t)(a[42] << 8 | a[43])};
-    memcpy(e.a, a + 56, 4);
-    say("map PCP %s %d\n", ep_ip(&e), e.port);
-    return 0;
+    if (n < 4 || a[0] != 2 || a[1] != 0x81 || a[3] == 1) return SILENT; /* 1: it speaks another version */
+    if (a[3]) return REFUSED;
+    if (n < 60 || memcmp(a + 24, nonce, 12)) return SILENT;
+    *e = (struct ep){.port = (uint16_t)(a[42] << 8 | a[43])};
+    memcpy(e->a, a + 56, 4);
+    return OPENED;
 }
-static int natpmp(void)
+/* which: 1 UDP, 2 TCP. life 0 closes it. */
+static int natpmp(int which, int want, uint32_t life, struct ep *e)
 {
     uint8_t q[12] = {0}, a[64];
     struct sockaddr_in g = {.sin_family = AF_INET, .sin_port = htons(5351), .sin_addr = gw};
-    int s = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0), r = -1;
-    if (s < 0) return -1;
-    if (!connect(s, (void *)&g, sizeof g) && ask(s, q, 2, a, sizeof a) >= 12 && a[1] == 128 && !a[2] && !a[3]) {
-        struct ep e = {0};
-        memcpy(e.a, a + 8, 4);
-        q[1] = 1;
-        put16(q + 4, port), put16(q + 6, port), put32(q + 8, 3600);
-        if (ask(s, q, 12, a, sizeof a) >= 16 && a[1] == 129 && !a[2] && !a[3]) {
-            e.port = (uint16_t)(a[10] << 8 | a[11]);
-            say("map NAT-PMP %s %d\n", ep_ip(&e), e.port);
-            r = 0;
+    int s = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0), r = SILENT, n;
+    if (s < 0) return SILENT;
+    if (!connect(s, (void *)&g, sizeof g) && (n = ask(s, q, 2, a, sizeof a)) >= 4 && a[1] == 128) {
+        r = REFUSED;
+        if (n >= 12 && !a[2] && !a[3]) {
+            *e = (struct ep){0};
+            memcpy(e->a, a + 8, 4);
+            q[1] = (uint8_t)which;
+            put16(q + 4, port), put16(q + 6, (uint16_t)want), put32(q + 8, life);
+            if (ask(s, q, 12, a, sizeof a) >= 16 && a[1] == 128 + which && !a[2] && !a[3]) e->port = (uint16_t)(a[10] << 8 | a[11]), r = OPENED;
         }
     }
     close(s);
@@ -283,24 +292,39 @@ no:
     close(s);
     return -1;
 }
-static void upnp(int need4, int need6)
+static int upnp_add(const char *proto, int ext, int lease)
 {
-    char a[900], ip[64];
-    if (upnp_find() < 0) return;
-    if (need4 && *wan_url && soap(wan_url, wan_type, "GetExternalIPAddress", "") == 200 &&
+    char a[900];
+    snprintf(a, sizeof a, "<NewRemoteHost></NewRemoteHost><NewExternalPort>%d</NewExternalPort>"
+             "<NewProtocol>%s</NewProtocol><NewInternalPort>%d</NewInternalPort>"
+             "<NewInternalClient>%s</NewInternalClient><NewEnabled>1</NewEnabled>"
+             "<NewPortMappingDescription>Elo</NewPortMappingDescription>"
+             "<NewLeaseDuration>%d</NewLeaseDuration>", ext, proto, port, lan, lease);
+    return soap(wan_url, wan_type, "AddPortMapping", a);
+}
+static void upnp_del(const char *proto, int ext)
+{
+    char a[300], who[64];
+    snprintf(a, sizeof a, "<NewRemoteHost></NewRemoteHost><NewExternalPort>%d</NewExternalPort><NewProtocol>%s</NewProtocol>", ext, proto);
+    /* it may be of another PC by now */
+    if (soap(wan_url, wan_type, "GetSpecificPortMappingEntry", a) == 200 && !tag(page, "NewInternalClient", who, sizeof who) && !strcmp(who, lan))
+        soap(wan_url, wan_type, "DeletePortMapping", a);
+}
+static int upnp(int need4, int need6)
+{
+    char a[900], ip[64], id[16];
+    int r = SILENT;
+    if (upnp_find() < 0) return r;
+    if (need4 && *wan_url) r = REFUSED;
+    if (r == REFUSED && soap(wan_url, wan_type, "GetExternalIPAddress", "") == 200 &&
         !tag(page, "NewExternalIPAddress", ip, sizeof ip)) {
         struct ep e;
-        int lease = 3600;
+        int lease = LEASE;
         for (int t = 0, ext = port; t < 5 && !ep_parse(&e, ip, 1); t++) {
-            snprintf(a, sizeof a, "<NewRemoteHost></NewRemoteHost><NewExternalPort>%d</NewExternalPort>"
-                     "<NewProtocol>UDP</NewProtocol><NewInternalPort>%d</NewInternalPort>"
-                     "<NewInternalClient>%s</NewInternalClient><NewEnabled>1</NewEnabled>"
-                     "<NewPortMappingDescription>Elo</NewPortMappingDescription>"
-                     "<NewLeaseDuration>%d</NewLeaseDuration>", ext, port, lan, lease);
-            int r = soap(wan_url, wan_type, "AddPortMapping", a);
             char err[16] = "";
-            if (r == 200) {
-                say("map UPnP %s %d\n", ip, ext);
+            if (upnp_add("UDP", ext, lease) == 200) {
+                say("map UPnP %s %d\n", ip, ext), r = OPENED;
+                upnp_add("TCP", ext, lease);
                 break;
             }
             tag(page, "errorCode", err, sizeof err);
@@ -311,8 +335,26 @@ static void upnp(int need4, int need6)
     }
     if (need6 && *pin_url) {
         snprintf(a, sizeof a, "<RemoteHost></RemoteHost><RemotePort>0</RemotePort><InternalClient>%s</InternalClient>"
-                 "<InternalPort>%d</InternalPort><Protocol>17</Protocol><LeaseTime>3600</LeaseTime>", lan6, port);
-        if (soap(pin_url, pin_type, "AddPinhole", a) == 200) say("pin UPnP\n");
+                 "<InternalPort>%d</InternalPort><Protocol>17</Protocol><LeaseTime>%d</LeaseTime>", lan6, port, LEASE);
+        if (soap(pin_url, pin_type, "AddPinhole", a) == 200) say("pin UPnP %d\n", tag(page, "UniqueID", id, sizeof id) ? 0 : atoi(id));
+    }
+    return r;
+}
+/* What was opened does not wait for the end of its lease, and some routers
+ * only know leases without an end. */
+static void shut(const char *how, int ext, const char *pin, int id, int ok4, int ok6)
+{
+    struct ep e;
+    if (ok4 && !strcmp(how, "PCP")) pcp(0, IPPROTO_UDP, 0, 0, &e), pcp(0, IPPROTO_TCP, 0, 0, &e);
+    if (ok4 && !strcmp(how, "NAT-PMP")) natpmp(1, 0, 0, &e), natpmp(2, 0, 0, &e);
+    if (ok6 && !strcmp(pin, "PCP")) pcp(1, IPPROTO_UDP, 0, 0, &e);
+    int u4 = ok4 && !strcmp(how, "UPnP"), u6 = ok6 && !strcmp(pin, "UPnP");
+    if ((!u4 && !u6) || upnp_find() < 0) return;
+    if (u4 && *wan_url) upnp_del("UDP", ext), upnp_del("TCP", ext);
+    if (u6 && *pin_url) {
+        char a[60];
+        snprintf(a, sizeof a, "<UniqueID>%d</UniqueID>", id);
+        soap(pin_url, pin_type, "DeletePinhole", a);
     }
 }
 
@@ -330,11 +372,8 @@ static void resolve(const char *kind, const char *host, const char *serv, int ty
     freeaddrinfo(r);
 }
 
-void helper_run(int fd, uint16_t p, const char *stun)
+static void names(const char *stun)
 {
-    struct sockaddr_storage ss;
-    out = fd, port = p;
-    alarm(25);
     if (*stun) { /* tests: "ip:port,ip:port" */
         char b[256];
         snprintf(b, sizeof b, "%s", stun);
@@ -351,21 +390,58 @@ void helper_run(int fd, uint16_t p, const char *stun)
         resolve("tcpstun", "turn.cloudflare.com", "3478", SOCK_STREAM);
     }
     say("resolved\n");
+}
+
+void helper_run(int fd, uint16_t p, const char *stun, const char *job)
+{
+    struct sockaddr_storage ss;
+    char what[8] = "", hexed[25] = "", how[16] = "-", pin[16] = "-";
+    int ext = 0, id = 0;
+    out = fd, port = p;
+    alarm(25);
+    sscanf(job, "%7s %24s %15s %d %15s %d", what, hexed, how, &ext, pin, &id);
+    for (unsigned i = 0, v; i < 12 && sscanf(hexed + 2 * i, "%2x", &v) == 1; i++) nonce[i] = (uint8_t)v;
+    int closing = !strcmp(what, "close");
+    if (!closing) names(stun);
+    if (!closing && strcmp(what, "open")) {
+        say("done\n");
+        return;
+    }
     gateways();
     int ok6 = gw6.sin6_family && !local_for(AF_INET6, "2606:4700:4700::1111", &ss);
     if (ok6) {
         memcpy(&lan6_a, &ss, sizeof lan6_a);
         inet_ntop(AF_INET6, &lan6_a.sin6_addr, lan6, sizeof lan6);
-        ok6 = (lan6_a.sin6_addr.s6_addr[0] & 0xe0) == 0x20 && pcp(1) < 0;
+        ok6 = (lan6_a.sin6_addr.s6_addr[0] & 0xe0) == 0x20;
     }
     int ok4 = gw.s_addr && !local_for(AF_INET, "1.1.1.1", &ss);
+    struct ep e;
     if (ok4) {
-        struct ep e;
         lan_a = ((struct sockaddr_in *)&ss)->sin_addr;
         inet_ntop(AF_INET, &lan_a, lan, sizeof lan);
         ep_from_sa(&e, &ss);
-        int need = !ep_public(&e) && pcp(0) < 0 && natpmp() < 0;
-        if (need || ok6) upnp(need, ok6);
+        if (ep_public(&e)) ok4 = 0; /* no router changes the port */
     }
+    if (closing) {
+        shut(how, ext, pin, id, ok4, ok6);
+        return;
+    }
+    if (ok6 && pcp(1, IPPROTO_UDP, port, LEASE, &e) == OPENED) say("pin PCP 0\n"), ok6 = 0;
+    if (ok4) {
+        /* TCP too, at the same number: for a friend whose network blocks UDP */
+        int r = pcp(0, IPPROTO_UDP, port, LEASE, &e), was = r;
+        if (r == OPENED) {
+            say("map PCP %s %d\n", ep_ip(&e), e.port);
+            pcp(0, IPPROTO_TCP, e.port, LEASE, &e);
+        } else if ((r = natpmp(1, port, LEASE, &e)) == OPENED) {
+            say("map NAT-PMP %s %d\n", ep_ip(&e), e.port);
+            natpmp(2, e.port, LEASE, &e);
+        }
+        if (r == REFUSED) was = r;
+        if (r != OPENED) r = upnp(1, ok6), ok6 = 0;
+        if (r == REFUSED) was = r;
+        if (r != OPENED) say("shut %s\n", was == REFUSED ? "refused" : "silent");
+    }
+    if (ok6) upnp(0, 1);
     say("done\n");
 }

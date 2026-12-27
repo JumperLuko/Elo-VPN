@@ -1692,7 +1692,8 @@ public:
     enum { General, Alerts, Network, About };
     Service *s;
     QLineEdit *name = new QLineEdit, *port = new QLineEdit;
-    Switch *guard = new Switch, *lan = new Switch, *help = new Switch;
+    Switch *guard = new Switch, *lan = new Switch, *help = new Switch, *door = new Switch;
+    QLabel *door_says = nullptr;
     QLabel *helping = nullptr;
     Hint *why_help = new Hint(T("What is this?", "O que é isto?"), bridge_text());
     Pick *proto = new Pick({"TCP + UDP", "TCP", "UDP"});
@@ -1745,6 +1746,16 @@ public:
         h->setSpacing(14), h->addLayout(l, 1), h->addWidget(w, 0, Qt::AlignVCenter);
         return h;
     }
+    static QString doors(const QString &d) // what the router did
+    {
+        return d == "open" ? T("Open. Friends get to this PC directly.", "Aberta. Os amigos chegam direto a este PC.")
+             : d == "inside" ? T("Open, but there is another router before the Internet, maybe of your provider.", "Aberta, mas há outro roteador antes da Internet, talvez da operadora.")
+             : d == "refused" ? T("The router refused. Look for UPnP in its settings.", "O roteador recusou. Procure por UPnP nas configurações dele.")
+             : d == "silent" ? T("The router did not answer. UPnP may be off there.", "O roteador não respondeu. O UPnP pode estar desligado nele.")
+             : d == "public" ? T("Not needed: this PC has a public IPv4.", "Não precisa: este PC tem um IPv4 público.")
+             : d == "off" ? T("Off, Elo asks nothing of the router.", "Desligado, o Elo não pede nada ao roteador.")
+             : T("Helps friends to get to this PC directly.", "Ajuda os amigos a chegar direto a este PC.");
+    }
     Settings(Service *sv, Updater *up, QWidget *p) : QDialog(p), s(sv), u(up)
     {
         setWindowTitle(T("Settings", "Configurações"));
@@ -1794,6 +1805,10 @@ public:
         where->setWordWrap(false), where->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
         e->in->addSpacing(4), e->in->addLayout(option(T("Show media in the chat", "Mostrar mídia no chat"), T("Pictures, videos and sound of the files you accepted.", "Imagens, vídeos e sons dos arquivos que você aceitou."), embeds)), embeds->setAccessibleName(T("Show media in the chat", "Mostrar mídia no chat"));
         connect(embeds, &QAbstractButton::clicked, this, [this] { Chats::file().setValue("media/show", !embeds->isChecked()), embeds->set(show_media()), emit s->changed(); });
+        auto *r = new Card;
+        auto *rl = option(T("Open a port in the router", "Abrir uma porta no roteador"), doors(""), door);
+        door_says = qobject_cast<QLabel *>(rl->itemAt(0)->layout()->itemAt(1)->widget()), r->in->addLayout(rl), door->setAccessibleName(T("Open a port in the router", "Abrir uma porta no roteador"));
+        connect(door, &QAbstractButton::clicked, this, [this] { go(door->isChecked() ? "router 0" : "router 1"); });
         auto *f = new Card, *f2 = new Card, *f3 = new Card;
         auto alert = [](Card *k, const QString &t, const QString &sub, Switch *w) { if (k->in->count()) k->in->addSpacing(4); k->in->addLayout(option(t, sub, w)), w->setAccessibleName(t); };
         alert(f, T("Friend online", "Amigo online"), T("A notice when somebody of the network connects.", "Mostra um aviso quando alguém da rede se conecta."), arrives);
@@ -1836,7 +1851,7 @@ public:
         const QString link = "<a style='color:#a6a8b0' href='https://github.com/Kxinha/Elo-VPN%1'>%2</a>";
         more->setTextFormat(Qt::RichText), more->setTextInteractionFlags(Qt::TextBrowserInteraction), more->setOpenExternalLinks(true), more->setAlignment(Qt::AlignHCenter);
         more->setText(link.arg("", T("Source code", "Código fonte")) + "&nbsp; · &nbsp;" + link.arg("/issues", T("Report a problem", "Relatar um problema")) + "&nbsp; · &nbsp;" + link.arg("/blob/main/LICENSE", T("MIT license", "Licença MIT")));
-        for (QWidget *w : {a, e}) v[General]->addWidget(w);
+        for (QWidget *w : {a, e, r}) v[General]->addWidget(w);
         for (QWidget *w : {f, f2, f3}) v[Alerts]->addWidget(w);
         for (QWidget *w : std::initializer_list<QWidget *>{b, c, net}) v[Network]->addWidget(w);
         for (QWidget *w : std::initializer_list<QWidget *>{g, h, d, more}) v[About]->addWidget(w);
@@ -1921,6 +1936,9 @@ public:
         picture->setEnabled(o.contains("photo"));
         guard->set(!o["open"].toBool()), ports->setEnabled(guard->isChecked()), lan->set(o["lan"].toBool());
         help->set(o["carry"].toBool()), help->setEnabled(o.contains("carry"));
+        const QJsonObject way = o["router"].toObject();
+        door->set(way["want"].toBool()), door->setEnabled(o.contains("router"));
+        if (QString t = doors(way["door"].toString()); t != door_says->text()) door_says->setText(t), isVisible() ? fit() : void();
         const QJsonObject tell = o["tell"].toObject();
         arrives->set(tell["online"].toBool()), joins->set(tell["joined"].toBool()), arrives->setEnabled(o.contains("tell")), joins->setEnabled(o.contains("tell"));
         if (QString t = helps(o["carrying"].toInt()); t != helping->text()) helping->setText(t), isVisible() ? fit() : void();
@@ -1934,7 +1952,7 @@ public:
         QStringList n;
         if (o["ready"].toBool()) {
             n << (o["v6"].toBool() ? "IPv6" : T("no IPv6", "sem IPv6"));
-            QString nat = o["nat"].toString(), m = o["map"].toString();
+            QString nat = o["nat"].toString(), m = way.isEmpty() ? o["map"].toString() : way["door"] == "open" ? "open" : "";
             n << (!o["udp"].toBool() ? T("UDP blocked", "UDP bloqueado") : nat == "hard" ? T("hard NAT", "NAT difícil") : nat == "none" ? T("public IPv4", "IPv4 público") : T("easy NAT", "NAT fácil"));
             if (!m.isEmpty()) n << T("port opened by the router", "porta aberta pelo roteador");
             n << T("port ", "porta ") + QString::number(o["port"].toInt());

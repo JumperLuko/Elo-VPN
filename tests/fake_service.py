@@ -7,7 +7,7 @@ if docs: kind = 'full'
 P = lambda i, n, ip, up=False, hint='', via='', ms=-1, **k: dict(id=i, name=n, ip=ip, up=up, hint=hint, via=via, ms=ms, rx=18_400_000, tx=2_100_000, addr='', bridge='Bob' if via == 'bridge' else '', carry=n == 'Bob' if up else None, ip6=f'fd66:e10::{i[:4]}:{i[4:]}' if up else '', ver='0.5.0' if up else '',
     net6=True, chat=up, voice=up, screen=up, unread=0, nat='easy', shake=42, mac='02:3f:' + ':'.join(i[k:k + 2] for k in (0, 2, 4, 6)), key=(i * 8), **{'for': 4260}, **k)
 S = dict(version='0.1.0', on=True, ready=True, error='', name='Alice', ip='10.66.83.17', ip6='fd66:e10::7c1e:90ab',
-         v4=True, v6=True, udp=True, nat='easy', map='UPnP', pin=False, port=24601, open=False, lan=True, carry=True, carrying=0, tell=dict(online=True, joined=True), code='elo-' + 'at45c2g6flwzqjsrnmr62yg7fn6ab4mn2yrqiw7uqwpn52pw6ott5epoab5q', allow=['both/25565', 'udp/16261-16262', 'tcp/8080'], peers=[], nets=[])
+         v4=True, v6=True, udp=True, nat='easy', map='UPnP', pin=False, router=dict(want=True, door='open'), port=24601, open=False, lan=True, carry=True, carrying=0, tell=dict(online=True, joined=True), code='elo-' + 'at45c2g6flwzqjsrnmr62yg7fn6ab4mn2yrqiw7uqwpn52pw6ott5epoab5q', allow=['both/25565', 'udp/16261-16262', 'tcp/8080'], peers=[], nets=[])
 CODE = 'elo-' + 'aebcq7xk2m5wz3nd' * 15
 N = lambda i, n, st='member', mine=False, members=(), asks=(), code='': dict(id=i, name=n, state=st, mine=mine, members=list(members), asks=list(asks), code=code)
 if kind == 'full':
