@@ -107,6 +107,8 @@ Each new member needs one invitation, from the owner of the network. The other m
 
 The code of your friend changes each time Elo opens. An invitation works only while that Elo stays open; after it was pasted, both can restart.
 
+A small crown marks the owner of each network. The sign before the kind of connection says how a friend is reached: a house for the same local network, **6** or **4** for IPv6 or IPv4, **T** for TCP, and a bridge when another friend carries it.
+
 Every PC gets a fixed IPv4 address that starts with `10.66` and a fixed IPv6 address that starts with `fd66:e10::`. Use them in games and programs as you would use an address of your local network. The IPv6 address works even when neither provider has IPv6; both PCs need Elo 0.5.0 or newer. A double click on a friend opens the chat.
 
 A right click on a friend copies either address, shares your screen, and has **Ping**, which measures the delay once a second, and **Properties**, with the addresses, the kind of connection, the speed, the traffic and the version of Elo on that PC.

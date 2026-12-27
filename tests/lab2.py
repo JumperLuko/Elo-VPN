@@ -332,6 +332,7 @@ def part_net():
     three(); join('b'); t = meet('ab', 15); result('first friend joins', bool(t), f'{t and round(t, 1)}s')
     join('c'); t = meet('abc', 20); result('the third meets everybody with one code', bool(t) and ping_to('b', 'c') == 2, f'{t and round(t, 1)}s')
     result('same list and name for all', all(net(s)['name'] == 'Sexta à noite' and len(net(s)['members']) == 2 and net(s)['state'] == 'member' for s in 'abc'))
+    ana = {s: next(p['id'] for p in st(s)['peers'] if p['name'] == 'Ana') for s in 'bc'}; result('everybody knows whose it is', [net(s)['owner'] for s in 'abc'] == ['', ana['b'], ana['c']])
     result('only the owner invites', elo('b', 'invite', net('b')['id'], st('a')['code'], ok=False) == 'err not_owner\n' and elo('b', 'kick', net('b')['id'], st('b')['peers'][0]['id'], ok=False) == 'err not_owner\n')
     ip = {s: st(s)['ip'] for s in 'abc'}
     elo('a', 'quit'); time.sleep(1); result('goes on without the owner', ping_to('b', 'c') == 2)

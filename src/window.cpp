@@ -392,6 +392,30 @@ static QString way(const QJsonObject &p)
     QString v = p["via"].toString();
     return v == "bridge" ? T("through ", "por ") + p["bridge"].toString() : v == "LAN" ? T("local network", "rede local") : v;
 }
+// The same as a sign, 14 points wide around the middle of c: a house for the
+// local network, the number of the protocol, or the friend in the middle.
+static void draw_way(QPainter *g, const QPointF &c, const QColor &ink, const QString &via, const QFont &f)
+{
+    g->save(), g->translate(c), g->setPen(QPen(ink, 1.2, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin)), g->setBrush(Qt::NoBrush);
+    if (via == "LAN") g->drawPolyline(QPolygonF{{-6, -.3}, {0, -5.4}, {6, -.3}}), g->drawPolyline(QPolygonF{{-4.2, -1.4}, {-4.2, 4.8}, {4.2, 4.8}, {4.2, -1.4}});
+    else if (via == "bridge") {
+        g->drawLine(QPointF(-6.3, 3), QPointF(6.3, 3)), g->drawArc(QRectF(-4.6, -3.6, 9.2, 13.2), 0, 180 * 16);
+        for (double x : {-2.4, 0., 2.4}) g->drawLine(QPointF(x, x ? -2.4 : -3.4), QPointF(x, 3));
+    } else {
+        QFont small = f;
+        small.setPixelSize(9), small.setBold(true);
+        g->drawRoundedRect(QRectF(-5.5, -5.5, 11, 11), 3, 3), g->setFont(small);
+        g->drawText(QRectF(-5.5, -5.5, 11, 11), Qt::AlignCenter, via.right(1) == "P" ? QString("T") : via.right(1)); // IPv6, IPv4, TCP
+    }
+    g->restore();
+}
+// who owns a network
+static void draw_crown(QPainter *g, const QPointF &c)
+{
+    g->save(), g->translate(c), g->setPen(QPen(QColor(0xd8, 0xb4, 0x62), 1, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin)), g->setBrush(g->pen().color());
+    g->drawPolygon(QPolygonF{{-4.6, 3.8}, {-5.8, -2.6}, {-2.6, -.2}, {0, -4.4}, {2.6, -.2}, {5.8, -2.6}, {4.6, 3.8}});
+    g->restore();
+}
 static QString ask_help() { return T("A friend connected to both can join them, with Help friends connect on in Settings, Network.", "Um amigo conectado aos dois pode fazer a ponte, com Ajudar amigos a se conectar ligado em Configurações, Rede."); }
 
 // ---------------------------------------------------------------- widgets
@@ -673,7 +697,9 @@ public:
                 right -= 2 * Spot;
             }
             put(QRect(right - nw, r.top(), nw + 1, r.height()), small, look::faint, n);
-            put(QRect(r.left() + 34, r.top(), right - nw - 10 - r.left() - 34, r.height()), bold, look::text, d["name"].toString());
+            int room = right - nw - 10 - r.left() - 34, crown = d["mine"].toBool() ? 20 : 0, long_ = qMin(QFontMetrics(bold).horizontalAdvance(d["name"].toString()), room - crown);
+            put(QRect(r.left() + 34, r.top(), room - crown, r.height()), bold, look::text, d["name"].toString());
+            if (crown) draw_crown(g, QPointF(r.left() + 34 + long_ + 13, r.center().y() + .5));
         } else if (k == KPeer) {
             bool up = d["up"].toBool();
             if (hot || sel) g->setBrush(sel ? look::raised : look::over), g->drawRoundedRect(r.adjusted(6, 1, -6, -1), 9, 9);
@@ -692,8 +718,17 @@ public:
             QString t = !up || ms < 0 ? QString() : ms ? QString::number(ms) + " ms" : QString("< 1 ms");
             int tw = QFontMetrics(o.font).horizontalAdvance(t), w = right - x - tw - (tw ? 10 : 0), h = o.fontMetrics.height(), y = r.center().y() - h + 1;
             put(QRect(right - tw, r.top(), tw + 1, r.height()), o.font, look::soft, t);
-            put(QRect(x, y - 1, w, h), up ? bold : o.font, up ? look::text : look::soft, nm);
-            put(QRect(x, y + h, w, h), small, !up && hint == "both_hard" ? look::trouble : look::faint, up ? d["ip"].toString() + "  ·  " + way(d) : why(hint));
+            int crown = d["owner"].toBool() ? 20 : 0;
+            const QFont &nf = up ? bold : o.font;
+            put(QRect(x, y - 1, w - crown, h), nf, up ? look::text : look::soft, nm);
+            if (crown) draw_crown(g, QPointF(x + qMin(QFontMetrics(nf).horizontalAdvance(nm), w - crown) + 13, y - 1 + h / 2.));
+            if (!up) put(QRect(x, y + h, w, h), small, hint == "both_hard" ? look::trouble : look::faint, why(hint));
+            else {
+                QString ip = d["ip"].toString() + "  ·  ";
+                int iw = QFontMetrics(small).horizontalAdvance(ip);
+                put(QRect(x, y + h, w, h), small, look::faint, ip);
+                if (w > iw + 40) draw_way(g, QPointF(x + iw + 7, y + h + h / 2.), look::soft, d["via"].toString(), o.font), put(QRect(x + iw + 18, y + h, w - iw - 18, h), small, look::faint, way(d));
+            }
         } else {
             int x = r.left() + 20;
             if (k == KAsk) draw_photo(*g, QRectF(r.left() + 14, r.center().y() - 15.5, 32, 32), service->photo(d), d["name"].toString(), bold), x = r.left() + 58;
@@ -1191,7 +1226,7 @@ public:
         QString six = p["ip6"].toString();
         put("ip6", !six.isEmpty() ? six : up && ver.isEmpty() ? T("needs Elo 0.5.0 there", "precisa do Elo 0.5.0 lá") : up ? T("IPv6 is off on that PC", "IPv6 desligado nesse PC") : none, six);
         QStringList in;
-        for (const auto &x : s->now["nets"].toArray()) if (x.toObject()["members"].toArray().contains(id)) in << x.toObject()["name"].toString();
+        for (const auto &x : s->now["nets"].toArray()) if (x.toObject()["members"].toArray().contains(id)) in << x.toObject()["name"].toString() + (x.toObject()["owner"] == id ? T(" (owner)", " (dono)") : QString());
         put("nets", in.isEmpty() ? none : in.join(", "));
         QString via = p["via"].toString();
         // the public address of a friend is not shown: windows end up in pictures
@@ -2209,7 +2244,7 @@ public:
             for (const auto &m : n["members"].toArray()) up += peers[m.toString()]["up"].toBool();
             n.remove("code");
             n["count"] = st == "member" ? QString("%1/%2").arg(up + on).arg(all + 1) : QString();
-            t->setData(0, Kind, KNet), t->setData(0, Data, n);
+            t->setData(0, Kind, KNet), t->setData(0, Data, n), t->setToolTip(0, n["mine"].toBool() ? T("This network is yours", "Esta rede é sua") : QString());
             if (again && n["mine"].toBool()) {
                 auto *w = new QWidget;
                 auto *l = new QHBoxLayout(w);
@@ -2256,12 +2291,20 @@ public:
             else {
                 // who is online first, then by name; the place of each line may change, the lines do not
                 QList<QJsonObject> l;
-                for (const auto &m : n["members"].toArray()) l << peers[m.toString()];
+                for (const auto &m : n["members"].toArray()) {
+                    QJsonObject p = peers[m.toString()];
+                    if (n["owner"] == m) p["owner"] = true;
+                    l << p;
+                }
                 std::stable_sort(l.begin(), l.end(), [](const QJsonObject &a, const QJsonObject &b) {
                     if (a["up"].toBool() != b["up"].toBool()) return a["up"].toBool();
                     return a["name"].toString().localeAwareCompare(b["name"].toString()) < 0;
                 });
-                for (const QJsonObject &p : l) line(KPeer, p)->setToolTip(0, details(p));
+                for (const QJsonObject &p : l) {
+                    QString tip = details(p);
+                    if (p["owner"].toBool()) tip.prepend(T("Owner of this network", "Dono desta rede") + (tip.isEmpty() ? "" : "\n"));
+                    line(KPeer, p)->setToolTip(0, tip);
+                }
                 if (l.isEmpty() && again) {
                     auto *c = line(KNote, {{"text", T("Nobody here yet", "Ninguém aqui ainda")}});
                     if (n["mine"].toBool()) buttons(c, {{T("Invite", "Convidar"), [this, id] { show_dialog(new InviteDialog(s, this, id)); }}});

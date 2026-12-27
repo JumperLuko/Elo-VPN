@@ -2798,6 +2798,10 @@ static char *status(void)
         jstr(b, cap, &n, t->name);
         ADD("\",\"mine\":%s,\"state\":\"%s\",\"code\":\"%s\"", t->mine ? "true" : "false",
             t->state == N_JOIN ? "joining" : t->state == N_OUT ? "out" : "member", code);
+        const struct peer *o = t->mine ? 0 : by_pub(t->owner); /* empty: this PC, or a network that I am no longer in */
+        ADD(",\"owner\":\"");
+        if (o) ADD("%02x%02x%02x%02x", o->id[0], o->id[1], o->id[2], o->id[3]);
+        ADD("\"");
         ADD(",\"heard\":%s,\"asked\":%lld,\"members\":[", t->heard ? "true" : "false", t->state == N_JOIN ? (long long)(now - t->since) / 1000 : 0LL);
         for (int k = 0, f = 1; k < (t->state == N_JOIN ? 1 : t->n); k++) {
             struct peer *p = by_pub(t->state == N_JOIN ? t->owner : t->m[k]);
