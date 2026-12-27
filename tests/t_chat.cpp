@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Kxinha. This credit must be kept, see the end of LICENSE.
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
 // The chat window of one PC, used for real: t_chat SOCKET ROLE FOLDER
 // "ana" writes and offers files, "bob" answers. Each one runs in the network
 // of its own PC, since the files go from one window to the other.

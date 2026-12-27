@@ -36,7 +36,7 @@ Elo is a free and open source alternative to Hamachi and Radmin VPN, with a real
 | Linux | Yes, with window and tray | Command line | No | Yes | Yes |
 | Windows | 10 and 11 | Yes | Yes | Yes | Yes |
 | macOS and phones | No | macOS | No | Yes | Yes |
-| Open source | Yes, MIT | No | No | Yes, except the controller (source available) | Yes, except the server and some apps |
+| Open source | Yes, GPL | No | No | Yes, except the controller (source available) | Yes, except the server and some apps |
 | Who runs the network | You and your friends | LogMeIn | Famatech | ZeroTier, or your own controller | Tailscale, or your own Headscale |
 | Carries broadcasts, so games find each other | Yes | Yes | Yes | Yes | No |
 | Free plan | Everything, 255 members in a network | 5 computers in a network | Everything | 10 devices, 1 network, not for commercial use | 6 users, not for commercial use |
@@ -534,4 +534,8 @@ Found a problem? Open an issue on [GitHub](https://github.com/Kxinha/Elo-VPN/iss
 
 ## License
 
-[MIT](LICENSE). Monocypher has its [own license](vendor/LICENCE.md) (BSD 2 clause or CC0). The window contains libvpx and libyuv (BSD 3 clause). `elo-media` contains FFmpeg (LGPL 2.1 or later, without any part under the GPL) and dav1d (BSD 2 clause), both built from the unchanged source by [`packaging/media.sh`](packaging/media.sh). The video in the picture of the chat is the trailer of [Sintel](https://durian.blender.org), © Blender Foundation, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). The version for Windows also contains Qt (LGPL 3), Opus and Wintun; their terms are in `licenses.txt`, next to the program. The sounds are made from the [Versilian Community Sample Library](https://github.com/sgossner/VCSL) (CC0).
+[GPL-3.0-or-later](LICENSE). Copyright (C) 2026 Kxinha.
+
+You can use, change and share this project. If you share it, changed or not, the source code has to stay open under the same license, and the credit to Kxinha with the link to this repository has to stay. That credit is an additional term under section 7(b) of the GPL, written at the end of [LICENSE](LICENSE).
+
+Monocypher has its [own license](vendor/LICENCE.md) (BSD 2 clause or CC0). The window contains libvpx and libyuv (BSD 3 clause). `elo-media` contains FFmpeg (LGPL 2.1 or later, without any part under the GPL) and dav1d (BSD 2 clause), both built from the unchanged source by [`packaging/media.sh`](packaging/media.sh). The video in the picture of the chat is the trailer of [Sintel](https://durian.blender.org), © Blender Foundation, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). The version for Windows also contains Qt (LGPL 3), Opus and Wintun; their terms are in `licenses.txt`, next to the program. The sounds are made from the [Versilian Community Sample Library](https://github.com/sgossner/VCSL) (CC0).

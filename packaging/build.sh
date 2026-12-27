@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# Copyright (C) 2026 Kxinha. This credit must be kept, see the end of LICENSE.
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
 # Builds everything of a release in dist/:
 #
 #   elo-vpn-V.tar.gz                 source
@@ -95,7 +98,7 @@ builddate = $SOURCE_DATE_EPOCH
 packager = $who
 size = $((size * 1024))
 arch = x86_64
-license = MIT
+license = GPL-3.0-or-later
 depend = glibc
 depend = gcc-libs
 depend = systemd

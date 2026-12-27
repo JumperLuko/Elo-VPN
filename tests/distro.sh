@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Kxinha. This credit must be kept, see the end of LICENSE.
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
 # Runs inside each container of distros.sh. /t has the releases old and new,
 # bad (package changed after the signature) and forged (signed by another key).
 d=$1

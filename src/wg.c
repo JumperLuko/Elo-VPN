@@ -1,3 +1,5 @@
+/* Copyright (C) 2026 Kxinha. This credit must be kept, see the end of LICENSE. */
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* wg.c: the WireGuard protocol (https://www.wireguard.com/protocol/), for
  * systems whose kernel does not bring it, like Windows. It speaks with the
  * WireGuard of the Linux kernel, whose rules on time and keys it follows.

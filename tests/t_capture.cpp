@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Kxinha. This credit must be kept, see the end of LICENSE.
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
 // What Capture brings on a real desktop: t_capture SECONDS SOUND PICTURE.png [TARGET]
 // FPS=120 asks for that many pictures a second. THEN=15 changes to that many
 // in the middle, and SOUND2 to another sound. OTHER=1 asks for another screen or

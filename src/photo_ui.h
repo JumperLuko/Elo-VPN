@@ -1,3 +1,6 @@
+/* Copyright (C) 2026 Kxinha. This credit must be kept, see the end of LICENSE. */
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+
 // Included by window.cpp. Only the file chosen here is decoded. All images
 // received from the service are 96x96 RGB, without a file name or metadata.
 static void draw_photo(QPainter &g, const QRectF &r, const QImage &img, const QString &name, const QFont &font, bool up = true)

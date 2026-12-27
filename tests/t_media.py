@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Kxinha. This credit must be kept, see the end of LICENSE.
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """Opens a file of each kind with elo-media as the window does, and compares
 the pictures and the sound with those of the ffmpeg of this PC.
   t_media.py build/elo-media DIR            DIR: see media_samples.sh"""

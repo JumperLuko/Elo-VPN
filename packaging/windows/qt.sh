@@ -1,4 +1,7 @@
 #!/bin/sh
+# Copyright (C) 2026 Kxinha. This credit must be kept, see the end of LICENSE.
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
 # qt.sh: what the Windows version needs from others, in /opt/elo. Runs once,
 # while the image is made.
 #

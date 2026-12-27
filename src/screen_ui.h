@@ -1,3 +1,6 @@
+/* Copyright (C) 2026 Kxinha. This credit must be kept, see the end of LICENSE. */
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+
 // The screen of a friend, live. The offer and the answer travel like those of
 // a file (chat.h). Then the window of who shares calls the window of who
 // watches over TCP, inside the tunnel, and says the password it got. After it:

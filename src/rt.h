@@ -1,3 +1,5 @@
+/* Copyright (C) 2026 Kxinha. This credit must be kept, see the end of LICENSE. */
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* rt.h: the small runtime the Elo tray uses instead of a C library.
  *
  * Default build (x86_64): no libc at all, raw Linux system calls, which keeps

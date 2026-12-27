@@ -1,3 +1,5 @@
+/* Copyright (C) 2026 Kxinha. This credit must be kept, see the end of LICENSE. */
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* link.h: how the programs of the person reach the service, on Windows. It
  * starts when somebody asks for it, as systemd does on Linux. */
 #ifndef ELO_LINK_H

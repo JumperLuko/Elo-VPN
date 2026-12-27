@@ -1,3 +1,5 @@
+/* Copyright (C) 2026 Kxinha. This credit must be kept, see the end of LICENSE. */
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* port.c: sockets, epoll, clocks and files, under their Linux names. */
 #define ELO_PORT_C
 #include "port.h"

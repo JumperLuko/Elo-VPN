@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Kxinha. This credit must be kept, see the end of LICENSE.
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
 // The windows of three friends in one network: t_group SOCKET ROLE FOLDER.
 // "ana" calls and shows a made up screen, "bob" joins at once, "cid" says no
 // and comes in later, behind a poor connection. Then Ana and Bob both show one.

@@ -1,3 +1,5 @@
+/* Copyright (C) 2026 Kxinha. This credit must be kept, see the end of LICENSE. */
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* net.c: the network card, the addresses and the firewall of Windows.
  *
  * The card is a Wintun adapter (https://www.wintun.net): packets of this PC

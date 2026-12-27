@@ -1,3 +1,5 @@
+/* Copyright (C) 2026 Kxinha. This credit must be kept, see the end of LICENSE. */
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* nl.c: the few netlink requests Elo needs, without libmnl or the ip and wg
  * programs. The kernel does all the heavy work: WireGuard encrypts, VXLAN
  * turns the tunnel into a network where broadcasts also work. */

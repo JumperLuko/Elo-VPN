@@ -1,4 +1,7 @@
 #!/bin/sh
+# Copyright (C) 2026 Kxinha. This credit must be kept, see the end of LICENSE.
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
 # media.sh [TARGET]: the part of FFmpeg that reads pictures, videos and sound,
 # with dav1d for AV1, as build/media/lib and its headers. Only what opens a
 # file: no encoder, no network, nothing under the GPL. elo-media carries it, so

@@ -1,3 +1,5 @@
+/* Copyright (C) 2026 Kxinha. This credit must be kept, see the end of LICENSE. */
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* tunnel.h: the network of friends where the kernel does not carry it.
  *
  * tunnel.c does what nl.c asks of the Linux kernel, under the same names

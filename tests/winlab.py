@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# Copyright (C) 2026 Kxinha. This credit must be kept, see the end of LICENSE.
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """The lab of lab.py with a real Windows as the PC of Bob. Needs KVM,
 a Windows image with OpenSSH (PowerShell, user ia) and:
   tests/winlab.sh KIND BUILD_DIR [CASE...]      KIND: win11 win10 win10-32

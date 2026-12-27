@@ -1,3 +1,5 @@
+/* Copyright (C) 2026 Kxinha. This credit must be kept, see the end of LICENSE. */
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* filter.c: "Protect this PC" where there is no nftables. Every packet of a
  * friend passes here before the system sees it, under the same rules that
  * firewall() of elod.c gives to nftables: the ports that were allowed, answers

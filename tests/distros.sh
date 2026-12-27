@@ -1,4 +1,7 @@
 #!/bin/bash
+# Copyright (C) 2026 Kxinha. This credit must be kept, see the end of LICENSE.
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
 # Installs, uses, updates from inside the app and removes Elo in every distro,
 # each one in a container with its own systemd: distros.sh [DISTRO...]
 # The packages are real builds, signed with a key made only for this test.

@@ -1,3 +1,5 @@
+/* Copyright (C) 2026 Kxinha. This credit must be kept, see the end of LICENSE. */
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* filter.h: which packets of friends this PC takes, where there is no nftables. */
 #ifndef ELO_FILTER_H
 #define ELO_FILTER_H

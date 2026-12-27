@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Kxinha. This credit must be kept, see the end of LICENSE.
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
 // The Elo window. A voice call or file transfer keeps the process alive
 // when all windows are closed. Quitting the tray ends both.
 #include "elo.h"
@@ -1877,7 +1880,7 @@ public:
         auto *more = label("", look::faint, .92);
         const QString link = "<a style='color:#a6a8b0' href='https://github.com/Kxinha/Elo-VPN%1'>%2</a>";
         more->setTextFormat(Qt::RichText), more->setTextInteractionFlags(Qt::TextBrowserInteraction), more->setOpenExternalLinks(true), more->setAlignment(Qt::AlignHCenter);
-        more->setText(link.arg("", T("Source code", "Código fonte")) + "&nbsp; · &nbsp;" + link.arg("/issues", T("Report a problem", "Relatar um problema")) + "&nbsp; · &nbsp;" + link.arg("/blob/main/LICENSE", T("MIT license", "Licença MIT")));
+        more->setText(link.arg("", T("Source code", "Código fonte")) + "&nbsp; · &nbsp;" + link.arg("/issues", T("Report a problem", "Relatar um problema")) + "&nbsp; · &nbsp;" + link.arg("/blob/main/LICENSE", T("GPL 3 license", "Licença GPL 3")));
         for (QWidget *w : {a, e}) v[General]->addWidget(w);
         for (QWidget *w : {f, f2, f3}) v[Alerts]->addWidget(w);
         for (QWidget *w : std::initializer_list<QWidget *>{b, c, net}) v[Network]->addWidget(w);

@@ -1,3 +1,5 @@
+/* Copyright (C) 2026 Kxinha. This credit must be kept, see the end of LICENSE. */
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* What the friends of a network can send for its group: any bytes, from a
  * member and from somebody who is not one. Built with the sanitizers. */
 #include <unistd.h>

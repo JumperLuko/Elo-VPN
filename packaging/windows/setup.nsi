@@ -1,3 +1,6 @@
+; Copyright (C) 2026 Kxinha. This credit must be kept, see the end of LICENSE.
+; SPDX-License-Identifier: GPL-3.0-or-later
+;
 ; The installer of Elo for Windows, made by build.sh.
 ;
 ;   elo-vpn-V-windows-setup.exe            asks and installs
@@ -101,7 +104,7 @@ VIFileVersion "${VERSION}.0"
 !insertmacro info FileVersion "${VERSION}"
 !insertmacro info FileDescription "Elo installer"
 !insertmacro info CompanyName "Kxinha"
-!insertmacro info LegalCopyright "MIT License, github.com/Kxinha/Elo-VPN"
+!insertmacro info LegalCopyright "Copyright (C) 2026 Kxinha, GPL-3.0-or-later, github.com/Kxinha/Elo-VPN"
 !insertmacro info OriginalFilename "elo-vpn-${VERSION}-windows-setup.exe"
 
 ; ---------------------------------------------------------------- both ways

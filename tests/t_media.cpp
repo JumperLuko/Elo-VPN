@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Kxinha. This credit must be kept, see the end of LICENSE.
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
 // The player of the chat with real files, without a screen and without a sound
 // card: t_media SAMPLES. tests/media.sh runs it where there is no device.
 #define ELO_TEST

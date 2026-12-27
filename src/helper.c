@@ -1,3 +1,5 @@
+/* Copyright (C) 2026 Kxinha. This credit must be kept, see the end of LICENSE. */
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* helper.c: looks up the STUN servers and asks the router to open the port
  * (PCP, NAT-PMP, UPnP). It runs in a child process that ends after a few
  * seconds, so the memory of the resolver and any trouble reading what a

@@ -1,3 +1,5 @@
+/* Copyright (C) 2026 Kxinha. This credit must be kept, see the end of LICENSE. */
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* service.c: Elo as a service of Windows.
  *
  *   elod service        what Windows starts, as SYSTEM: a network card needs that

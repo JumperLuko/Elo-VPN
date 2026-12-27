@@ -1,3 +1,5 @@
+/* Copyright (C) 2026 Kxinha. This credit must be kept, see the end of LICENSE. */
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* dbus.h: a minimal D-Bus client for the Elo tray.
  *
  * Wire protocol version 1, little endian, unix stream sockets, EXTERNAL

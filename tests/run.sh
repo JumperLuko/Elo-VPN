@@ -1,4 +1,7 @@
 #!/bin/sh
+# Copyright (C) 2026 Kxinha. This credit must be kept, see the end of LICENSE.
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
 # run.sh ELOD [CASE...]: every case at the same time, each one in its own
 # private user, network and mount namespaces. AS_ROOT=1 (already root) keeps
 # the real user namespace: some nftables rules are only accepted there.

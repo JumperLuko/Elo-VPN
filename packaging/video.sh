@@ -1,4 +1,7 @@
 #!/bin/sh
+# Copyright (C) 2026 Kxinha. This credit must be kept, see the end of LICENSE.
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
 # video.sh [TARGET]: libvpx (the VP9 codec) and the parts of libyuv that come
 # with it, as build/video/libelovideo.a and its headers. Elo carries its own
 # copy, so that every system encodes the same way and nothing is installed.

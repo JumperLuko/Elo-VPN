@@ -1,3 +1,6 @@
+/* Copyright (C) 2026 Kxinha. This credit must be kept, see the end of LICENSE. */
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+
 // The window of a chat, of one friend or of a whole network, with the screens
 // inside it: beside the chat where there is room, else above it. Each screen is
 // a tile; a click makes one large and the others wait below it. The arrow at the

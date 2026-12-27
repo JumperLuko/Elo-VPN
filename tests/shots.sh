@@ -1,4 +1,7 @@
 #!/bin/sh
+# Copyright (C) 2026 Kxinha. This credit must be kept, see the end of LICENSE.
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
 # Pictures of the window in every state, never on the screen: shots.sh DIR
 cd "$(dirname "$0")/.." || exit 1
 D=$1; mkdir -p "$D/data/icons/hicolor/scalable/apps"; cp assets/icons/*.svg "$D/data/icons/hicolor/scalable/apps/"

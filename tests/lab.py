@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# Copyright (C) 2026 Kxinha. This credit must be kept, see the end of LICENSE.
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """Two homes, two routers and a small Internet, inside network namespaces.
 Run it with tests/run.sh: nothing here touches the real network.
 USER_NET=b (or ab, bc...) runs these PCs with build/elod-user, which carries the

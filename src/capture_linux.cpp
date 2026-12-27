@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Kxinha. This credit must be kept, see the end of LICENSE.
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
 // The screen of Linux with Wayland: the ScreenCast portal asks the person and
 // hands over a connection to PipeWire, which brings the pictures. The sound
 // comes from the PipeWire of the session: Elo joins the programs that play

@@ -1,3 +1,5 @@
+/* Copyright (C) 2026 Kxinha. This credit must be kept, see the end of LICENSE. */
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* What Windows shows about each program. version.h and the icons are made by
  * build.sh. */
 #include "version.h"
@@ -45,7 +47,7 @@ BEGIN
       VALUE "FileDescription", ABOUT
       VALUE "FileVersion", VERSION
       VALUE "InternalName", NAME
-      VALUE "LegalCopyright", "MIT License, github.com/Kxinha/Elo-VPN"
+      VALUE "LegalCopyright", "Copyright (C) 2026 Kxinha, GPL-3.0-or-later, github.com/Kxinha/Elo-VPN"
       VALUE "OriginalFilename", NAME
       VALUE "ProductName", "Elo"
       VALUE "ProductVersion", VERSION

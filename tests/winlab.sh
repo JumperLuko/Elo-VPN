@@ -1,4 +1,7 @@
 #!/bin/sh
+# Copyright (C) 2026 Kxinha. This credit must be kept, see the end of LICENSE.
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
 # winlab.sh win11|win10|win10-32 BUILD_DIR [CASE...]: see winlab.py
 set -eu
 : "${WINVMS:?Set WINVMS to the folder with the Windows images}"

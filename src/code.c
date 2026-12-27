@@ -1,3 +1,5 @@
+/* Copyright (C) 2026 Kxinha. This credit must be kept, see the end of LICENSE. */
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* code.c: addresses, the card of a PC (its public key and where to look for
  * it) and the text form of the codes friends send each other. */
 #include "os.h"

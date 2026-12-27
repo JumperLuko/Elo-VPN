@@ -1,3 +1,5 @@
+/* Copyright (C) 2026 Kxinha. This credit must be kept, see the end of LICENSE. */
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* wg.h: the WireGuard protocol for systems whose kernel does not bring it. */
 #ifndef ELO_WG_H
 #define ELO_WG_H

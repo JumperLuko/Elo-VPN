@@ -1,3 +1,5 @@
+/* Copyright (C) 2026 Kxinha. This credit must be kept, see the end of LICENSE. */
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* download.h: how the window brings a new version, on Windows. In the program
  * itself and not with curl.exe: a program that starts another one, hidden, to
  * download an installer is what an antivirus looks for. It also takes the

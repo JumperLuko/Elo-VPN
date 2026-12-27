@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Kxinha. This credit must be kept, see the end of LICENSE.
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
 // The screen of Windows, with Windows.Graphics.Capture: any monitor or window,
 // also games and what the graphics card draws, on Windows 10 version 1903 or
 // newer. The sound comes from WASAPI (sound_win.h): all that the PC plays

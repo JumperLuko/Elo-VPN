@@ -1,3 +1,5 @@
+/* Copyright (C) 2026 Kxinha. This credit must be kept, see the end of LICENSE. */
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* Elo tray icon.
  *
  * A StatusNotifierItem (the tray protocol of KDE Plasma, and of GNOME with

@@ -1,3 +1,5 @@
+/* Copyright (C) 2026 Kxinha. This credit must be kept, see the end of LICENSE. */
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* Included by elod.c. One call at a time. Only an authenticated tunnel
  * peer sharing a network may ring. Only the accepting/dialling local
  * window can exchange audio. No raw microphone data enters the service.

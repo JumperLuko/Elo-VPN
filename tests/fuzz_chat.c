@@ -1,3 +1,5 @@
+/* Copyright (C) 2026 Kxinha. This credit must be kept, see the end of LICENSE. */
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* The chat of the service against a friend with a hostile program, and against
  * a window that says nonsense. Built with the sanitizers:
  * cc -g -fsanitize=address,undefined -o build/fuzz_chat tests/fuzz_chat.c src/chat.c src/code.c vendor/monocypher.c */

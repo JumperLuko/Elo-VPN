@@ -1,3 +1,5 @@
+/* Copyright (C) 2026 Kxinha. This credit must be kept, see the end of LICENSE. */
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* port.h: what the C programs of Elo ask of the system, on Windows.
  *
  * elod.c and helper.c are written for Linux. Here are the same names over

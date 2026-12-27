@@ -1,3 +1,5 @@
+/* Copyright (C) 2026 Kxinha. This credit must be kept, see the end of LICENSE. */
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* What the window and elo-media say to each other. The window asks on the
  * standard input, elo-media answers each one in order on the standard output,
  * and the pictures come in memory that both see. */

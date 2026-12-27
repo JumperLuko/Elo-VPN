@@ -1,3 +1,5 @@
+/* Copyright (C) 2026 Kxinha. This credit must be kept, see the end of LICENSE. */
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* Included by elod.c: the chat, the calls and the screens of a whole network.
  *
  * There is no centre: everybody sends to everybody else, inside the tunnel of

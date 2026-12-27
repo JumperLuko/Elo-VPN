@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Kxinha. This credit must be kept, see the end of LICENSE.
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
 // The screen from one PC to the other: t_screen SOCKET ROLE FOLDER. "ana" shows
 // a made up screen that carries the time in black and white blocks, "bob"
 // watches it and reads how late it is. Each one runs in the network of its own

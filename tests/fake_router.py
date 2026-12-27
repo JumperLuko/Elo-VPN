@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Kxinha. This credit must be kept, see the end of LICENSE.
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """A router that answers NAT-PMP, PCP or UPnP, only as much as Elo asks."""
 import socket, struct, sys
 kind, wan = sys.argv[1:]

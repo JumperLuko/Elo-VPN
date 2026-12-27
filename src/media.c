@@ -1,3 +1,5 @@
+/* Copyright (C) 2026 Kxinha. This credit must be kept, see the end of LICENSE. */
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* elo-media: opens one picture, video or sound of a friend and hands over what
  * is inside. The file comes from another PC and may be made to do harm, so
  * this runs apart from the window, gets the file already open, and gives up

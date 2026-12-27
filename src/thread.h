@@ -1,3 +1,5 @@
+/* Copyright (C) 2026 Kxinha. This credit must be kept, see the end of LICENSE. */
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* thread.h: the little that tunnel.c needs of threads. */
 #ifndef ELO_THREAD_H
 #define ELO_THREAD_H

@@ -1,4 +1,7 @@
 #!/bin/sh
+# Copyright (C) 2026 Kxinha. This credit must be kept, see the end of LICENSE.
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
 # media_samples.sh DIR: one small file of each kind, made with the ffmpeg of this PC
 cd "$1" || exit 1
 v='-f lavfi -i testsrc2=s=640x360:r=25:d=3' a='-f lavfi -i sine=440:d=3:r=44100'

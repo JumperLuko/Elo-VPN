@@ -1,3 +1,5 @@
+/* Copyright (C) 2026 Kxinha. This credit must be kept, see the end of LICENSE. */
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* t_wg.c: the WireGuard code and the port filter by themselves.
  *   cc -g -fsanitize=address,undefined -o /tmp/t_wg tests/t_wg.c src/wg.c src/filter.c vendor/monocypher.c && /tmp/t_wg
  * "t_wg hash" prints BLAKE2s of many lengths, to compare with another implementation. */

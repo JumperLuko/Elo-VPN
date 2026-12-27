@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Kxinha. This credit must be kept, see the end of LICENSE.
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """Damaged files of every kind: elo-media may refuse them, but it always
 answers, never hangs and never brings anything down.
   fuzz_media.py build/elo-media DIR [ROUNDS]"""

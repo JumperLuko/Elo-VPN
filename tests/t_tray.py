@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Kxinha. This credit must be kept, see the end of LICENSE.
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """The tray on a private session bus, with a made up panel and service."""
 import json, os, signal, subprocess as sp, sys, time
 D = sys.argv[1]; env = dict(os.environ, ELO_SOCK=f'{D}/t.sock', ELO_WINDOW=f'{D}/window', HOME=D, XDG_CONFIG_HOME=f'{D}/cfg', XDG_RUNTIME_DIR=D, LANG=sys.argv[2])

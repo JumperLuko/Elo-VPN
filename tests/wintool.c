@@ -1,3 +1,5 @@
+/* Copyright (C) 2026 Kxinha. This credit must be kept, see the end of LICENSE. */
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* wintool.exe: the small programs that winlab.py needs inside Windows.
  *   tcp PORT | udp PORT          servers that answer; udp says who asked ("ready" first)
  *   tcp6 PORT | try6 IP PORT     the same over IPv6

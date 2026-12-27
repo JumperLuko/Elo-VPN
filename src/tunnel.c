@@ -1,3 +1,5 @@
+/* Copyright (C) 2026 Kxinha. This credit must be kept, see the end of LICENSE. */
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* tunnel.c: carries the traffic between friends on systems whose kernel has
  * no WireGuard and no VXLAN. What goes over the Internet is the same as with
  * Linux, so both kinds of PC are in the same networks.

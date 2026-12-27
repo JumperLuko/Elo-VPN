@@ -1,4 +1,7 @@
 #!/bin/sh
+# Copyright (C) 2026 Kxinha. This credit must be kept, see the end of LICENSE.
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
 # Copy a signed build into a separate checkout of the updates branch.
 # Does not commit, push or change existing version directories.
 set -eu

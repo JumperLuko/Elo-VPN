@@ -1,3 +1,6 @@
+/* Copyright (C) 2026 Kxinha. This credit must be kept, see the end of LICENSE. */
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+
 // The window of a whole network: its chat, its call and the screens that are
 // shown to it. The service knows who is there (see group.h).
 // Included by chat_ui.h.

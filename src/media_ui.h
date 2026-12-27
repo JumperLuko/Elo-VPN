@@ -1,3 +1,6 @@
+/* Copyright (C) 2026 Kxinha. This credit must be kept, see the end of LICENSE. */
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+
 // Pictures, videos and sound inside the chat. A file of a friend is never
 // opened by this program: elo-media does it, a process of its own without
 // files, network or programs (see media.c), and hands over pictures and sound.

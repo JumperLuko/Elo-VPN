@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Kxinha. This credit must be kept, see the end of LICENSE.
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
 // Files for a whole network, and what is seen of them in the chat, with three
 // windows in three PCs: t_files SOCKET ROLE FOLDER SAMPLES. "ana" offers,
 // "bob" takes all, "cid" only what is wanted.

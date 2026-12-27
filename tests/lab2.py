@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Kxinha. This credit must be kept, see the end of LICENSE.
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """What friends can and cannot do once connected, and what happens when one
 leaves, comes back, or changes network. One argument picks the part."""
 import re, socket, sys

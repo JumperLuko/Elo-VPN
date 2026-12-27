@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Kxinha. This credit must be kept, see the end of LICENSE.
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
 # What the packages run when they are installed and removed. build.sh copies
 # these functions into the scripts of each format.
 elo_start() { # the first time

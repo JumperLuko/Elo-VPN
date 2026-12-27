@@ -1,4 +1,7 @@
 #!/bin/sh
+# Copyright (C) 2026 Kxinha. This credit must be kept, see the end of LICENSE.
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
 # media.sh: what reads pictures, videos and sound, and the player of the chat,
 # with files of every kind. It sees no sound card and no screen of this PC.
 cd "$(dirname "$0")/.." || exit 1

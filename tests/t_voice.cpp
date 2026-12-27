@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Kxinha. This credit must be kept, see the end of LICENSE.
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
 // Two Qt clients, real daemons and WireGuard. Feed generated PCM straight
 // into the audio callbacks to keep the test independent of real microphones.
 #define ELO_TEST

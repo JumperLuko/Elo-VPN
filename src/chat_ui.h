@@ -1,3 +1,6 @@
+/* Copyright (C) 2026 Kxinha. This credit must be kept, see the end of LICENSE. */
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+
 // The chat and the files, the part of the window. The service delivers the
 // messages and says what happened (see chat.h). The content of a file goes
 // straight from one window to the other over TCP, inside the tunnel, and only

@@ -1,4 +1,7 @@
 #!/bin/sh
+# Copyright (C) 2026 Kxinha. This credit must be kept, see the end of LICENSE.
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
 # The cases that need the real root (some nftables rules): still inside
 # private namespaces, the network of this PC is not touched.
 e=$(realpath "$1") || exit 1

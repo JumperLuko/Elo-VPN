@@ -1,3 +1,5 @@
+/* Copyright (C) 2026 Kxinha. This credit must be kept, see the end of LICENSE. */
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* chat.h: messages and files between two friends, the part of the service.
  *
  * Everything travels inside the tunnel, so the friend is known by its key and

@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# Copyright (C) 2026 Kxinha. This credit must be kept, see the end of LICENSE.
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """icons.py DIR: draws the icons and the pictures of the installer from
 assets/icons/*.svg, with rsvg-convert."""
 import pathlib, struct, subprocess, sys, zlib
