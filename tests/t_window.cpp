@@ -69,6 +69,7 @@ int main(int argc, char **argv)
     ok("and nobody is in yet", a.s->now["peers"].toArray().isEmpty());
     ok("with the photo", until([&] { return !i->face->image.isNull() && i->face->image.pixelColor(48, 48) == Qt::red; }, 12000));
     ok("the friend knows that it arrived, and the reply goes away", until([&] { return j->how->text().contains("arrived") && !j->four->isVisible(); }));
+    ok("the number of who waits is in sight", a.box->isVisible() && a.box->news == 1 && !b.box->isVisible());
     i->yes->click();
     ok("friend is let in", until([&] { return i->five->isVisible() && i->in->text().contains("is in"); }));
     QPointer<JoinDialog> jp = j;
@@ -77,6 +78,19 @@ int main(int argc, char **argv)
     ok("both see each other", until([&] { return up(a) && up(b); }, 15000));
     ok("name kept", b.tree->topLevelItem(0)->data(0, Data).toJsonObject()["name"] == "Noite do Zé \"2\"");
     ok("delay measured", until([&] { return a.s->now["peers"].toArray()[0].toObject()["ms"].toInt(-1) >= 0; }));
+    a.box->click();
+    if (auto *x = dialog<BoxDialog>(a); x) {
+        ok("nobody waits any more", a.box->news == 0 && x->none->isVisible() && x->options->isVisible() && x->tells->isChecked() && x->days->currentText() == "7 days");
+        x->tells->click(), x->days->setCurrentIndex(1), emit x->days->activated(1);
+        ok("in silence, and for longer", until([&] { return !a.s->now["tell"].toObject()["asks"].toBool(true) && !x->tells->isChecked(); }));
+        x->days->setCurrentIndex(2), emit x->days->activated(2);
+        ok("another time to wait", until([&] { return a.s->now["ask_days"].toInt() == 30; }));
+        x->pick->g->button(1)->click();
+        ok("the history says who got in", until([&] { return x->past.size() == 1 && x->past[0].toObject()["what"] == "in" && x->rows->count() == 1; }) && x->forget->isVisible() && !x->options->isVisible());
+        x->forget->click();
+        ok("and can be cleared", until([&] { return x->past.isEmpty() && !x->rows->count() && x->none->isVisible(); }));
+        x->close();
+    } else ok("the box opens", false);
     b.s->send("photo clear");
     QTemporaryDir dir;
     QImage sample(420, 210, QImage::Format_RGB32);

@@ -58,7 +58,7 @@
 #define MAX_PEERS 512
 #define MAX_NETS 64
 #define MAX_MEMBERS 255 /* one byte in the list */
-#define MAX_ASK 6
+#define MAX_ASK 16 /* waiting for the owner, in each network */
 #define ROSTER_MAX (39 + NAME_MAX_LEN + 32 * MAX_MEMBERS + 64)
 #define MAX_CAND 14
 #define MAX_CLIENTS 8
@@ -136,13 +136,13 @@ struct stun { struct ep srv, seen; uint8_t txid[12]; int ok; };
  * with that key: any member can pass it on, nobody else can change it. */
 enum { N_JOIN, N_MEMBER, N_OUT };
 struct ask {
-    int used, refused, tries;
+    int used, tries;
     struct card card;
     struct ep from;
     uint8_t key[32], tag[32]; /* what its messages are sealed with, and the code it was invited by */
     struct photo *photo;      /* on its way, or whole when nothing is missing */
     uint32_t missing, wanted;
-    int64_t next;
+    int64_t next, at, seen, saved; /* at, seen: the first and the last time that it asked; saved: what the disk has */
 };
 struct net {
     int used, state, mine, n, rn, nask;
@@ -158,6 +158,8 @@ struct net {
     uint8_t *part;       /* a long list on its way, in pieces */
     uint32_t part_ver, part_have;
     int part_n, part_len;
+    uint8_t (*spent)[32]; /* the codes of the invitations that were used: box.h */
+    int nspent;
 };
 static struct net nets[MAX_NETS];
 static struct peer peers[MAX_PEERS];
@@ -167,7 +169,7 @@ static struct rule rules[MAX_RULES];
 static struct door doors[16];
 static char show_id[9];
 static int64_t show_at;
-static int nrules, fw_open, lan_on = 1, carry_on = 1, want_on = 1, is_on, tell_online = 1, tell_joined = 1; /* tell_*: which notices the person wants */
+static int nrules, fw_open, lan_on = 1, carry_on = 1, want_on = 1, is_on, tell_online = 1, tell_joined = 1, tell_asks = 1, ask_days = 7; /* tell_*: which notices the person wants */
 static uint8_t key[32], pub[32], my_id[4], my_mac[6];
 static uint8_t once[32], once_pub[32]; /* the code to be invited: new each time Elo opens, never saved */
 static uint32_t my_ip, my_under;
@@ -334,6 +336,7 @@ static void rule_del(struct rule r)
 }
 /* for news that come from friends, often many at once: one write for all */
 static void save_soon(void) { if (!save_at) save_at = now + 1000; }
+static void box_save(FILE *f, struct net *t), past_save(FILE *f);
 static int save_state(void)
 {
     char tmp[520];
@@ -353,7 +356,7 @@ static int save_state(void)
     }
     fputs("key ", f);
     for (int i = 0; i < 32; i++) fprintf(f, "%02x", key[i]);
-    fprintf(f, "\nport %d\non %d\nopen %d\nlan %d\nbridge %d\ntell_online %d\ntell_joined %d\nname %s\n", port, want_on, fw_open, lan_on, carry_on, tell_online, tell_joined, my_name);
+    fprintf(f, "\nport %d\non %d\nopen %d\nlan %d\nbridge %d\ntell_online %d\ntell_joined %d\ntell_asks %d\nask_days %d\nname %s\n", port, want_on, fw_open, lan_on, carry_on, tell_online, tell_joined, tell_asks, ask_days, my_name);
     if (mine_photo) fputs(photo_line(mine_photo), f);
     for (int i = 0; i < nrules; i++)
         for (int p = R_TCP; p <= R_UDP; p++) if (rules[i].proto & p) fprintf(f, "allow %s %d %d\n", p == R_TCP ? "tcp" : "udp", rules[i].lo, rules[i].hi);
@@ -363,10 +366,12 @@ static int save_state(void)
         hex(f, t->npub, 32), hex(f, t->secret, 16), hex(f, t->owner, 32), hex(f, t->nsec, t->mine ? 64 : 0);
         fprintf(f, "%s\n", t->name);
         if (t->state == N_JOIN && t->tagged) fputs("guest ", f), hex(f, t->tag, 32), fputs("\n", f);
+        box_save(f, t);
         if (t->rn) fputs("roster ", f), hex(f, t->ros, t->rn), fputs("\n", f);
     }
     for (int i = 0; i < MAX_PEERS; i++)
         if (peers[i].used && peers[i].card.n) fputs("card ", f), hex(f, b, card_pack(&peers[i].card, b)), fputs("\n", f);
+    past_save(f);
     int bad = fflush(f) || fsync(fileno(f));
     if (fclose(f) || bad || rename(tmp, state_path)) {
         say("cannot save the settings: %s", strerror(errno));
@@ -375,6 +380,8 @@ static int save_state(void)
     return 0;
 }
 static void load_net(const char *l), load_guest(const char *l), load_roster(const char *l), load_card(const char *l), peers_sync(void);
+static void load_ask(const char *l, struct net *t), load_spent(const char *l, struct net *t), load_past(const char *l);
+static struct net *loaded;
 static void load_state(void)
 {
     char *l = 0;
@@ -400,6 +407,8 @@ static void load_state(void)
         else if (!strncmp(l, "bridge ", 7)) carry_on = l[7] == '1';
         else if (!strncmp(l, "tell_online ", 12)) tell_online = l[12] == '1';
         else if (!strncmp(l, "tell_joined ", 12)) tell_joined = l[12] == '1';
+        else if (!strncmp(l, "tell_asks ", 10)) tell_asks = l[10] == '1';
+        else if (!strncmp(l, "ask_days ", 9)) ask_days = atoi(l + 9) < 0 || atoi(l + 9) > 365 ? 7 : atoi(l + 9);
         else if (!strncmp(l, "name ", 5)) snprintf(my_name, sizeof my_name, "%.32s", l + 5), name_clean(my_name);
         else if (!strncmp(l, "pic ", 4) && !mine_photo) mine_photo = photo_read(l + 4);
         else if (!strncmp(l, "allow ", 6) && strlen(l) > 10) {
@@ -408,6 +417,9 @@ static void load_state(void)
                 rule_add((struct rule){l[6] == 't' ? R_TCP : R_UDP, (uint16_t)lo, (uint16_t)hi});
         } else if (!strncmp(l, "net ", 4) && have) load_net(l + 4);
         else if (!strncmp(l, "guest ", 6)) load_guest(l + 6);
+        else if (!strncmp(l, "ask ", 4)) load_ask(l + 4, loaded);
+        else if (!strncmp(l, "spent ", 6)) load_spent(l + 6, loaded);
+        else if (!strncmp(l, "past ", 5)) load_past(l + 5);
         else if (!strncmp(l, "roster ", 7)) load_roster(l + 7);
         else if (!strncmp(l, "card ", 5)) load_card(l + 5);
     }
@@ -1728,11 +1740,17 @@ static void on_roster_part(struct peer *p, const uint8_t *b, int n)
     if (!memcmp(whole + 1, t->npub, 32)) on_roster(p, whole, t->part_len);
     free(whole);
 }
+static void guest_secret(const struct net *t, const uint8_t tag[32], uint8_t out[16]);
+static void seal_key(const uint8_t secret[16], const struct net *t, uint8_t k[32]);
+static void ask_clear(struct ask *k);
+static void jstr(char *b, size_t cap, size_t *n, const char *s);
+static struct net *net_by_id(const char *h);
+#include "box.h"
 static void expel(struct net *t, int at)
 {
     struct peer *p = by_pub(t->m[at]);
     memmove(t->m[at], t->m[at + 1], (size_t)(t->n - 1 - at) * 32), t->n--;
-    rnd(t->secret, 16); /* invitations sent before stop working */
+    rnd(t->secret, 16), spent_forget(t); /* invitations sent before stop working */
     roster_sign(t);
     if (p && p->state == S_UP) send_roster(p, t), usleep(30000);
     tell_roster(t, 0);
@@ -1811,7 +1829,7 @@ static void guest_code(char out[CODE_MAX])
 /* key made for this invitation 32, mac 16, then sealed: key of the network 32,
  * secret 16, name, card */
 #define INVITE_HEAD 49
-static const char *invite_code(const struct net *t, const char *text, char out[CODE_MAX])
+static const char *invite_code(struct net *t, const char *text, char out[CODE_MAX])
 {
     uint8_t g[BLOB_MAX], b[BLOB_MAX], p[BLOB_MAX], one[32], k[32];
     int n = code_read(g, text), nl = (int)strlen(t->name);
@@ -1819,6 +1837,7 @@ static const char *invite_code(const struct net *t, const char *text, char out[C
     if (g[0] != C_CODE || n != 33) return "not_code";
     if (!memcmp(g + 1, once_pub, 32)) return "own_code";
     if (!ready || !have_card) return "starting";
+    if (spent_at(t, g + 1) >= 0) unspend(t, g + 1), save_soon(); /* a new invitation for the same code */
     b[0] = C_INVITE;
     rnd(one, 32);
     crypto_x25519_public_key(b + 1, one);
@@ -1909,8 +1928,10 @@ static int64_t ask_tick(struct net *t)
     int64_t next = now + 3600000;
     for (int i = 0; i < MAX_ASK; i++) {
         struct ask *k = &t->ask[i];
+        if (!k->used || ask_late(t, k)) continue;
+        if (ask_days && k->seen + ask_days * 86400000LL - wall() < next - now) next = now + k->seen + ask_days * 86400000LL - wall();
         /* until it is heard, for two minutes; and while its photo is on the way */
-        if (!k->used || k->refused || (k->from.port ? !k->missing || k->tries >= 60 : k->tries >= 240)) continue;
+        if ((k->from.port ? !k->missing || k->tries >= 60 : k->tries >= 240)) continue;
         if (now >= k->next) ask_answer(t, k);
         if (k->next < next) next = k->next;
     }
@@ -1921,9 +1942,11 @@ static struct ask *ask_put(struct net *t, const struct card *c, const uint8_t fa
 {
     struct ask *a = ask_of(t, c->pub);
     for (int i = 0; i < MAX_ASK && !a; i++) if (!t->ask[i].used) a = &t->ask[i];
-    for (int i = 0; i < MAX_ASK && !a; i++) if (t->ask[i].refused) a = &t->ask[i], ask_clear(a);
     if (!a) return 0;
     if (!a->used || strcmp(a->card.name, c->name)) dirty = 1;
+    if (!a->used) a->at = wall(), save_soon();
+    a->seen = wall();
+    if (a->seen - a->saved > 6 * 3600000) a->saved = a->seen, save_soon();
     a->used = 1, a->card = *c;
     memcpy(a->key, k, 32), memcpy(a->tag, tag, 32);
     if (from) {
@@ -1954,6 +1977,7 @@ static const char *admit(struct net *t, const struct card *c, const struct ep *f
     struct photo *face = 0;
     struct ask *k = ask_of(t, c->pub);
     if (k) {
+        past_add(P_IN, t, k), spend(t, k->tag);
         if (!k->missing) face = k->photo, k->photo = 0;
         ask_clear(k);
     }
@@ -1983,11 +2007,12 @@ static void on_ask(const uint8_t *b, int n, const struct ep *from)
             if (p && !from) send_roster(p, t); /* asks through the tunnel: the list got lost */
             return;
         }
+        if (spent_by_other(t, b + 8, c.pub)) return;
         int known = ask_of(t, c.pub) != 0;
         struct ask *k = ask_put(t, &c, face, key_, b + 8, from);
         if (!k) return;
         ask_answer(t, k);
-        if (known) return;
+        if (known || !tell_asks) return;
         char l[120];
         snprintf(l, sizeof l, "ask %s\n", c.name);
         clients_event(l);
@@ -2097,9 +2122,10 @@ static const char *paste(const char *text)
             if (b[0] == C_OLD || unseal(t, &c, face, k, b + 1, n - 1)) continue;
             if (!memcmp(c.pub, pub, 32)) return "own";
             if (member(t, c.pub) >= 0) return admit(t, &c, 0);
-            struct ask *a = ask_put(t, &c, face, k, b + 9, 0);
+            unspend(t, b + 9); /* the owner brings it, also after a no */
+            struct ask *a = spent_by_other(t, b + 9, c.pub) ? 0 : ask_put(t, &c, face, k, b + 9, 0);
             if (!a) return "full";
-            a->refused = 0, a->tries = 0, a->next = now;
+            a->tries = 0, a->next = now;
             return 0;
         }
         return mine ? "old" : "other";
@@ -2151,12 +2177,11 @@ static void net_leave(struct net *t)
         memcpy(b + 1, t->npub, 32);
         if (p && t->state == N_MEMBER) ctl_send(p, b, 33), usleep(30000);
     }
-    free(t->part);
+    free(t->part), spent_forget(t);
     for (int i = 0; i < MAX_ASK; i++) ask_clear(&t->ask[i]);
     crypto_wipe(t, sizeof *t);
     peers_sync(), save_state();
 }
-static struct net *loaded;
 static void load_net(const char *l)
 {
     struct net *t = loaded = net_slot();
@@ -2762,7 +2787,7 @@ static char *status(void)
 {
     static char *b;
     size_t cap = 8192, n = 0;
-    for (int i = 0; i < MAX_NETS; i++) if (nets[i].used) cap += 4600 + (size_t)nets[i].n * 12;
+    for (int i = 0; i < MAX_NETS; i++) if (nets[i].used) cap += 4600 + MAX_ASK * (6 * NAME_MAX_LEN + 100) + (size_t)nets[i].n * 12;
     for (int i = 0; i < MAX_PEERS; i++) if (peers[i].used) cap += 900;
     char *more = realloc(b, cap);
     if (!more) return "{}\n";
@@ -2778,10 +2803,10 @@ static char *status(void)
     ADD("\",\"ip6\":\"%s", in6_on ? ip6s(my_id) : "");
     int carrying = 0; /* friends that talk through this PC; a silent one says something every 25 s */
     for (int i = 0; i < MAX_PEERS; i++) carrying += peers[i].used && peers[i].carry_at && now - peers[i].carry_at < 40000;
-    ADD("\",\"ip\":\"%s\",\"v4\":%s,\"v6\":%s,\"udp\":%s,\"nat\":\"%s\",\"map\":\"%s\",\"pin\":%s,\"port\":%d,\"open\":%s,\"lan\":%s,\"carry\":%s,\"carrying\":%d,\"tell\":{\"online\":%s,\"joined\":%s},\"allow\":[",
+    ADD("\",\"ip\":\"%s\",\"v4\":%s,\"v6\":%s,\"udp\":%s,\"nat\":\"%s\",\"map\":\"%s\",\"pin\":%s,\"port\":%d,\"open\":%s,\"lan\":%s,\"carry\":%s,\"carrying\":%d,\"tell\":{\"online\":%s,\"joined\":%s,\"asks\":%s},\"ask_days\":%d,\"past\":%u,\"allow\":[",
         ip4s(my_ip), have4 ? "true" : "false", have6 ? "true" : "false", udp_dead ? "false" : "true",
         !ready ? "" : have4 && ep_public(&local4) ? "none" : hard ? "hard" : "easy", map_how, pin_ok ? "true" : "false", port,
-        fw_open ? "true" : "false", lan_on ? "true" : "false", carry_on ? "true" : "false", carrying, tell_online ? "true" : "false", tell_joined ? "true" : "false");
+        fw_open ? "true" : "false", lan_on ? "true" : "false", carry_on ? "true" : "false", carrying, tell_online ? "true" : "false", tell_joined ? "true" : "false", tell_asks ? "true" : "false", ask_days, past_news);
     for (int i = 0; i < nrules; i++)
         ADD("%s\"%s/%d%s%.0d\"", i ? "," : "", rules[i].proto == R_BOTH ? "both" : rules[i].proto == R_TCP ? "tcp" : "udp", rules[i].lo, rules[i].hi > rules[i].lo ? "-" : "",
             rules[i].hi > rules[i].lo ? rules[i].hi : 0);
@@ -2804,13 +2829,13 @@ static char *status(void)
             if (p) ADD("%s\"%02x%02x%02x%02x\"", f ? "" : ",", p->id[0], p->id[1], p->id[2], p->id[3]), f = 0;
         }
         ADD("],\"asks\":[");
-        for (int k = 0, f = 1; k < MAX_ASK; k++) if (t->ask[k].used && !t->ask[k].refused) {
+        for (int k = 0, f = 1; k < MAX_ASK; k++) if (t->ask[k].used) {
             uint8_t h[32];
             crypto_blake2b(h, 32, t->ask[k].card.pub, 32);
             ADD("%s{\"id\":\"%02x%02x%02x%02x\",\"name\":\"", f ? "" : ",", h[0], h[1], h[2], h[3]), f = 0;
             jstr(b, cap, &n, t->ask[k].card.name);
             const struct photo *a = ask_photo(&t->ask[k]);
-            ADD("\",\"photo\":\"%s\"}", a ? a->hex : "");
+            ADD("\",\"at\":%lld,\"photo\":\"%s\"}", (long long)t->ask[k].at, a ? a->hex : "");
         }
         ADD("]");
         if (t->state == N_MEMBER) {
@@ -2955,7 +2980,6 @@ int chat_send(const uint8_t id[4], const void *b, size_t n)
     }
     return -1;
 }
-static struct net *net_by_id(const char *h);
 #include "group.h"
 /* "WHO TEXT", for say, offer, share, take, drop, filed and path */
 static const char *chat_order(struct client *c, const char *what, char *arg)
@@ -3118,8 +3142,8 @@ static void command(struct client *c, char *l)
                 return;
             }
         } else if (!strcmp(l, "reinvite")) {
-            for (int i = 0; i < MAX_ASK; i++) ask_clear(&t->ask[i]);
-            rnd(t->secret, 16), save_state();
+            for (int i = 0; i < MAX_ASK; i++) if (t->ask[i].used) past_add(P_NO, t, &t->ask[i]), ask_clear(&t->ask[i]);
+            spent_forget(t), rnd(t->secret, 16), save_state();
         }
         else if (!strcmp(l, "rename")) {
             char nm[200];
@@ -3135,7 +3159,7 @@ static void command(struct client *c, char *l)
             for (int i = 0; *l != 'k' && i < MAX_ASK; i++) if (t->ask[i].used && id_is(t->ask[i].card.pub, rest)) {
                 struct ask k = t->ask[i];
                 if (*l == 'a') err = admit(t, &k.card, k.from.port ? &k.from : 0);
-                else t->ask[i].refused = 1, err = 0;
+                else ask_refuse(t, &t->ask[i]), err = 0;
                 break;
             }
         }
@@ -3159,10 +3183,22 @@ static void command(struct client *c, char *l)
     } else if (!strcmp(l, "carry")) {
         carry_on = *arg == '1', save_state();
         for (int i = 0; i < MAX_PEERS; i++) if (peers[i].used && peers[i].state == S_UP) about(&peers[i], 0), ask_soon(&peers[i]);
-    } else if (!strcmp(l, "tell")) { /* online 0|1, joined 0|1: the notices */
-        int *v = !strncmp(arg, "online ", 7) ? &tell_online : !strncmp(arg, "joined ", 7) ? &tell_joined : 0;
-        if (!v || (arg[7] != '0' && arg[7] != '1')) err = "command";
-        else *v = arg[7] == '1', save_state();
+    } else if (!strcmp(l, "tell")) { /* online 0|1, joined 0|1, asks 0|1: the notices */
+        int *v = !strncmp(arg, "online ", 7) ? &tell_online : !strncmp(arg, "joined ", 7) ? &tell_joined : !strncmp(arg, "asks ", 5) ? &tell_asks : 0;
+        const char *on = strchr(arg, ' ');
+        if (!v || (on[1] != '0' && on[1] != '1')) err = "command";
+        else *v = on[1] == '1', save_state();
+    } else if (!strcmp(l, "past")) { /* what was decided before; "past clear" forgets it, and what was refused stays refused */
+        if (!strcmp(arg, "clear")) npast = 0, past_news++, save_state();
+        else {
+            client_send(c, past_list());
+            return;
+        }
+    } else if (!strcmp(l, "again")) {
+        err = past_again(arg);
+    } else if (!strcmp(l, "ask_days")) { /* how long a request waits for the owner, 0 for ever */
+        if (!isdigit((unsigned char)*arg) || atoi(arg) > 365) err = "command";
+        else ask_days = atoi(arg), save_state();
     } else if (!strcmp(l, "allow") || !strcmp(l, "deny")) {
         struct rule r[MAX_RULES], old[MAX_RULES];
         int k = parse_rules(arg, r), n = nrules;
@@ -3483,7 +3519,7 @@ int main(int argc, char **argv)
         else {
             fprintf(stderr, "usage: elod [--stay] [-v]           run the service\n"
                             "       elod status | on | off | name TEXT | open 0|1 | lan 0|1 | create NAME | paste CODE\n"
-                            "            leave NET | rename NET NAME | invite NET CODE | reinvite NET | kick NET ID | admit NET ID | refuse NET ID\n"
+                            "            leave NET | rename NET NAME | invite NET CODE | reinvite NET | kick NET ID | admit NET ID | refuse NET ID | past | past clear | again NET ID | ask_days N\n"
                             "            allow 25565 | allow tcp/80,8000-8010 | deny udp/7777 | carry 1 | retry | watch | quit\n"
                             "            ping NAME, or an address or id | say WHO TEXT\n"
                             "            verify SHA256SUMS SHA256SUMS.sig\n");

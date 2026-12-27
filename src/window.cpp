@@ -400,7 +400,7 @@ static QString ask_help() { return T("A friend connected to both can join them, 
 // Small drawn buttons, the same on every desktop.
 class Glyph : public QAbstractButton {
 public:
-    enum What { Copy, Tune, Plus, Close, Done, Face, Clip, Send, Phone, Mic, Speaker, Screen, Full, Grid, One, Chat, Why, Play, Pause } what;
+    enum What { Copy, Tune, Plus, Close, Done, Face, Clip, Send, Phone, Mic, Speaker, Screen, Full, Grid, One, Chat, Why, Play, Pause, Box } what;
     int news = 0; // of the chat, while it is out of sight
     Glyph(What w, const QString &tip, QWidget *p = nullptr) : QAbstractButton(p), what(w)
     {
@@ -482,6 +482,18 @@ public:
         case Pause:
             g.setPen(QPen(g.pen().color(), 3.2, Qt::SolidLine, Qt::RoundCap));
             for (double x : {-3.2, 3.2}) g.drawLine(QPointF(x, -4.4), QPointF(x, 4.4));
+            break;
+        case Box: // what waits, with how many
+            g.drawPolygon(QPolygonF{{-4.6, -6}, {4.6, -6}, {7.2, 1}, {7.2, 6.4}, {-7.2, 6.4}, {-7.2, 1}});
+            g.drawPolyline(QPolygonF{{-7.2, 1}, {-3, 1}, {-1.8, 3.2}, {1.8, 3.2}, {3, 1}, {7.2, 1}});
+            if (news) {
+                QString n = news > 9 ? "9+" : QString::number(news);
+                QFont b = sized(font(), .72, true);
+                double w = qMax(15., QFontMetricsF(b).horizontalAdvance(n) + 8.);
+                QRectF r(15 - w, -15, w, 15);
+                g.setPen(QPen(look::back, 2)), g.setBrush(QColor(0xec, 0xec, 0xef)), g.drawRoundedRect(r, 7.5, 7.5);
+                g.setFont(b), g.setPen(look::back), g.drawText(r, Qt::AlignCenter, n);
+            }
             break;
         case Plus: g.drawLine(QPointF(-5, 0), QPointF(5, 0)), g.drawLine(QPointF(0, -5), QPointF(0, 5)); break;
         case Close: g.drawLine(QPointF(-4, -4), QPointF(4, 4)), g.drawLine(QPointF(4, -4), QPointF(-4, 4)); break;
@@ -1470,6 +1482,8 @@ private:
 
 #include "chat_ui.h"
 
+#include "box_ui.h"
+
 // ---------------------------------------------------------------- updates
 // Asks GitHub and GitLab for the newest release, and installs it. Every release
 // has a list of its files (SHA256SUMS) signed by the key of the project: that
@@ -1971,7 +1985,7 @@ public:
     Avatar *avatar = new Avatar(32, true);
     Switch *power = new Switch;
     QLabel *name = label("", look::soft), *ip = label("", look::text, 1.65, true), *ip6 = label("", look::soft, .95), *state = label("", look::faint, .95), *empty_title = label("", look::text, 1.15, true), *empty_text = label("", look::soft);
-    Glyph *copyip = new Glyph(Glyph::Copy, T("Copy my address", "Copiar meu endereço")), *copyip6 = new Glyph(Glyph::Copy, T("Copy my IPv6 address", "Copiar meu endereço IPv6")), *gear = new Glyph(Glyph::Tune, T("Settings", "Configurações"));
+    Glyph *copyip = new Glyph(Glyph::Copy, T("Copy my address", "Copiar meu endereço")), *copyip6 = new Glyph(Glyph::Copy, T("Copy my IPv6 address", "Copiar meu endereço IPv6")), *gear = new Glyph(Glyph::Tune, T("Settings", "Configurações")), *box = new Glyph(Glyph::Box, T("Requests to join", "Pedidos para entrar"));
     QPushButton *create = button(T("New network", "Nova rede"), true), *join = button(T("Join", "Entrar"));
     QTreeWidget *tree = new QTreeWidget;
     QWidget *empty = new QWidget;
@@ -1999,7 +2013,9 @@ public:
         ih->setSpacing(4), ih->addWidget(ip), ih->addWidget(copyip), ih->addStretch();
         auto *profile = new QHBoxLayout;
         profile->setSpacing(9), profile->addWidget(avatar), profile->addWidget(name, 1);
-        g->addLayout(profile, 0, 0), g->addWidget(gear, 0, 1, Qt::AlignRight);
+        auto *tools = new QHBoxLayout;
+        tools->setSpacing(2), tools->addWidget(box), tools->addWidget(gear);
+        g->addLayout(profile, 0, 0), g->addLayout(tools, 0, 1, Qt::AlignRight);
         g->setRowMinimumHeight(0, 38);
         connect(avatar, &QAbstractButton::clicked, this, [this] { PhotoDialog::edit(s, this); });
         connect(s, &Service::photoReady, this, [this] { avatar->showPeer(s, s->now), tree->viewport()->update(); });
@@ -2074,6 +2090,7 @@ public:
         });
         connect(copyip, &QAbstractButton::clicked, this, [this] { copied(ip->text()); });
         connect(copyip6, &QAbstractButton::clicked, this, [this] { copied(ip6->text()); });
+        connect(box, &QAbstractButton::clicked, this, [this] { show_dialog(new BoxDialog(s, this)); });
         connect(gear, &QAbstractButton::clicked, this, [this] { show_dialog(new Settings(s, u, this)); });
         connect(create, &QPushButton::clicked, this, &Window::new_net);
         connect(join, &QPushButton::clicked, this, [this] { show_dialog(new JoinDialog(s, this)); });
@@ -2187,6 +2204,12 @@ public:
         tint(ip, on ? look::text : look::faint);
         ip6->setText(o["ip6"].toString()), ip6->setVisible(!ip6->text().isEmpty()), copyip6->setVisible(ip6->isVisibleTo(this));
         copyip->setVisible(s->alive), gear->setEnabled(s->alive), create->setEnabled(s->alive), join->setEnabled(s->alive);
+        int asking = 0;
+        bool owner = false;
+        for (const auto &x : o["nets"].toArray()) owner |= x.toObject()["mine"].toBool(), asking += int(x.toObject()["asks"].toArray().size());
+        box->setVisible(owner);
+        if (asking != box->news) box->news = asking, box->update();
+        box->setToolTip(T("Requests to join", "Pedidos para entrar") + (asking ? QString(": %1").arg(asking) : QString())), box->setAccessibleName(box->toolTip());
         int online = 0;
         for (const auto &x : o["peers"].toArray()) online += x.toObject()["up"].toBool();
         bool bad = true;
@@ -2386,6 +2409,10 @@ int main(int argc, char **argv)
             }
             auto *photo = new PhotoDialog(w.s, &w);
             photo->show(), photo->grab().save(d + "-photo.png"), photo->close();
+            auto *bx = new BoxDialog(w.s, &w);
+            QElapsedTimer t;
+            for (t.start(), bx->show(); t.elapsed() < 200;) QApplication::processEvents(QEventLoop::AllEvents, 20);
+            bx->grab().save(d + "-box.png"), bx->pick->g->button(1)->click(), QApplication::processEvents(), bx->grab().save(d + "-past.png"), bx->close();
             auto *b = new Settings(w.s, w.u, &w);
             b->show();
             for (int i = 0; i < 4; i++) b->tabs->setCurrentIndex(i), QApplication::processEvents(), b->grab().save(d + QStringList{"-settings", "-alerts", "-network", "-about"}[i] + ".png");

@@ -438,6 +438,39 @@ def part_reach():
     t = meet('ab', 15); w = time.time()
     while net('b')['state'] != 'member' and time.time() - w < 4: time.sleep(.1)
     result('one yes and connected', bool(t) and net('b')['state'] == 'member', f'{t and round(t, 1)}s, list {time.time() - w:.1f}s later')
+def past(s='a'):
+    k = socket.socket(socket.AF_UNIX); k.connect(f'{T}/{s}.sock'); k.sendall(b'past\n'); b = b''
+    while not b.endswith(b'\n'): b += k.recv(99999)
+    return json.loads(b[4:])
+def part_requests():
+    # Ana has an open port. What asks to get in waits for her, for days and restarts
+    topo({'pcfw': 1}, {'pcfw': 1}, {'pcfw': 1}); [start(s, name=n) for s, n in (('a', 'Ana'), ('b', 'Bob'), ('c', 'Cid'))]; j = ready('a'); ready('b'), ready('c')
+    nft('ra', f'table inet z {{ chain d {{ type nat hook prerouting priority -99; iifname wan udp dport {j["port"]} dnat ip to 192.168.1.10; }}\n}}')
+    nft('pa', f'insert rule inet pcfw i udp dport {j["port"]} accept')
+    ns('ra', 'nft insert rule inet r in_ accept'); elo('a', 'create', 'Aberta'); n = net('a')['id']; got = []
+    def tray():
+        k = socket.socket(socket.AF_UNIX); k.connect(f'{T}/a.sock'); k.sendall(b'tray\n'); k.settimeout(.1); return k
+    def hear(t):
+        e = time.time() + t
+        while time.time() < e:
+            try: got.extend(l for l in k.recv(9999).decode().split('\n') if l.startswith('ask'))
+            except OSError: pass
+        return got
+    def again(): elo('a', 'quit'); time.sleep(.7); start('a', keep=True); ready('a')
+    names = lambda: [x['name'] for x in net('a')['asks']]; ask = lambda: net('a')['asks'][0]['id']
+    k = tray(); elo('b', 'paste', invite('b')); until(names, 5); hear(5); result('one notice, however often it asks', names() == ['Bob'] and got == ['ask Bob'], str(got))
+    at = net('a')['asks'][0]['at']; elo('b', 'quit'); time.sleep(.5); again(); result('still there after a restart, also when the friend is gone', names() == ['Bob'] and net('a')['asks'][0]['at'] == at)
+    elo('a', 'admit', n, ask()); result('a late yes', len(net('a')['members']) == 1 and not names() and [(p['what'], p['name'], p['in']) for p in past()] == [('in', 'Bob', 'Aberta')], str(past()))
+    start('b', keep=True); t = until(lambda: st('b')['peers'] and st('b')['peers'][0]['up'] and net('b')['state'] == 'member', 25); result('and the friend gets in when it comes back', t is not None, f'{t}s')
+    k = tray(); got.clear(); elo('c', 'paste', invite('c')); until(names, 5); elo('a', 'refuse', n, ask()); hear(5); result('a no is a no', not names() and got == ['ask Cid'] and past()[0]['what'] == 'no' and past()[0]['again'], str((got, past())))
+    again(); time.sleep(4); result('also after a restart', not names() and len(past()) == 2)
+    s = open(f'{T}/a.state').read(); p = past(); result('no address in what is over', not any(l.startswith('ask ') for l in s.split('\n')) and s.count('\npast ') == 2 and not any(x in json.dumps(p) for x in [*WAN.values(), '192.168']))
+    elo('a', 'tell', 'asks', '0'); k = tray(); got.clear(); elo('a', 'again', n, p[0]['id']); t = until(names, 20); hear(1); result('it may ask again, and in silence', t is not None and names() == ['Cid'] and not got and len(past()) == 1, f'{t}s {got}')
+    elo('a', 'refuse', n, ask()); elo('a', 'past', 'clear'); time.sleep(4); result('forgetting what was decided lets nobody ask again', not names() and past() == [])
+    code = net('c')['code']; elo('a', 'paste', code); result('but the reply code does', names() == ['Cid']); elo('a', 'refuse', n, ask()); time.sleep(3); was = names(); invite('c'); t = until(names, 20); result('and so does a new invitation', not was and names() == ['Cid'], f'{t}s'); elo('c', 'quit'); time.sleep(.5); elo('a', 'quit'); time.sleep(.7)
+    s = open(f'{T}/a.state').read(); open(f'{T}/a.state', 'w').write(re.sub(r'(?m)^ask (\d+) (\d+)', lambda m: f'ask {int(m[1]) - 8 * 86400000} {int(m[2]) - 8 * 86400000}', s)); start('a', keep=True); ready('a'); time.sleep(.5)
+    result('who does not ask for a week is forgotten', not names() and [x['what'] for x in past()] == ['late', 'no'], str(past()))
+    elo('a', 'ask_days', '0'); result('bad orders', st('a')['ask_days'] == 0 and all(elo('a', *x.split(), ok=False).startswith('err') for x in ('ask_days x', 'ask_days 999', f'again {n} 00000000', f'again {n}', 'again x', 'tell asks 2')))
 def raw(code):
     import base64
     b = code[4:].upper(); return base64.b32decode(b + '=' * (-len(b) % 8))
@@ -552,7 +585,7 @@ def part_group():
     B.ask('tell joined 0'); C.ask('gleave'); B.until(lambda w: len(g(w)['who']) == 1); C.ask('gcall ' + n); B.until(lambda w: len(g(w)['who']) == 2); B.hear(.3)
     try: r = tray['b'].recv(9999).decode()
     except OSError: r = ''
-    result('turned off: the icon stays silent, the chat still says it', 'joined' not in r and came(B, 'Cid') and B.now['tell'] == {'online': True, 'joined': False}, repr(r))
+    result('turned off: the icon stays silent, the chat still says it', 'joined' not in r and came(B, 'Cid') and B.now['tell'] == {'online': True, 'joined': False, 'asks': True}, repr(r))
     B.ask('tell joined 1'); C.ask('gleave'); B.until(lambda w: len(g(w)['who']) == 1); C.ask('gcall ' + n); B.until(lambda w: len(g(w)['who']) == 2); r = tray['b'].recv(9999).decode() + (B.hear(.3), '')[1]
     result('with another window in front: also the notice', f'joined 1 {n}\tCid\tSexta à noite\t3\n' in r, repr(r)); A.until(lambda w: len(g(w)['who']) == 2)
     result('bad orders for the notices', B.ask('tell x 1') == 'err command' and B.ask('tell online 2') == 'err command')

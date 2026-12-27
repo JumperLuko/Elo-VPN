@@ -84,8 +84,9 @@ int main(void)
     }
     assert(!a->missing && a->photo && !memcmp(a->photo->rgb, mine_photo->rgb, PHOTO_BYTES) && ask_photo(a) == a->photo);
     ask_clear(a), assert(!paste_(rep) && nets[0].ask[0].used && nets[0].n == 1 && !peers[0].used); /* a reply lets nobody in */
-    nets[0].ask[0].refused = 1, on_knock(good[0], len[0], &from), assert(nets[0].ask[0].refused);
-    ask_clear(&nets[0].ask[0]), rnd(nets[0].secret, 16);
+    ask_refuse(&nets[0], &nets[0].ask[0]), on_knock(good[0], len[0], &from), assert(!nets[0].ask[0].used && npast == 1 && past_open(past) == &nets[0]); /* a no stays a no */
+    assert(!paste_(rep) && nets[0].ask[0].used), ask_clear(&nets[0].ask[0]); /* the owner brings it */
+    spent_forget(&nets[0]), rnd(nets[0].secret, 16);
     on_knock(good[0], len[0], &from), assert(!nets[0].ask[0].used && !strcmp(paste_(rep), "old")); /* cancelled */
     printf("join: 100000 codes and 600000 packets, %d opened, %d let through, photo in %d parts\n", opened, asked, faces);
     net_leave(&nets[0]), free(mine_photo);

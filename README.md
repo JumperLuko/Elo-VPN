@@ -358,6 +358,10 @@ All codes are text that starts with `elo-`, with a checksum that catches copying
 
 The chat still matters. Whoever can change your messages on the way could put another code in place of the one of your friend, so look at who is asking before you accept.
 
+**Who asks waits for you.** The tray at the top of the window, with a number, has the requests of all your networks. They stay there when you close Elo, and you can accept a friend who is offline at that moment. An invitation is for one PC: after your yes or no it is spent, so the same person cannot ask again and again. **History** says who got in, who was refused and who stopped asking, and there you can let somebody you refused ask again. A request that is not repeated for 7 days goes to the history, and you can change that time. You can also turn off the notice, and only the number shows it.
+
+This is kept only on your PC. A request that waits has the addresses of the friend, which are needed to connect. The history has none.
+
 **To cancel invitations**, right click the network and choose **Cancel sent invitations**. Removing a member does the same by itself.
 
 **The member list is signed by the owner.** Members pass it to each other, but nobody else can change it. Every list has a number, and an older one never replaces a newer one.
@@ -448,6 +452,9 @@ On Windows, `Get-FileHash` in PowerShell shows the SHA256 of the installer, to c
 | `elod invite NET CODE` | Invitation for the code of a friend. The ids and your own code are in `elod status` |
 | `elod paste CODE` | Use an invitation or a reply |
 | `elod admit NET ID`, `elod refuse NET ID` | Let in who asks, or not |
+| `elod past`, `elod past clear` | What was decided before, or forget it |
+| `elod again NET ID` | Let somebody that was refused ask again |
+| `elod ask_days 7` | How long a request waits after it was made for the last time, `0` for ever |
 | `elod ping NAME` | Delay to a friend, by name or address |
 | `elod say ADDRESS TEXT` | Send a message to a friend |
 | `elod allow 25565` | Allow a port, TCP and UDP |
