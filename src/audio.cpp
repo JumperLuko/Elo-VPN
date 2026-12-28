@@ -4,6 +4,7 @@
 #include "audio.h"
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstring>
 #include <map>
 #include <memory>
@@ -24,15 +25,55 @@
 #define MA_NO_GENERATION
 #define MINIAUDIO_IMPLEMENTATION
 #include <miniaudio.h>
+#include <rnnoise.h>
 #ifdef _WIN32
 #include "sound_win.h"
 #endif
+
+// The noise of the room out of 20 ms of the microphone. RNNoise only knows
+// 48 kHz, in pieces of 10 ms: up by three, through it and down again. What
+// Elo sends has nothing above 8 kHz, so nothing is lost on the way. It makes
+// the voice 12 ms later.
+class Quiet {
+    static constexpr int By = 3, Taps = 96, In = VoiceAudio::Samples, Up = In * By, Piece = Up / 2;
+    std::unique_ptr<DenoiseState, void (*)(DenoiseState *)> net{rnnoise_create(nullptr), rnnoise_destroy};
+    float shape[Taps], in[Taps / By + In]{}, up[Taps + Up]{};
+public:
+    Quiet()
+    {
+        float sum = 0;
+        for (int i = 0; i < Taps; i++) { // a low pass at 7.6 kHz, with a Blackman window
+            float x = float(i) - (Taps - 1) / 2.f, w = 6.2831853f * float(i) / (Taps - 1), t = 3.14159265f * x;
+            sum += shape[i] = std::sin(t * 2 * 7600 / 48000) / t * (.42f - .5f * std::cos(w) + .08f * std::cos(2 * w));
+        }
+        for (float &v : shape) v /= sum;
+    }
+    void clean(int16_t *pcm)
+    {
+        if (!net) return;
+        for (int i = 0; i < In; i++) in[Taps / By + i] = pcm[i];
+        for (int i = 0; i < Up; i++) {
+            float v = 0;
+            for (int k = i % By, at = Taps / By + i / By; k < Taps; k += By) v += shape[k] * in[at--];
+            up[Taps + i] = v * By;
+        }
+        std::copy(in + In, in + In + Taps / By, in);
+        for (int i = 0; i < 2; i++) rnnoise_process_frame(net.get(), up + Taps + i * Piece, up + Taps + i * Piece);
+        for (int i = 0; i < In; i++) {
+            float v = 0;
+            for (int k = 0, at = Taps + i * By; k < Taps; k++) v += shape[k] * up[at - k];
+            pcm[i] = int16_t(std::lround(std::clamp(v, -32768.f, 32767.f)));
+        }
+        std::copy(up + Up, up + Up + Taps, up);
+    }
+};
 
 struct VoiceAudio::State {
     ma_context context{};
     ma_device mic{}, speaker{};
     bool opened = false, micOpen = false, speakerOpen = false;
     OpusEncoder *encoder;
+    std::unique_ptr<Quiet> quiet;
     std::mutex in, out;
     bool enabled = false;
     int16_t input[Samples]{}, output[Samples]{};
@@ -166,6 +207,14 @@ void VoiceAudio::microphone(bool on)
     s.sent = s.seq;
     if (!on && s.encoder) opus_encoder_ctl(s.encoder, OPUS_RESET_STATE);
 }
+void VoiceAudio::quiet(bool on)
+{
+    auto &s = *impl;
+    if (on == !!s.quiet) return;
+    auto q = on ? std::make_unique<Quiet>() : nullptr;
+    std::lock_guard<std::mutex> guard(s.in);
+    s.quiet.swap(q);
+}
 void VoiceAudio::capture(const int16_t *pcm, unsigned count)
 {
     auto &s = *impl;
@@ -177,6 +226,7 @@ void VoiceAudio::capture(const int16_t *pcm, unsigned count)
         pcm += n, count -= n, s.recorded += n;
         if (s.recorded != Samples) break;
         s.recorded = 0;
+        if (s.quiet) s.quiet->clean(s.input);
         s.loud = State::talks(s.input) ? 15 : std::max(0, s.loud - 1);
         Packet &p = s.tx[s.seq % 4];
         p.seq = s.seq;

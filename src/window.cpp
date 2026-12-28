@@ -1288,7 +1288,7 @@ class VoiceCall : public QObject {
 public:
     QString peer, phase;
     bool group = false; // the call of a whole network: peer is the id of the network
-    bool muted = false, deaf = false, push = false, inputOk = false, outputOk = false;
+    bool muted = false, deaf = false, push = false, quiet = false, inputOk = false, outputOk = false;
     int volume = 100;
     std::unique_ptr<VoiceAudio> audio;
     explicit VoiceCall(Service *sv) : QObject(sv), s(sv)
@@ -1382,7 +1382,7 @@ public:
     {
         if (!audio) return;
         bool send = !muted && (!push || held);
-        audio->microphone(send);
+        audio->quiet(quiet), audio->microphone(send);
         if (!send) pump.stop();
         else if (!pump.isActive()) pump.start(10);
         audio->volume = deaf ? 0 : volume;
@@ -1394,6 +1394,12 @@ public:
         settings().setValue("voice/hold", on);
         levels();
         emit changed();
+    }
+    void setQuiet(bool on)
+    {
+        quiet = on;
+        settings().setValue("voice/quiet", on);
+        levels();
     }
     void setVolume(int n)
     {
@@ -1469,6 +1475,7 @@ private:
         calling.reset(), since.start();
         muted = deaf = held = false;
         push = settings().value("voice/hold", false).toBool();
+        quiet = settings().value("voice/quiet", false).toBool();
         volume = qBound(0, settings().value("voice/volume", 100).toInt(), 100);
         audio.reset(new VoiceAudio);
 #ifndef ELO_TEST

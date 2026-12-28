@@ -33,6 +33,7 @@ public:
     bool speaking(uint32_t who) const; // heard in the last moments
     bool speaking() const;          // the microphone here
     void microphone(bool on);
+    void quiet(bool on);            // takes out the noise of the room; nothing runs while it is off
     std::atomic<int> volume{100};
     // The device callbacks, also used in the tests with virtual samples.
     void capture(const int16_t *pcm, unsigned count);
