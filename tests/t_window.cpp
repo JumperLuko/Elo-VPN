@@ -167,7 +167,7 @@ int main(int argc, char **argv)
             o["peers"] = QJsonArray{p}, a.s->now = o, emit a.s->changed();
         };
         auto line = [&](const char *k) { QLabel *l = fr->val.value(k); return l && l->isVisible() ? l->text() : QString(); };
-        auto help = [&] { for (auto *w : fr->findChildren<QWidget *>()) if (auto *h = dynamic_cast<Hint *>(w); h && h != fr->how && h->isVisible()) return h->accessibleDescription(); return QString(); };
+        auto help = [&] { for (auto *w : fr->findChildren<QWidget *>()) if (auto *h = dynamic_cast<Hint *>(w); h && h != fr->how && h != fr->inet && h->isVisible()) return h->accessibleDescription(); return QString(); };
         auto tip = [&] { return QTextDocumentFragment::fromHtml(a.tree->topLevelItem(0)->child(0)->toolTip(0)).toPlainText(); };
         auto dots = [&](std::function<bool(QColor)> is) {
             QImage g = a.tree->viewport()->grab(a.tree->visualItemRect(a.tree->topLevelItem(0)->child(0))).toImage();
@@ -219,6 +219,36 @@ int main(int argc, char **argv)
             shows(down(h, true));
             ok("offline or still trying: no reason is made up", line("why").isEmpty() && help().isEmpty() && tip().isEmpty());
         }
+        // the line Internet: this friend, this PC, what comes of both, and the terms
+        auto net = [&] { return fr->inet->isVisible() ? fr->inet->accessibleDescription() : QString(); };
+        auto direct = [&](const char *via, bool six, const char *nat) { return QJsonObject{{"up", true}, {"via", via}, {"net6", six}, {"nat", nat}, {"name", "Bob <b>"}}; };
+        auto mine = [](bool six, const char *nat, bool udp = true) { return QJsonObject{{"ready", true}, {"v6", six}, {"nat", nat}, {"udp", udp}}; };
+        shows(direct("IPv4", false, "easy"), mine(true, "easy"));
+        ok("Internet: both PCs, with the name as it was written", net().contains("You") && net().contains("Bob <b>") && net().contains("does not have it") && net().contains("has it"));
+        ok("Internet: who lacks IPv6, and that easy usually works", net().contains("Your friend does not have IPv6") && net().contains("usually works"));
+        ok("Internet: every term is there", net().contains("No IPv6:") && net().contains("NAT:") && net().contains("Easy NAT:") && net().contains("Hard NAT:") && net().contains("UDP blocked:") && net().contains("fd66"));
+        fr->inet->click();
+        ok("Internet: the question mark opens it", QToolTip::text() == fr->inet->toolTip());
+        QToolTip::hideText();
+        shows(direct("IPv4", true, "easy"), mine(false, "easy"));
+        ok("Internet: the side without IPv6 is mine", net().contains("You do not have IPv6") && !net().contains("Your friend does not have IPv6"));
+        shows(direct("IPv4", false, "hard"), mine(false, "none"));
+        ok("Internet: one hard NAT, and my public IPv4", net().contains("Neither of you has IPv6") && net().contains("one side has a hard NAT") && net().contains("public IPv4"));
+        shows(direct("IPv6", true, "hard"), mine(true, "hard"));
+        ok("Internet: IPv6 on both comes first, two hard NATs are the worst", net().contains("You both have IPv6") && net().contains("the worst case"));
+        shows(direct("TCP", false, "easy"), mine(false, "easy", false));
+        ok("Internet: UDP blocked here", net().contains("UDP blocked on one side") && !net().contains("usually works"));
+        shows(direct("TCP", false, "noudp"), mine(false, "easy"));
+        ok("Internet: UDP blocked over there", net().contains("UDP blocked on one side") && !net().contains("usually works"));
+        shows(direct("LAN", false, "hard"), mine(false, "hard"));
+        ok("Internet: one house, none of it matters", net().contains("same local network") && !net().contains("the worst case"));
+        shows(direct("IPv4", false, "easy"), {{"ready", false}, {"nat", ""}});
+        ok("Internet: nothing is made up before my network is known", net().contains("still checking your network") && !net().contains("usually works"));
+        ok("Internet: a friend that is here has fresh data", !net().contains("the last that Elo received"));
+        shows(down("waiting", false), mine(false, "easy"));
+        ok("Internet: of who is away, the data is the last one", net().contains("the last that Elo received"));
+        shows(direct("IPv4", false, ""), mine(false, "easy"));
+        ok("Internet: nothing known, no question mark", fr->val["inet"]->text() == "—" && fr->inet->isHidden());
         a.s->now = real, emit a.s->changed();
         ok("direct again: the green dot is back", green() > 20 && yellow() < 10 && line("why").isEmpty() && fr->height() == plain);
     }

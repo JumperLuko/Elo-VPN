@@ -445,6 +445,47 @@ static QString no_direct(const QJsonObject &me, const QJsonObject &p)
     return "<table width='350'><tr><td>" + l.join("<br>") + "</td></tr></table>";
 }
 
+static QString called(const QJsonObject &p);
+// What the line Internet of a friend means: the two PCs side by side, what comes
+// of it between them, and every term. Only what each service measured.
+static QString net_help(const QJsonObject &me, const QJsonObject &p)
+{
+    const QString nat = p["nat"].toString(), mine = !me["ready"].toBool() ? QString() : me["udp"].toBool() ? me["nat"].toString() : QString("noudp"), via = p["via"].toString();
+    if (nat.isEmpty()) return {};
+    bool up = p["up"].toBool(), six = me["v6"].toBool(), his = p["net6"].toBool();
+    auto kind = [](const QString &n) { return n.isEmpty() ? T("checking", "verificando") : n == "noudp" ? T("UDP blocked", "UDP bloqueado") : n == "hard" ? T("hard NAT", "NAT difícil") : n == "none" ? T("public IPv4", "IPv4 público") : T("easy NAT", "NAT fácil"); };
+    auto have = [](bool b) { return b ? T("has it", "tem") : T("does not have it", "não tem"); };
+    auto line = [](const QString &a, const QString &b, const QString &c) { return "<tr><td>" + a + "</td><td style='padding-left:14px'>" + b + "</td><td style='padding-left:14px'>" + c + "</td></tr>"; };
+    QString between;
+    if (up && (via == "LAN" || via == "router")) between = T("You are on the same local network, so the connection does not depend on any of this.", "Vocês estão na mesma rede local, então a conexão não depende de nada disso.");
+    else if (mine.isEmpty()) between = T("Elo is still checking your network.", "O Elo ainda está verificando a sua rede.");
+    else {
+        between = six && his ? T("You both have IPv6, so Elo tries it first, without NAT. ", "Vocês dois têm IPv6, então o Elo tenta por ele primeiro, sem NAT. ")
+                : six ? T("Your friend does not have IPv6, so only IPv4 is left. ", "Seu amigo não tem IPv6, então resta o IPv4. ")
+                : his ? T("You do not have IPv6, so only IPv4 is left. ", "Você não tem IPv6, então resta o IPv4. ")
+                      : T("Neither of you has IPv6, so only IPv4 is left. ", "Nenhum de vocês tem IPv6, então resta o IPv4. ");
+        between += mine == "noudp" || nat == "noudp" ? T("With UDP blocked on one side, Elo has to use TCP, which connects less often.", "Com UDP bloqueado em um dos lados, o Elo precisa usar TCP, que conecta com menos frequência.")
+                 : mine == "hard" && nat == "hard" ? T("On IPv4 both of you have a hard NAT, the worst case: neither side knows which port to call. A port opened in one of the routers helps.", "No IPv4 os dois têm NAT difícil, o pior caso: nenhum lado sabe qual porta chamar. Uma porta aberta em um dos roteadores ajuda.")
+                 : mine == "hard" || nat == "hard" ? T("On IPv4 one side has a hard NAT, so Elo may need to try many ports, for about 30 seconds.", "No IPv4 um dos lados tem NAT difícil, então o Elo pode precisar testar muitas portas, por uns 30 segundos.")
+                                                  : T("On IPv4 neither side has a hard NAT, so a direct connection usually works.", "No IPv4 nenhum dos lados tem NAT difícil, então a conexão direta costuma funcionar.");
+    }
+    QStringList l;
+    l << "<b>" + T("Between you two", "Entre vocês") + "</b>" << between;
+    if (!up) l << T("The data of your friend is the last that Elo received.", "Os dados do seu amigo são os últimos que o Elo recebeu.");
+    l << QString() << "<b>" + T("What each term means", "O que cada termo quer dizer") + "</b>";
+    l << T("<b>IPv6</b>: the PC has its own address on the Internet, without NAT.", "<b>IPv6</b>: o PC tem um endereço próprio na internet, sem NAT.");
+    l << T("<b>No IPv6</b>: the PC has no IPv6 address of the Internet. Usually the provider does not offer it, or it is off in the router or in the PC. The one that begins with fd66 only exists inside Elo.",
+           "<b>Sem IPv6</b>: o PC não tem endereço IPv6 da internet. Em geral o provedor não oferece, ou está desligado no roteador ou no PC. O que começa com fd66 só existe dentro do Elo.");
+    l << T("<b>NAT</b>: the router, or the provider, puts many devices behind one IPv4 address and changes the ports on the way out.", "<b>NAT</b>: o roteador, ou o provedor, põe vários aparelhos atrás de um só IPv4 e troca as portas na saída.");
+    l << T("<b>Easy NAT</b>: two servers on the Internet saw the PC on the same port, so a friend knows which one to call. It also appears without NAT, or when only one server answered.",
+           "<b>NAT fácil</b>: dois servidores da internet viram o PC na mesma porta, então o amigo sabe qual chamar. Também aparece sem NAT, ou quando só um servidor respondeu.");
+    l << T("<b>Hard NAT</b>: each server saw a different port, so the one for your friend has to be guessed. Common on mobile Internet, CGNAT and company networks.",
+           "<b>NAT difícil</b>: cada servidor viu uma porta diferente, então a do amigo precisa ser adivinhada. Comum em internet móvel, CGNAT e redes de empresa.");
+    l << T("<b>UDP blocked</b>: no server answered over UDP, which nearly every direct method uses.", "<b>UDP bloqueado</b>: nenhum servidor respondeu por UDP, que quase todo método direto usa.");
+    return "<table width='420'><tr><td><table cellspacing='0'>" + line("", "<b>" + T("You", "Você") + "</b>", "<b>" + called(p).toHtmlEscaped() + "</b>")
+         + line("IPv6", have(six), have(his)) + line("IPv4", kind(mine), kind(nat)) + "</table><br><br>" + l.join("<br>") + "</td></tr></table>";
+}
+
 // ---------------------------------------------------------------- widgets
 #include "photo_ui.h"
 
@@ -1263,7 +1304,7 @@ public:
     QElapsedTimer since;
     double rx = -1, tx = -1;
     QString speed = "—";
-    Hint *how = new Hint(T("How did we connect?", "Como nos conectamos?"), ""), *because = new Hint(T("Why is it not direct?", "Por que não é direta?"), "");
+    Hint *how = new Hint(T("How did we connect?", "Como nos conectamos?"), ""), *because = new Hint(T("Why is it not direct?", "Por que não é direta?"), ""), *inet = new Hint(T("What do IPv6 and NAT mean here?", "O que IPv6 e NAT querem dizer aqui?"), "");
     void row(Card *c, const QString &k, const QString &name, bool copy = false, Hint *help = nullptr)
     {
         auto *h = new QHBoxLayout;
@@ -1310,7 +1351,7 @@ public:
         row(a, "ip", T("IPv4 address", "Endereço IPv4"), true), row(a, "ip6", T("IPv6 address", "Endereço IPv6"), true), row(a, "nets", T("Networks", "Redes"));
         row(b, "via", T("Connection", "Conexão")), row(b, "why", T("Reason", "Motivo"), false, because), row(b, "method", T("Method", "Método"), false, how);
         row(b, "ports", T("Ports", "Portas"));
-        row(b, "inet", T("Internet", "Internet")), row(b, "carry", T("Lends Internet", "Empresta internet")), row(b, "ms", T("Delay", "Atraso"));
+        row(b, "inet", T("Internet", "Internet"), false, inet), row(b, "carry", T("Lends Internet", "Empresta internet")), row(b, "ms", T("Delay", "Atraso"));
         row(b, "speed", T("Right now", "Agora")), row(b, "total", T("Total", "Total"));
         row(c, "ver", T("Elo version", "Versão do Elo")), row(c, "mac", T("MAC address", "Endereço MAC"), true), row(c, "key", T("Public key", "Chave pública"), true), row(c, "shake", T("Keys renewed", "Chaves trocadas"));
         connect(ping, &QPushButton::clicked, this, [this] {
@@ -1421,6 +1462,7 @@ public:
         put("carry", !p["carry"].isBool() ? !up ? none : T("needs Elo 0.21.0 there", "precisa do Elo 0.21.0 lá") : p["carry"].toBool() ? T("Yes, accepted to be a relay", "Sim, aceitou ser relay") : T("No", "Não"));
         put("inet", nat.isEmpty() ? none : QStringList{p["net6"].toBool() ? T("IPv4 and IPv6", "IPv4 e IPv6") : T("no IPv6", "sem IPv6"),
             nat == "noudp" ? T("UDP blocked", "UDP bloqueado") : nat == "hard" ? T("hard NAT", "NAT difícil") : T("easy NAT", "NAT fácil")}.join("  ·  "));
+        inet->answer(net_help(s->now, p)), inet->setVisible(!nat.isEmpty());
         int ms = p["ms"].toInt(-1);
         put("ms", !up || ms < 0 ? none : ms ? QString::number(ms) + " ms" : QString("< 1 ms"));
         double r = p["rx"].toDouble(), t = p["tx"].toDouble();

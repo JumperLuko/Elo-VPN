@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.22.2
+
+- Properties explains the line Internet. Click the question mark to compare your PC with the one of your friend, see what it changes between you two, and read what IPv6, no IPv6, easy NAT, hard NAT and UDP blocked mean.
+
 ## 0.22.1
 
 - The dot of a friend is green when the connection is direct, and yellow when it goes through the Internet of another friend.
