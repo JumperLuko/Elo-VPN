@@ -498,6 +498,9 @@ def part_behind_first():
     for s in 'ab': elo(s, 'quit')
     time.sleep(.7); start('a', keep=True); result('alone, it tries the router', until(lambda: by_router('a'), 12) is not None); time.sleep(9)
     start('b', keep=True); t = until(ok, 12); result('the friend comes: straight again', t is not None and not by_router('a') and not by_router('b'), f"{t}s {pr('a', 'Bob')['via']}")
+    for wait in (2, 5):
+        elo('b', 'quit'); time.sleep(wait); start('b', keep=True); t = until(lambda: ok() and not by_router('a') and not by_router('b'), 12)
+        result(f'also when it was away for {wait} s', t is not None and ping_to('a', 'b') == 2, f"{t}s {pr('a', 'Bob')['via']} {pr('b', 'Ana')['via']}")
 def part_behind_no():
     # a router that does not send it back: the next ways get their turn, up to a friend of both
     one_home(turns=False, C={'pcfw': 1})

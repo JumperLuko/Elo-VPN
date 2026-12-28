@@ -8,7 +8,7 @@ a Windows image with OpenSSH (PowerShell, user ia) and:
 WINVMS contains the VM folders, each with base.qcow2 and ssh/id_ed25519.
 Set WINSETUP to an installer to test a release instead of loose binaries.
 The image is only read: what happens goes to a file that is thrown away."""
-import base64, os, shutil, signal, socket, sys
+import base64, os, re, shutil, signal, socket, sys
 KIND, BUILD = sys.argv[1:3]; PICK = sys.argv[3:]
 sys.argv = [sys.argv[0], BUILD + '/elod', *PICK]
 from lab import *
@@ -376,6 +376,34 @@ def desk():
     while (n := win('(Get-Process elo,elo-window -ErrorAction SilentlyContinue).Count', ok=False).strip()) != '2' and time.time() < e: time.sleep(1)
     time.sleep(3); result('icon and window are open', n == '2', n); screen(KIND)
     print('desk:', os.getpid(), a, b, flush=True); time.sleep(int(os.environ.get('STAY', 0)))
+def behind():
+    """Ana and Windows behind the same router, that is all each one sees: a
+    Wi-Fi for guests, or macvtap. Then they see each other again."""
+    def until(f, t):
+        t0 = time.time()
+        while time.time() - t0 < t:
+            if f(): return round(time.time() - t0, 1)
+            time.sleep(.3)
+    def route(): return win("(Get-NetRoute -DestinationPrefix 192.168.1.11/32 -ErrorAction SilentlyContinue | Measure-Object).Count").strip()
+    via = lambda v: st('a')['peers'][0]['via'] == v == st('b')['peers'][0]['via']
+    topo(E_, E_); ns('pa', 'ip link del eth0'); link('rb', 'lana', 'pa', 'eth0')
+    for c in ('link set lan down', 'link set lan name lanb', 'addr flush dev lanb', 'link add lan address 02:00:00:00:00:01 type bridge', 'link set lana master lan', 'link set lanb address 02:00:00:00:00:02 master lan',
+              'link set lana up', 'link set lanb up', 'addr add 192.168.1.1/24 dev lan', 'link set lan up'): ns('rb', 'ip ' + c)
+    for i in ('lana', 'lanb'): ns('rb', f'bridge link set dev {i} isolated on')
+    for c in ('addr add 192.168.1.11/24 dev eth0', 'link set eth0 up', 'route add default via 192.168.1.1'): ns('pa', 'ip ' + c)
+    time.sleep(1); result('they cannot see each other', 'TTL=' not in win('ping -n 2 -w 700 192.168.1.11', ok=False))
+    start('a', name='Ana'); start('b', name='Bob'); pair(); t = until(lambda: via('router'), 25)
+    result('connected through the router', t is not None, f"{t}s {st('a')['peers'][0]['via']} {st('b')['peers'][0]['via']}" + ('' if t else '\n' + open(f'{T}/a.log').read()[-1500:] + '\n-- windows\n' + wlog()[-2500:]))
+    if t is None: return
+    ip, me = st('b')['ip'], st('a')['ip']; n, w = check_ping(), win(f'ping -n 3 -w 2000 {me}', ok=False).count('TTL='); result('data both ways', n == w == 3, f'{n} {w}')
+    # "you could go straight there", says the router: Windows believes that from everybody
+    told = lambda: int(re.search(r'IcmpOutRedirects\s+(\d+)', ns('rb', 'nstat -asz IcmpOutRedirects')).group(1))
+    got = ns('pa', f'ping -c60 -i.2 -W1 {ip}', ok=False).count('bytes from'); result('a router that says "go straight" changes nothing', told() > 0 and got == 60 and via('router'), f'told {told()} times, {got} of 60')
+    result('one route, for that address', route() == '1', route()); win('Stop-Process -Name elod -Force'); time.sleep(1); result('a crash leaves it', route() == '1', route())
+    start('b', keep=True); t = until(lambda: via('router') and check_ping() == 3, 40); result('back after the crash', t is not None, f'{t}s')
+    elo('b', 'quit'); time.sleep(1.5); result('nothing left behind', route() == '0', route())
+    for i in ('lana', 'lanb'): ns('rb', f'bridge link set dev {i} isolated off')
+    start('b', keep=True); t = until(lambda: via('LAN'), 25); result('they see each other: straight', t is not None and route() == '0' and check_ping() == 3, f"{t}s {st('b')['peers'][0]['via']} {route()}")
 def shell(): up(); print('shell: ' + ' '.join(['ssh', *OPT, '-p', '2200', 'ia@127.0.0.1']), os.getpid(), flush=True); time.sleep(int(os.environ.get('STAY', 3000)))
 def uninstall():
     left = win(r'''$p = Start-Process "C:\Program Files\Elo\uninstall.exe" "/S /PURGE" -Wait -PassThru
@@ -393,7 +421,7 @@ if __name__ == '__main__':
     vm = None; signal.signal(signal.SIGTERM, stop) # by timeout: no more cases, the VM and its disk go too
     try:
         vm = boot(); prepare()
-        for c in PICK or [*CONNECT, 'protect', 'inside6', 'chat', 'photo', 'voice', 'games', 'back', 'knock', 'joins', 'speed']:
+        for c in PICK or [*CONNECT, 'protect', 'inside6', 'chat', 'photo', 'voice', 'games', 'back', 'behind', 'knock', 'joins', 'speed']:
             try: connect(c) if c in CONNECT else globals()[c]()
             except (SystemExit, Exception) as e: result(c, False, f'{type(e).__name__}: {e}')
             finally: clean()

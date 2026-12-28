@@ -129,6 +129,7 @@ struct peer {
     int moving, had;     /* changing to a better path; a bridge worked before */
     int64_t next_bridge, quiet, gone_at, carry_at;
     int64_t doubt, asked; /* an address changed: until when this way has to prove itself, and the last question */
+    int64_t straight;    /* when a probe came without the router, though this PC was using it */
     int64_t turn, heard; /* when the ways began to have their turns, the best first; the last probe of the friend */
     uint32_t gate;       /* its address in the network at home, while the packets for it go to the router */
     uint16_t seq;
@@ -705,6 +706,7 @@ static void probe(struct peer *p, int type, const uint8_t txid[8], int via, int 
     if (to) {
         b[20] = to->v6, memcpy(b + 21, to->a, 16);
         b[37] = (uint8_t)(to->port >> 8), b[38] = (uint8_t)to->port;
+        b[5] = via == V_RAW && !to->v6 && gate_held(ip_of(to)); /* this one goes through the router at home */
     }
     crypto_blake2b_keyed(b + 40, 16, p->kp, 32, b, 40);
     if (via == V_RAW) raw_send(to, b, sizeof b);
@@ -902,6 +904,14 @@ static void on_probe(const uint8_t *b, int n, const struct ep *from, int via, in
     if (via == V_TCP) {
         if (tcps[arg].peer >= 0 && tcps[arg].peer != (int)(p - peers)) return;
         tcps[arg].peer = (int)(p - peers);
+    }
+    /* It came straight from the PC next door: then the router is not needed. Not
+     * again and again, for a network that lets only one of the two through. */
+    if (via == V_RAW && p->gate && !b[5] && ip_of(from) == p->gate && now - p->straight > 60000) {
+        dbg("%s: straight, without the router", p->card.name);
+        p->straight = now, gate_hold(&p->gate, 0);
+        if (p->state == S_SEARCH) p->turn = p->next_ping = now;
+        else p->doubt = now + PROOF, p->asked = 0; /* it still has to prove that it works both ways */
     }
     if (b[4] == 1) {
         if (via == V_RAW && wants_path(p)) { /* the friend is just back: the best way first, also here */
@@ -2707,6 +2717,7 @@ static void wg_news(struct peer *p)
         if (rx > p->rx_set && age < 185) {
             int moved = p->moving;
             if (!moved) p->up_at = now;
+            if (!p->gate) p->straight = 0; /* it works */
             p->state = S_UP, p->hello_at = now + 2000, dirty = 1, p->bye = p->moving = 0, p->had = !!p->bridge;
             alts_close(p, -1);
             if (p->kick) p->kick = 0, nl_wg_peer(if_wg, p->card.pub, 0, p->under, KEEPALIVE);
