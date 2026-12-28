@@ -227,5 +227,23 @@ int main(int argc, char **argv)
     ok("connect again", until([&] { return up(a) && up(b); }, 20000));
     a.order("leave " + a.s->now["nets"].toArray()[0].toObject()["id"].toString());
     ok("deleted network", until([&] { return a.s->now["nets"].toArray().isEmpty() && b.s->now["nets"].toArray()[0].toObject()["state"] == "out"; }));
+    { // the order of the networks: of the person, on this PC
+        auto names = [](Window &w) { QStringList l; for (int i = 0; i < w.tree->topLevelItemCount(); i++) l << w.tree->topLevelItem(i)->data(0, Data).toJsonObject()["name"].toString(); return l.join(' '); };
+        auto id_of = [&](const char *n) { for (const auto &x : a.s->now["nets"].toArray()) if (x.toObject()["name"] == n) return x.toObject()["id"].toString(); return QString(); };
+        for (const char *n : {"Um", "Dois", "Tres"}) a.order(QString("create ") + n), until([&] { return !id_of(n).isEmpty(); });
+        ok("as they were made", until([&] { return names(a) == "Um Dois Tres"; }));
+        a.shift(id_of("Tres"), -1);
+        ok("one goes up, and stays marked", names(a) == "Um Tres Dois" && a.tree->currentItem() == a.tree->topLevelItem(1));
+        a.shift(id_of("Tres"), -1), a.shift(id_of("Tres"), -1), a.shift(id_of("Dois"), 1);
+        ok("not beyond the ends", names(a) == "Tres Um Dois");
+        a.shift(id_of("Um"), 1), a.order("create Quatro");
+        ok("a new one comes last", until([&] { return names(a) == "Tres Dois Um Quatro"; }));
+        qputenv("ELO_SOCK", argv[1]);
+        Window again;
+        again.show();
+        ok("and the order is kept", until([&] { return names(again) == "Tres Dois Um Quatro"; }));
+        a.order("leave " + id_of("Dois"));
+        ok("one leaves, the others stay", until([&] { return names(a) == "Tres Um Quatro"; }));
+    }
     return bad;
 }
