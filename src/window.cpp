@@ -1759,6 +1759,7 @@ public:
     Switch *guard = new Switch, *lan = new Switch, *help = new Switch;
     QLabel *helping = nullptr;
     Hint *why_help = new Hint(T("What is this?", "O que é isto?"), bridge_text());
+    QComboBox *limit = new QComboBox;
     Pick *proto = new Pick({"TCP + UDP", "TCP", "UDP"});
     QListWidget *list = new QListWidget;
     QLabel *msg = label("", look::trouble), *net = label("", look::faint, .92);
@@ -1847,6 +1848,11 @@ public:
         helping = qobject_cast<QLabel *>(hv->itemAt(1)->widget()), helping->setWordWrap(false), hv->removeWidget(helping);
         hs->setSpacing(5), hs->addWidget(helping), hs->addWidget(why_help, 0, Qt::AlignVCenter), hs->addStretch(), hv->addLayout(hs);
         c->in->addSpacing(4), c->in->addLayout(hl), help->setAccessibleName(T("Help friends connect", "Ajudar amigos a se conectar"));
+        for (int m : ShareDialog::Limits) limit->addItem(m ? QString::number(m) + " Mbit/s" : T("No limit", "Sem limite"), m);
+        limit->setCurrentIndex(qMax(0, limit->findData(ShareDialog::budget().limit / 1000))), limit->setAccessibleName(T("Upload of the screen", "Upload da tela"));
+        connect(limit, &QComboBox::activated, this, [this] { ShareDialog::file().setValue("screen/limit", limit->currentData().toInt()); });
+        auto *screen_ = new Card;
+        screen_->in->addLayout(option(T("Upload of the screen", "Upload da tela"), T("The most for all who watch, together.", "O máximo para todos que assistem, juntos."), limit));
         auto *d = new Card;
         d->in->addLayout(option(T("Updates", "Atualizações"), T("Look for a new version when Elo opens.", "Procurar versão nova quando o Elo abre."), autoup));
         auto *uh = new QHBoxLayout;
@@ -1900,7 +1906,7 @@ public:
         const QString link = "<a style='color:#a6a8b0' href='https://github.com/Kxinha/Elo-VPN%1'>%2</a>";
         more->setTextFormat(Qt::RichText), more->setTextInteractionFlags(Qt::TextBrowserInteraction), more->setOpenExternalLinks(true), more->setAlignment(Qt::AlignHCenter);
         more->setText(link.arg("", T("Source code", "Código fonte")) + "&nbsp; · &nbsp;" + link.arg("/issues", T("Report a problem", "Relatar um problema")) + "&nbsp; · &nbsp;" + link.arg("/blob/main/LICENSE", T("GPL 3 license", "Licença GPL 3")));
-        for (QWidget *w : {a, e}) v[General]->addWidget(w);
+        for (QWidget *w : {a, e, screen_}) v[General]->addWidget(w);
         for (QWidget *w : {f, f2, f3}) v[Alerts]->addWidget(w);
         for (QWidget *w : std::initializer_list<QWidget *>{b, c, net}) v[Network]->addWidget(w);
         for (QWidget *w : std::initializer_list<QWidget *>{g, h, d, more}) v[About]->addWidget(w);

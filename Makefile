@@ -93,6 +93,8 @@ build/t_screen: tests/t_screen.cpp $(AUDIO) $(UI)
 	$(CXX) -O1 -g -fsanitize=address,undefined -std=c++17 -fPIC -Ibuild $(QT_CFLAGS) -o $@ $< $(QT_LIBS) $(filter-out build/capture.o,$(AUDIO)) $(SOUND_LIBS) $(shell pkg-config --cflags --libs Qt6Test)
 build/t_group: tests/t_group.cpp tests/t_screen.cpp $(AUDIO) $(UI)
 	$(CXX) -O1 -g -fsanitize=address,undefined -std=c++17 -fPIC -Ibuild $(QT_CFLAGS) -o $@ $< $(QT_LIBS) $(filter-out build/capture.o,$(AUDIO)) $(SOUND_LIBS) $(shell pkg-config --cflags --libs Qt6Test)
+build/t_pace: tests/t_pace.cpp tests/t_screen.cpp $(AUDIO) $(UI)
+	$(CXX) -O2 -std=c++17 -fPIC -Ibuild $(QT_CFLAGS) -o $@ $< $(QT_LIBS) $(filter-out build/capture.o,$(AUDIO)) $(SOUND_LIBS) $(shell pkg-config --cflags --libs Qt6Test)
 build/t_media: tests/t_media.cpp $(AUDIO) $(UI) build/elo-media
 	$(CXX) -O1 -g -fsanitize=address,undefined -std=c++17 -fPIC -Ibuild $(QT_CFLAGS) -o $@ $< $(QT_LIBS) $(AUDIO) $(SOUND_LIBS) $(shell pkg-config --cflags --libs Qt6Test)
 build/samples.ok: tests/media_samples.sh
@@ -116,8 +118,9 @@ build/t_online: tests/t_online.c $(SVC) src/group.h src/voice.h src/elo.h
 build/t_wg: tests/t_wg.c src/wg.c src/filter.c src/code.c src/wg.h src/filter.h
 	@mkdir -p build
 	$(CC) -g -O1 $(WARN) -fsanitize=address,undefined -o $@ tests/t_wg.c src/wg.c src/filter.c src/code.c vendor/monocypher.c
-check: build/samples.ok build/t_media build/t_files build/elod build/elod-user build/t_window build/t_chat build/t_voice build/t_screen build/t_group build/fuzz_chat build/fuzz_group build/fuzz_join build/t_online build/t_wg build/t_talk
+check: build/samples.ok build/t_media build/t_files build/elod build/elod-user build/t_window build/t_chat build/t_voice build/t_screen build/t_group build/t_pace build/fuzz_chat build/fuzz_group build/fuzz_join build/t_online build/t_wg build/t_talk
 	build/t_talk
+	QT_QPA_PLATFORM=offscreen build/t_pace
 	build/fuzz_chat
 	build/fuzz_group
 	build/fuzz_join
