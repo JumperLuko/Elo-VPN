@@ -246,6 +246,14 @@ Elo plays a short sound when a message, a file or a screen arrives and that chat
 
 **Settings → Alerts** has a switch for each one, and for the notices that come with them. To hear nothing of one network, right click it and choose **Turn off notices**: messages, calls, shared screens and friends who come online there stay silent, and the window still counts what you did not read. What a friend writes only to you still comes. Friends who were already online when you connected are not announced, and neither is one whose connection only dropped for a moment.
 
+## Plugins
+
+Extra functions, on Linux, that do not come with Elo. **Settings → Plugins** first says what a plugin is. Only after **Accept** Elo gets the list from this repository on GitHub, and a plugin is downloaded only when you turn it on. Each one has a description, says what it works with, and has its own settings when it needs them. **Remove all** takes everything away and Elo stops asking.
+
+A plugin is a program of its own that [can do little else](#protection-of-your-pc). The list and the programs are signed like the [updates](#updates).
+
+Anybody can send one: [plugins/README.md](plugins/README.md) says how.
+
 ## How it works
 
 ```mermaid
@@ -296,6 +304,7 @@ In a local test with Windows 10 x64 in a virtual machine and a Linux peer, the t
 
 - **STUN**: your PC asks Google (`stun.l.google.com`) and Cloudflare (`stun.cloudflare.com`, `turn.cloudflare.com`) "from which address do you see me?". They see your IP address and port, which any website also sees. They learn nothing about your networks, codes or friends. Without this question a PC behind a router cannot know its own public port.
 - **Updates**: the window asks GitHub and GitLab for the newest version when it opens. You can turn this off.
+- **Plugins**: only if you accepted them, the window asks GitHub for their list when you open their tab.
 - **Your router** is asked to open a port for Elo, and to close it when Elo disconnects. That request does not leave your home. You can turn it off in **Settings → General → Open a port in the router**, where you also see what the router answered.
 - **Everything else goes only to your friends.** It goes straight to each one, or, encrypted, through a friend that serves as a bridge.
 
@@ -403,6 +412,8 @@ Allow the port of a game only on the PC that hosts it. For example, `25565` for 
 
 A picture or a video can be made to attack the program that opens it. So the window never opens one. `elo-media` does, with the file already open and nothing else: before it reads the first byte it gives up everything but memory and time. On Linux a seccomp filter refuses every other call to the system, so it cannot open a file, use the network or start a program. On Windows it runs in an AppContainer without any permission, at low integrity, and cannot start other programs. When it falls or does not answer, the window goes on and the file stays a file.
 
+A [plugin](#plugins) sees its own folder and the programs of the system, and nothing of yours: no files, no desktop, no other programs, no orders to Elo. Only one that says that it uses the Internet can use it. Landlock and a seccomp filter do that. Where the kernel does not have them there are no plugins.
+
 If the system uses firewalld or ufw, Elo opens only what it needs while it is open, and undoes it when you quit.
 
 **On Windows** the rules are the same, and Elo checks them before Windows sees a packet. Shared folders, remote desktop and everything else stay closed to friends until you allow the port. Windows Firewall stays on. While connected, Elo adds temporary rules for its virtual adapter and service. The installer also adds a TCP rule for files and shared screens to `elo-window.exe` on local Elo addresses (`10.66.0.0/16`). Uninstalling removes that rule.
@@ -509,6 +520,7 @@ From a clean commit run `packaging/build.sh` and `packaging/sign.sh` with the ma
 | `tests/podman.sh` | Two PCs with systemd and firewalld, the window used with a mouse |
 | `pkexec sh tests/root.sh build/elod` | The cases that need real root |
 | `tests/media.sh` | The pictures, videos and songs of every kind, the player and its sound, and hundreds of damaged files. It needs `ffmpeg` and `bwrap` |
+| `tests/plugins.sh` | The plugins, from the list to the call, with some that misbehave on purpose. It needs `openssl` and `python3` |
 | `tests/t_capture.cpp` | What the screen capture of the system brings, picture and sound |
 | `tests/fuzz.c`, `tests/fuzz_chat.c`, `tests/fuzz_group.c`, `tests/fuzz_join.c` | Damaged and hostile codes and messages |
 | `tests/t_online.c` | When a friend who comes online is announced, and when not |

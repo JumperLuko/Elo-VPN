@@ -75,6 +75,7 @@ struct VoiceAudio::State {
     OpusEncoder *encoder;
     std::unique_ptr<Quiet> quiet;
     std::mutex in, out;
+    std::function<void(int16_t *)> through;
     bool enabled = false;
     int16_t input[Samples]{}, output[Samples]{};
     unsigned recorded = 0, played = Samples;
@@ -215,6 +216,11 @@ void VoiceAudio::quiet(bool on)
     std::lock_guard<std::mutex> guard(s.in);
     s.quiet.swap(q);
 }
+void VoiceAudio::through(std::function<void(int16_t *)> f)
+{
+    std::lock_guard<std::mutex> guard(impl->in);
+    impl->through.swap(f);
+}
 void VoiceAudio::capture(const int16_t *pcm, unsigned count)
 {
     auto &s = *impl;
@@ -227,6 +233,7 @@ void VoiceAudio::capture(const int16_t *pcm, unsigned count)
         if (s.recorded != Samples) break;
         s.recorded = 0;
         if (s.quiet) s.quiet->clean(s.input);
+        if (s.through) s.through(s.input);
         s.loud = State::talks(s.input) ? 15 : std::max(0, s.loud - 1);
         Packet &p = s.tx[s.seq % 4];
         p.seq = s.seq;
