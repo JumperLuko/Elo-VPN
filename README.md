@@ -53,7 +53,7 @@ Checked in December 2026 against the pages of [Hamachi](https://vpn.net/), [Radm
 
 ### Windows 10 and 11
 
-**[Download Elo for Windows (.zip)](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.18.0/elo-vpn-0.18.0-windows.zip)** or [get the installer directly (.exe)](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.18.0/elo-vpn-0.18.0-windows-setup.exe). Both downloads contain the same installer. You can also get them from [GitLab](https://gitlab.com/kxinha/Elo-VPN/-/tree/updates/v0.18.0).
+**[Download Elo for Windows (.zip)](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.19.0/elo-vpn-0.19.0-windows.zip)** or [get the installer directly (.exe)](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.19.0/elo-vpn-0.19.0-windows-setup.exe). Both downloads contain the same installer. You can also get them from [GitLab](https://gitlab.com/kxinha/Elo-VPN/-/tree/updates/v0.19.0).
 
 | System | Version installed |
 |---|---|
@@ -61,13 +61,13 @@ Checked in December 2026 against the pages of [Hamachi](https://vpn.net/), [Radm
 | Windows 10, version 1809 or later, 64-bit | x64 |
 | Windows 11, 64-bit | x64 |
 
-1. If you downloaded the ZIP, extract it first. Open `elo-vpn-0.18.0-windows-setup.exe`.
+1. If you downloaded the ZIP, extract it first. Open `elo-vpn-0.19.0-windows-setup.exe`.
 2. Confirm the administrator prompt to install the service and virtual network adapter. The installer chooses the right version automatically.
 3. Open Elo from the Start menu or the icon next to the clock. You can use it as a regular user. Leave Windows Firewall on.
 
 The installer has no Authenticode signature, so Windows SmartScreen may warn you about an unknown publisher. Check the file against the project's [signed release checksums](#updates) before continuing.
 
-To install silently, run `elo-vpn-0.18.0-windows-setup.exe /S` as administrator. To remove Elo, open **Settings → Apps → Elo → Uninstall**. The uninstaller lets you choose whether to delete your networks, friends and keys.
+To install silently, run `elo-vpn-0.19.0-windows-setup.exe /S` as administrator. To remove Elo, open **Settings → Apps → Elo → Uninstall**. The uninstaller lets you choose whether to delete your networks, friends and keys.
 
 <p align="center"><img src="docs/images/windows.png" width="640" alt="Elo on Windows 11 with a Linux friend, a chat and the offer to watch a screen"></p>
 
@@ -79,11 +79,11 @@ We tested Windows 10 22H2 (32-bit and 64-bit) and Windows 11 x64 against Linux. 
 |---|---|
 | Install or update | `curl -fsSL https://raw.githubusercontent.com/Kxinha/Elo-VPN/main/install.sh \| sh` |
 | Download from GitLab | `curl -fsSL https://gitlab.com/kxinha/Elo-VPN/-/raw/main/install.sh \| ELO_MIRROR=gitlab sh` |
-| A certain version | `curl -fsSL https://raw.githubusercontent.com/Kxinha/Elo-VPN/main/install.sh \| ELO_VERSION=0.18.0 sh` |
+| A certain version | `curl -fsSL https://raw.githubusercontent.com/Kxinha/Elo-VPN/main/install.sh \| ELO_VERSION=0.19.0 sh` |
 | Remove, keep networks and keys | `curl -fsSL https://raw.githubusercontent.com/Kxinha/Elo-VPN/main/install.sh \| sh -s -- uninstall` |
 | Remove everything | `curl -fsSL https://raw.githubusercontent.com/Kxinha/Elo-VPN/main/install.sh \| sh -s -- uninstall --purge` |
 
-The installer picks the package of your system, checks its SHA256, checks the signature of the release when OpenSSL 3 is present, and hands the package to your package manager. The packages are also in the updates folders on [GitHub](https://github.com/Kxinha/Elo-VPN/tree/updates/v0.18.0) and [GitLab](https://gitlab.com/kxinha/Elo-VPN/-/tree/updates/v0.18.0).
+The installer picks the package of your system, checks its SHA256, checks the signature of the release when OpenSSL 3 is present, and hands the package to your package manager. The packages are also in the updates folders on [GitHub](https://github.com/Kxinha/Elo-VPN/tree/updates/v0.19.0) and [GitLab](https://gitlab.com/kxinha/Elo-VPN/-/tree/updates/v0.19.0).
 
 | Package | Tested on |
 |---|---|
@@ -253,6 +253,8 @@ On supported Linux systems, open **Settings → Plugins** to read the warning. *
 
 No plugins come with Elo. Only turning one on downloads it. Each entry tells you what the plugin can access. A plugin that requests network access needs a second confirmation. Be careful with microphone access combined with network access, as the plugin could send your audio elsewhere.
 
+**Developer mode** is off by default. After accepting the warning, enable this mode and choose **Add file…** to import a local `.eloplugin`. These files can run code. Elo cannot verify who made them. Only import files from a trusted source. Each import starts disabled, including replacements. Turning developer mode off stops local plugins during a call and leaves catalog plugins alone.
+
 **Remove all** deletes the plugins and their settings and restores the warning. If nothing is installed, choose **Opt out**. Both work offline. You can use all of Elo's built-in connection methods without opening this tab.
 
 See [the plugin guide](https://github.com/Kxinha/Elo-VPN/blob/main/plugins/README.md) to contribute a plugin.
@@ -415,7 +417,7 @@ Allow the port of a game only on the PC that hosts it. For example, `25565` for 
 
 A picture or a video can be made to attack the program that opens it. So the window never opens one. `elo-media` does, with the file already open and nothing else: before it reads the first byte it gives up everything but memory and time. On Linux a seccomp filter refuses every other call to the system, so it cannot open a file, use the network or start a program. On Windows it runs in an AppContainer without any permission, at low integrity, and cannot start other programs. When it falls or does not answer, the window goes on and the file stays a file.
 
-Each [plugin](#plugins) runs in a separate process. Elo checks the catalog signature and the download against the signed catalog. The Linux client requires Landlock ABI 3 or later and seccomp to restrict file access and network use. The tab is hidden on other systems.
+Each [plugin](#plugins) runs in a separate process. Elo verifies the signed catalog and checks every download against it. Developer mode also accepts unsigned local files. Their checksums detect corruption but do not establish trust. The Linux client requires Landlock ABI 3 or later and seccomp to restrict file access and network use. The tab is hidden on other systems.
 
 If the system uses firewalld or ufw, Elo opens only what it needs while it is open, and undoes it when you quit.
 
@@ -435,7 +437,7 @@ Every update has a list of its files signed with a key that is only on the maint
 
 Elo checks GitHub and GitLab in parallel when you open the window. Either site can provide the update. Versions through 0.8.0 look for updates on the releases pages. Starting with 0.9.0, Elo checks the `updates` branch on both sites. To check manually, turn off automatic checks and use **Check now**.
 
-For manual verification, download [SHA256SUMS](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.18.0/SHA256SUMS) and [SHA256SUMS.sig](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.18.0/SHA256SUMS.sig) beside the package and run these commands on Linux.
+For manual verification, download [SHA256SUMS](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.19.0/SHA256SUMS) and [SHA256SUMS.sig](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.19.0/SHA256SUMS.sig) beside the package and run these commands on Linux.
 
 ```sh
 printf -- '-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEACCNkvNoRlGDDMkC3THKO9n6DkgBsJ7RmFPY1xqDcV5M=\n-----END PUBLIC KEY-----\n' > elo.pem
@@ -523,7 +525,7 @@ From a clean commit run `packaging/build.sh` and `packaging/sign.sh` with the ma
 | `tests/podman.sh` | Two PCs with systemd and firewalld, the window used with a mouse |
 | `pkexec sh tests/root.sh build/elod` | The cases that need real root |
 | `tests/media.sh` | The pictures, videos and songs of every kind, the player and its sound, and hundreds of damaged files. It needs `ffmpeg` and `bwrap` |
-| `tests/plugins.sh` | Consent, mirrors, signed downloads, isolation and voice calls. Requires a repository checkout, `openssl` and `python3` |
+| `tests/plugins.sh` | Consent, mirrors, signed downloads, local imports, isolation and voice calls. Requires a repository checkout, `openssl` and `python3` |
 | `tests/t_capture.cpp` | What the screen capture of the system brings, picture and sound |
 | `tests/fuzz.c`, `tests/fuzz_chat.c`, `tests/fuzz_group.c`, `tests/fuzz_join.c` | Damaged and hostile codes and messages |
 | `tests/t_online.c` | When a friend who comes online is announced, and when not |
@@ -548,7 +550,7 @@ for arch in i686 x86_64; do
     "$arch-w64-mingw32-gcc" -O2 -s -static -o "build/win/$arch/wintool.exe" tests/wintool.c -lws2_32
 done
 export WINVMS=/path/to/Windows
-export WINSETUP="$PWD/dist/elo-vpn-0.18.0-windows-setup.exe"
+export WINSETUP="$PWD/dist/elo-vpn-0.19.0-windows-setup.exe"
 tests/winlab.sh win11 build easy ipv6 chat photo voice games protect inside6 back
 ```
 

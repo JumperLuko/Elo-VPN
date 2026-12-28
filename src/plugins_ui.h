@@ -64,6 +64,9 @@ private:
     static void listen(std::shared_ptr<Shared> x)
     {
         char b[Piece];
+        QElapsedTimer period;
+        period.start();
+        int messages = 0;
         for (uchar h[4]; !x->over && !x->leaving && x->read(h, 4);) {
             const quint32 n = qFromLittleEndian<quint32>(h) & 0xffffff;
             if (n > Piece) break;
@@ -71,7 +74,11 @@ private:
             if (h[3] == 'V' && n == 4 + sizeof x->voice) {
                 std::lock_guard<std::mutex> g(x->lock);
                 x->answered = qFromLittleEndian<quint32>(b), memcpy(x->voice, b + 4, sizeof x->voice), x->came.notify_all();
-            } else if (h[3] == 'T' && x->said) x->said(QString::fromUtf8(b, qMin(int(n), 400)).simplified());
+            } else if (h[3] == 'T' && x->said) {
+                // A plugin cannot queue unlimited UI updates while processing audio.
+                if (period.elapsed() >= 1000) period.restart(), messages = 0;
+                if (messages < 8) ++messages, x->said(QString::fromUtf8(b, qMin(int(n), 400)).simplified());
+            }
         }
         x->over = true;
         if (x->said) x->said(x->leaving ? "bye" : "gone");
@@ -189,7 +196,26 @@ public:
     static QSettings &file() { static QSettings f("elo", "plugins"); return f; }
     static bool accepted() { return file().value("accepted").toInt() >= Warning; }
     void accept() { file().setValue("accepted", int(Warning)); }
-    bool on(const QString &id) const { return here.contains(id) && file().value(id + "/on").toBool(); }
+    static bool developer() { return accepted() && file().value("developer", false).toBool(); }
+    static bool added(const QJsonObject &o) { return o["from"] == "file"; }
+    // A dot is never valid in a catalog ID. Keep local files and settings separate.
+    static QString key(const QJsonObject &o) { return (added(o) ? "local." : "") + o["id"].toString(); }
+    void setDeveloper(bool yes)
+    {
+        if (!accepted()) return;
+        file().setValue("developer", yes);
+        if (!yes) {
+            for (auto it = here.cbegin(); it != here.cend(); ++it)
+                if (added(*it)) file().setValue(it.key() + "/on", false), notes.remove(it.key()), trouble.remove(it.key());
+            start();
+        }
+        changed();
+    }
+    bool allowed(const QJsonObject &o) const
+    {
+        return accepted() && (!added(o) || developer()) && !taken.contains(o["id"].toString());
+    }
+    bool on(const QString &id) const { return here.contains(id) && allowed(here[id]) && file().value(id + "/on").toBool(); }
     static QString text(const QJsonObject &o, const char *k) { return o[k].toObject()[pt ? "pt" : "en"].toString(); }
     static bool uses(const QJsonObject &o, const char *what) { return o["uses"].toArray().contains(QString(what)); }
     static QString platform()
@@ -239,6 +265,7 @@ public:
             if (yes) get(u, id);
             return;
         }
+        if (yes && !allowed(here[id])) return;
         file().setValue(id + "/on", yes), notes.remove(id), trouble.remove(id), start(), changed();
     }
     // The signed page fixes the name, size and digest, even on the other mirror.
@@ -248,6 +275,52 @@ public:
         if (here.contains(id) && !update(id)) return;
         coming << id, trouble.remove(id), changed();
         download(u, sites(), listed[id], false);
+    }
+    // One that somebody has as a file (plugins/README.md). The project did not
+    // sign it, so all that it says is checked here, and the person is told.
+    struct Parcel { QJsonObject about; QByteArray program; QString wrong; };
+    Parcel open(const QString &path) const
+    {
+        Parcel p;
+        p.wrong = T("This file is not a plugin of Elo, or a part of it is missing.", "Este arquivo não é um plugin do Elo, ou falta um pedaço dele.");
+        const QFileInfo info(path);
+        if (!developer() || !info.isFile() || info.suffix() != "eloplugin") return p;
+        QFile f(path);
+        if (!f.open(QIODevice::ReadOnly) || f.readLine(20) != "EloPlugin 1\n") return p;
+        const QByteArray head = f.readLine(200000);
+        QJsonObject o = head.endsWith('\n') ? QJsonDocument::fromJson(head).object() : QJsonObject(), mine = o["files"].toObject()[platform()].toObject();
+        const QString id = o["id"].toString();
+        if (!valid(o) || o.contains("from")) return p;
+        if (o["api"].toInt() > PluginRun::Api) return p.wrong = T("This plugin needs a newer Elo.", "Este plugin precisa de um Elo mais novo."), p;
+        if (!sound(o)) return p;
+        if (mine.isEmpty()) return p.wrong = T("This plugin was not made for this system.", "Este plugin não foi feito para este sistema."), p;
+        const qint64 at = mine["at"].toInteger(-1), size = mine["size"].toInteger();
+        if (at < 0 || at > 1000000000 || size < 1 || size > 50000000 || !f.seek(f.pos() + at)) return p;
+        p.program = f.read(size);
+        if (p.program.size() != size || QCryptographicHash::hash(p.program, QCryptographicHash::Sha256).toHex() != mine["sha256"].toString().toLatin1()) return p;
+        if (taken.contains(id)) return p.wrong = T("The project took this plugin back, so it cannot be added.", "O projeto retirou este plugin, então ele não pode ser adicionado."), p;
+        if (here.contains(id) || coming.contains(id)) return p.wrong = T("You have this plugin from the page of the project. Remove it first.", "Você já tem este plugin, da página do projeto. Remova antes."), p;
+        o["from"] = "file";
+        o["files"] = QJsonObject{{platform(), QJsonObject{{"name", program(o)}, {"size", int(size)}, {"sha256", mine["sha256"]}}}};
+        if (!fits_here(o)) return p;
+        p.about = o, p.wrong.clear();
+        return p;
+    }
+    // Recheck permissions after the dialog. Install the exact bytes the user reviewed.
+    bool add(const Parcel &p)
+    {
+        const auto &o = p.about;
+        const QString source = o["id"].toString(), id = key(o);
+        if (!p.wrong.isEmpty() || !developer() || !added(o) || !allowed(o) || !valid(o) || !fits_here(o) ||
+            here.contains(source) || coming.contains(source)) return false;
+        QTemporaryFile f;
+        if (!f.open() || f.write(p.program) != p.program.size() || !f.flush()) return false;
+        f.close();
+        file().setValue(id + "/on", false), notes.remove(id), trouble.remove(id), start();
+        const bool ok = keep(f, o, root() + "/" + id);
+        if (ok) here[id] = o;
+        changed();
+        return ok;
     }
     void remove(const QString &id)
     {
@@ -262,7 +335,7 @@ public:
         ++generation;
         for (auto *p : transfers) p->kill();
         const int highest = file().value("number").toInt();
-        file().clear(), file().setValue("number", highest);
+        file().clear(), file().setValue("number", highest), file().setValue("withdrawn", taken);
         coming.clear(), here.clear(), notes.clear(), trouble.clear();
         listed.clear(), tab.clear(), state = Idle;
         start();
@@ -283,11 +356,11 @@ private:
 
     Plugins()
     {
-        if (!accepted() || !PluginRun::can()) return;
         taken = file().value("withdrawn").toStringList();
+        if (!accepted() || !PluginRun::can()) return;
         for (const auto &f : QDir(root()).entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::NoSymLinks)) {
             const auto o = read(f.filePath());
-            if (o["id"] == f.fileName() && fits_here(o)) here.insert(f.fileName(), o);
+            if (key(o) == f.fileName() && fits_here(o) && (!added(o) || sound(o))) here.insert(f.fileName(), o);
         }
     }
     void changed() { for (auto &[who, f] : hear) if (who) f(); }
@@ -361,7 +434,7 @@ private:
             for (const auto &entry : group["plugins"].toArray()) {
                 const auto p = entry.toObject();
                 const QString id = p["id"].toString();
-                if (!valid(p) || next.contains(id)) return NotSigned;
+                if (!valid(p) || p.contains("from") || next.contains(id)) return NotSigned;
                 next.insert(id, p), section.ids << id;
             }
             sections << section;
@@ -371,10 +444,12 @@ private:
         for (const auto &x : o["taken_back"].toArray()) {
             const QString id = x.toString();
             taken << id;
-            if (here.contains(id)) file().setValue(id + "/on", false);
+            for (const auto &k : {id, "local." + id})
+                if (here.contains(k)) file().setValue(k + "/on", false);
         }
         file().setValue("withdrawn", taken);
         file().setValue("number", number);
+        if (!taken.isEmpty()) start();
         return Listed;
     }
     void download(Updater *u, QStringList urls, const QJsonObject &o, bool mismatch)
@@ -399,6 +474,48 @@ private:
             else here[id] = o, file().setValue(id + "/on", enable), start();
             changed();
         });
+    }
+    static bool like(const QJsonValue &v, const char *what) { return v.isString() && QRegularExpression(QRegularExpression::anchoredPattern(what)).match(v.toString()).hasMatch(); }
+    static bool plain(const QJsonValue &v, int most)
+    {
+        const QString s = v.toString();
+        return !s.isEmpty() && s.size() <= most && std::all_of(s.begin(), s.end(), [](QChar c) { return c.isPrint(); });
+    }
+    static bool both(const QJsonValue &v, int most) { return plain(v.toObject()["en"], most) && plain(v.toObject()["pt"], most); }
+    // What tools/catalog.py asks of a plugin.json
+    static bool sound(const QJsonObject &o)
+    {
+        const QJsonArray l = o["settings"].toArray(), uses = o["uses"].toArray();
+        QSet<QString> keys;
+        if (o["id"].toString().startsWith("elo-vpn") || !plain(o["license"], 80)) return false;
+        if (!both(o["name"], 32) || !both(o["about"], 200) || !plain(o["author"], 80) || l.size() > 12) return false;
+        if (!uses.contains("voice") || uses.size() != (uses.contains("network") ? 2 : 1)) return false;
+        for (const auto &x : l) {
+            const QJsonObject s = x.toObject();
+            const QJsonValue type = s["type"], d = s["default"];
+            const QJsonArray v = s["values"].toArray();
+            if (!like(s["key"], "[a-z][a-z0-9-]{0,31}") || !both(s["name"], 40) || (s.contains("about") && !both(s["about"], 160))) return false;
+            const auto key = s["key"].toString();
+            if (keys.contains(key)) return false;
+            keys.insert(key);
+            if (type == "choice") {
+                QSet<QString> choices;
+                if (v.size() < 2 || v.size() > 8) return false;
+                for (const auto &y : v) {
+                    const QJsonValue value = y.toObject()["value"];
+                    if (!like(value, "[a-z0-9-]{1,32}") || !both(y, 24) || choices.contains(value.toString())) return false;
+                    choices.insert(value.toString());
+                }
+                if (!choices.contains(d.toString())) return false;
+            } else if (type == "number") {
+                for (const QJsonValue &number : {d, s["min"], s["max"]})
+                    if (!number.isDouble() || number.toInt() != number.toDouble()) return false;
+                if (s["min"].toInt() > d.toInt() || s["max"].toInt() < d.toInt()) return false;
+            } else if (type == "text") {
+                if (!d.isString() || (!d.toString().isEmpty() && !plain(d, 300)) || (s.contains("secret") && !s["secret"].isBool())) return false;
+            } else if (type != "switch" || !d.isBool()) return false;
+        }
+        return true;
     }
     static QJsonObject read(const QString &d)
     {
@@ -436,6 +553,7 @@ private:
     }
     void heard(const QString &id, const QString &l)
     {
+        if (!on(id)) return;
         if (l.startsWith("note ")) notes[id] = l.mid(5).left(120);
         else if (l.startsWith("trouble ")) trouble[id] = l.mid(8).left(200);
         else if (l == "gone") trouble[id] = T("It stopped by itself. It is tried again in the next call.", "Ele parou sozinho. O Elo tenta de novo na próxima chamada.");
@@ -451,7 +569,7 @@ private:
         std::vector<std::shared_ptr<PluginRun>> hold;
         for (auto it = here.cbegin(); it != here.cend(); ++it) {
             const QString id = it.key(), as = id + "@" + (*it)["version"].toString(), dir = root() + "/" + id, path = dir + "/" + program(*it);
-            if (!on(id) || !accepted() || taken.contains(id) || !uses(*it, "voice")) continue;
+            if (!on(id) || !uses(*it, "voice")) continue;
             auto was = std::find_if(calls.begin(), calls.end(), [&](const auto &p) { return p.first == as; });
             auto run = was == calls.end() ? nullptr : was->second.lock();
             if (!run) {
@@ -537,6 +655,8 @@ public:
     QWidget *first = new QWidget, *shop = new QWidget;
     QPushButton *deny = button(T("Decline", "Recusar")), *accept = button(T("Accept", "Aceitar"), true), *again = button(T("Try again", "Tentar de novo"), false, true), *forget = button(T("Remove all", "Remover todos"), false, true);
     QLabel *line = label("", look::faint, .92);
+    Switch *developer = new Switch;
+    QPushButton *addFile = button(T("Add file…", "Adicionar arquivo…"), false, true);
     QScrollArea *roll = new QScrollArea;
     QWidget *list = nullptr;
     PluginsPage(Updater *up, VoiceCall *call) : u(up)
@@ -558,7 +678,19 @@ public:
         f->addWidget(c), f->addLayout(h), f->addStretch();
         roll->setWidgetResizable(true), roll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff), roll->setFocusPolicy(Qt::NoFocus), roll->viewport()->setAutoFillBackground(false), roll->setMinimumHeight(150);
         foot->setSpacing(8), foot->addWidget(line, 1), foot->addWidget(again), foot->addWidget(forget);
-        s->addWidget(roll, 1), s->addLayout(foot);
+        auto *dev = new QHBoxLayout;
+        developer->setAccessibleName(T("Developer mode", "Modo desenvolvedor"));
+        dev->setSpacing(8), dev->addWidget(label(developer->accessibleName(), look::soft, .94), 1), dev->addWidget(addFile), dev->addWidget(developer);
+        s->addWidget(roll, 1), s->addLayout(dev), s->addLayout(foot);
+        connect(addFile, &QPushButton::clicked, this, &PluginsPage::choose);
+        connect(developer, &QAbstractButton::clicked, this, [this] {
+            if (Plugins::developer()) return Plugins::all().setDeveloper(false);
+            auto *d = new SureDialog(this, "Plugins", T("Enable developer mode?", "Ativar o modo desenvolvedor?"),
+                T("This lets you import unsigned .eloplugin files. They can run code and hear your microphone during calls. Only use files from people you trust. Turning this mode off stops all local plugins.",
+                  "Você poderá importar arquivos .eloplugin sem assinatura. Eles podem executar código e ouvir seu microfone nas chamadas. Use apenas arquivos de quem você confia. Desligar este modo interrompe todos os plugins locais."),
+                T("Enable", "Ativar"), [] { Plugins::all().setDeveloper(true); });
+            d->setAttribute(Qt::WA_DeleteOnClose), d->open();
+        });
         connect(accept, &QPushButton::clicked, this, [this, live = QPointer<VoiceCall>(call)] {
             Plugins::all().accept();
             if (live && live->audio) live->audio->through(plugins_voice());
@@ -592,20 +724,22 @@ public:
     QWidget *row(const QString &id)
     {
         auto &p = Plugins::all();
-        const bool have = p.here.contains(id), gone = p.taken.contains(id), wait = p.coming.contains(id);
+        const bool have = p.here.contains(id), wait = p.coming.contains(id);
         const QJsonObject o = have ? p.here[id] : p.listed[id];
         const QString name = Plugins::text(o, "name");
-        const bool can = !gone && Plugins::fits_here(o);
+        const bool gone = p.taken.contains(o["id"].toString()), local = Plugins::added(o);
+        const bool can = p.allowed(o) && Plugins::fits_here(o);
         auto *c = new Card;
         auto *h = new QHBoxLayout;
         auto *sw = new Switch;
         auto *t = label(name, look::text, 1, true);
         c->setObjectName(id), h->setSpacing(8), h->addWidget(t, 1);
-        if (have && !o["settings"].toArray().isEmpty()) {
+        if (have && can && !o["settings"].toArray().isEmpty()) {
             auto *g = new Glyph(Glyph::Tune, T("Settings of ", "Configurações de ") + name);
             h->addWidget(g), connect(g, &QAbstractButton::clicked, this, [this, id] { (new PluginDialog(id, this))->open(); });
         }
         sw->set(p.on(id) || wait), sw->setEnabled(can && !wait), sw->setAccessibleName(name), h->addWidget(sw), c->in->addLayout(h);
+        if (local) c->in->addWidget(label(T("Local file, not signed by the project", "Arquivo local, sem a assinatura do projeto"), look::trouble, .93, true));
         c->in->addWidget(label(Plugins::text(o, "about"), look::soft, .93));
         c->in->addWidget(label(uses(o) + " " + T("By ", "Por ") + o["author"].toString() + ", " + o["version"].toString() + ".", look::faint, .9));
         const QString bad = gone ? T("The project took this plugin back, so it was turned off. Remove it.", "O projeto retirou este plugin, então ele foi desligado. Remova.") : p.trouble.value(id);
@@ -647,11 +781,38 @@ public:
         dialog->setAttribute(Qt::WA_DeleteOnClose);
         dialog->open();
     }
+    void choose()
+    {
+        if (!Plugins::developer()) return;
+        auto *d = new QFileDialog(this, T("Add a plugin", "Adicionar um plugin"), QStandardPaths::writableLocation(QStandardPaths::DownloadLocation), T("Plugins of Elo", "Plugins do Elo") + " (*.eloplugin)");
+        d->setAttribute(Qt::WA_DeleteOnClose), d->setFileMode(QFileDialog::ExistingFile);
+        connect(d, &QFileDialog::fileSelected, this, &PluginsPage::add), d->open();
+    }
+    void add(const QString &path)
+    {
+        if (!Plugins::developer()) return;
+        const auto x = Plugins::all().open(path);
+        const QJsonObject &o = x.about;
+        SureDialog *d;
+        if (!x.wrong.isEmpty()) d = new SureDialog(this, "Plugins", T("It was not added", "Não foi adicionado"), x.wrong, T("Choose another", "Escolher outro"), [this] { QTimer::singleShot(0, this, &PluginsPage::choose); });
+        else d = new SureDialog(this, "Plugins", T("Add ", "Adicionar ") + Plugins::text(o, "name") + "?",
+                                Plugins::text(o, "about") + "\n\n" + uses(o) + "\n\n" +
+                                    T("Elo has not verified the author of this unsigned file. Only add it if you trust the source. It starts turned off.",
+                                      "Este arquivo não tem assinatura. O Elo não verificou a autoria. Só adicione se confiar na origem. Ele começa desligado."),
+                                T("Add", "Adicionar"), [this, x] {
+                                    if (!Plugins::all().add(x)) {
+                                        tint(line, look::trouble);
+                                        line->setText(T("Could not save this plugin.", "Não foi possível salvar este plugin."));
+                                    }
+                                });
+        d->setAttribute(Qt::WA_DeleteOnClose), d->open();
+    }
     void fill()
     {
         auto &p = Plugins::all();
         const bool yes = Plugins::accepted(), stay = yes && list;
         first->setVisible(!yes), shop->setVisible(yes);
+        developer->set(Plugins::developer()), addFile->setVisible(Plugins::developer());
         if (!yes) {
             delete roll->takeWidget();
             list = nullptr;
@@ -667,7 +828,15 @@ public:
             v->addWidget(label(section.title, look::text, 1.04, true));
             for (const auto &id : section.ids) v->addWidget(row(id));
         }
-        for (const auto &id : p.here.keys()) if (!p.listed.contains(id)) v->addWidget(row(id));
+        QStringList local;
+        for (const auto &id : p.here.keys()) {
+            if (Plugins::added(p.here[id])) local << id;
+            else if (!p.listed.contains(id)) v->addWidget(row(id));
+        }
+        if (!local.isEmpty()) {
+            v->addWidget(label(T("Local files", "Arquivos locais"), look::text, 1.04, true));
+            for (const auto &id : local) v->addWidget(row(id));
+        }
         v->addStretch(), list->setAutoFillBackground(false), roll->setWidget(list), roll->verticalScrollBar()->setValue(at);
         const bool bad = p.state == Plugins::Unreachable || p.state == Plugins::NotSigned || p.state == Plugins::Old;
         tint(line, bad ? look::trouble : look::faint);
@@ -677,6 +846,6 @@ public:
                       : p.state == Plugins::Unreachable ? T("Catalog unavailable.", "Catálogo indisponível.")
                       : p.state == Plugins::NotSigned ? T("Invalid catalog or signature.", "Catálogo ou assinatura inválida.")
                       : p.state == Plugins::Old ? T("Outdated catalog.", "Catálogo desatualizado.")
-                      : p.state == Plugins::Listed ? (p.listed.isEmpty() ? T("No plugins yet.", "Ainda não há plugins.") : T("Signed by the project", "Assinado pelo projeto")) : QString());
+                      : p.state == Plugins::Listed ? (p.listed.isEmpty() ? T("No plugins yet.", "Ainda não há plugins.") : T("Signed catalog", "Catálogo assinado")) : QString());
     }
 };

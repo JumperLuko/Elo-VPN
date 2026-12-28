@@ -201,6 +201,58 @@ static int run(QApplication &app, char **argv)
     { auto f = plugins_voice(); check("and it works", call(f, 200).first > 2); }
     const QString dir = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + "/elo/plugins";
     check("nothing is left of the older one", QDir(dir + "/louder-voice").entryList(QDir::Files).size() == 2);
+    {
+        const QDir files(argv[3]);
+        auto from = [&](const char *n) { return files.filePath(QString(n) + ".eloplugin"); };
+        auto answer = [&](bool yes) { // the question in front, and its text
+            auto *d = in<SureDialog>(page);
+            if (!d) return QString();
+            QString s;
+            for (auto *l : d->findChildren<QLabel *>()) s += l->text() + "\n";
+            if (yes) shot(d, "plugins-7");
+            auto b = d->findChildren<QPushButton *>();
+            (yes ? b.last() : b.first())->click(), QTest::qWait(50);
+            return s;
+        };
+        check("import is off by default", !p.developer() && page->addFile->isHidden() && !p.open(from("old")).wrong.isEmpty());
+        page->developer->click();
+        check("declining developer mode keeps import off", !answer(false).isEmpty() && !p.developer() && page->addFile->isHidden());
+        page->developer->click(), answer(true);
+        if (!check("developer mode exposes import", p.developer() && page->addFile->isVisible())) return 1;
+        check("a file does not take the place of one from the project", !p.open(from("louder-voice")).wrong.isEmpty() && p.here["louder-voice"]["version"] == "1.0.1");
+        check("nor bring back one that was taken back", !p.open(from("crash")).wrong.isEmpty());
+        p.remove("nosy");
+        QStringList took;
+        for (const QString &n : files.entryList({"bad-*"})) if (auto x = p.open(files.filePath(n)); x.wrong.isEmpty() || p.add(x)) took << n;
+        if (!took.isEmpty()) printf("     took %s\n", qPrintable(took.join(' ')));
+        check("damaged and dishonest files are refused", files.entryList({"bad-*"}).size() == 26 && took.isEmpty() && !p.here.contains("local.nosy"));
+        page->add(from("bad-changed"));
+        check("and it says so", answer(false).contains(pt ? "Não foi adicionado" : "It was not added"));
+        page->add(from("old"));
+        const QString said = answer(false);
+        check("a good one asks first, with its permissions and a warning", said.contains(pt ? "não tem assinatura" : "unsigned file") && said.contains(PluginsPage::uses(p.listed["nosy"])) && !p.here.contains("local.nosy"));
+        page->add(from("old")), answer(true);
+        if (!check("added, it is off", p.here["local.nosy"]["version"] == "0.9.0" && !p.on("local.nosy") && !in<Switch>(card("local.nosy"))->isChecked())) return 1;
+        check("the list says where it came from", [&] { for (auto *l : card("local.nosy")->findChildren<QLabel *>()) if (l->text().contains(pt ? "sem a assinatura do projeto" : "not signed by the project")) return true; return false; }());
+        check("the one of the project does not take its place", !p.update("local.nosy") && Plugins::newer(p.listed["nosy"], p.here["local.nosy"]));
+        flip("local.nosy");
+        shot(st, "plugins-8");
+        {
+            auto f = plugins_voice();
+            check("it runs, as closed in as the others", until([&] { return p.notes["local.nosy"] == "own-folder threads | |"; }));
+            auto pending = p.open(from("newer"));
+            page->developer->click();
+            p.turn(w.u, "local.nosy", true);
+            check("developer mode off stops local plugins only", !p.on("local.nosy") && !p.add(pending) &&
+                  !in<Switch>(card("local.nosy"))->isEnabled() && p.on("louder-voice") &&
+                  until([&] { return children().size() == 1 && children().first().contains("/louder-voice/"); }));
+        }
+        page->developer->click(), answer(true);
+        check("a new opt-in does not restart a local program", !p.on("local.nosy") && p.developer());
+        flip("local.nosy");
+        page->add(from("newer")), answer(true);
+        check("a newer file takes the place of the older one, and is off", p.here["local.nosy"]["version"] == "0.9.1" && !p.on("local.nosy") && QDir(dir + "/local.nosy").entryList(QDir::Files).size() == 2);
+    }
     site("good"), p.ask(w.u);
     check("a list older than the last one is not used", until([&] { return p.state == Plugins::Old; }));
     {
@@ -213,7 +265,7 @@ static int run(QApplication &app, char **argv)
     }
     const int before = int(asked().size());
     p.forget(), st->tabs->setCurrentIndex(0), st->tabs->setCurrentIndex(Settings::Extra), QTest::qWait(200);
-    check("Remove all leaves nothing, and asks again", QDir(dir).entryList(QDir::AllEntries | QDir::NoDotAndDotDot).isEmpty() && !Plugins::accepted() && page->accept->isVisible() && asked().size() == before);
+    check("Remove all leaves nothing, and asks again", QDir(dir).entryList(QDir::AllEntries | QDir::NoDotAndDotDot).isEmpty() && !Plugins::accepted() && !Plugins::file().contains("developer") && page->accept->isVisible() && asked().size() == before);
     site("next"), page->accept->click(), page->forget->click(), QTest::qWait(300);
     check("opt out cancels pending page", p.state == Plugins::Idle && p.tab.isEmpty() && !Plugins::accepted());
     page->accept->click();

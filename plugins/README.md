@@ -25,6 +25,17 @@ The client launches each enabled program separately for a call. [kit/elo_plugin.
 
 Build a static executable for Linux x86-64. [The sandbox](../src/plugin_box.h) requires Landlock ABI 3 or later and seccomp. It limits file access to the executable, the plugin's data directory and selected system files. The current client hides the tab on Windows and on Linux systems without the required isolation.
 
+## Testing a local file
+
+For a local build of the example, start with an empty output directory.
+
+    PLATFORMS=linux-x86_64 plugins/build.sh OUT louder-voice
+    python3 plugins/tools/catalog.py pack OUT louder-voice test.eloplugin
+
+After accepting the warning in **Settings → Plugins**, enable **Developer mode** and choose **Add file…**. Review the permissions, then confirm the import. An imported file can execute code. The SHA-256 digest detects corruption but cannot verify the author. Only use files from sources you trust.
+
+Local plugins have separate settings and data directories. They start disabled on each import. Enable them individually to try them in a call. Disabling developer mode stops them and leaves them off until you enable them again. Remove any installed catalog copy of the same ID before importing a file. Elo rejects IDs withdrawn by the most recent signed catalog it has seen.
+
 ## Publishing the catalog
 
 The maintainer reviews the source and build scripts and builds from source in a clean environment. Keep the release key out of the build environment. Use a new, empty output directory.

@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The catalog of the plugins.
 
+  catalog.py pack OUT ID FILE   package one local build for developer mode
   catalog.py check [ID...]      is every plugin.json as it should be?
   catalog.py names ID           each platform and the name of its program
   catalog.py make OUT [ID...]   catalog.json and SHA256SUMS in OUT, for what was compiled there
@@ -163,6 +164,24 @@ def make(out, ids):
     print(f'catalog {number}, plugins: {len(all_)}, programs: {programs}')
 
 
+def pack(out, i, to):
+    """A line that says what it is, the plugin.json in one line, and the programs."""
+    p, files, body = read(i), {}, b''
+    for platform in p.pop('platforms'):
+        n = f'{out}/{name_of(p, platform)}'
+        if os.path.isfile(n):
+            with open(n, 'rb') as f:
+                b = f.read()
+            need(0 < len(b) <= 50_000_000, n + ' is empty or larger than 50 MB')
+            files[platform] = {'at': len(body), 'size': len(b), 'sha256': hashlib.sha256(b).hexdigest()}
+            body += b
+    need(files, i + ' was not compiled')
+    need(to.endswith('.eloplugin'), 'the file must end in .eloplugin')
+    with open(to, 'wb') as f:
+        f.write(b'EloPlugin 1\n' + json.dumps({**p, 'files': files}, ensure_ascii=False).encode() + b'\n' + body)
+    print(f"{to}: {i} {p['version']}, {', '.join(files)}")
+
+
 def main(a):
     if a[:1] == ['check']:
         plugins = list(map(read, a[1:] or everybody()))
@@ -173,6 +192,8 @@ def main(a):
         p = read(a[1])
         for x in p['platforms']:
             print(x, name_of(p, x))
+    elif a[:1] == ['pack'] and len(a) == 4:
+        pack(*a[1:])
     elif a[:1] == ['make'] and len(a) > 1:
         make(a[1], a[2:] or everybody())
     else:

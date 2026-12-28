@@ -1,8 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.19.0
 
 - On supported Linux systems, Settings has a new Plugins tab contributed by JumperLuko. The tab loads its catalog from GitHub or GitLab only after you accept. Each plugin downloads separately when you enable it.
+- Developer mode adds support for local `.eloplugin` files, based on JumperLuko's contribution. It is off by default. Imported plugins start disabled and stop when you turn developer mode off.
 
 ## 0.18.0
 
