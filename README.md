@@ -250,7 +250,7 @@ Elo plays a short sound when a message, a file or a screen arrives and that chat
 
 Extra functions, on Linux, that do not come with Elo. **Settings → Plugins** first says what a plugin is. Only after **Accept** Elo gets the list from this repository on GitHub, and a plugin is downloaded only when you turn it on. Each one has a description, says what it works with, and has its own settings when it needs them. **Remove all** takes everything away and Elo stops asking.
 
-A plugin is a program of its own that [can do little else](#protection-of-your-pc). The list and the programs are signed like the [updates](#updates).
+A plugin is a program of its own that [can do little else](#protection-of-your-pc). The list and the programs are signed like the [updates](#updates). **Add from a file…** takes one that you got from somebody, as a file that ends in `.eloplugin`. Nobody of the project read that one, and Elo says so before it adds it.
 
 Anybody can send one: [plugins/README.md](plugins/README.md) says how.
 

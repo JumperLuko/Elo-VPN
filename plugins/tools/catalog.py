@@ -5,6 +5,7 @@
   catalog.py check [ID...]      is every plugin.json as it should be?
   catalog.py names ID           each platform and the name of its program
   catalog.py make OUT [ID...]   catalog.json and SHA256SUMS in OUT, for what was compiled there
+  catalog.py pack OUT ID FILE   one plugin that was compiled in OUT as a file, to try it or to give it to somebody
 
 plugins/catalog.txt has the number of the catalog, which grows with each one,
 and the plugins that were taken back.
@@ -138,6 +139,23 @@ def make(out, ids):
     print(f'catalog {number}, plugins: {len(all_)}, programs: {programs}')
 
 
+def pack(out, i, to):
+    """A line that says what it is, the plugin.json in one line, and the programs."""
+    p, files, body = read(i), {}, b''
+    for platform in p.pop('platforms'):
+        n = f'{out}/{name_of(p, platform)}'
+        if os.path.isfile(n):
+            with open(n, 'rb') as f:
+                b = f.read()
+            need(0 < len(b) <= 50_000_000, n + ' is empty or larger than 50 MB')
+            files[platform] = {'at': len(body), 'size': len(b), 'sha256': hashlib.sha256(b).hexdigest()}
+            body += b
+    need(files, i + ' was not compiled')
+    with open(to, 'wb') as f:
+        f.write(b'EloPlugin 1\n' + json.dumps({**p, 'files': files}, ensure_ascii=False).encode() + b'\n' + body)
+    print(f"{to}: {i} {p['version']}, {', '.join(files)}")
+
+
 def main(a):
     if a[:1] == ['check']:
         for i in a[1:] or everybody():
@@ -148,6 +166,8 @@ def main(a):
             print(x, name_of(p, x))
     elif a[:1] == ['make'] and len(a) > 1:
         make(a[1], a[2:] or everybody())
+    elif a[:1] == ['pack'] and len(a) == 4:
+        pack(*a[1:])
     else:
         sys.exit(__doc__)
 

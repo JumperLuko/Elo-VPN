@@ -35,6 +35,15 @@ It is one program of its own, not a library inside Elo: if it breaks, the call g
 
 It runs only when it is needed: one that uses `voice` starts with a call and ends with it. A piece of voice that does not come back in 8 ms goes on as it was.
 
+## Trying one, or giving it to a friend
+
+    plugins/build.sh OUT ID
+    python3 plugins/tools/catalog.py pack OUT ID ID.eloplugin
+
+makes one file, for every system that was compiled. **Settings → Plugins → Add from a file…** takes it. Elo says that the project did not sign it, asks, and leaves it turned off. It is kept apart as any other, and never updates by itself: add the newer file in its place.
+
+One that came from this repository is not replaced by a file, and one that was taken back cannot be added.
+
 ## What a plugin cannot do
 
 On Linux ([`src/plugin_box.h`](../src/plugin_box.h)) it sees its own folder and the programs of the system, and nothing else: no files of the person, no desktop, no other programs, no service of Elo. Without `network` it has no Internet either. If the system cannot do that (Landlock, Linux 5.13), there is no tab and no plugin starts.

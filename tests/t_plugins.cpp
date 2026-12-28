@@ -176,6 +176,44 @@ static int run(QApplication &app, char **argv)
     { auto f = plugins_voice(); check("and it works", call(f, 200).first > 2); }
     const QString dir = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + "/elo/plugins";
     check("nothing is left of the older one", QDir(dir + "/louder-voice").entryList(QDir::Files).size() == 2);
+    {
+        const QDir files(argv[3]);
+        auto from = [&](const char *n) { return files.filePath(QString(n) + ".eloplugin"); };
+        auto answer = [&](bool yes) { // the question in front, and its text
+            auto *d = in<SureDialog>(page);
+            if (!d) return QString();
+            QString s;
+            for (auto *l : d->findChildren<QLabel *>()) s += l->text() + "\n";
+            if (yes) shot(d, "plugins-7");
+            auto b = d->findChildren<QPushButton *>();
+            (yes ? b.last() : b.first())->click(), QTest::qWait(50);
+            return s;
+        };
+        check("a file does not take the place of one from the project", !p.open(from("louder-voice")).wrong.isEmpty() && p.here["louder-voice"]["version"] == "1.0.1");
+        check("nor bring back one that was taken back", !p.open(from("crash")).wrong.isEmpty());
+        p.remove("nosy");
+        QStringList took;
+        for (const QString &n : files.entryList({"bad-*"})) if (auto x = p.open(files.filePath(n)); x.wrong.isEmpty() || p.add(x)) took << n;
+        if (!took.isEmpty()) printf("     took %s\n", qPrintable(took.join(' ')));
+        check("damaged and dishonest files are refused", files.entryList({"bad-*"}).size() == 19 && took.isEmpty() && !p.here.contains("nosy"));
+        page->add(from("bad-changed"));
+        check("and it says so", answer(false).contains(pt ? "Não foi adicionado" : "It was not added"));
+        page->add(from("old"));
+        const QString said = answer(false);
+        check("a good one asks first, and says that nobody read it", said.contains(pt ? "não veio da página do projeto" : "did not come from the page of the project") && said.contains(PluginsPage::uses(p.listed["nosy"])) && !p.here.contains("nosy"));
+        page->add(from("old")), answer(true);
+        check("added, it is off", p.here["nosy"]["version"] == "0.9.0" && !p.on("nosy") && !in<Switch>(card("nosy"))->isChecked());
+        check("the list says where it came from", [&] { for (auto *l : card("nosy")->findChildren<QLabel *>()) if (l->text().contains(pt ? "sem a assinatura do projeto" : "not signed by the project")) return true; return false; }());
+        check("the one of the project does not take its place", !p.update("nosy") && Plugins::newer(p.listed["nosy"], p.here["nosy"]));
+        flip("nosy");
+        shot(st, "plugins-8");
+        {
+            auto f = plugins_voice();
+            check("it runs, as closed in as the others", until([&] { return p.notes["nosy"] == "own-folder threads | |"; }));
+        }
+        page->add(from("newer")), answer(true);
+        check("a newer file takes the place of the older one, and is off", p.here["nosy"]["version"] == "0.9.1" && !p.on("nosy") && QDir(dir + "/nosy").entryList(QDir::Files).size() == 2);
+    }
     site("good"), p.ask(w.u);
     check("a list older than the last one is not used", until([&] { return p.state == Plugins::Old; }));
     {

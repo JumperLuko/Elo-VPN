@@ -207,7 +207,8 @@ public:
     }
     static bool fits_here(const QJsonObject &o) { return PluginRun::can() && o["api"].toInt() <= PluginRun::Api && o["files"].toObject().contains(platform()); }
     static bool newer(const QJsonObject &a, const QJsonObject &b) { return QVersionNumber::fromString(a["version"].toString()) > QVersionNumber::fromString(b["version"].toString()); }
-    bool update(const QString &id) const { return here.contains(id) && listed.contains(id) && fits_here(listed[id]) && newer(listed[id], here[id]); }
+    static bool added(const QJsonObject &o) { return o["from"] == "file"; } // by hand, and not signed by the project
+    bool update(const QString &id) const { return here.contains(id) && !added(here[id]) && listed.contains(id) && fits_here(listed[id]) && newer(listed[id], here[id]); }
 
     QVariant value(const QString &id, const QJsonObject &s) const { return file().value(id + "/set/" + s["key"].toString(), s["default"].toVariant()); }
     void set(const QString &id, const QJsonObject &s, const QVariant &v)
@@ -232,10 +233,9 @@ public:
                 if (o["catalog"].toInt() != 1 || number < 1) return state = NotSigned, changed();
                 if (number < file().value("number").toInt()) return state = Old, changed();
                 file().setValue("number", number);
-                static const QRegularExpression id("^[a-z][a-z0-9-]{1,31}$"), version("^\\d{1,4}\\.\\d{1,4}\\.\\d{1,4}$");
                 listed.clear(), taken.clear();
                 for (const auto &x : o["plugins"].toArray())
-                    if (QJsonObject p = x.toObject(); id.match(p["id"].toString()).hasMatch() && version.match(p["version"].toString()).hasMatch()) listed[p["id"].toString()] = p;
+                    if (QJsonObject p = x.toObject(); named(p)) p.remove("from"), listed[p["id"].toString()] = p;
                 for (const auto &x : o["taken_back"].toArray()) taken << x.toString();
                 for (const QString &t : taken) if (here.contains(t)) file().setValue(t + "/on", false);
                 when = QDateTime::currentDateTime(), state = Listed, start(), changed();
@@ -266,6 +266,45 @@ public:
             else here[id] = read(to), file().setValue(id + "/on", true), start();
             f.remove(), changed();
         }, 300);
+    }
+    // One that somebody has as a file (plugins/README.md). The project did not
+    // sign it, so all that it says is checked here, and the person is told.
+    struct Parcel { QJsonObject about; QByteArray program; QString wrong; };
+    Parcel open(const QString &path) const
+    {
+        Parcel p;
+        p.wrong = T("This file is not a plugin of Elo, or a part of it is missing.", "Este arquivo não é um plugin do Elo, ou falta um pedaço dele.");
+        QFile f(path);
+        if (!f.open(QIODevice::ReadOnly) || f.readLine(20) != "EloPlugin 1\n") return p;
+        const QByteArray head = f.readLine(200000);
+        const QJsonObject o = head.endsWith('\n') ? QJsonDocument::fromJson(head).object() : QJsonObject(), mine = o["files"].toObject()[platform()].toObject();
+        const QString id = o["id"].toString();
+        if (!named(o)) return p;
+        if (o["api"].toInt() > PluginRun::Api) return p.wrong = T("This plugin needs a newer Elo.", "Este plugin precisa de um Elo mais novo."), p;
+        if (!sound(o)) return p;
+        if (mine.isEmpty()) return p.wrong = T("This plugin was not made for this system.", "Este plugin não foi feito para este sistema."), p;
+        const qint64 at = mine["at"].toInteger(-1), size = mine["size"].toInteger();
+        if (at < 0 || at > 1000000000 || size < 1 || size > 50000000 || !f.seek(f.pos() + at)) return p;
+        p.program = f.read(size);
+        if (p.program.size() != size || QCryptographicHash::hash(p.program, QCryptographicHash::Sha256).toHex() != mine["sha256"].toString().toLatin1()) return p;
+        if (taken.contains(id)) return p.wrong = T("The project took this plugin back, so it cannot be added.", "O projeto retirou este plugin, então ele não pode ser adicionado."), p;
+        if (here.contains(id) && !added(here[id])) return p.wrong = T("You have this plugin from the page of the project. Remove it first.", "Você já tem este plugin, da página do projeto. Remova antes."), p;
+        p.about = o, p.wrong.clear();
+        return p;
+    }
+    // It starts turned off, also when it takes the place of an older one
+    bool add(const Parcel &p)
+    {
+        const QString id = p.about["id"].toString(), to = root() + "/" + id;
+        QFile f(scratch().filePath("added"));
+        QJsonObject o = p.about;
+        if (!p.wrong.isEmpty() || !f.open(QIODevice::WriteOnly) || f.write(p.program) != p.program.size()) return false;
+        f.close(), o["from"] = "file";
+        file().setValue(id + "/on", false), notes.remove(id), trouble.remove(id), start();
+        const bool ok = keep(f, o, to);
+        if (ok) here[id] = read(to);
+        f.remove(), changed();
+        return ok;
     }
     void remove(const QString &id)
     {
@@ -304,6 +343,37 @@ private:
         const QString d = scratch().filePath(n);
         QDir(d).removeRecursively(), QDir().mkpath(d);
         return d;
+    }
+    static bool like(const QJsonValue &v, const char *what) { return v.isString() && QRegularExpression(QRegularExpression::anchoredPattern(what)).match(v.toString()).hasMatch(); }
+    static bool named(const QJsonObject &o) { return like(o["id"], "[a-z][a-z0-9-]{1,31}") && like(o["version"], "\\d{1,4}\\.\\d{1,4}\\.\\d{1,4}"); }
+    static bool plain(const QJsonValue &v, int most)
+    {
+        const QString s = v.toString();
+        return !s.isEmpty() && s.size() <= most && std::all_of(s.begin(), s.end(), [](QChar c) { return c.isPrint(); });
+    }
+    static bool both(const QJsonValue &v, int most) { return plain(v.toObject()["en"], most) && plain(v.toObject()["pt"], most); }
+    // What tools/catalog.py asks of a plugin.json
+    static bool sound(const QJsonObject &o)
+    {
+        const QJsonArray l = o["settings"].toArray(), uses = o["uses"].toArray();
+        if (!both(o["name"], 32) || !both(o["about"], 200) || !plain(o["author"], 80) || l.size() > 12) return false;
+        for (const auto &x : uses) if (x != "voice" && x != "network" && x != "friends") return false;
+        for (const auto &x : l) {
+            const QJsonObject s = x.toObject();
+            const QJsonValue type = s["type"], d = s["default"];
+            const QJsonArray v = s["values"].toArray();
+            if (!like(s["key"], "[a-z][a-z0-9-]{0,31}") || !both(s["name"], 40) || (s.contains("about") && !both(s["about"], 160))) return false;
+            if (type == "choice") {
+                bool known = false;
+                for (const auto &y : v) if (!like(y.toObject()["value"], "[a-z0-9-]{1,32}") || !both(y, 24)) return false; else known = known || y.toObject()["value"] == d;
+                if (!known || v.size() < 2 || v.size() > 8) return false;
+            } else if (type == "number") {
+                if (!d.isDouble() || s["min"].toInt() > d.toInt() || s["max"].toInt() < d.toInt()) return false;
+            } else if (type == "text") {
+                if (!d.isString() || d.toString().size() > 300) return false;
+            } else if (type != "switch" || !d.isBool()) return false;
+        }
+        return true;
     }
     static QJsonObject read(const QString &d)
     {
@@ -501,7 +571,7 @@ public:
         }
         sw->set(p.on(id) || wait), sw->setEnabled(can && !wait), sw->setAccessibleName(name), h->addWidget(sw), c->in->addLayout(h);
         c->in->addWidget(label(Plugins::text(o, "about"), look::soft, .93));
-        c->in->addWidget(label(uses(o) + " " + T("By ", "Por ") + o["author"].toString() + ", " + o["version"].toString() + ".", look::faint, .9));
+        c->in->addWidget(label(uses(o) + " " + T("By ", "Por ") + o["author"].toString() + ", " + o["version"].toString() + "." + (Plugins::added(o) ? T(" From a file, not signed by the project.", " De um arquivo, sem a assinatura do projeto.") : QString()), look::faint, .9));
         const QString bad = gone ? T("The project took this plugin back, so it was turned off. Remove it.", "O projeto retirou este plugin, então ele foi desligado. Remova.") : p.trouble.value(id);
         const QString says = wait ? T("Downloading…", "Baixando…") : !have && o["api"].toInt() > PluginRun::Api ? T("Needs a newer Elo.", "Precisa de um Elo mais novo.")
                              : !have && !can ? T("Not made for this system yet.", "Ainda não existe para este sistema.") : p.notes.value(id);
@@ -533,6 +603,25 @@ public:
         if (!Plugins::uses(o, "network") && !Plugins::uses(o, "friends")) return go();
         (new SureDialog(this, "Plugins", T("Turn on ", "Ligar ") + Plugins::text(o, "name") + "?", Plugins::text(o, "about") + "\n\n" + uses(o), T("Turn on", "Ligar"), go))->open();
     }
+    void choose()
+    {
+        auto *d = new QFileDialog(this, T("Add a plugin", "Adicionar um plugin"), QStandardPaths::writableLocation(QStandardPaths::DownloadLocation), T("Plugins of Elo", "Plugins do Elo") + " (*.eloplugin)");
+        d->setAttribute(Qt::WA_DeleteOnClose), d->setFileMode(QFileDialog::ExistingFile);
+        connect(d, &QFileDialog::fileSelected, this, &PluginsPage::add), d->open();
+    }
+    void add(const QString &path)
+    {
+        const auto x = Plugins::all().open(path);
+        const QJsonObject &o = x.about;
+        SureDialog *d;
+        if (!x.wrong.isEmpty()) d = new SureDialog(this, "Plugins", T("It was not added", "Não foi adicionado"), x.wrong, T("Choose another", "Escolher outro"), [this] { QTimer::singleShot(0, this, &PluginsPage::choose); });
+        else d = new SureDialog(this, "Plugins", T("Add ", "Adicionar ") + Plugins::text(o, "name") + "?",
+                                Plugins::text(o, "about") + "\n\n" + uses(o) + "\n\n" +
+                                    T("This file did not come from the page of the project, and nobody there read what it does. Add it only if you trust who made it. It starts turned off.",
+                                      "Este arquivo não veio da página do projeto, e ninguém de lá conferiu o que ele faz. Adicione só se confiar em quem fez. Ele começa desligado."),
+                                T("Add", "Adicionar"), [x] { Plugins::all().add(x); });
+        d->setAttribute(Qt::WA_DeleteOnClose), d->open();
+    }
     void fill()
     {
         auto &p = Plugins::all();
@@ -546,6 +635,8 @@ public:
         QStringList ids = p.here.keys();
         for (const QString &id : p.listed.keys()) if (!ids.contains(id)) ids << id;
         for (const QString &id : ids) v->addWidget(row(id));
+        auto *more = button(T("Add from a file…", "Adicionar de um arquivo…"), false, true);
+        v->addWidget(more, 0, Qt::AlignLeft), connect(more, &QPushButton::clicked, this, &PluginsPage::choose);
         v->addStretch(), list->setAutoFillBackground(false), roll->setWidget(list), roll->verticalScrollBar()->setValue(at);
         const bool bad = p.state == Plugins::Unreachable || p.state == Plugins::NotSigned || p.state == Plugins::Old;
         tint(line, bad ? look::trouble : look::faint), again->setVisible(bad), forget->setVisible(!bad), forget->setText(p.here.isEmpty() ? T("Use no plugins", "Não usar plugins") : T("Remove all", "Remover todos"));
@@ -553,6 +644,6 @@ public:
                       : p.state == Plugins::Unreachable ? T("GitHub did not answer.", "O GitHub não respondeu.")
                       : p.state == Plugins::NotSigned ? T("The list is not signed by the project, so it was not used. Try again in some minutes.", "A lista não está assinada pelo projeto, então não foi usada. Tente de novo em alguns minutos.")
                       : p.state == Plugins::Old ? T("The list is older than the last one, so it was not used.", "A lista é mais antiga que a última, então não foi usada.")
-                      : p.state == Plugins::Listed ? (ids.isEmpty() ? T("There are no plugins yet.", "Ainda não há plugins.") : T("From the page of the project, signed", "Da página do projeto, com assinatura")) : QString());
+                      : p.state == Plugins::Listed ? (ids.isEmpty() ? T("There are no plugins yet.", "Ainda não há plugins.") : T("The list of the project, signed", "Lista do projeto, com assinatura")) : QString());
     }
 };
