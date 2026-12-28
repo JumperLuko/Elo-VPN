@@ -472,6 +472,7 @@ def part_behind():
     # only the router reaches both: it takes the packets from one to the other
     one_home(); result('they cannot see each other', 'bytes from' not in ns('pa', 'ping -c2 -i.2 -W1 192.168.1.11', ok=False))
     start('a', name='Ana'); start('b', name='Bob'); ready('a'), ready('b'); elo('a', 'create', 'Casa'); n = net('a')['id']
+    ns('pa', f"nft insert rule inet pcfw i udp dport {st('a')['port']} accept") # what elo-firewall does
     elo('b', 'paste', invite('b')); t = until(lambda: net('a')['asks'], 14); result('the request gets there without a reply code', t is not None, f'{t}s')
     if t is None: elo('a', 'paste', net('b')['code'])
     result('and the guest knows that', until(lambda: net('b')['heard'], 8) is not None)
@@ -503,7 +504,7 @@ def part_behind_no():
     for s, n in (('a', 'Ana'), ('b', 'Bob'), ('c', 'Cid')): start(s, name=n); ready(s)
     elo('c', 'create', 'Casa'); join('a', 'c'); join('b', 'c'); ok = lambda: pr('a', 'Bob')['bridge'] == 'Cid' == pr('b', 'Ana')['bridge']
     t = until(ok, 40); result('the friend carries', t is not None and ping_to('a', 'b') == 2, f"{t}s {pr('a', 'Bob')['via']}")
-    result('and the rule goes away', until(lambda: not by_router('a') and not by_router('b'), 5) is not None)
+    result('and the rule goes away', until(lambda: not by_router('a') and not by_router('b'), 15) is not None)
 def part_order():
     # the best way first; the next one only when it had its time
     V = {'pcfw': 1, 'v6': 1}; topo(V, V); nft('inet', f"table inet see {{ chain f {{ type filter hook forward priority -5; ip saddr {WAN['a']} ip daddr {WAN['b']} udp length 64 counter\n}}\n}}")

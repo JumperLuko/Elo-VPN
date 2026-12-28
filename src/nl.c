@@ -2,21 +2,25 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* nl.c: the few netlink requests Elo needs, without libmnl or the ip and wg
  * programs. The kernel does all the heavy work: WireGuard encrypts, VXLAN
- * turns the tunnel into a network where broadcasts also work. */
+ * turns the tunnel into a network where broadcasts also work. With USER_NET
+ * tunnel.c does that, and only the way through the router comes from here. */
 #include "elo.h"
 #include <arpa/inet.h>
 #include <errno.h>
+#include <ifaddrs.h>
+#include <linux/fib_rules.h>
 #include <linux/genetlink.h>
 #include <linux/if_link.h>
 #include <linux/neighbour.h>
 #include <linux/rtnetlink.h>
 #include <linux/wireguard.h>
 #include <net/if.h>
+#include <stdio.h>
 #include <string.h>
 #include <sys/time.h>
 #include <unistd.h>
 
-static int rt = -1, ge = -1, wg_family;
+static int rt = -1;
 static uint32_t seq;
 static union { struct nlmsghdr h; uint8_t b[2048]; } m;
 
@@ -39,10 +43,7 @@ static struct nlattr *put(int type, const void *d, int n)
     m.h.nlmsg_len += (unsigned)NLA_ALIGN(a->nla_len);
     return a;
 }
-static struct nlattr *nest(int type) { return put(type | NLA_F_NESTED, 0, 0); }
-static void end(struct nlattr *a) { a->nla_len = (uint16_t)(m.b + m.h.nlmsg_len - (uint8_t *)a); }
 static void put8(int t, uint8_t v) { put(t, &v, 1); }
-static void put16(int t, uint16_t v) { put(t, &v, 2); }
 static void put32(int t, uint32_t v) { put(t, &v, 4); }
 
 /* Sends what was built; each answer goes to cb. Returns 0 or -errno. */
@@ -96,6 +97,79 @@ static int open_one(int proto)
     setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
     return fd;
 }
+
+/* ------------------------------------------------- through the router */
+/* The routes of the system stay as they are. A rule of its own sends only the
+ * packets of Elo for that PC to a table that knows nothing but the router. */
+#define GATE_TABLE 47710
+#define GATE_PRIO 4771
+int gate_find(const struct ep *local, struct gate *g)
+{
+    struct ifaddrs *all = 0;
+    char name[IF_NAMESIZE] = "", l[256], dev[32];
+    unsigned long to, by;
+    uint32_t ip = 0;
+    memset(g, 0, sizeof *g);
+    if (!local->v6) memcpy(&ip, local->a, 4);
+    if (!ip || getifaddrs(&all)) return -1;
+    for (struct ifaddrs *i = all; i && !*name; i = i->ifa_next)
+        if (i->ifa_addr && i->ifa_netmask && i->ifa_addr->sa_family == AF_INET && ((struct sockaddr_in *)i->ifa_addr)->sin_addr.s_addr == ip) {
+            g->mask = ntohl(((struct sockaddr_in *)i->ifa_netmask)->sin_addr.s_addr);
+            snprintf(name, sizeof name, "%s", i->ifa_name);
+        }
+    freeifaddrs(all);
+    FILE *f = *name ? fopen("/proc/net/route", "re") : 0;
+    while (f && !g->gw && fgets(l, sizeof l, f))
+        if (sscanf(l, "%31s %lx %lx", dev, &to, &by) == 3 && !to && by && !strcmp(dev, name)) g->gw = ntohl((uint32_t)by);
+    if (f) fclose(f);
+    g->local = ntohl(ip), g->card = if_nametoindex(name);
+    if (g->gw && g->card) return 0;
+    memset(g, 0, sizeof *g);
+    return -1;
+}
+/* by the port that WireGuard sends from, or by the mark (port 0); ip 0 finds any to take away */
+static int gate_rule(uint32_t ip, uint16_t port, int add)
+{
+    struct fib_rule_hdr r = {.family = AF_INET, .dst_len = ip ? 32 : 0, .action = FR_ACT_TO_TBL};
+    begin(add ? RTM_NEWRULE : RTM_DELRULE, add ? NLM_F_CREATE | NLM_F_EXCL : 0, &r, sizeof r);
+    if (ip) put32(FRA_DST, htonl(ip));
+    put32(FRA_PRIORITY, GATE_PRIO), put32(FRA_TABLE, GATE_TABLE);
+    if (ip && port) {
+        struct fib_rule_port_range from = {port, port};
+        put8(FRA_IP_PROTO, IPPROTO_UDP), put(FRA_SPORT_RANGE, &from, sizeof from);
+    } else if (ip) put32(FRA_FWMARK, GATE_MARK), put32(FRA_FWMASK, ~0u);
+    int e = talk(rt, 0, 0);
+    return e == -EEXIST ? 0 : e;
+}
+static int gate_route(const struct gate *g)
+{
+    struct rtmsg r = {.rtm_family = AF_INET, .rtm_scope = RT_SCOPE_NOWHERE};
+    if (g) r.rtm_protocol = RTPROT_STATIC, r.rtm_scope = RT_SCOPE_UNIVERSE, r.rtm_type = RTN_UNICAST;
+    begin(g ? RTM_NEWROUTE : RTM_DELROUTE, g ? NLM_F_CREATE | NLM_F_REPLACE : 0, &r, sizeof r);
+    put32(RTA_TABLE, GATE_TABLE);
+    if (g) put32(RTA_GATEWAY, htonl(g->gw)), put32(RTA_PREFSRC, htonl(g->local)), put32(RTA_OIF, g->card);
+    return talk(rt, 0, 0);
+}
+int gate_set(const struct gate *g, uint32_t ip, uint16_t port, int on)
+{
+    if (rt < 0 && (rt = open_one(NETLINK_ROUTE)) < 0) return -1;
+    if (on && !gate_route(g) && !gate_rule(ip, port, 1) && !gate_rule(ip, 0, 1)) return 0;
+    gate_rule(ip, port, 0), gate_rule(ip, 0, 0);
+    return on ? -1 : 0;
+}
+void gate_clear(void)
+{
+    if (rt < 0 && (rt = open_one(NETLINK_ROUTE)) < 0) return;
+    for (int i = 0; i < 4096 && !gate_rule(0, 0, 0); i++) {}
+    gate_route(0);
+}
+
+#ifndef USER_NET
+/* --------------------------------------------------- the network cards */
+static int ge = -1, wg_family;
+static struct nlattr *nest(int type) { return put(type | NLA_F_NESTED, 0, 0); }
+static void end(struct nlattr *a) { a->nla_len = (uint16_t)(m.b + m.h.nlmsg_len - (uint8_t *)a); }
+static void put16(int t, uint16_t v) { put(t, &v, 2); }
 int nl_open(void)
 {
     if (rt < 0) rt = open_one(NETLINK_ROUTE);
@@ -307,3 +381,4 @@ int nl_wg_dump(int ifindex, wg_cb cb)
     int r = wg_begin(WG_CMD_GET_DEVICE, NLM_F_DUMP, ifindex);
     return r < 0 ? r : talk(ge, dump_cb, &cb);
 }
+#endif

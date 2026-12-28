@@ -67,6 +67,17 @@ int nl_wg_peer_del(int ifindex, const uint8_t pub[32]);
 typedef void (*wg_cb)(const uint8_t pub[32], const struct ep *e, int64_t handshake, uint64_t rx, uint64_t tx);
 int nl_wg_dump(int ifindex, wg_cb cb);
 
+/* ---- through the router (nl.c for Linux, win/net.c for Windows) ----
+ * Two PCs behind the same router do not always see each other: the guests of a
+ * Wi-Fi are kept apart, and so are a virtual machine on macvtap and its host.
+ * The router still reaches both. A packet handed to it for the other PC goes
+ * out again to that one. Only IPv4: that is what every home has. */
+struct gate { uint32_t gw, local, mask, card; };  /* the router, this PC, its network and network card */
+int gate_find(const struct ep *local, struct gate *g); /* 0 = there is one; else g is empty */
+int gate_set(const struct gate *g, uint32_t ip, uint16_t port, int on); /* what Elo sends from this port to this PC goes to the router, or no longer */
+void gate_clear(void);                            /* all of them, also what a crash left */
+#define GATE_MARK 0xE10                           /* Linux: for the raw socket, whose packets have no port to look at */
+
 /* ---- code.c: addresses, cards and the codes friends exchange ---- */
 void derive(const uint8_t key[32], uint8_t id[4], uint32_t *ip, uint32_t *under, uint8_t mac[6]);
 void addr6(const uint8_t id[4], uint8_t a[16]);

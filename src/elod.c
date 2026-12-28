@@ -20,11 +20,13 @@
  *      already exist, so nobody has to send codes to everybody;
  *   3. both send small signed probes to every address of the other at the
  *      same time, from the very port WireGuard uses. That opens the way in
- *      both routers. The first address that answers becomes the path.
- * Harder networks get more: the IKE port on IPv6, many ports against guesses
- * when one NAT keeps changing ports, and TCP when UDP is blocked. When nothing
- * opens, a friend that both are connected to can carry the packets, unless
- * that person turned it off: see "the bridge".
+ *      both routers.
+ * The best way comes first and has a moment for itself; when nobody answers,
+ * the next one joins in: the local network, the local network through the
+ * router (see "gates"), IPv6, the IKE port on IPv6, the public IPv4, many ports
+ * against guesses when one NAT keeps changing ports, and TCP when UDP is
+ * blocked. When nothing opens, a friend that both are connected to can carry
+ * the packets, unless that person turned it off: see "the bridge".
  */
 #include "os.h"
 #include "elo.h"
@@ -126,7 +128,9 @@ struct peer {
     int bridge, seen;    /* 1 + place of the friend that carries mine to this one, and of who brought the last */
     int moving, had;     /* changing to a better path; a bridge worked before */
     int64_t next_bridge, quiet, gone_at, carry_at;
-    int64_t doubt, asked; /* an address of this PC changed: until when this way has to prove itself, and the last question */
+    int64_t doubt, asked; /* an address changed: until when this way has to prove itself, and the last question */
+    int64_t turn, heard; /* when the ways began to have their turns, the best first; the last probe of the friend */
+    uint32_t gate;       /* its address in the network at home, while the packets for it go to the router */
     uint16_t seq;
     struct half *halves;
 };
@@ -145,8 +149,8 @@ struct ask {
     struct ep from;
     uint8_t key[32], tag[32]; /* what its messages are sealed with, and the code it was invited by */
     struct photo *photo;      /* on its way, or whole when nothing is missing */
-    uint32_t missing, wanted;
-    int64_t next;
+    uint32_t missing, wanted, gate; /* gate: as for a friend */
+    int64_t next, gate_at;
 };
 struct net {
     int used, state, mine, n, rn, nask, mute; /* mute: no notices of what happens in it */
@@ -245,6 +249,8 @@ static void logf_(int lv, const char *f, ...)
 }
 #define say(...) logf_(0, __VA_ARGS__)
 #define dbg(...) logf_(1, __VA_ARGS__)
+static void put32(uint8_t *b, uint32_t v) { b[0] = (uint8_t)(v >> 24), b[1] = (uint8_t)(v >> 16), b[2] = (uint8_t)(v >> 8), b[3] = (uint8_t)v; }
+static uint32_t get32(const uint8_t *b) { return (uint32_t)b[0] << 24 | (uint32_t)b[1] << 16 | (uint32_t)b[2] << 8 | b[3]; }
 static void watch_fd(int fd, int type, unsigned a, unsigned b)
 {
     struct epoll_event e = {.events = EPOLLIN, .data.u64 = (uint64_t)type << 48 | (uint64_t)a << 24 | b};
@@ -625,6 +631,36 @@ static int source_for(const struct ep *e, struct ep *src)
     src->port = 0;
     return r;
 }
+
+/* --------------------------------------------------------------- gates */
+/* A PC of the same network that does not answer can still be reached through
+ * the router: a Wi-Fi for guests and macvtap only keep apart what goes straight
+ * from one to the other. While a friend, or a guest that asks to get in, holds
+ * a gate, what Elo sends to that address goes to the router. */
+static struct gate house; /* the router, and the network of this PC */
+static int held;
+static uint32_t ip_of(const struct ep *e) { return e->v6 ? 0 : get32(e->a); }
+/* another PC of this network, and not the router itself */
+static int at_home(uint32_t ip)
+{
+    return house.gw && !((ip ^ house.local) & house.mask) && ip != house.local && ip != house.gw && ip & ~house.mask && ~(ip | house.mask);
+}
+static int gate_held(uint32_t ip)
+{
+    for (int i = 0; held && i < MAX_PEERS; i++) if (peers[i].used && peers[i].gate == ip) return 1;
+    for (int i = 0; held && i < MAX_NETS; i++) for (int k = 0; nets[i].used && k < MAX_ASK; k++) if (nets[i].ask[k].used && nets[i].ask[k].gate == ip) return 1;
+    return 0;
+}
+static void gate_hold(uint32_t *mine, uint32_t ip)
+{
+    uint32_t was = *mine;
+    if (was == ip) return;
+    if (was) {
+        *mine = 0, held--;
+        if (!gate_held(was)) gate_set(&house, was, port, 0);
+    }
+    if (ip && (gate_held(ip) || !gate_set(&house, ip, port, 1))) *mine = ip, held++, dbg("%s: through the router now", ip4s(ip));
+}
 #ifdef USER_NET
 static int raw_send(const struct ep *to, const void *data, size_t len) { return tun_send(to, data, (int)len); }
 #else
@@ -634,13 +670,14 @@ static int raw_send(const struct ep *to, const void *data, size_t len)
 {
     uint8_t b[8 + 1400];
     struct sockaddr_storage d;
+    uint32_t mark = !to->v6 && gate_held(ip_of(to)) ? GATE_MARK : 0, none = 0;
     if (len > 1400) return -1;
     b[0] = (uint8_t)(port >> 8), b[1] = (uint8_t)port, b[2] = (uint8_t)(to->port >> 8), b[3] = (uint8_t)to->port;
     b[4] = (uint8_t)((len + 8) >> 8), b[5] = (uint8_t)(len + 8), b[6] = b[7] = 0;
     memcpy(b + 8, data, len);
     if (!to->v6) {
-        struct ep src;
-        if (source_for(to, &src) < 0) return -1;
+        struct ep src = local4;
+        if (!mark && source_for(to, &src) < 0) return -1;
         uint8_t ph[12];
         memcpy(ph, src.a, 4), memcpy(ph + 4, to->a, 4);
         ph[8] = 0, ph[9] = IPPROTO_UDP, ph[10] = b[4], ph[11] = b[5];
@@ -651,7 +688,10 @@ static int raw_send(const struct ep *to, const void *data, size_t len)
     struct ep t = *to;
     if (t.v6) t.port = 0;
     socklen_t n = ep_sa(&t, &d);
-    return sendto(to->v6 ? raw6 : raw4, b, len + 8, MSG_DONTWAIT, (void *)&d, n) < 0 ? -1 : 0;
+    if (mark) setsockopt(raw4, SOL_SOCKET, SO_MARK, &mark, sizeof mark);
+    ssize_t r = sendto(to->v6 ? raw6 : raw4, b, len + 8, MSG_DONTWAIT, (void *)&d, n);
+    if (mark) setsockopt(raw4, SOL_SOCKET, SO_MARK, &none, sizeof none);
+    return r < 0 ? -1 : 0;
 }
 #endif
 static int tcp_frame(struct tconn *t, const void *p, int n);
@@ -685,6 +725,38 @@ static int same_home(const struct peer *p)
     for (int i = 0; i < me.n; i++) if (me.c[i].kind == K_V4) mine = &me.c[i].e;
     for (int i = 0; i < p->card.n; i++) if (p->card.c[i].kind == K_V4) his = &p->card.c[i].e;
     return !mine || !his || ep_same_ip(mine, his);
+}
+/* The best way first. Each one has a moment for itself, and the next one joins
+ * in when nobody answered. The ones before do not stop: a way through two
+ * routers only opens while both sides knock. When does this one begin? */
+enum { ONLY_LAN = 1500, ONLY_GATE = 2000, ONLY_V6 = 1000, ONLY_IKE = 1000 };
+#define GATE_TRY 20000 /* a router that does it answers at once; and a friend that comes later begins the turns again */
+static uint32_t home_of(const struct peer *p)
+{
+    for (int i = 0; i < p->card.n; i++) if (p->card.c[i].kind == K_LAN && at_home(ip_of(&p->card.c[i].e))) return same_home(p) ? ip_of(&p->card.c[i].e) : 0;
+    return 0;
+}
+static int64_t turn_of(const struct peer *p, int kind, const struct ep *e)
+{
+    int six = 0;
+    int64_t t = p->turn;
+    if (kind == K_SEEN) kind = e->v6 ? K_V6 : ep_public(e) ? K_V4 : K_LAN;
+    if (kind == K_LAN) return t;
+    if (home_of(p)) t += ONLY_LAN + ONLY_GATE;
+    if (kind == K_V6) return t;
+    for (int i = 0; i < p->card.n; i++) if (p->card.c[i].kind == K_V6) six = have6;
+    if (six) t += ONLY_V6;
+    if (kind == K_V6IKE) return t;
+    return six ? t + ONLY_IKE : t;
+}
+static void gate_tick(struct peer *p)
+{
+    uint32_t ip = 0, was = p->gate;
+    if (p->state != S_SEARCH && !p->bridge && !p->over_tcp) ip = was && ip_of(&p->cur) == was ? was : 0; /* in use */
+    else if (ready && now >= p->turn + ONLY_LAN && (now < p->turn + GATE_TRY || !p->admitted)) ip = home_of(p);
+    if (ip == was) return;
+    gate_hold(&p->gate, ip);
+    if (p->gate) p->next_ping = now;
 }
 static void cand_add(struct peer *p, int kind, const struct ep *e)
 {
@@ -761,7 +833,7 @@ static void search(struct peer *p, int64_t burst)
     if (p->state != S_SEARCH) nl_wg_peer(if_wg, p->card.pub, 0, NL_NO_ADDR, 0), p->since = now;
     if (p->state == S_UP || p->moving) dirty = 1;
     p->moving = 0, p->next_bridge = 0, p->doubt = 0;
-    p->state = S_SEARCH, p->first_ok = 0, p->ms = -1;
+    p->state = S_SEARCH, p->first_ok = 0, p->ms = -1, p->turn = now;
     for (int i = 0; i < p->nc; i++) p->cand[i].ok = p->cand[i].bad = 0;
     rnd(p->txid, 8);
     if (now + burst > p->burst) p->burst = now + burst;
@@ -794,7 +866,8 @@ static int rank(const struct cand *c)
     if (c->kind == K_LAN || (!c->e.v6 && !ep_public(&c->e))) return 0;
     return c->e.v6 ? 1 : 2;
 }
-static void choose(struct peer *p)
+/* returns when to look again, if a better way still has its moment */
+static int64_t choose(struct peer *p)
 {
     int best = -1;
     for (int i = 0; i < p->nc; i++)
@@ -802,11 +875,14 @@ static void choose(struct peer *p)
             (best < 0 || rank(&p->cand[i]) < rank(&p->cand[best]))) best = i;
     if (best < 0) {
         p->first_ok = 0;
-        return;
+        return 0;
     }
+    int64_t at = turn_of(p, p->cand[best].kind, &p->cand[best].e);
+    if (now < at) return at;
     if (p->alt) p->alt = 0, firewall();
     if (p->over_tcp || p->bridge) tcp_close_peer(p);
     wg_path(p, &p->cand[best].e, p->cand[best].kind);
+    return 0;
 }
 
 static void on_knock(const uint8_t *b, int n, const struct ep *from);
@@ -828,6 +904,10 @@ static void on_probe(const uint8_t *b, int n, const struct ep *from, int via, in
         tcps[arg].peer = (int)(p - peers);
     }
     if (b[4] == 1) {
+        if (via == V_RAW && wants_path(p)) { /* the friend is just back: the best way first, also here */
+            if (now - p->heard > 5000 && now - p->turn > 8000) p->turn = now, gate_tick(p);
+            p->heard = now;
+        }
         probe(p, 2, b + 12, via, arg, from);
         p->bye = 0;
         if (p->state == S_UP && !(p->bridge && via == V_RAW)) return;
@@ -1085,6 +1165,22 @@ static int still_mine(struct ep e)
     return ok;
 }
 #endif
+/* a search begins again for who was reached through a router that is gone */
+static void way_lost(struct peer *p);
+static void gates_shut(void)
+{
+    for (int i = 0; i < MAX_PEERS; i++) if (peers[i].used && peers[i].gate) {
+        if (peers[i].state != S_SEARCH && !peers[i].bridge) way_lost(&peers[i]);
+        gate_hold(&peers[i].gate, 0);
+    }
+    for (int i = 0; i < MAX_NETS; i++) for (int k = 0; k < MAX_ASK; k++) gate_hold(&nets[i].ask[k].gate, 0);
+}
+static void home_look(void)
+{
+    struct gate g;
+    gate_find(&local4, &g);
+    if (memcmp(&g, &house, sizeof g)) gates_shut(), house = g;
+}
 /* whether the way of this friend can go on after the change */
 static int way_stays(const struct peer *p)
 {
@@ -1248,7 +1344,7 @@ static void refresh(void)
     door_forget();
     if (tstun >= 0) close(tstun), tstun = -1;
     helper_stop();
-    local_addrs();
+    local_addrs(), home_look();
     for (int i = 0; i < nstun; i++) stuns[i].ok = 0;
     helper_start();
     next_stun = now + 100;
@@ -1470,8 +1566,6 @@ static void send_card(struct peer *to, const struct peer *x)
     uint8_t b[1 + CARD_MAX] = {'M'};
     if (x->card.n && x->card.stamp) ctl_send(to, b, 1 + (size_t)card_pack(&x->card, b + 1));
 }
-static void put32(uint8_t *b, uint32_t v) { b[0] = (uint8_t)(v >> 24), b[1] = (uint8_t)(v >> 16), b[2] = (uint8_t)(v >> 8), b[3] = (uint8_t)v; }
-static uint32_t get32(const uint8_t *b) { return (uint32_t)b[0] << 24 | (uint32_t)b[1] << 16 | (uint32_t)b[2] << 8 | b[3]; }
 static void photo_forget(struct peer *p)
 {
     if (p->photo) dirty = 1;
@@ -1746,8 +1840,9 @@ static void group_leave_net(const struct net *t);
 static int group_status(const struct net *t, char *b, size_t cap);
 
 /* what WireGuard has for a friend that is not reached over UDP */
-static void relay_pump(struct peer *p)
+static int relay_pump(struct peer *p)
 {
+    int sent = 0;
     uint8_t d[2048];
     struct sockaddr_in s;
     socklen_t sl = sizeof s;
@@ -1755,8 +1850,18 @@ static void relay_pump(struct peer *p)
         ssize_t r = recvfrom(p->relay, d, sizeof d, MSG_DONTWAIT, (void *)&s, &sl);
         if (r <= 0) break;
         if (s.sin_port != htons(port) || r > 2000) continue;
-        if (p->bridge) bridge_out(&peers[p->bridge - 1], p, d, (int)r);
-        else if (p->tc >= 0) tcp_frame(&tcps[p->tc], d, (int)r);
+        if (p->bridge) bridge_out(&peers[p->bridge - 1], p, d, (int)r), sent++;
+        else if (p->tc >= 0) tcp_frame(&tcps[p->tc], d, (int)r), sent++;
+    }
+    return sent;
+}
+/* The last words to a friend leave before it is forgotten. On a busy PC the
+ * kernel takes longer to give back what goes over a bridge. */
+static void let_out(struct peer *p)
+{
+    for (int i = 0; i < 10; i++) {
+        usleep(30000);
+        if ((!p->bridge && !p->over_tcp) || relay_pump(p)) return;
     }
 }
 static void peer_drop(struct peer *p)
@@ -1764,10 +1869,11 @@ static void peer_drop(struct peer *p)
     if (voice.peer == p) voice_end("lost", 'H');
     group_peer_gone(p);
     photo_forget(p), chat_forget(p->id), bridge_lost(p);
-    if (p->state == S_UP) ctl_send(p, "B", 1), usleep(30000), relay_pump(p);
+    if (p->state == S_UP) ctl_send(p, "B", 1), let_out(p);
     if (p->card.n && only_paused(p->card.pub)) spare_put(&p->card);
     alts_close(p, -1), tcp_close_peer(p);
     peer_kernel(p, 0);
+    gate_hold(&p->gate, 0);
     int had = p->alt;
     memset(p, 0, sizeof *p);
     if (had) firewall();
@@ -1845,11 +1951,7 @@ static void expel(struct net *t, int at)
     memmove(t->m[at], t->m[at + 1], (size_t)(t->n - 1 - at) * 32), t->n--;
     rnd(t->secret, 16); /* invitations sent before stop working */
     roster_sign(t);
-    if (p && p->state == S_UP) {
-        send_roster(p, t), usleep(30000);
-        /* Forward the last list before the bridge learns to drop this peer. */
-        if (p->bridge) relay_pump(p);
-    }
+    if (p && p->state == S_UP) send_roster(p, t), let_out(p); /* before the bridge learns to drop it */
     tell_roster(t, 0);
     peers_sync(), save_state();
 }
@@ -2069,7 +2171,7 @@ static int knock_open(const uint8_t k[32], const uint8_t *b, int n, void *d)
     crypto_wipe(q, 32);
     return bad ? -1 : 0;
 }
-static void ask_clear(struct ask *k) { free(k->photo), crypto_wipe(k, sizeof *k); }
+static void ask_clear(struct ask *k) { gate_hold(&k->gate, 0), free(k->photo), crypto_wipe(k, sizeof *k); }
 static struct ask *ask_of(struct net *t, const uint8_t who[32])
 {
     for (int i = 0; i < MAX_ASK; i++) if (t->ask[i].used && !memcmp(t->ask[i].card.pub, who, 32)) return &t->ask[i];
@@ -2108,6 +2210,10 @@ static int64_t ask_tick(struct net *t)
     int64_t next = now + 3600000;
     for (int i = 0; i < MAX_ASK && t->state != N_PAUSED; i++) {
         struct ask *k = &t->ask[i];
+        if (k->used && k->gate) {
+            if (now - k->gate_at > 40000) gate_hold(&k->gate, 0); /* it does not ask any more */
+            else if (k->gate_at + 40001 < next) next = k->gate_at + 40001;
+        }
         /* until it is heard, for two minutes; and while its photo is on the way */
         if (!k->used || k->refused || (k->from.port ? !k->missing || k->tries >= 60 : k->tries >= 240)) continue;
         if (now >= k->next) ask_answer(t, k);
@@ -2168,7 +2274,8 @@ static const char *admit(struct net *t, const struct card *c, const struct ep *f
     save_state();
     return 0;
 }
-static void on_ask(const uint8_t *b, int n, const struct ep *from)
+/* deaf: it already asks through the router, and still did not hear the answer */
+static void on_ask(const uint8_t *b, int n, const struct ep *from, int deaf)
 {
     struct card c;
     uint8_t face[16], key_[32];
@@ -2185,6 +2292,7 @@ static void on_ask(const uint8_t *b, int n, const struct ep *from)
         int known = ask_of(t, c.pub) != 0;
         struct ask *k = ask_put(t, &c, face, key_, b + 8, from);
         if (!k) return;
+        if (from && at_home(ip_of(from)) && (deaf || k->gate)) gate_hold(&k->gate, ip_of(from)), k->gate_at = now;
         ask_answer(t, k);
         if (known) return;
         char l[120];
@@ -2239,7 +2347,7 @@ static void on_face(const uint8_t *b, int n)
 }
 static void on_knock(const uint8_t *b, int n, const struct ep *from)
 {
-    if (b[4] == 3) on_ask(b + 8, n - 8, from);
+    if (b[4] == 3) on_ask(b + 8, n - 8, from, b[5]);
     else if (b[4] == 4) on_heard(b, n, from);
     else on_face(b, n);
 }
@@ -2251,11 +2359,15 @@ static int64_t join_tick(struct net *t)
     if (now < t->next_ask || !p) return p ? t->next_ask : now + 3600000;
     t->next_ask = now + (now - t->since < 300000 ? 2000 : 15000);
     uint8_t b[8 + SEAL_MAX] = {MAGIC >> 24, MAGIC >> 16 & 255, MAGIC >> 8 & 255, MAGIC & 255, 3};
+    b[5] = p->gate && !t->heard;
     int n = seal(t, b + 8);
     if (p->state == S_UP) {
         b[7] = 'J', ctl_send(p, b + 7, (size_t)n + 1);
-    } else for (int i = 0; i < p->nc; i++)
-        if (p->cand[i].kind != K_LAN || same_home(p)) raw_send(&p->cand[i].e, b, (size_t)n + 8);
+    } else for (int i = 0; i < p->nc; i++) if (p->cand[i].kind != K_LAN || same_home(p)) {
+        int64_t at = turn_of(p, p->cand[i].kind, &p->cand[i].e);
+        if (now >= at) raw_send(&p->cand[i].e, b, (size_t)n + 8);
+        else if (at < t->next_ask) t->next_ask = at;
+    }
     return t->next_ask;
 }
 static struct net *net_slot(void)
@@ -2464,7 +2576,7 @@ static void ctl_in(uint32_t under, uint8_t *b, int n)
     } else if (b[0] == 'P') {
         on_roster_part(p, b + 1, n - 1);
     } else if (b[0] == 'J') {
-        on_ask(b + 1, n - 1, 0);
+        on_ask(b + 1, n - 1, 0, 0);
     } else if (b[0] == 'K' && n > KNOCK_HEAD && b[5] == 4) {
         on_heard(b + 1, n - 1, 0);
     } else if (b[0] == 'L' && n == 33) {
@@ -2607,12 +2719,16 @@ static void wg_news(struct peer *p)
             if (p->bridge && !home) say("%s: direct again, %s", p->card.name, eps(e)), tcp_close_peer(p), alts_close(p, -1), p->quiet = now + 3000, p->had = 0;
             else if (home && !p->bridge) p->bridge = p->seen;
             p->cur = *e, dirty = 1;
+            /* the friend comes through the router: the straight way back may be shut */
+            if (!p->bridge && at_home(ip_of(e)) && p->gate != ip_of(e)) p->doubt = now + PROOF, p->asked = 0;
         }
         /* Both sides count 25 seconds of silence again with every packet, so with
          * nothing to say it can be always the same one that speaks, and the
          * other hears nothing. An answer proves that the friend is there. */
-        if (now - p->rx_at > 30000) echo(p);
-        if (now - p->rx_at > 70000) {
+        /* A bridge can stop while the tunnel to the friend in the middle goes
+         * on: there the question comes sooner. */
+        if (now - p->rx_at > (p->bridge ? 8000 : 30000)) echo(p);
+        if (now - p->rx_at > (p->bridge ? 20000 : 70000)) {
             say("%s: connection lost", p->card.name);
             way_lost(p);
         }
@@ -2662,10 +2778,11 @@ static int64_t peer_tick(struct peer *p)
     int64_t next = now + 3600000;
 #define SOON(t) do { if ((t) < next) next = (t); } while (0)
     int burst = now < p->burst;
+    gate_tick(p);
     if (p->state == S_UP) {
         if (p->doubt) {
             if (now >= p->doubt) {
-                say("%s: the address of this PC changed, looking for another way", p->card.name);
+                say("%s: an address changed, looking for another way", p->card.name);
                 way_lost(p);
                 return now;
             }
@@ -2708,15 +2825,21 @@ static int64_t peer_tick(struct peer *p)
 look:
     if (p->first_ok) {
         if (now - p->first_ok >= 350) {
-            choose(p);
+            int64_t at = choose(p);
             if (p->state == S_TRY) return now;
+            if (at) SOON(at);
         } else SOON(p->first_ok + 350);
     }
     if (now >= p->next_ping) {
-        int home = same_home(p);
+        int one = same_home(p);
         p->next_ping = now + (burst ? 500 : 15000);
         for (int i = 0; i < p->nc; i++) {
-            if (p->cand[i].kind == K_LAN && !home) continue;
+            if (p->cand[i].kind == K_LAN && !one) continue;
+            int64_t at = turn_of(p, p->cand[i].kind, &p->cand[i].e);
+            if (now < at) {
+                if (at < p->next_ping) p->next_ping = at;
+                continue;
+            }
             ping(p, &p->cand[i].e);
             /* a NAT that counts ports up: the next ones are easy guesses */
             if (p->cand[i].kind == K_V4 && p->card.flags & F_HARD && p->card.delta && burst)
@@ -2730,11 +2853,13 @@ look:
     SOON(p->next_ping);
     int his = !!(p->card.flags & F_HARD), udp = !udp_dead && !(p->card.flags & F_NOUDP);
     int long_try = now - p->since < 600000 || burst;
+    int64_t rest = turn_of(p, K_V4, 0); /* from here on every plain way was tried */
     /* One hard NAT: that side opens many ports and the other guesses. No hard
      * NAT but no luck either: a router gave one side another port since the
      * codes were made, and the same trick finds it. */
     int stale = !hard && !his && now - p->since > 40000, i_open = hard || (stale && memcmp(my_id, p->id, 4) < 0);
-    if (ready && udp && (stale || (hard != his && now - p->since > 2500))) {
+    if (hard != his && now <= rest + 2500) SOON(rest + 2501);
+    if (ready && udp && (stale || (hard != his && now > rest + 2500))) {
         int64_t w = window();
         if (!long_try && wall() / 60000 % 10) w = 60000 - wall() % 60000;
         if (w) {
@@ -2748,7 +2873,8 @@ look:
             SOON(p->next_alt);
         }
     }
-    if (ready && (!udp || now - p->since > 25000)) {
+    if (now < rest) SOON(rest);
+    if (ready && now >= rest && (!udp || now - p->since > 25000)) {
         int64_t step = long_try ? 4000 : 60000;
         if (!p->next_tcp) p->next_tcp = now + step - wall() % step;
         if (now >= p->next_tcp) {
@@ -2762,6 +2888,7 @@ look:
      * longer when there is hope for one. The search for it goes on after. */
     if (ready && p->state == S_SEARCH && p->admitted && !p->bye) {
         int64_t from = p->since + (p->had ? 0 : !udp || (hard && his) ? 3000 : 10000);
+        if (from < rest + 1000) from = rest + 1000;
         if (from < now) from = now;
         if (p->next_bridge < from) p->next_bridge = from;
         if (now >= p->next_bridge) bridge_try(p), p->next_bridge = now + (long_try ? 1500 : 30000);
@@ -2868,6 +2995,7 @@ static void net_down(void)
     int *f[] = {&ctl, &raw4, &raw6, &tstun};
     for (int i = 0; i < 4; i++) if (*f[i] >= 0) close(*f[i]), *f[i] = -1;
     door_shut();
+    gates_shut(), gate_clear();
     nl_link_del(IF_NET), nl_link_del(IF_WG);
 #ifndef USER_NET
     nft("table inet elo\ndelete table inet elo\ntable ip elo4\ndelete table ip elo4\n");
@@ -2884,6 +3012,7 @@ static int net_up(void)
     *run_error = 0;
 #define TRY(what, x) if ((r = (x)) < 0) { snprintf(run_error, sizeof run_error, "%s: %s", what, sys_error(r)), text_clean(run_error, sizeof run_error - 1, 0); goto bad; }
     TRY("netlink", nl_open());
+    gate_clear(); /* what a crash left */
     nl_link_del(IF_NET), nl_link_del(IF_WG);
     TRY("WireGuard", nl_link_wg(IF_WG));
     if_wg = nl_ifindex(IF_WG);
@@ -3068,7 +3197,7 @@ static char *status(void)
         ADD("\",\"photo\":\"%s", p->photo ? p->photo->hex : "");
         ADD("\",\"ip\":\"%s\",\"up\":%s,\"hint\":\"%s\",\"via\":\"%s\",\"ms\":%d,\"rx\":%llu,\"tx\":%llu,\"for\":%lld",
             ip4s(p->ip), up ? "true" : "false", hint(p),
-            !up ? "" : p->bridge ? "bridge" : p->over_tcp ? "TCP" : p->cur.v6 ? "IPv6" : !ep_public(&p->cur) ? "LAN" : "IPv4",
+            !up ? "" : p->bridge ? "bridge" : p->over_tcp ? "TCP" : p->cur.v6 ? "IPv6" : !ep_public(&p->cur) ? p->gate ? "router" : "LAN" : "IPv4",
             up ? p->ms : -1, (unsigned long long)p->rx, (unsigned long long)p->tx, up ? (long long)(now - p->up_at) / 1000 : 0LL);
         /* The public address of a friend stays here: windows end up in
          * pictures. One of the local network says nothing to others. */
@@ -3549,6 +3678,7 @@ static int64_t tick(void)
         if (net_check && now >= net_check) {
             net_check = 0;
             if (local_addrs()) refresh();
+            else home_look(); /* the router can be another one */
         }
         if (net_check) SOON(net_check);
         if (now >= next_helper) helper_start();
@@ -3556,22 +3686,22 @@ static int64_t tick(void)
         stun_tick();
         SOON(next_stun);
         if (card_dirty && ready) card_dirty = 0, make_card();
-        int trying = 0, up = 0, searching = 0;
+        int trying = 0, up = 0, searching = 0, bridged = 0;
         for (int i = 0; i < MAX_PEERS; i++) if (peers[i].used) {
             int64_t t = peer_tick(&peers[i]);
             if (peers[i].state == S_TRY) trying = 1;
-            else if (peers[i].state == S_UP) up = 1, searching |= !!peers[i].bridge;
+            else if (peers[i].state == S_UP) up = 1, bridged |= !!peers[i].bridge;
             else searching = 1;
             SOON(t);
         }
         for (int i = 0; ready && have_card && i < MAX_NETS; i++) if (nets[i].used && nets[i].state == N_JOIN) SOON(join_tick(&nets[i]));
         for (int i = 0; ready && have_card && i < MAX_NETS; i++) if (nets[i].used && nets[i].mine) SOON(ask_tick(&nets[i]));
-        if (!searching && tlisten >= 0) tcp_listen(0);
+        if (!searching && !bridged && tlisten >= 0) tcp_listen(0);
         for (int i = 0; i < MAX_TCP; i++)
             if (tcps[i].fd >= 0 && !tcps[i].up && now - tcps[i].born > 10000) tcp_close(i);
         if (trying || up) {
             if (now >= next_wg) {
-                next_wg = now + (trying ? 250 : watched() ? 3000 : 15000);
+                next_wg = now + (trying ? 250 : watched() || bridged ? 3000 : 15000);
                 nl_wg_dump(if_wg, on_wg);
                 for (int i = 0; i < MAX_PEERS; i++) if (peers[i].used && peers[i].w_ok) wg_news(&peers[i]);
             }

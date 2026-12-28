@@ -374,3 +374,55 @@ int route_to(int v6, void *gateway, uint32_t *ifindex)
     *ifindex = r.InterfaceIndex;
     return 0;
 }
+
+/* ------------------------------------------------- through the router */
+/* Windows has no rules for the packets of one program: here it is a route for
+ * that one address. So only when nobody answers there: then nothing on this PC
+ * reaches it the straight way, and nothing is taken from another program. */
+#define GATE_METRIC 4771 /* how the routes of Elo are told from others */
+static MIB_IPFORWARD_ROW2 gates[64];
+static int ngates;
+int gate_find(const struct ep *local, struct gate *g)
+{
+    MIB_UNICASTIPADDRESS_ROW a;
+    uint32_t ip = 0, by;
+    memset(g, 0, sizeof *g);
+    if (!local->v6) memcpy(&ip, local->a, 4);
+    if (!ip || route_to(0, &by, &g->card) || !by) return -1;
+    InitializeUnicastIpAddressEntry(&a);
+    a.InterfaceIndex = g->card, a.Address.si_family = AF_INET, a.Address.Ipv4.sin_addr.s_addr = ip;
+    if (GetUnicastIpAddressEntry(&a) || !a.OnLinkPrefixLength || a.OnLinkPrefixLength > 32) return memset(g, 0, sizeof *g), -1;
+    g->gw = ntohl(by), g->local = ntohl(ip), g->mask = ~0u << (32 - a.OnLinkPrefixLength);
+    return 0;
+}
+int gate_set(const struct gate *g, uint32_t ip, uint16_t port, int on)
+{
+    int at = 0;
+    (void)port;
+    while (at < ngates && gates[at].DestinationPrefix.Prefix.Ipv4.sin_addr.s_addr != htonl(ip)) at++;
+    if (!on) {
+        if (at < ngates) DeleteIpForwardEntry2(&gates[at]), gates[at] = gates[--ngates];
+        return 0;
+    }
+    if (at < ngates) return 0;
+    MIB_IPNET_ROW2 who = {.InterfaceIndex = g->card};
+    who.Address.si_family = AF_INET, who.Address.Ipv4.sin_addr.s_addr = htonl(ip);
+    if (at == 64 || (!GetIpNetEntry2(&who) && who.State != NlnsUnreachable && who.State != NlnsIncomplete)) return -1;
+    MIB_IPFORWARD_ROW2 r;
+    InitializeIpForwardEntry(&r);
+    r.InterfaceIndex = g->card, r.Metric = GATE_METRIC, r.Protocol = MIB_IPPROTO_NETMGMT;
+    r.DestinationPrefix.PrefixLength = 32, r.DestinationPrefix.Prefix.si_family = r.NextHop.si_family = AF_INET;
+    r.DestinationPrefix.Prefix.Ipv4.sin_addr.s_addr = htonl(ip), r.NextHop.Ipv4.sin_addr.s_addr = htonl(g->gw);
+    if (CreateIpForwardEntry2(&r)) return -1; /* also when the person has one there */
+    gates[ngates++] = r;
+    return 0;
+}
+void gate_clear(void)
+{
+    MIB_IPFORWARD_TABLE2 *t;
+    ngates = 0;
+    if (GetIpForwardTable2(AF_INET, &t)) return;
+    for (ULONG i = 0; i < t->NumEntries; i++)
+        if (t->Table[i].DestinationPrefix.PrefixLength == 32 && t->Table[i].Metric == GATE_METRIC && t->Table[i].Protocol == MIB_IPPROTO_NETMGMT) DeleteIpForwardEntry2(&t->Table[i]);
+    FreeMibTable(t);
+}
