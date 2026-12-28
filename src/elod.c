@@ -85,7 +85,10 @@ enum { V_RAW, V_ALT, V_TCP, V_BRIDGE, V_MEET };
 
 /* A prediction and a random guess can reach the same address as an ordinary
  * probe. The friend echoes the transaction ID even on older versions. */
-enum { K_PREDICT = K_SEEN + 1, K_GUESS, K_ROAM };
+enum { K_PREDICT = K_SEEN + 1, K_GUESS, K_ROAM, K_GATE, K_TCP, K_ANSWER };
+/* The direct ways in the order of their turns, as the window hears of the ones that were tried. */
+static const struct { int kind; const char *name; } ways[] = {{K_LAN, "lan"}, {K_GATE, "router"}, {K_V6, "ipv6"}, {K_V6IKE, "ipv6-500"},
+    {K_V4, "punch"}, {K_MAPPED, "mapped"}, {K_PREDICT, "predict"}, {K_GUESS, "ports"}, {K_TCP, "tcp"}};
 struct cand { uint8_t kind, answered; struct ep e, outside; int64_t ok, bad; };
 /* Only the window ever decodes an image file. The service and friends see
  * one fixed size of pixels, in pieces small enough for a tunnel packet. */
@@ -139,6 +142,8 @@ struct peer {
     int64_t doubt, asked; /* an address changed: until when this way has to prove itself, and the last question */
     int64_t straight;    /* when a probe came without the router, though this PC was using it */
     int64_t turn, heard; /* when the ways began to have their turns, the best first; the last probe of the friend */
+    int64_t begun;       /* since when the list says that it is trying: like since, but a way that answered and did not work does not begin it again */
+    unsigned tried;      /* 1 << kind of each direct way tried since one worked, and K_ANSWER when a port did answer */
     uint32_t gate;       /* its address in the network at home, while the packets for it go to the router */
     uint16_t seq;
     struct half *halves;
@@ -845,12 +850,22 @@ static void relay_in(struct peer *p, const uint8_t *b, int n)
 static int online(const struct peer *p) { return p->state == S_UP || (p->state == S_TRY && p->moving); }
 /* still without a direct path: every method goes on, also while a bridge works */
 static int wants_path(const struct peer *p) { return p->state == S_SEARCH || (p->state == S_UP && p->bridge); }
+/* The friend has Elo open: it knocked here, or a friend of both brought its
+ * word, and nobody else can sign that. Over a friend they ask each other every
+ * minute at first and every 10 minutes later: the word is good a little longer. */
+static int there(const struct peer *p)
+{
+    return (p->heard && now - p->heard < 90000) || (p->met && now - p->met < (now - p->since > 600000 ? 630000 : 90000));
+}
+static void anew(struct peer *p) { p->since = p->begun = now; }
+/* its word comes when the list had given up: now both are trying */
+static void turned_up(struct peer *p) { if (!there(p) && now - p->begun >= 30000) p->begun = now; }
 static void search(struct peer *p, int64_t burst)
 {
     /* without an address WireGuard does not try by itself: an attempt with no
      * path yet would make the real one wait 5 seconds */
     if (p->state != S_SEARCH) nl_wg_peer(if_wg, p->card.pub, 0, NL_NO_ADDR, 0), p->since = now;
-    if (p->state == S_UP || p->moving) dirty = 1;
+    if (p->state == S_UP || p->moving) dirty = 1, p->begun = now;
     p->moving = 0, p->next_bridge = 0, p->doubt = 0;
     p->next_meet = now + 700, p->met_n = 0;
     p->state = S_SEARCH, p->first_ok = 0, p->ms = -1, p->turn = now;
@@ -943,7 +958,7 @@ static void on_probe(const uint8_t *b, int n, const struct ep *from, int via, in
     if (b[4] == 1) {
         if (via == V_RAW && wants_path(p)) { /* the friend is just back: the best way first, also here */
             if (now - p->heard > 5000 && now - p->turn > 8000) p->turn = now, gate_tick(p);
-            p->heard = now;
+            turned_up(p), p->heard = now;
         }
         probe(p, 2, b + 12, via, arg, from);
         p->bye = 0;
@@ -966,6 +981,7 @@ static void on_probe(const uint8_t *b, int n, const struct ep *from, int via, in
         else return;
     }
     if (p->state == S_UP && !p->over_tcp && !p->bridge) return;
+    if (via != V_BRIDGE) p->tried |= 1u << K_ANSWER;
     if (via == V_RAW) {
         cand_add(p, K_SEEN, from);
         for (int i = 0; i < p->nc; i++) if (ep_eq(&p->cand[i].e, from)) {
@@ -1162,7 +1178,7 @@ static void tcp_dial(struct peer *p)
             continue;
         }
         int c = tcp_slot(fd, (int)(p - peers));
-        if (c >= 0) tcp_events(c, 1);
+        if (c >= 0) tcp_events(c, 1), p->tried |= 1u << K_TCP;
     }
 }
 static int wait_for(int fd, int what, int ms)
@@ -1408,6 +1424,7 @@ static void refresh(void)
     for (int i = 0; i < MAX_PEERS; i++) if (peers[i].used) {
         struct peer *p = &peers[i];
         int inside = p->over_tcp || p->bridge; /* its address is a socket of this PC */
+        p->tried = 0;
         if (p->state == S_UP && (inside || way_stays(p))) p->doubt = now + PROOF, p->asked = 0;
         else search(p, 120000);
     }
@@ -1847,7 +1864,7 @@ static void meet_in(struct peer *f, const uint8_t *b)
         if (p->state == S_UP && b[6] && !p->doubt) p->doubt = now + PROOF, p->asked = 0;
     }
     dbg("%s: met at %s", p->card.name, f->card.name);
-    p->met = now, p->bye = 0;
+    turned_up(p), p->met = now, p->bye = 0;
     if (!wants_path(p)) return;
     if (now - p->turn > 8000) p->turn = now;
     if (now + 20000 > p->burst) p->burst = now + 20000;
@@ -1963,7 +1980,7 @@ static int card_news(struct peer *x, const struct card *c, const struct peer *fr
     x->card = *c;
     if (!same) {
         cands_from_card(x), save_soon(), dirty = 1;
-        if (is_on && x->state != S_UP && from != x) x->since = now, x->bye = 0, search(x, 120000);
+        if (is_on && x->state != S_UP && from != x) anew(x), x->bye = 0, search(x, 120000);
     }
     for (int i = 0; i < MAX_PEERS; i++)
         if (peers[i].used && &peers[i] != x && &peers[i] != from && peers[i].state == S_UP && together(&peers[i], x)) send_card(&peers[i], x), ask_soon(&peers[i]);
@@ -2422,7 +2439,7 @@ static const char *admit(struct net *t, const struct card *c, const struct ep *f
     free(face);
     if (!p) return "clash";
     if (!card_news(p, c, 0) && is_on && p->state != S_UP) search(p, 120000);
-    p->since = now;
+    anew(p);
     if (from) cand_add(p, K_SEEN, from);
     tell_roster(t, 0);
     save_state();
@@ -2600,7 +2617,7 @@ static const char *paste(const char *text)
     net_ids(t), peers_sync();
     struct peer *p = by_pub(c.pub);
     if (!p) return t->used = 0, "clash";
-    p->since = now;
+    anew(p);
     if (!card_news(p, &c, 0) && is_on && p->state != S_UP) search(p, 120000);
     save_state();
     return 0;
@@ -2857,6 +2874,7 @@ static void wg_news(struct peer *p)
             if (!moved) p->up_at = now;
             if (!p->gate) p->straight = 0; /* it works */
             p->state = S_UP, p->hello_at = now + 2000, dirty = 1, p->bye = p->moving = 0, p->had = !!p->bridge;
+            if (!p->bridge) p->tried = 0;
             alts_close(p, -1);
             if (p->kick) p->kick = 0, nl_wg_peer(if_wg, p->card.pub, 0, p->under, KEEPALIVE);
             say("%s: connected, %s%s", p->card.name, p->bridge ? "bridge " : p->over_tcp ? "TCP " : "", p->bridge ? peers[p->bridge - 1].card.name : eps(&p->cur));
@@ -2875,7 +2893,7 @@ static void wg_news(struct peer *p)
         p->seen_up = p->rx_at;
         if (e->port && !p->over_tcp && !ep_eq(e, &p->cur)) { /* WireGuard followed the friend */
             int home = !e->v6 && e->a[0] == 127;
-            if (p->bridge && !home) say("%s: direct again, %s", p->card.name, eps(e)), tcp_close_peer(p), alts_close(p, -1), p->quiet = now + 3000, p->had = 0;
+            if (p->bridge && !home) say("%s: direct again, %s", p->card.name, eps(e)), tcp_close_peer(p), alts_close(p, -1), p->quiet = now + 3000, p->had = 0, p->tried = 0;
             else if (home && !p->bridge) p->bridge = p->seen;
             p->cur = *e, p->cur_kind = K_ROAM, dirty = 1;
             /* the friend comes through the router: the straight way back may be shut */
@@ -2907,6 +2925,7 @@ static void spray(struct peer *p)
     struct ep t = {0};
     for (int i = 0; i < p->nc; i++) if (p->cand[i].kind == K_V4) t = p->cand[i].e;
     if (!t.port) return;
+    p->tried |= 1u << K_GUESS;
     for (int i = 0; i < 2; i++) {
         uint16_t r;
         rnd(&r, 2);
@@ -2931,6 +2950,7 @@ static void many_ports(struct peer *p)
             watch_fd(fd, T_ALT, (unsigned)(p - peers), (unsigned)i);
         }
     }
+    p->tried |= 1u << K_GUESS;
     for (int i = 0; i < NALT; i++) if (p->alts[i] >= 0)
         for (int k = 0; k < n; k++) probe(p, 1, p->txid, V_ALT, p->alts[i], &to[k]);
 }
@@ -3002,10 +3022,12 @@ look:
                 continue;
             }
             ping(p, &p->cand[i].e);
+            if (p->cand[i].e.v6 ? have6 : have4) p->tried |= 1u << (p->gate && p->gate == ip_of(&p->cand[i].e) ? K_GATE : p->cand[i].kind);
             /* a NAT that counts ports up: the next ones are easy guesses */
             if (p->cand[i].kind == K_V4 && p->card.flags & F_HARD && p->card.delta && burst)
                 for (int k = 1; k <= 16; k++) {
                     struct ep e = p->cand[i].e;
+                    p->tried |= 1u << K_PREDICT;
                     e.port = (uint16_t)(e.port + p->card.delta * k);
                     if (e.port >= 1024) probe(p, 1, p->predict_id, V_RAW, 0, &e);
                 }
@@ -3232,7 +3254,7 @@ static int net_up(void)
         goto bad;
     }
 #endif
-    for (int i = 0; i < MAX_PEERS; i++) if (peers[i].used) peer_kernel(&peers[i], 1);
+    for (int i = 0; i < MAX_PEERS; i++) if (peers[i].used) peer_kernel(&peers[i], 1), anew(&peers[i]); /* the ways have their turns again */
     refresh();
     say("network up: %s, UDP port %d", ip4s(my_ip), port);
     return 0;
@@ -3243,7 +3265,7 @@ bad:
 }
 static int peer_new(const uint8_t k[32], int admitted)
 {
-    struct peer n = {.used = 1, .admitted = admitted, .relay = -1, .tc = -1, .ms = -1, .since = now}, *p;
+    struct peer n = {.used = 1, .admitted = admitted, .relay = -1, .tc = -1, .ms = -1, .since = now, .begun = now}, *p;
     uint8_t shared[32];
     static const uint8_t zero[32];
     memcpy(n.card.pub, k, 32);
@@ -3284,14 +3306,16 @@ static const char *hint(const struct peer *p)
     if (!ready) return "starting";
     if (!have4 && !have6) return "offline";
     if (p->bye) return "left";
-    if (now - p->since < 30000 || p->state == S_TRY) return "connecting";
-    int v6 = 0;
-    for (int i = 0; i < p->card.n; i++) if (p->card.c[i].kind == K_V6) v6 = 1;
-    if (!(v6 && have6)) {
-        if (udp_dead || p->card.flags & F_NOUDP) return "blocked";
-        if (hard && p->card.flags & F_HARD) return "both_hard";
-    }
-    return "waiting";
+    /* Who was not heard is offline, as far as anybody here can know. For who was,
+     * every way gets its time first: with one hard NAT a relay comes after 32 s. */
+    int64_t t = now - p->begun;
+    int heard = there(p), v6 = 0;
+    if (t < 30000 || (p->state == S_TRY && (t < 45000 || !heard))) return "connecting";
+    for (int i = 0; i < p->card.n; i++) if (p->card.c[i].kind == K_V6) v6 = have6;
+    int shut = !v6 && (udp_dead || p->card.flags & F_NOUDP);
+    if (!v6 && !shut && hard && p->card.flags & F_HARD) return "both_hard";
+    if (heard) return t < 45000 ? "connecting" : "no_way";
+    return shut ? "blocked" : "waiting";
 }
 /* Only the confirmed path belongs in Properties. In particular, cur is a
  * loopback socket for TCP and a relay, and may be a trial while moving. */
@@ -3436,6 +3460,12 @@ static char *status(void)
             if (path.remote) ADD(",\"remotePort\":%u", path.remote);
             if (path.observed) ADD(",\"observedPort\":%u", path.observed);
             if (*path.mapping) ADD(",\"mapping\":\"%s\"", path.mapping);
+        }
+        if (p->tried && (!up || p->bridge)) { /* why there is no direct way */
+            ADD(",\"tried\":[");
+            for (size_t k = 0, f = 1; k < sizeof ways / sizeof *ways; k++) if (p->tried >> ways[k].kind & 1) ADD("%s\"%s\"", f ? "" : ",", ways[k].name), f = 0;
+            ADD("]");
+            if (p->tried >> K_ANSWER & 1) ADD(",\"answered\":true");
         }
         int net6 = 0;
         for (int k = 0; k < p->card.n; k++) if (p->card.c[k].kind == K_V6) net6 = 1;
@@ -3839,7 +3869,7 @@ static void command(struct client *c, char *l)
             return;
         }
     } else if (!strcmp(l, "retry")) {
-        for (int i = 0; i < MAX_PEERS; i++) if (peers[i].used) peers[i].since = now;
+        for (int i = 0; i < MAX_PEERS; i++) if (peers[i].used) anew(&peers[i]);
         for (int i = 0; i < MAX_NETS; i++) if (nets[i].used) nets[i].since = now, nets[i].next_ask = 0;
         if (is_on && !anyone(1)) refresh();
         else if (is_on) for (int i = 0; i < MAX_PEERS; i++) if (peers[i].used && peers[i].state != S_UP) search(&peers[i], 120000);

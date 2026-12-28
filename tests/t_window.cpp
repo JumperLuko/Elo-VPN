@@ -77,11 +77,12 @@ int main(int argc, char **argv)
     ok("with the photo", until([&] { return !i->face->image.isNull() && i->face->image.pixelColor(48, 48) == Qt::red; }, 12000));
     ok("the friend knows that it arrived, and the reply goes away", until([&] { return j->how->text().contains("arrived") && !j->four->isVisible(); }));
     i->yes->click();
-    ok("friend is let in", until([&] { return i->five->isVisible() && i->in->text().contains("is in"); }));
+    ok("accepted is not connected yet", until([&] { return i->five->isVisible(); }) && i->in->text().contains("accepted") && !i->in->text().contains("is in") && !i->bridgeCode->isVisible());
     QPointer<JoinDialog> jp = j;
     ok("the dialog of the friend closes alone", until([&] { return jp.isNull() || !jp->isVisible(); }, 15000));
     auto up = [](Window &w) { return w.s->now["peers"].toArray()[0].toObject()["up"].toBool(); };
     ok("both see each other", until([&] { return up(a) && up(b); }, 15000));
+    ok("now the friend is in, and needs no bridge code", until([&] { return i->in->text().contains("is in"); }) && !i->bridgeCode->isVisible());
     ok("name kept", b.tree->topLevelItem(0)->data(0, Data).toJsonObject()["name"] == "Noite do Zé \"2\"");
     ok("delay measured", until([&] { return a.s->now["peers"].toArray()[0].toObject()["ms"].toInt(-1) >= 0; }));
     b.s->send("photo clear");
@@ -114,6 +115,35 @@ int main(int argc, char **argv)
     clear->show(), clear->remove->click(), clear->save->click();
     ok("initials return", until([&] { return a.avatar->image.isNull() && bobSees().isNull() && b.s->now["peers"].toArray()[0].toObject()["photo"].toString().isEmpty(); }));
     QString bob = a.s->now["peers"].toArray()[0].toObject()["id"].toString();
+    { // accepted, and it takes long or does not work
+        qputenv("ELO_SOCK", "/nonexistent");
+        Service quiet(nullptr); // no service speaks here: only what the test says
+        auto is = [&](const char *hint, bool up = false) {
+            QJsonObject p = a.s->now["peers"].toArray()[0].toObject();
+            p["up"] = up, p["hint"] = hint, quiet.now = a.s->now, quiet.now["peers"] = QJsonArray{p}, emit quiet.changed();
+        };
+        InviteDialog x(&quiet, &a, a.s->now["nets"].toArray()[0].toObject()["id"].toString());
+        auto offers = [&] { return x.bridgeCode->isVisible() && x.still->isVisible(); };
+        x.show(), is("connecting"), x.accepted(bob, "Bob");
+        ok("accepted: trying, and it is soon for the bridge code", x.in->text().contains("Connecting") && !offers());
+        QCoreApplication::processEvents();
+        const int small = x.height();
+        x.resize(x.width(), small + 90), is("connecting");
+        ok("the news of every 3 seconds do not change the size that the person chose", x.height() == small + 90);
+        x.slow.start(0);
+        ok("it takes long: the bridge code is offered", until(offers, 2000) && x.in->text().contains("Connecting"));
+        is("no_way");
+        ok("no connection: said, and the bridge code stays", x.in->text().contains("no connection yet") && offers());
+        is("", true);
+        ok("connected in the end: in, and the bridge code goes away", x.in->text() == "Bob is in" && !offers());
+        QCoreApplication::processEvents();
+        ok("and leaves no empty space", x.height() == small);
+        is("left");
+        ok("who was in and closed Elo is not told as never connected", x.in->text() == "Bob is in" && !offers());
+        x.accepted(bob, "Bob");
+        ok("the next one begins from the start", !x.in->text().contains("is in"));
+        qputenv("ELO_SOCK", argv[2]);
+    }
     auto *fr = new FriendDialog(a.s, &a, bob);
     fr->show();
     ok("properties: addresses, version, network", until([&] { return fr->val["ip6"]->text().startsWith("fd66:e10::") && fr->val["ver"]->text() == ELO_VERSION && fr->val["nets"]->text() == "Noite do Zé \"2\"" && fr->val["shake"]->text().endsWith("ago"); }));
@@ -126,6 +156,72 @@ int main(int argc, char **argv)
     ok("properties: relay has no direct ports", fr->val["ports"]->text() == "—" && fr->how->toolTip().contains("no direct port"));
     fr->connection({{"via", "IPv4"}}, true);
     ok("properties: older service has no guessed method", fr->val["method"]->text() == "—" && fr->how->isHidden());
+    { // without a direct way: through whom, why, and what would open one
+        const QJsonObject real = a.s->now;
+        auto shows = [&](const QJsonObject &he, const QJsonObject &me = {}) { // the state of the service, with this friend in another place
+            QJsonObject o = real, p = real["peers"].toArray()[0].toObject();
+            for (const char *k : {"method", "localPort", "remotePort", "observedPort", "mapping"}) p.remove(k);
+            for (auto k = he.begin(); k != he.end(); ++k) p[k.key()] = k.value();
+            o["v6"] = false, o["router"] = QJsonObject{{"want", true}, {"door", "silent"}};
+            for (auto k = me.begin(); k != me.end(); ++k) o[k.key()] = k.value();
+            o["peers"] = QJsonArray{p}, a.s->now = o, emit a.s->changed();
+        };
+        auto line = [&](const char *k) { QLabel *l = fr->val.value(k); return l && l->isVisible() ? l->text() : QString(); };
+        auto help = [&] { for (auto *w : fr->findChildren<QWidget *>()) if (auto *h = dynamic_cast<Hint *>(w); h && h != fr->how && h->isVisible()) return h->accessibleDescription(); return QString(); };
+        auto tip = [&] { return QTextDocumentFragment::fromHtml(a.tree->topLevelItem(0)->child(0)->toolTip(0)).toPlainText(); };
+        auto dots = [&](std::function<bool(QColor)> is) {
+            QImage g = a.tree->viewport()->grab(a.tree->visualItemRect(a.tree->topLevelItem(0)->child(0))).toImage();
+            int n = 0;
+            for (int y = 0; y < g.height(); y++) for (int x = 0; x < g.width(); x++) n += is(g.pixelColor(x, y));
+            return n;
+        };
+        // the border of a letter has a few points of any colour, the dot has about fifty
+        auto green = [&] { return dots([](QColor c) { return c.green() > 180 && c.red() < 100; }); };
+        auto yellow = [&] { return dots([](QColor c) { return c.red() > 200 && c.green() > 150 && c.blue() < 110; }); };
+        const QJsonArray ways{"ipv6", "punch", "tcp"};
+        const QJsonObject relay{{"via", "bridge"}, {"bridge", "Ana"}, {"method", "relay"}, {"tried", ways}};
+        auto down = [&](const char *hint, bool six, const char *nat = "easy") { return QJsonObject{{"up", false}, {"via", ""}, {"ms", -1}, {"hint", hint}, {"net6", six}, {"nat", nat}, {"tried", ways}}; };
+        ok("direct: a green dot, and nothing to explain", green() > 20 && yellow() < 10 && line("why").isEmpty() && help().isEmpty());
+        const int plain = fr->height();
+        shows(relay);
+        ok("relay: a yellow dot, not the green one", yellow() > 20 && green() < 10);
+        QLabel *why = fr->val["why"];
+        ok("Properties grows, and nothing of the reason is cut", fr->height() > plain && why->height() >= why->heightForWidth(why->width()));
+        ok("relay: whose Internet, and that no port answered", line("via").contains("Internet of Ana") && line("why").contains("No direct method worked") && line("why").contains("No port answered"));
+        ok("relay: the ways that were tried, and no other", help().contains("IPv6") && help().contains("hole punching") && help().contains("TCP") && !help().contains("256"));
+        QJsonObject other = relay;
+        other["answered"] = true, shows(other);
+        ok("relay: a port that answered is not denied", line("why").contains("A port answered") && !help().contains("No port"));
+        other = relay, other.remove("tried"), shows(other);
+        ok("relay: an older service says nothing about ports", !line("why").isEmpty() && !line("why").contains("ort answered") && !help().contains("ort answered"));
+        shows(down("no_way", true));
+        ok("no connection: said below the name, and why", fr->sub->text() == "Could not connect" && line("why").contains("open on the other PC") && line("why").contains("no port answered"));
+        ok("what opens a direct way comes first, the relay last", help().contains("Only your side does not have it") && help().indexOf("IPv6") >= 0 && help().indexOf("UPnP") > help().indexOf("IPv6") && help().indexOf("relay") > help().indexOf("UPnP"));
+        ok("the list explains it like Properties", !tip().isEmpty() && tip() == help());
+        shows(down("no_way", false), {{"v6", true}});
+        ok("the side without IPv6 is the friend", help().contains("Only your friend does not have it"));
+        shows(down("no_way", true), {{"v6", true}});
+        ok("nobody is told to turn on the IPv6 that is there", !help().contains("both routers") && help().contains("UPnP"));
+        shows(down("no_way", false), {{"router", QJsonObject{{"want", true}, {"door", "open"}}}});
+        ok("nor to open a port that is open", !help().contains("UPnP") && help().contains("both routers"));
+        shows(down("no_way", true), {{"v6", true}, {"router", QJsonObject{{"want", true}, {"door", "open"}}}});
+        ok("with both of them there, something blocks", help().contains("firewall"));
+        ok("two homes: nothing about the Wi-Fi of one", !help().contains("Wi-Fi"));
+        other = down("no_way", false), other["tried"] = QJsonArray{"lan", "punch"}, shows(other);
+        ok("the same house: the Wi-Fi that keeps them apart comes first", help().indexOf("Wi-Fi") >= 0 && help().indexOf("Wi-Fi") < help().indexOf("IPv6"));
+        shows(down("no_way", true), {{"udp", false}});
+        ok("UDP blocked here: that is what to solve", help().contains("Your network blocks UDP") && !help().contains("UPnP"));
+        shows(down("no_way", true, "noudp"));
+        ok("UDP blocked over there", help().contains("The network of your friend blocks UDP") && !help().contains("UPnP"));
+        shows(down("both_hard", false, "hard"));
+        ok("two hard NATs: why, and the relay last too", line("why").contains("change ports") && help().contains("public IP") && help().indexOf("IPv6") >= 0 && help().indexOf("relay") > help().indexOf("IPv6") && tip() == help());
+        for (const char *h : {"waiting", "connecting", "left"}) {
+            shows(down(h, true));
+            ok("offline or still trying: no reason is made up", line("why").isEmpty() && help().isEmpty() && tip().isEmpty());
+        }
+        a.s->now = real, emit a.s->changed();
+        ok("direct again: the green dot is back", green() > 20 && yellow() < 10 && line("why").isEmpty() && fr->height() == plain);
+    }
     fr->fill();
     fr->cp["ip6"]->click();
     ok("properties: copy", QGuiApplication::clipboard()->text() == b.s->now["ip6"].toString() && !b.s->now["ip6"].toString().isEmpty());

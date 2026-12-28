@@ -53,7 +53,7 @@ Checked in December 2026 against the pages of [Hamachi](https://vpn.net/), [Radm
 
 ### Windows 10 and 11
 
-**[Download Elo for Windows (.zip)](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.22.0/elo-vpn-0.22.0-windows.zip)** or [get the installer directly (.exe)](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.22.0/elo-vpn-0.22.0-windows-setup.exe). Both downloads contain the same installer. You can also get them from [GitLab](https://gitlab.com/kxinha/Elo-VPN/-/tree/updates/v0.22.0).
+**[Download Elo for Windows (.zip)](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.22.1/elo-vpn-0.22.1-windows.zip)** or [get the installer directly (.exe)](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.22.1/elo-vpn-0.22.1-windows-setup.exe). Both downloads contain the same installer. You can also get them from [GitLab](https://gitlab.com/kxinha/Elo-VPN/-/tree/updates/v0.22.1).
 
 | System | Version installed |
 |---|---|
@@ -61,13 +61,13 @@ Checked in December 2026 against the pages of [Hamachi](https://vpn.net/), [Radm
 | Windows 10, version 1809 or later, 64-bit | x64 |
 | Windows 11, 64-bit | x64 |
 
-1. If you downloaded the ZIP, extract it first. Open `elo-vpn-0.22.0-windows-setup.exe`.
+1. If you downloaded the ZIP, extract it first. Open `elo-vpn-0.22.1-windows-setup.exe`.
 2. Confirm the administrator prompt to install the service and virtual network adapter. The installer chooses the right version automatically.
 3. Open Elo from the Start menu or the icon next to the clock. You can use it as a regular user. Leave Windows Firewall on.
 
 The installer has no Authenticode signature, so Windows SmartScreen may warn you about an unknown publisher. Check the file against the project's [signed release checksums](#updates) before continuing.
 
-To install silently, run `elo-vpn-0.22.0-windows-setup.exe /S` as administrator. To remove Elo, open **Settings → Apps → Elo → Uninstall**. The uninstaller lets you choose whether to delete your networks, friends and keys.
+To install silently, run `elo-vpn-0.22.1-windows-setup.exe /S` as administrator. To remove Elo, open **Settings → Apps → Elo → Uninstall**. The uninstaller lets you choose whether to delete your networks, friends and keys.
 
 <p align="center"><img src="docs/images/windows.png" width="640" alt="Elo on Windows 11 with a Linux friend, a chat and the offer to watch a screen"></p>
 
@@ -79,11 +79,11 @@ We tested Windows 10 22H2 (32-bit and 64-bit) and Windows 11 x64 against Linux. 
 |---|---|
 | Install or update | `curl -fsSL https://raw.githubusercontent.com/Kxinha/Elo-VPN/main/install.sh \| sh` |
 | Download from GitLab | `curl -fsSL https://gitlab.com/kxinha/Elo-VPN/-/raw/main/install.sh \| ELO_MIRROR=gitlab sh` |
-| A certain version | `curl -fsSL https://raw.githubusercontent.com/Kxinha/Elo-VPN/main/install.sh \| ELO_VERSION=0.22.0 sh` |
+| A certain version | `curl -fsSL https://raw.githubusercontent.com/Kxinha/Elo-VPN/main/install.sh \| ELO_VERSION=0.22.1 sh` |
 | Remove, keep networks and keys | `curl -fsSL https://raw.githubusercontent.com/Kxinha/Elo-VPN/main/install.sh \| sh -s -- uninstall` |
 | Remove everything | `curl -fsSL https://raw.githubusercontent.com/Kxinha/Elo-VPN/main/install.sh \| sh -s -- uninstall --purge` |
 
-The installer picks the package of your system, checks its SHA256, checks the signature of the release when OpenSSL 3 is present, and hands the package to your package manager. The packages are also in the updates folders on [GitHub](https://github.com/Kxinha/Elo-VPN/tree/updates/v0.22.0) and [GitLab](https://gitlab.com/kxinha/Elo-VPN/-/tree/updates/v0.22.0).
+The installer picks the package of your system, checks its SHA256, checks the signature of the release when OpenSSL 3 is present, and hands the package to your package manager. The packages are also in the updates folders on [GitHub](https://github.com/Kxinha/Elo-VPN/tree/updates/v0.22.1) and [GitLab](https://gitlab.com/kxinha/Elo-VPN/-/tree/updates/v0.22.1).
 
 | Package | Tested on |
 |---|---|
@@ -100,11 +100,11 @@ On Linux Elo needs a 64 bit x86 PC, systemd, and a kernel with WireGuard and VXL
 1. Press **New network** and give it a name.
 2. Your friend presses **Join** and sends you the code that appears.
 3. You paste that code, press **Create invitation** and send the invitation back.
-4. Your friend pastes it. You see the name and the photo of who asks to get in, and press **Accept**. That is all: both PCs see each other.
+4. Your friend pastes it. You see the name and the photo of who asks to get in, and press **Accept**. The window says when your friend is really connected.
 
 The request goes straight to your PC, but many routers block calls that they do not expect. When it does not arrive in 15 seconds, Elo shows your friend a **reply code**. You paste it in the same window, and then the name and the photo appear for you to accept.
 
-**Accepted but still waiting?** If another member of the network is online and can reach both computers, use a bridge code. Update the owner and the new member to Elo 0.19.1 or later. On the owner's PC, right-click the new member in that network and choose **Copy bridge code**. Send it privately. On the new PC, right-click the pending network, choose **Follow the request**, and paste the code under **Already accepted?** after 15 seconds. Choose **Join through a friend**. The code expires in 15 minutes. If the other member goes offline, ask for a fresh code when a helper is available.
+**Accepted but still waiting?** The window offers a bridge code after 15 seconds. If another member of the network is online and can reach both computers, use a bridge code. Update the owner and the new member to Elo 0.19.1 or later. On the owner's PC, press **Copy bridge code** in that window, or right-click the new member in the network and choose it there. Send it privately. On the new PC, right-click the pending network, choose **Follow the request**, and paste the code under **Already accepted?** after 15 seconds. Choose **Join through a friend**. The code expires in 15 minutes. If the other member goes offline, ask for a fresh code when a helper is available.
 
 Each new member needs one invitation, from the owner of the network. The other members are introduced automatically, and they keep finding each other even when the owner is offline.
 
@@ -112,11 +112,26 @@ The code of your friend changes each time Elo opens. An invitation works only wh
 
 Every PC gets a fixed IPv4 address that starts with `10.66` and a fixed IPv6 address that starts with `fd66:e10::`. Use them in games and programs as you would use an address of your local network. The IPv6 address works even when neither provider has IPv6; both PCs need Elo 0.5.0 or newer. A double click on a friend opens the chat.
 
+What the list says about each friend:
+
+| In the list | What it means |
+|---|---|
+| Green dot | Connected directly, PC to PC |
+| Yellow dot | Connected through the Internet of another friend, [the relay](#help-from-a-friend) |
+| **Connecting…** | Elo is trying the [methods](#connection-methods), the best one first |
+| **Could not connect** | Your friend has Elo open, every method had its time and no port answered. Point at the line to read what helps. Elo keeps trying |
+| **Both networks block direct connections** | Both routers use a random port for every connection, and there is no IPv6 on both sides |
+| **Offline** | Nobody heard of that PC |
+
+To say **Could not connect**, Elo needs the word of the other PC: it knocked at your port, or it answered through a friend of both, which takes Elo 0.21.0 or newer on the three PCs. Without that it says **Offline**.
+
 With more than one network, a right click on its name has **Move up** and **Move down**. The order is yours: it stays on this PC and nobody else sees it.
 
 A right click on a friend copies either address, shares your screen, and has **Ping**, which measures the delay once a second, and **Properties**, with the addresses, the [connection method](#connection-methods), the ports, the speed, the traffic and the version of Elo on that PC.
 
 Select **?** beside **Method** to see how Elo connected to this friend. **Local** is the port on your PC. **Remote** is the port your PC reaches, which may be different from the one on the other PC because of NAT. For IPv4 over UDP the explanation can also show which source port your friend saw during the test. If that address and port match a mapping on your router, Elo names the protocol that opened it. Public IP addresses stay hidden. A relay has no direct ports to show.
+
+When there is no direct connection, **Reason** says why. Its **?** lists the methods that Elo tried, says whether a port answered, and tells what opens a direct path between the two of you: which side has no IPv6, or that a port has to be open in one of the routers.
 
 <p align="center">
   <img src="docs/images/window.png" width="300" alt="Elo window with two networks and the friends of each one">
@@ -355,7 +370,9 @@ A third member who is connected to both can help in two ways. They are two separ
 - **There is only one relay on the way**, and it opens nothing on your PC or in your home network.
 - **Nobody is a relay without accepting.** Versions before 0.21.0 had this on from the start, so updating turns it off, and Elo 0.21.0 does not use a friend with an older version as a relay. Since 0.21.1 it also refuses when the PC at the other end, still on an older version, tries to.
 
-**Properties** of a friend says whether the connection is direct or through whose Internet, and whether that friend accepted to be a relay. The delay is the sum of both ways. In the lab, where the PC in the middle has no limit of Internet, a relay carried 700 Mbit/s or more.
+A friend reached over a relay has a yellow dot in the list. **Properties** says through whose Internet it goes, why there is no direct connection and what would open one, and whether that friend accepted to be a relay. The delay is the sum of both ways. In the lab, where the PC in the middle has no limit of Internet, a relay carried 700 Mbit/s or more.
+
+<p align="center"><img src="docs/images/relay.png" width="330" alt="Properties of a friend over a relay: through whose Internet, and the reason, that no direct method worked and no port answered"></p>
 
 ## Invitations
 
@@ -454,7 +471,7 @@ Every update has a list of its files signed with a key that is only on the maint
 
 Elo checks GitHub and GitLab in parallel when you open the window. Either site can provide the update. Versions through 0.8.0 look for updates on the releases pages. Starting with 0.9.0, Elo checks the `updates` branch on both sites. To check manually, turn off automatic checks and use **Check now**.
 
-For manual verification, download [SHA256SUMS](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.22.0/SHA256SUMS) and [SHA256SUMS.sig](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.22.0/SHA256SUMS.sig) beside the package and run these commands on Linux.
+For manual verification, download [SHA256SUMS](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.22.1/SHA256SUMS) and [SHA256SUMS.sig](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.22.1/SHA256SUMS.sig) beside the package and run these commands on Linux.
 
 ```sh
 printf -- '-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEACCNkvNoRlGDDMkC3THKO9n6DkgBsJ7RmFPY1xqDcV5M=\n-----END PUBLIC KEY-----\n' > elo.pem
@@ -570,7 +587,7 @@ for arch in i686 x86_64; do
     "$arch-w64-mingw32-gcc" -O2 -s -static -o "build/win/$arch/wintool.exe" tests/wintool.c -lws2_32
 done
 export WINVMS=/path/to/Windows
-export WINSETUP="$PWD/dist/elo-vpn-0.22.0-windows-setup.exe"
+export WINSETUP="$PWD/dist/elo-vpn-0.22.1-windows-setup.exe"
 tests/winlab.sh win11 build easy ipv6 chat photo voice games protect inside6 back
 ```
 

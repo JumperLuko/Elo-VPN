@@ -22,6 +22,19 @@ static const char *run(int64_t ms) /* what the tray hears while that time goes b
 static void ok(const char *what, int v) { bad += !v, printf("%s online: %s  %s\n", v ? "PASS" : "FAIL", what, *said ? said : "-"); }
 static void up(int i) { peers[i].state = S_UP, friend_up(&peers[i]); }
 static void lost(int i) { peers[i].state = S_SEARCH, peers[i].seen_up = now; }
+/* The friend q says something that only it can sign: over the friend f of both, or straight to this port. */
+static void word(struct peer *q, struct peer *f)
+{
+    uint8_t b[5 + PROBE_LEN] = {'w'}, *m = b + 5;
+    struct ep e;
+    memcpy(b + 1, q->id, 4), memcpy(m, (uint8_t[5]){MAGIC >> 24, MAGIC >> 16 & 255, MAGIC >> 8 & 255, MAGIC & 255, f ? 6 : 1}, 5), memcpy(m + 8, q->id, 4);
+    crypto_blake2b_keyed(m + 40, 16, q->kp, 32, m, 40);
+    if (f) meet_in(f, b);
+    else ep_parse(&e, "192.0.2.30", 40000), on_probe(m, PROBE_LEN, &e, V_RAW, 0);
+}
+static int64_t t0;
+static void gone(struct peer *q) { q->met = q->heard = 0, q->bye = q->moving = 0, q->state = S_UP, search(q, 120000), t0 = now; } /* the connection was lost just now, and nobody heard of the friend */
+static int says(const struct peer *q, int64_t ms, const char *what) { return now = t0 + ms, !strcmp(hint(q), what); }
 int main(void)
 {
     for (int i = 0; i < MAX_CLIENTS; i++) clients[i].fd = -1;
@@ -75,5 +88,47 @@ int main(void)
     ok("IPv6 port 500", !strcmp(path.method, "ipv6-500") && path.remote == 500);
     p->state = S_TRY, p->moving = 1, path = path_info(p);
     ok("unconfirmed path has no ports", !strcmp(path.method, "checking") && !path.local && !path.remote);
+    /* What the list says while a friend is not connected: that it tries, and
+     * then how it ended. That it could not connect only when the friend was heard. */
+    struct peer *q = &peers[1], *f = &peers[2];
+    for (int i = 1; i < 3; i++) peers[i].admitted = 1, peers[i].card.flags = 0, memset(peers[i].kp, i + 9, 32);
+    p->state = S_UP, p->moving = 0, f->state = S_UP, ready = 1, hard = udp_dead = 0, *said = 0;
+    gone(q), ok("nobody heard of the friend: offline after 30 s", says(q, 29900, "connecting") && says(q, 30000, "waiting") && says(q, 3600000, "waiting"));
+    gone(q), now += 8000, word(q, f);
+    ok("a friend of both brought its word: could not connect, after 45 s", says(q, 30000, "connecting") && says(q, 44900, "connecting") && says(q, 45000, "no_way"));
+    ok("no word for 90 s: offline", says(q, 97900, "no_way") && says(q, 98000, "waiting"));
+    gone(q), now += 20000, word(q, 0);
+    ok("it knocks here, and nothing gets back to it: the same", says(q, 44900, "connecting") && says(q, 45000, "no_way"));
+    gone(q), now += 3600000, t0 = now, word(q, f);
+    ok("it opens Elo an hour later: trying again, from then on", says(q, 100, "connecting") && says(q, 44900, "connecting") && says(q, 45000, "no_way"));
+    gone(q), now += 700000, word(q, f);
+    ok("after 10 minutes they ask each other every 10: it does not change meanwhile", says(q, 1300000, "no_way") && says(q, 1330000, "waiting"));
+    hard = 1, q->card.flags = F_HARD, gone(q), now += 8000, word(q, f);
+    ok("two hard NATs have a line of their own", says(q, 29900, "connecting") && says(q, 30000, "both_hard"));
+    hard = 0, q->card.flags = F_NOUDP, gone(q);
+    ok("UDP is blocked over there, and nobody heard of it", says(q, 30000, "blocked"));
+    gone(q), now += 8000, word(q, f), ok("UDP is blocked, and TCP did not do it either", says(q, 44900, "connecting") && says(q, 45000, "no_way"));
+    q->card.flags = 0, gone(q), q->state = S_TRY;
+    ok("a way that answered has its time", says(q, 100000, "connecting"));
+    gone(q), now += 20000, word(q, 0), q->state = S_TRY, now += 12000, search(q, 60000), word(q, 0);
+    ok("it answered and did not work: the clock goes on", says(q, 44900, "connecting") && says(q, 45000, "no_way"));
+    gone(q), now += 3600000, t0 = now, q->state = S_TRY, q->moving = 1, search(q, 60000);
+    ok("lost while it changed ways: trying again", says(q, 100, "connecting") && says(q, 29900, "connecting") && says(q, 30000, "waiting"));
+    /* the longest state there can be: everybody over a relay, with long names and every way tried */
+    static struct photo face;
+    memset(face.hex, 'f', 32);
+    for (int i = 0; i < MAX_PEERS; i++) {
+        struct peer *x = &peers[i];
+        x->used = x->in6 = x->admitted = x->voice = x->chat = x->screen = x->knows = 1, x->photo = &face, x->state = S_UP, x->bridge = 1 + (i ? 0 : 1), x->tried = ~0u, x->ms = 99999, x->up_at = -(1ll << 40);
+        x->rx = x->tx = ~0ull, x->ip = 0xc0a8ffff, x->w_hs = 1, x->card.flags = F_NOUDP, x->card.n = 0;
+        memset(x->card.name, '"', NAME_MAX_LEN), x->card.name[NAME_MAX_LEN] = 0, memset(x->ver, '9', sizeof x->ver - 1);
+    }
+    const char *all = status();
+    size_t len = strlen(all);
+    int open = 0;
+    for (const char *c = all; *c; c++) open += (*c == '{') - (*c == '}');
+    printf("%zu bytes for each friend\n", len / MAX_PEERS);
+    ok("the longest state is whole", !open && !strcmp(all + len - 4, "}]}\n"));
+    ok("the ways in the order of their turns", !!strstr(all, "\"tried\":[\"lan\",\"router\",\"ipv6\",\"ipv6-500\",\"punch\",\"mapped\",\"predict\",\"ports\",\"tcp\"],\"answered\":true"));
     return bad;
 }

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.22.1
+
+- The dot of a friend is green when the connection is direct, and yellow when it goes through the Internet of another friend.
+- Properties says why a connection is not direct. The question mark beside Reason lists the methods that Elo tried, whether a port answered, and what opens a direct path.
+- New in the list: Could not connect. It appears after 45 seconds, when your friend has Elo open and no port answered between the two PCs. Before, that friend appeared as Offline. Point at the line to read what helps. Elo keeps trying.
+- Fixed: after Disconnect and Connect, friends appeared as Offline while Elo was still trying, and TCP was tried before its turn.
+- Fixed: on a network that blocks WireGuard the list said Connecting forever.
+- After you accept somebody, the invitation says that it is connecting. It says that your friend is in only when it is true, and offers the bridge code when it takes more than 15 seconds.
+
 ## 0.22.0
 
 - Right-click a friend and open Properties to see how Elo connected and which local and remote ports it uses. The details follow the connection when the path changes.

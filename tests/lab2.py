@@ -351,13 +351,13 @@ def until(f, t=20):
         if f(): return round(time.time() - t0, 1)
         time.sleep(.1)
 def both(via): return pr('b', 'Cid')['via'] == via == pr('c', 'Bob')['via']
-def far(carry=True, hard=False):
+def far(carry=True, hard=False, **homes):
     # nothing gets from Bob to Cid, or both sit behind a hard NAT: only a friend that agrees can join them
     H = {'nat': 'hard', 'pcfw': 1}
     if hard: three(B=H, C=H)
     else:
-        three()
-        for x, y in ('bc', 'cb'): nft('r' + x, f"table inet wall {{ chain f {{ type filter hook forward priority -5; ip daddr {WAN[y]} drop\n}}\n}}")
+        three(**homes)
+        for x, y in ('bc', 'cb'): nft('r' + x, f"table inet wall {{ chain f {{ type filter hook forward priority -5; ip daddr {WAN[y]} drop\n ip6 daddr {W6[y]}::/32 drop\n}}\n}}")
     if carry: elo('a', 'relay', '1')
     join('b'); join('c'); t = until(lambda: all(pr('a', n)['up'] for n in ('Bob', 'Cid')), 70); result('the owner reaches both', t is not None, f'{t}s')
     if carry: t = until(lambda: both('bridge'), 45); result('the bridge opens', t is not None, f'{t}s')
@@ -413,6 +413,7 @@ def part_bridge(hard=False):
     until(lambda: not hard or pr('b', 'Cid')['hint'] == 'both_hard', 35); result('nobody lends the Internet without a yes', not st('a')['carry'] and not pr('b', 'Cid')['up'] and (not hard or pr('b', 'Cid')['hint'] == 'both_hard'), pr('b', 'Cid')['hint'])
     elo('a', 'relay', '1'); t = until(lambda: both('bridge')); result('a friend carries', t is not None and pr('b', 'Cid')['bridge'] == 'Ana' == pr('c', 'Bob')['bridge'], f"{t}s {pr('b', 'Cid')}")
     result('no loopback ports on a relay', all(p.get('method') == 'relay' and 'localPort' not in p and 'remotePort' not in p for p in (pr('b', 'Cid'), pr('c', 'Bob'))))
+    result('the direct ways that were tried before', all(p.get('tried') == (['punch', 'tcp'] if hard else ['punch', 'ports', 'tcp']) and 'answered' not in p for p in (pr('b', 'Cid'), pr('c', 'Bob'))), str(pr('b', 'Cid').get('tried')))
     result('ping over the bridge', ping_to('b', 'c') == 2 == ping_to('c', 'b')); ip = st('c')['ip']
     result('large packets too', ns('pb', f'ping -c5 -i.1 -W2 -s1200 {ip}', ok=False).count('bytes from') == 5 == ns('pb', f'ping -c5 -i.1 -W2 -s8000 {ip}', ok=False).count('bytes from'))
     result('the one in the middle knows that it helps', st('a')['carrying'] == 2, str(st('a')['carrying']))
@@ -483,6 +484,45 @@ def part_meet_off():
     elo('a', 'meet', '0'); until(lambda: not pr('b', 'Ana')['meets']); n = [open(f'{T}/{s}.log').read().count('met at') for s in 'bc']
     for s in 'bc': elo(s, 'retry')
     time.sleep(9); result('turned off, no more', n == [open(f'{T}/{s}.log').read().count('met at') for s in 'bc'], str(n))
+def says(s, n, t, every=.2):
+    """What the list says about a friend for t seconds: [when it began, hint]"""
+    t0 = time.time(); l = []
+    while time.time() - t0 < t:
+        h = pr(s, n)['hint']
+        if not l or l[-1][1] != h: l.append((round(time.time() - t0, 1), h))
+        time.sleep(every)
+    return l
+def part_no_way():
+    # Both have Elo open, nothing opens between them and nobody lends the Internet: Elo tries everything, and only then says that it could not
+    V = {'pcfw': 1, 'v6': 1}; far(False, B=V, C=V); [elo(s, 'retry') for s in 'bc']; l = says('b', 'Cid', 50); p = pr('b', 'Cid')
+    result('trying until every way had its time, then: could not connect', [h for _, h in l] == ['connecting', 'no_way'] and 44 < l[1][0] < 47, str(l))
+    result('the ways that were tried, and no answer', p.get('tried') == ['ipv6', 'ipv6-500', 'punch', 'ports', 'tcp'] and 'answered' not in p, str((p.get('tried'), p.get('answered'))))
+    result('nothing of that for a friend who is connected', 'tried' not in pr('b', 'Ana'))
+def part_off_on():
+    # Disconnect and Connect is a new start: the list says that it is trying, and the ways have their turns again. Two people, with nobody to help
+    topo({'pcfw': 1}, {'pcfw': 1})
+    for x, y in ('ab', 'ba'): nft('r' + x, f"table inet wall {{ chain f {{ type filter hook forward priority -5; ip daddr {WAN[y]} tcp flags syn counter\n ip daddr {WAN[y]} drop\n}}\n}}")
+    start('a', name='Ana'); start('b', name='Bob'); pair(); time.sleep(32)
+    calls = lambda: int(re.search(r'packets (\d+)', ns('rb', 'nft list table inet wall')).group(1))
+    was = pr('b', 'Ana').get('tried'); elo('b', 'off'); time.sleep(1); n = calls(); elo('b', 'on'); t0 = time.time(); l, first, soon = [], None, None
+    while time.time() - t0 < 26:
+        p = pr('b', 'Ana'); h = p['hint']
+        if soon is None and time.time() - t0 > 4: soon = p.get('tried')
+        if not l or l[-1] != h: l.append(h)
+        if first is None and calls() > n: first = round(time.time() - t0, 1)
+        time.sleep(.2)
+    result('it says that it is trying', l in (['starting', 'connecting'], ['connecting']), str(l))
+    result('TCP waits for its turn again', first is not None and 9 < first < 16, f'first call {first}s')
+    result('and the ways tried are counted again', was == ['punch', 'ports', 'tcp'] and soon == ['punch'], f'{was} {soon}')
+def part_wg_blocked():
+    # The probes pass and WireGuard does not, as where an operator blocks it: a port did answer, and Elo does not deny that
+    far(False, C={'pcfw': 1, 'v6': 1})
+    for x, y in ('bc', 'cb'):
+        ns('r' + x, 'nft delete table inet wall')
+        nft('r' + x, f"table inet wall {{ chain f {{ type filter hook forward priority -5; ip daddr {WAN[y]} meta l4proto tcp drop\n ip daddr {WAN[y]} meta l4proto udp @th,64,32 {{ 0x01000000, 0x02000000, 0x03000000, 0x04000000 }} drop\n}}\n}}")
+    [elo(s, 'retry') for s in 'bc']; l = says('b', 'Cid', 60); p = pr('b', 'Cid')
+    result('a port answered, and still no connection', not p['up'] and p.get('answered') is True and p.get('tried', [None])[0] == 'punch', str((p['up'], p.get('tried'), p.get('answered'))))
+    result('and it says so in the end', l[-1][1] == 'no_way' and l[-1][0] < 47, str(l))
 def part_relay_old_end(): part_relay_old(True)
 def part_relay_old(end=False):
     # OLD=an Elo before 0.21.0 in the middle: it would carry, but its person never said yes
@@ -513,6 +553,8 @@ def part_bridge_direct():
     result('a direct path takes over', t is not None and both('IPv4') and ping_to('b', 'c') == 2, f"{t}s, {lost} pings lost"); result('without a gap', lost < 12, str(lost))
     peer = pr('b', 'Cid')
     result('direct ports replace the relay', peer.get('localPort') == st('b')['port'] and peer.get('remotePort') == st('c')['port'])
+    result('and what failed before is forgotten', 'tried' not in peer)
+    elo('c', 'quit'); until(lambda: not pr('b', 'Cid')['up'], 5); l = pr('b', 'Cid').get('tried') or []; result('also when that connection is lost', 'tcp' not in l, str(l))
 def one_home(apart=True, turns=True, C=None):
     """Ana and Bob behind the same router. apart: like the guests of a Wi-Fi or a
     virtual machine on macvtap, each one only sees the router. turns: whether the
@@ -567,6 +609,7 @@ def part_behind_no():
     for s, n in (('a', 'Ana'), ('b', 'Bob'), ('c', 'Cid')): start(s, name=n); ready(s)
     elo('c', 'relay', '1'); elo('c', 'create', 'Casa'); join('a', 'c'); join('b', 'c'); ok = lambda: pr('a', 'Bob')['bridge'] == 'Cid' == pr('b', 'Ana')['bridge']
     t = until(ok, 40); result('the friend carries', t is not None and ping_to('a', 'b') == 2, f"{t}s {pr('a', 'Bob')['via']}")
+    l = pr('a', 'Bob').get('tried'); result('both ways at home were tried', l and l[:2] == ['lan', 'router'], str(l))
     result('and the rule goes away', until(lambda: not by_router('a') and not by_router('b'), 15) is not None)
 def part_order():
     # the best way first; the next one only when it had its time

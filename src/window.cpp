@@ -40,7 +40,7 @@ static QString T(const char *en, const char *por) { return QString::fromUtf8(pt 
 // one thing that calls for attention is the light button of each screen.
 namespace look {
 static const QColor back(0x18, 0x19, 0x1c), card(0x21, 0x23, 0x27), over(0x29, 0x2b, 0x30), raised(0x2f, 0x32, 0x38), line(0x2c, 0x2e, 0x34),
-    text(0xf0, 0xf0, 0xf2), soft(0xa6, 0xa8, 0xb0), faint(0x74, 0x77, 0x80), trouble(0xe5, 0x9a, 0x9a), online(0x4a, 0xd2, 0x7d);
+    text(0xf0, 0xf0, 0xf2), soft(0xa6, 0xa8, 0xb0), faint(0x74, 0x77, 0x80), trouble(0xe5, 0x9a, 0x9a), online(0x4a, 0xd2, 0x7d), relayed(0xf5, 0xc2, 0x42);
 static const char *const sheet = R"(
 QPushButton { background: #2f3238; color: #f0f0f2; border: 1px solid transparent; border-radius: 9px; padding: 8px 16px; font-weight: 600; }
 QPushButton:hover { background: #383b42; } QPushButton:pressed { background: #292b30; } QPushButton:focus { border-color: #747780; }
@@ -391,6 +391,7 @@ static QString why(const QString &h)
     if (h == "offline") return T("You have no Internet", "Você está sem internet");
     if (h == "blocked") return T("UDP is blocked, trying TCP", "UDP bloqueado, tentando TCP");
     if (h == "both_hard") return T("Both networks block direct connections", "As duas redes barram conexão direta");
+    if (h == "no_way") return T("Could not connect", "Não deu para conectar");
     return T("Offline", "Offline");
 }
 
@@ -401,6 +402,48 @@ static QString way(const QJsonObject &p)
     return v == "bridge" ? T("Internet of ", "internet de ") + p["bridge"].toString() : v == "LAN" ? T("local network", "rede local") : v == "router" ? T("local network, through the router", "rede local, pelo roteador") : v;
 }
 static QString ask_help() { return T("The last way is a friend connected to both who lends the Internet: Settings, P2P, Use my connection as a relay.", "A última saída é um amigo conectado aos dois emprestar a internet: Configurações, P2P, Usar minha conexão como relay."); }
+
+// Why there is no direct way to this friend, in a line, and only as much as the
+// service knows. Nothing for who is offline: nobody heard of that PC.
+static QString reason(const QJsonObject &p)
+{
+    bool up = p["up"].toBool(), relay = up && p["via"] == "bridge", lost = !up && p["hint"] == "no_way";
+    if (!up && p["hint"] == "both_hard") return T("Both routers change ports for every connection and there is no IPv6 on both sides.", "Os dois roteadores trocam a porta a cada conexão e não há IPv6 dos dois lados.");
+    if (!relay && !lost) return {};
+    if (p["answered"].toBool()) return T("A port answered, but no direct connection held.", "Uma porta respondeu, mas nenhuma conexão direta se manteve.");
+    if (lost) return T("Elo is open on the other PC, but no port answered between you two.", "O Elo está aberto no outro PC, mas nenhuma porta respondeu entre vocês.");
+    return T("No direct method worked.", "Nenhum método direto funcionou.") + (p.contains("tried") ? T(" No port answered between you two.", " Nenhuma porta respondeu entre vocês.") : QString());
+}
+// What was tried, and what opens a direct way. The relay is the last line: it
+// needs a friend who lends the Internet, and hardly anybody has one.
+static QString no_direct(const QJsonObject &me, const QJsonObject &p)
+{
+    if (reason(p).isEmpty()) return {};
+    static const struct { const char *id, *en, *por; } all[] = {{"lan", "the local network", "a rede local"}, {"router", "the router at home", "o roteador de casa"}, {"ipv6", "IPv6", "IPv6"}, {"ipv6-500", "IPv6 on port 500", "IPv6 pela porta 500"},
+        {"punch", "UDP hole punching", "UDP hole punching"}, {"mapped", "the port opened by the router", "a porta aberta pelo roteador"}, {"predict", "port prediction", "previsão de porta"}, {"ports", "256 UDP ports at once", "256 portas UDP de uma vez"}, {"tcp", "TCP", "TCP"}};
+    const QJsonArray tried = p["tried"].toArray();
+    QStringList names, l;
+    for (const auto &x : tried) for (const auto &w : all) if (x.toString() == w.id) names << T(w.en, w.por);
+    if (!names.isEmpty()) {
+        QString last = names.takeLast();
+        l << T("Elo tried ", "O Elo tentou ") + (names.isEmpty() ? last : names.join(", ") + T(" and ", " e ") + last) + ". " + (p["answered"].toBool() ? T("A port answered, but the connection did not hold.", "Uma porta respondeu, mas a conexão não se manteve.") : T("No port answered.", "Nenhuma porta respondeu.")) << QString();
+    }
+    l << "<b>" + T("What opens a direct way", "O que abre um caminho direto") + "</b>";
+    bool six = me["v6"].toBool(), his = p["net6"].toBool(), open = me["router"].toObject()["door"] == "open" || tried.contains("mapped");
+    if (me.contains("udp") && !me["udp"].toBool()) l << T("• Your network blocks UDP, and nearly every direct method needs it. Allow it there, or use another network.", "• Sua rede bloqueia UDP, e quase todo método direto precisa dele. Libere nela ou use outra rede.");
+    else if (p["nat"] == "noudp") l << T("• The network of your friend blocks UDP, and nearly every direct method needs it. It has to be allowed there, or the PC has to use another network.", "• A rede do seu amigo bloqueia UDP, e quase todo método direto precisa dele. É preciso liberar nela ou usar outra rede.");
+    else {
+        // the same public address: one house, or two behind the same CGNAT
+        if (tried.contains("lan")) l << T("• If both PCs are in the same house, turn off client isolation in the Wi-Fi, or take the one on the guest network out of it.", "• Se os dois PCs estão na mesma casa, desligue o isolamento de clientes do Wi-Fi ou tire da rede de convidados o que estiver nela.");
+        if (!six || !his) l << T("• IPv6 turned on in both routers. ", "• IPv6 ligado nos dois roteadores. ") + (his ? T("Only your side does not have it.", "Só falta no seu lado.") : six ? T("Only your friend does not have it.", "Só falta no lado do seu amigo.") : T("Neither side has it.", "Nenhum dos lados tem."));
+        if (!open) l << (six && his ? T("• The port of Elo open in one of the routers", "• A porta do Elo aberta em um dos roteadores") : T("• Or the port of Elo open in one of the routers", "• Ou a porta do Elo aberta em um dos roteadores")) + T(", by UPnP or by hand. Yours is UDP %1. Behind CGNAT, ask the provider for a public IP address first.", ", por UPnP ou na mão. A sua é a UDP %1. Atrás de CGNAT, antes é preciso pedir um IP público ao provedor.").arg(me["port"].toInt());
+        if (six && his && open) l << T("• You both have IPv6 and a router already opened the port, so a firewall or the provider is blocking it on one side.", "• Vocês dois têm IPv6 e um roteador já abriu a porta, então um firewall ou o provedor está barrando em um dos lados.");
+    }
+    l << QString();
+    if (p["up"].toBool()) l << T("Elo keeps trying, and changes to a direct connection by itself.", "O Elo continua tentando e troca para a conexão direta sozinho.");
+    else l << ask_help() << QString() << T("Elo keeps trying.", "O Elo continua tentando.");
+    return "<table width='350'><tr><td>" + l.join("<br>") + "</td></tr></table>";
+}
 
 // ---------------------------------------------------------------- widgets
 #include "photo_ui.h"
@@ -723,10 +766,10 @@ public:
             if (nm.isEmpty()) nm = d["ip"].toString();
             QRectF av(r.left() + 14, r.center().y() - 15.5, 32, 32);
             draw_photo(*g, av, service->photo(d), nm, bold, up);
-            if (up) { // a green dot on the edge: here right now
+            if (up) { // a dot on the edge: here right now, green when it is direct and yellow over the Internet of a friend
                 QPointF c(av.right() - 3.5, av.bottom() - 3.5);
                 g->setPen(Qt::NoPen), g->setBrush(sel ? look::raised : hot ? look::over : look::card), g->drawEllipse(c, 6.5, 6.5);
-                g->setBrush(look::online), g->drawEllipse(c, 4.25, 4.25);
+                g->setBrush(d["via"] == "bridge" ? look::relayed : look::online), g->drawEllipse(c, 4.25, 4.25);
             }
             bool talk = talks(d);
             if (talk) draw_chat(g, QPointF(r.right() - 26, r.center().y() + .5), hot || sel ? look::text : look::soft, news(d), o.font);
@@ -735,7 +778,7 @@ public:
             int tw = QFontMetrics(o.font).horizontalAdvance(t), w = right - x - tw - (tw ? 10 : 0), h = o.fontMetrics.height(), y = r.center().y() - h + 1;
             put(QRect(right - tw, r.top(), tw + 1, r.height()), o.font, look::soft, t);
             put(QRect(x, y - 1, w, h), up ? bold : o.font, up ? look::text : look::soft, nm);
-            put(QRect(x, y + h, w, h), small, !up && hint == "both_hard" ? look::trouble : look::faint, up ? d["ip"].toString() + "  ·  " + way(d) : why(hint));
+            put(QRect(x, y + h, w, h), small, !up && (hint == "both_hard" || hint == "no_way") ? look::trouble : look::faint, up ? d["ip"].toString() + "  ·  " + way(d) : why(hint));
         } else {
             int x = r.left() + 20;
             if (k == KAsk) draw_photo(*g, QRectF(r.left() + 14, r.center().y() - 15.5, 32, 32), service->photo(d), d["name"].toString(), bold), x = r.left() + 58;
@@ -773,7 +816,8 @@ static void copy_text(const QString &s) { QGuiApplication::clipboard()->setText(
 static int fits(const QWidget *w, int h) { return qMin(h, w->screen()->availableGeometry().height() - 40); }
 static void fit_to(QWidget *w)
 {
-    for (auto *c : w->findChildren<QWidget *>()) if (c->layout()) c->layout()->invalidate();
+    // also the size that the layout above remembers of each card: something in it may have come or gone just now
+    for (auto *c : w->findChildren<QWidget *>()) if (c->layout()) c->layout()->invalidate(), c->updateGeometry();
     w->layout()->invalidate(), w->layout()->activate();
     int h = w->layout()->hasHeightForWidth() ? w->layout()->totalHeightForWidth(w->width()) : w->sizeHint().height();
     w->setMinimumHeight(h), w->resize(w->width(), h);
@@ -854,12 +898,16 @@ static void copy_bridge(Service *s, const QString &net, const QString &who, std:
     });
 }
 
+static QJsonObject friend_of(const Service *s, const QString &id);
+static constexpr int HelpAfter = 15; // seconds until a code is offered, for when nothing gets through
 // For the owner: the code of the friend goes in, the invitation that only
 // that Elo opens comes out, and then who asks to get in, with name and photo.
 class InviteDialog : public CodeDialog {
 public:
     enum Step { Code, Send, Who, Done };
-    QString id, who, acceptedPeer;
+    QString id, who, acceptedPeer, acceptedName;
+    bool entered = false; // the accepted friend connected, at least once
+    QTimer slow;          // runs while it is too soon to offer the bridge code
     QPushButton *bridgeCode = button(confirm_title());
     int step = -1;
     Card *one = new Card, *two = new Card, *three = new Card, *four = new Card, *five = new Card;
@@ -867,7 +915,8 @@ public:
     QPushButton *make = button(T("Create invitation", "Criar convite"), true), *copy, *see = button(T("Continue", "Continuar"), true),
         *yes = button(T("Accept", "Aceitar"), true), *no = button(T("Refuse", "Recusar")), *more = button(T("Invite somebody else", "Convidar outra pessoa"), true);
     Avatar *face = new Avatar(56);
-    QLabel *name = label("", look::text, 1.2, true), *wants = label("", look::soft, .95), *in = label("", look::text, 1.08, true);
+    QLabel *name = label("", look::text, 1.2, true), *wants = label("", look::soft, .95), *in = label("", look::text, 1.08, true),
+        *still = label(T("If your friend is still waiting, send a bridge code to paste in Follow the request.", "Se seu amigo ainda estiver esperando, mande um código de ponte para ele colar em Acompanhar o pedido."), look::soft, .95);
     InviteDialog(Service *sv, QWidget *p, const QString &n) : CodeDialog(sv, p, T("Invite friends", "Convidar amigos")), id(n)
     {
         head(one, T("1. Paste the code of your friend", "1. Cole o código do seu amigo"), T("Your friend presses Join in Elo and sends you the code that appears.", "Seu amigo clica em Entrar no Elo e manda para você o código que aparece."));
@@ -882,9 +931,7 @@ public:
         h->setSpacing(14), h->addWidget(face), h->addLayout(t, 1), four->in->addLayout(h), four->in->addSpacing(6);
         auto *q = new QHBoxLayout;
         q->setSpacing(8), q->addWidget(no, 1), q->addWidget(yes, 1), four->in->addLayout(q);
-        five->in->addWidget(in);
-        five->in->addWidget(label(T("If your friend is still waiting, send a bridge code to paste in Follow the request.", "Se seu amigo ainda estiver esperando, mande um código de ponte para ele colar em Acompanhar o pedido."), look::soft, .95));
-        five->in->addWidget(bridgeCode), five->in->addWidget(more);
+        for (QWidget *x : QList<QWidget *>{in, still, bridgeCode, more}) five->in->addWidget(x);
         connect(bridgeCode, &QPushButton::clicked, this, [this] {
             copy_bridge(s, id, acceptedPeer, [w = QPointer<InviteDialog>(this)](QString text, bool error) {
                 if (w && w->step == Done) w->say(text, error);
@@ -910,6 +957,7 @@ public:
         connect(yes, &QPushButton::clicked, this, [this] { answer("admit "); });
         connect(no, &QPushButton::clicked, this, [this] { answer("refuse "); });
         connect(more, &QPushButton::clicked, this, [this] { mine->clear(), go(Code); });
+        slow.setSingleShot(true), connect(&slow, &QTimer::timeout, this, &InviteDialog::fill);
         connect(s, &Service::changed, this, &InviteDialog::fill);
         connect(s, &Service::photoReady, this, &InviteDialog::fill);
         resize(400, 10), go(Code), fill();
@@ -922,10 +970,29 @@ public:
             if (!w) return;
             w->yes->setEnabled(true), w->no->setEnabled(true);
             if (!e.isEmpty()) return w->say(problem(e), true);
-            w->acceptedPeer = w->who, w->who.clear();
-            if (in_) w->in->setText(nm + T(" is in", " entrou")), w->go(Done);
+            QString peer = w->who;
+            w->who.clear();
+            if (in_) w->accepted(peer, nm);
             else w->back();
         });
+    }
+    // Accepted is not connected: between the two there may be no way at all.
+    void accepted(const QString &peer, const QString &nm)
+    {
+        acceptedPeer = peer, acceptedName = nm, entered = false;
+        slow.start(HelpAfter * 1000), settle(), go(Done);
+    }
+    void settle()
+    {
+        QJsonObject p = friend_of(s, acceptedPeer);
+        QString h = p["hint"].toString();
+        entered = entered || p["up"].toBool();
+        bool trying = p.isEmpty() || h == "connecting" || h == "starting";
+        QString text = entered ? acceptedName + T(" is in", " entrou") : T("You accepted ", "Você aceitou ") + acceptedName + (trying ? T(". Connecting…", ". Conectando…") : T(", but there is no connection yet", ", mas ainda não conectou"));
+        bool ask = !entered && !(trying && slow.isActive());
+        if (in->text() == text && still->isHidden() == !ask) return;
+        if (entered) msg->hide(); // about a code that nobody needs now
+        in->setText(text), still->setVisible(ask), bridgeCode->setVisible(ask), fit();
     }
     void back() { go(mine->text().isEmpty() ? Code : Send); }
     void go(int to)
@@ -942,6 +1009,7 @@ public:
     }
     void fill()
     {
+        if (step == Done) settle();
         QJsonObject n = net(id), a;
         for (const auto &x : n["asks"].toArray()) if (a.isEmpty() || x.toObject()["id"].toString() == who) a = x.toObject();
         if (a.isEmpty()) { // somebody else decided, or gave up
@@ -965,7 +1033,6 @@ public:
     Card *bridge = new Card;
     QLineEdit *confirmation = field(false);
     QPushButton *finish = button(T("Join through a friend", "Entrar pela ponte"), true);
-    static constexpr int Patience = 15; // seconds
     QString id;
     Card *one = new Card, *two = new Card, *three = new Card, *four = new Card;
     QLineEdit *mine = field(true), *inv = field(false), *rep = field(true);
@@ -1032,7 +1099,7 @@ public:
         QJsonObject n = net(id);
         if (n["state"] == "member") return accept();
         if (n.isEmpty()) return;
-        bool heard = n["heard"].toBool(), delayed = asked + since.elapsed() / 1000 >= Patience, late = !heard && delayed;
+        bool heard = n["heard"].toBool(), delayed = asked + since.elapsed() / 1000 >= HelpAfter, late = !heard && delayed;
         if (bridge->isHidden() == delayed) bridge->setVisible(delayed), fit();
         QString t = T("Asking to join ", "Pedindo para entrar em ") + n["name"].toString(),
                 h = heard ? T("Your request arrived. Now the owner of the network has to accept it.", "Seu pedido chegou. Agora o dono da rede precisa aceitar.")
@@ -1188,7 +1255,7 @@ class FriendDialog : public QDialog {
 public:
     Service *s;
     QString id;
-    QHash<QString, QLabel *> val;
+    QHash<QString, QLabel *> key, val;
     QHash<QString, Glyph *> cp;
     QLabel *title = label("", look::text, 1.25, true), *sub = label("", look::soft, .95);
     Avatar *avatar = new Avatar(40);
@@ -1196,13 +1263,13 @@ public:
     QElapsedTimer since;
     double rx = -1, tx = -1;
     QString speed = "—";
-    Hint *how = new Hint(T("How did we connect?", "Como nos conectamos?"), "");
+    Hint *how = new Hint(T("How did we connect?", "Como nos conectamos?"), ""), *because = new Hint(T("Why is it not direct?", "Por que não é direta?"), "");
     void row(Card *c, const QString &k, const QString &name, bool copy = false, Hint *help = nullptr)
     {
         auto *h = new QHBoxLayout;
         auto *n = label(name, look::faint, .95), *t = label("", look::text, .95);
         n->setFixedWidth(116), n->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
-        t->setTextInteractionFlags(Qt::TextSelectableByMouse), t->setMinimumHeight(22), val[k] = t;
+        t->setTextInteractionFlags(Qt::TextSelectableByMouse), t->setMinimumHeight(22), key[k] = n, val[k] = t;
         h->setSpacing(6), h->addWidget(n), h->addWidget(t, 1);
         if (help) h->addWidget(help);
         if (copy) {
@@ -1241,7 +1308,7 @@ public:
         auto *a = new Card, *b = new Card, *c = new Card;
         for (Card *x : {a, b, c}) x->in->setSpacing(3), v->addWidget(x);
         row(a, "ip", T("IPv4 address", "Endereço IPv4"), true), row(a, "ip6", T("IPv6 address", "Endereço IPv6"), true), row(a, "nets", T("Networks", "Redes"));
-        row(b, "via", T("Connection", "Conexão")), row(b, "method", T("Method", "Método"), false, how);
+        row(b, "via", T("Connection", "Conexão")), row(b, "why", T("Reason", "Motivo"), false, because), row(b, "method", T("Method", "Método"), false, how);
         row(b, "ports", T("Ports", "Portas"));
         row(b, "inet", T("Internet", "Internet")), row(b, "carry", T("Lends Internet", "Empresta internet")), row(b, "ms", T("Delay", "Atraso"));
         row(b, "speed", T("Right now", "Agora")), row(b, "total", T("Total", "Total"));
@@ -1260,11 +1327,11 @@ public:
         QString name, detail;
         auto describe = [&](const QString &method, const QString &text) { name = method, detail = text; };
         if (!up) {
-            put("via", p["hint"] == "both_hard" ? ask_help() : none);
+            put("via", none);
         } else if (m == "checking") {
             put("via", T("Checking new path…", "Verificando novo caminho…"));
         } else if (relay) {
-            put("via", T("Relay through ", "Relay por ") + p["bridge"].toString());
+            put("via", T("Relay through the Internet of ", "Relay pela internet de ") + p["bridge"].toString());
             describe(T("Encrypted relay", "Relay criptografado"),
                 T("A friend forwards WireGuard packets between the two PCs. Only the two ends can read the data. There is no direct port to this PC. Elo keeps trying to connect directly.",
                   "Um amigo encaminha os pacotes do WireGuard entre os dois PCs. Só as duas pontas conseguem ler os dados. Não há porta direta com esse PC. O Elo continua tentando conectar vocês diretamente."));
@@ -1320,6 +1387,14 @@ public:
         put("method", name.isEmpty() ? none : name), put("ports", ports);
         how->answer(detail.isEmpty() ? QString() : "<table width='350'><tr><td><b>" + name.toHtmlEscaped() + "</b><br>" + detail.toHtmlEscaped().replace("\n", "<br>") + "</td></tr></table>");
         how->setVisible(!detail.isEmpty());
+        QJsonObject o = p;
+        o["up"] = up;
+        QString text = reason(o);
+        bool same = val["why"]->text() == text && val["why"]->isHidden() == text.isEmpty();
+        put("why", text), because->answer(no_direct(s->now, o));
+        if (same) return;
+        for (QWidget *w : QList<QWidget *>{key["why"], val["why"], because}) w->setVisible(!text.isEmpty());
+        if (isVisible()) fit_to(this); // a line more, or less
     }
     void fill()
     {
@@ -2444,11 +2519,9 @@ public:
         }
         if (!m.isEmpty()) m.exec(tree->viewport()->mapToGlobal(at));
     }
-    static QString details(const QJsonObject &p)
+    static QString details(const QJsonObject &me, const QJsonObject &p)
     {
-        if (!p["up"].toBool()) return p["hint"] == "both_hard"
-            ? T("Both routers change ports for every connection and there is no IPv6 on both sides.\nTurn IPv6 on in both routers, or ask one provider for a public IP address.",
-                "Os dois roteadores trocam a porta a cada conexão e não há IPv6 dos dois lados.\nAtive o IPv6 nos dois roteadores, ou peça um IP público a um dos provedores.") + "\n" + ask_help() : QString();
+        if (!p["up"].toBool()) return no_direct(me, p);
         QLocale l;
         QString t = p["via"] == "bridge" ? T("Relay, through the Internet of ", "Relay, pela internet de ") + p["bridge"].toString() + T(", encrypted from end to end", ", criptografado de ponta a ponta") : T("Direct and encrypted from end to end", "Direto e criptografado de ponta a ponta");
         return t + "\n" + T("Received ", "Recebido ") + l.formattedDataSize(qint64(p["rx"].toDouble())) + ", " + T("sent ", "enviado ") + l.formattedDataSize(qint64(p["tx"].toDouble()));
@@ -2560,7 +2633,7 @@ public:
                     if (a["up"].toBool() != b["up"].toBool()) return a["up"].toBool();
                     return a["name"].toString().localeAwareCompare(b["name"].toString()) < 0;
                 });
-                for (const QJsonObject &p : l) line(KPeer, p)->setToolTip(0, details(p));
+                for (const QJsonObject &p : l) line(KPeer, p)->setToolTip(0, details(o, p));
                 if (l.isEmpty() && again) {
                     auto *c = line(KNote, {{"text", T("Nobody here yet", "Ninguém aqui ainda")}});
                     if (n["mine"].toBool()) buttons(c, {{T("Invite", "Convidar"), [this, id] { show_dialog(new InviteDialog(s, this, id)); }}});
