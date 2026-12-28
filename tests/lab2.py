@@ -721,6 +721,30 @@ def part_moved():
     t = time.time(); time.sleep(6)
     while time.time() - t < 220 and check_ping() != 3: time.sleep(2)
     result('new address, same codes', check_ping() == 3, f'{time.time() - t:.0f}s')
+def part_renewed():
+    # the temporary IPv6 address of a PC gives its place to a new one, as it
+    # does every day: the old one still works, and nobody notices anything
+    H = {'pcfw': 1, 'v6': 1}; a, b = up(H, H); time.sleep(3)
+    p = sp.Popen(f'exec ip netns exec pa ping -i.1 -W1 {b}', shell=True, text=True, stdout=sp.PIPE); time.sleep(1); seen = []
+    for n in (11, 12):
+        ns('pa', f'ip -6 addr add 2a00:a:1::{n}/64 dev eth0 nodad'); ns('pa', f'ip -6 addr change 2a00:a:1::{n - 1}/64 dev eth0 preferred_lft 0')
+        t = time.time()
+        while time.time() - t < 6: time.sleep(.2); seen.append(all(st(s)['peers'][0]['up'] for s in 'ab'))
+    p.send_signal(2); t = p.communicate()[0]; n = re.search(r'(\d+) packets transmitted, (\d+)', t)
+    result('a renewed address drops nobody', all(seen) and n.group(1) == n.group(2) and pr('a', 'Bob')['via'] == 'IPv6', t.split('\n')[-3])
+    result('nobody was connected again', open(f'{T}/a.log').read().count('Bob: connected') == 1 and open(f'{T}/b.log').read().count('Ana: connected') == 1)
+    # and the friend was told, over the connection that is still there
+    result('the friend knows the new one', '2a00000a000100000000000000000012' in open(f'{T}/b.state').read())
+    elo('b', 'quit'); time.sleep(.5); start('b', keep=True); r = wait_up(20); result('and finds this PC again', bool(r) and check_ping() == 3, f'{r and round(r[0], 1)}s')
+def part_shifted():
+    # the address changes and the one of before stays, but nothing comes back
+    # that way any more: this PC looks for another one after a moment
+    up(); time.sleep(3)
+    ns('ra', 'nft add chain inet r wall { type filter hook forward priority -10 \\; }'); ns('ra', 'nft add rule inet r wall ip saddr 192.168.1.10 drop')
+    ns('pa', 'ip addr add 192.168.1.33/24 dev eth0'); ns('pa', 'ip route change default via 192.168.1.1 src 192.168.1.33')
+    t = time.time()
+    while time.time() - t < 12 and st('a')['peers'][0]['up']: time.sleep(.1)
+    t = time.time() - t; result('a way that stopped is not waited for', 2 < t < 8, f'{t:.1f}s')
 def part_cost():
     a, b = up()
     avg = lambda ip: float(ns('pa', f'ping -c40 -i.05 -q {ip}').split('=')[1].split('/')[1])

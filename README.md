@@ -433,7 +433,7 @@ On Windows, `Get-FileHash` in PowerShell shows the SHA256 of the installer, to c
 - **It is not a VPN to hide on the Internet.** Your browsing keeps going out through your own provider.
 - **On Windows** there is no version for ARM processors, nor for anything older than Windows 10 version 1809.
 - **Sharing the screen** needs Windows 10 version 1903 or newer, or Wayland on Linux. On Windows 10 before version 2004, and on Linux with PulseAudio instead of PipeWire, the shared sound includes your call.
-- **After a change of address**, such as switching Wi-Fi networks, some routers can take a few minutes to let friends reconnect. Keep Elo open while it retries. You usually keep the same invitation and virtual addresses.
+- **After a change of address**, such as switching Wi-Fi networks, some routers can take a few minutes to let friends reconnect. Keep Elo open while it retries. You usually keep the same invitation and virtual addresses. On Linux, a new temporary IPv6 address, which many homes get every day, does not interrupt anything: the connection stays on the old one, which is still valid. On Windows that is only so for the friends reached over another address.
 - **If everybody in a network changes address while all are offline**, somebody has to be invited again.
 
 ## Command line
