@@ -353,6 +353,9 @@ private:
 static QString problem(const QString &e)
 {
     if (e == "code") return T("This is not a complete Elo code. Copy it again, from “elo-” to the end.", "Isso não é um código completo do Elo. Copie de novo, de “elo-” até o fim.");
+    if (e == "no_bridge") return T("No friend in this network is online and able to help yet.", "Ainda não há nenhum amigo online nessa rede que possa servir de ponte.");
+    if (e == "expired") return T("The confirmation expired. Ask for a new one.", "A confirmação venceu. Peça uma nova.");
+    if (e == "wrong_confirm") return T("This confirmation does not match a pending request on this PC.", "Esta confirmação não corresponde a um pedido pendente neste PC.");
     if (e == "own") return T("This is your own invitation. Send it to your friend.", "Este é o seu próprio convite. Mande para o amigo.");
     if (e == "own_code") return T("This is your own code. Paste the one of your friend.", "Este é o seu próprio código. Cole o do seu amigo.");
     if (e == "is_code") return T("This is the code of somebody who wants an invitation. It goes in Invite friends.", "Este é o código de quem quer um convite. Ele vai em Convidar amigos.");
@@ -835,12 +838,23 @@ public:
     }
 };
 
+static QString confirm_title() { return T("Copy bridge code", "Copiar código de ponte"); }
+static void copy_bridge(Service *s, const QString &net, const QString &who, std::function<void(QString, bool)> notify)
+{
+    s->send("confirm " + net + " " + who, [s, notify](const QString &e) {
+        if (!e.isEmpty()) return notify(problem(e), true);
+        copy_text(s->made);
+        notify(T("Code copied. Send it to the new member within 15 minutes.", "Código copiado. Envie ao novo membro em até 15 minutos."), false);
+    });
+}
+
 // For the owner: the code of the friend goes in, the invitation that only
 // that Elo opens comes out, and then who asks to get in, with name and photo.
 class InviteDialog : public CodeDialog {
 public:
     enum Step { Code, Send, Who, Done };
-    QString id, who;
+    QString id, who, acceptedPeer;
+    QPushButton *bridgeCode = button(confirm_title());
     int step = -1;
     Card *one = new Card, *two = new Card, *three = new Card, *four = new Card, *five = new Card;
     QLineEdit *code = field(false), *mine = field(true), *his = field(false);
@@ -862,7 +876,14 @@ public:
         h->setSpacing(14), h->addWidget(face), h->addLayout(t, 1), four->in->addLayout(h), four->in->addSpacing(6);
         auto *q = new QHBoxLayout;
         q->setSpacing(8), q->addWidget(no, 1), q->addWidget(yes, 1), four->in->addLayout(q);
-        five->in->addWidget(in), five->in->addSpacing(4), five->in->addWidget(more);
+        five->in->addWidget(in);
+        five->in->addWidget(label(T("If your friend is still waiting, send a bridge code to paste in Follow the request.", "Se seu amigo ainda estiver esperando, mande um código de ponte para ele colar em Acompanhar o pedido."), look::soft, .95));
+        five->in->addWidget(bridgeCode), five->in->addWidget(more);
+        connect(bridgeCode, &QPushButton::clicked, this, [this] {
+            copy_bridge(s, id, acceptedPeer, [w = QPointer<InviteDialog>(this)](QString text, bool error) {
+                if (w && w->step == Done) w->say(text, error);
+            });
+        });
         for (auto *c : {one, two, three, four, five}) v->addWidget(c);
         v->addStretch();
         connect(make, &QPushButton::clicked, this, [this] {
@@ -895,7 +916,7 @@ public:
             if (!w) return;
             w->yes->setEnabled(true), w->no->setEnabled(true);
             if (!e.isEmpty()) return w->say(problem(e), true);
-            w->who.clear();
+            w->acceptedPeer = w->who, w->who.clear();
             if (in_) w->in->setText(nm + T(" is in", " entrou")), w->go(Done);
             else w->back();
         });
@@ -906,7 +927,8 @@ public:
         if (step == to) return;
         step = to;
         if (to == Who) msg->hide(), four->in->insertWidget(1, msg);
-        else if (to != Done) explain(to == Code ? one : three, to == Code ? make : see);
+        else if (to == Done) explain(five, more);
+        else explain(to == Code ? one : three, to == Code ? make : see);
         one->setVisible(to == Code), two->setVisible(to == Send), three->setVisible(to == Send), four->setVisible(to == Who), five->setVisible(to == Done);
         fit();
         if (to == Code) code->setFocus();
@@ -934,6 +956,9 @@ public:
 // and wait. The reply code only appears when the request did not get there.
 class JoinDialog : public CodeDialog {
 public:
+    Card *bridge = new Card;
+    QLineEdit *confirmation = field(false);
+    QPushButton *finish = button(T("Join through a friend", "Entrar pela ponte"), true);
     static constexpr int Patience = 15; // seconds
     QString id;
     Card *one = new Card, *two = new Card, *three = new Card, *four = new Card;
@@ -954,7 +979,17 @@ public:
         three->in->addWidget(asking), three->in->addWidget(how);
         head(four, T("Send this reply", "Mande esta resposta"), T("The request did not get there by itself. Send this code to whoever invited you, and keep Elo open.", "O pedido não chegou sozinho. Mande este código para quem convidou você e deixe o Elo aberto."));
         copy = copier(four, rep, T("Copy reply", "Copiar resposta"));
-        for (auto *c : {one, two, three, four}) v->addWidget(c);
+        head(bridge, T("Already accepted?", "Já foi aceito?"),
+             T("If you still cannot connect, paste the bridge code from the owner here.", "Se ainda não conectou, cole aqui o código de ponte que o dono da rede enviou."));
+        confirmation->setMaxLength(CODE_MAX + 100);
+        paster(bridge, confirmation, finish);
+        connect(finish, &QPushButton::clicked, this, [this] {
+            s->send("finish " + id + " " + confirmation->text().simplified(), [w = QPointer<JoinDialog>(this)](const QString &e) {
+                if (w && !e.isEmpty()) w->say(problem(e), true);
+            });
+        });
+        bridge->hide();
+        for (auto *c : {one, two, three, four, bridge}) v->addWidget(c);
         v->addStretch(), three->hide(), four->hide();
         connect(join, &QPushButton::clicked, this, [this] {
             QSet<QString> had;
@@ -974,7 +1009,7 @@ public:
     void wait()
     {
         asked = net(id)["asked"].toInteger(), since.start(), beat.start();
-        one->hide(), two->hide(), three->show(), fit();
+        one->hide(), two->hide(), three->show(), explain(bridge, finish), fit();
     }
     void fill()
     {
@@ -991,7 +1026,8 @@ public:
         QJsonObject n = net(id);
         if (n["state"] == "member") return accept();
         if (n.isEmpty()) return;
-        bool heard = n["heard"].toBool(), late = !heard && asked + since.elapsed() / 1000 >= Patience;
+        bool heard = n["heard"].toBool(), delayed = asked + since.elapsed() / 1000 >= Patience, late = !heard && delayed;
+        if (bridge->isHidden() == delayed) bridge->setVisible(delayed), fit();
         QString t = T("Asking to join ", "Pedindo para entrar em ") + n["name"].toString(),
                 h = heard ? T("Your request arrived. Now the owner of the network has to accept it.", "Seu pedido chegou. Agora o dono da rede precisa aceitar.")
                   : late ? T("Still trying.", "Ainda tentando.") : T("Looking for the PC of the owner of the network…", "Procurando o PC do dono da rede…");
@@ -2269,6 +2305,12 @@ public:
             QJsonObject n = i->parent()->data(0, Data).toJsonObject();
             if (n["mine"].toBool()) {
                 m.addSeparator();
+                if (!d["up"].toBool() && n["state"] == "member")
+                    act(confirm_title(), [this, netId = n["id"].toString(), id] {
+                        copy_bridge(s, netId, id, [w = QPointer<Window>(this)](QString text, bool error) {
+                            if (w) w->toast->say(text, error);
+                        });
+                    });
                 act(T("Remove from the network…", "Tirar da rede…"), [=, this] {
                     sure(T("Remove member", "Tirar membro"), T("Remove ", "Tirar ") + nm + "?", T("All members stop talking to this PC, and invitations sent before stop working.", "Todos os membros param de falar com esse PC, e os convites já enviados deixam de valer."),
                          T("Remove", "Tirar"), "kick " + n["id"].toString() + " " + id);

@@ -28,6 +28,12 @@ int main(void)
     now = 100000, ready = have_card = 1; /* off: no packet leaves this PC */
     mine_photo = calloc(1, sizeof *mine_photo), memset(mine_photo->rgb, 77, PHOTO_BYTES), photo_id(mine_photo);
 
+    /* The largest confirmation must survive a round trip through the text format. */
+    uint8_t largest[BLOB_MAX], decoded[BLOB_MAX];
+    rnd(largest, sizeof largest);
+    code_write(largest, sizeof largest, x);
+    assert(code_read(decoded, x) == BLOB_MAX && !memcmp(decoded, largest, sizeof largest));
+
     who_am_i(2), guest_code(code);
     who_am_i(1), assert(!net_create("Rede")), assert(!invite_code(&nets[0], code, inv));
     owner = nets[0], memset(&nets[0], 0, sizeof *nets), peers_sync();

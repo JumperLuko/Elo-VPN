@@ -66,6 +66,10 @@ int main(int argc, char **argv)
     j->inv->setText("vem jogar!\n" + QGuiApplication::clipboard()->text() + "\n"), j->join->click();
     ok("the friend waits, with no code to send yet", until([&] { return j->three->isVisible() && !j->two->isVisible(); }) && !j->four->isVisible());
     ok("the reply only appears when it is needed", until([&] { return j->four->isVisible() && j->rep->text().startsWith("elo-"); }, 20000) && j->since.elapsed() > 12000);
+    ok("a pending invitation accepts a bridge code", j->bridge->isVisible());
+    j->confirmation->setText("elo-incomplete"), j->finish->click();
+    ok("a bad bridge code keeps the request open", until([&] { return j->msg->isVisible() && j->msg->text().contains("complete"); }));
+    j->confirmation->clear();
     j->copy->click();
     i->his->setText(QGuiApplication::clipboard()->text()), i->see->click();
     ok("the owner sees who it is", until([&] { return i->four->isVisible() && !i->three->isVisible() && i->name->text() == b.s->now["name"].toString(); }));

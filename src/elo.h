@@ -13,7 +13,7 @@
 #include <sys/socket.h>
 #endif
 
-#define ELO_VERSION "0.19.0"
+#define ELO_VERSION "0.19.1"
 #define VOICE_MAX 200 /* one 20 ms Opus packet */
 #define PHOTO_SIDE 96
 #define PHOTO_BYTES (3 * PHOTO_SIDE * PHOTO_SIDE) /* RGB, rows from top to bottom */
@@ -84,8 +84,8 @@ struct card {
     char name[NAME_MAX_LEN + 1];
 };
 #define CARD_MAX 256
-#define BLOB_MAX 330
-#define CODE_MAX 560
+#define BLOB_MAX 9200 /* signed list of 255 members and up to three contacts */
+#define CODE_MAX (16 + (BLOB_MAX + 4) * 8 / 5)
 int card_pack(const struct card *c, uint8_t out[CARD_MAX]);
 int card_unpack(struct card *c, const uint8_t *b, int n);
 void code_write(const uint8_t *b, int n, char out[CODE_MAX]);

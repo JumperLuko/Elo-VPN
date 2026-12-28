@@ -247,7 +247,8 @@ int code_read(uint8_t out[BLOB_MAX], const char *t)
         }
     }
     /* words typed after the code also look like base32: find where it ends */
-    for (; n > 36; n--) { /* the shortest code is a key */
+    /* Bound the work on long, damaged codes with trailing text. */
+    for (int tail = 0; n > 36 && tail <= 330; n--, tail++) { /* the shortest code is a key */
         crypto_blake2b(sum, 4, b, (size_t)(n - 4));
         if (!memcmp(sum, b + n - 4, 4)) return memcpy(out, b, (size_t)(n - 4)), n - 4;
     }

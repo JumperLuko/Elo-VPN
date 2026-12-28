@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.19.1
+
+- A new member can now join through a friend even when the first direct connection to the owner fails. After accepting the request, right-click the new member and choose **Copy bridge code**. The new member pastes it in **Follow the request**. Both ends need Elo 0.19.1. The friend in the middle can keep an older version with bridge support and must be reachable from both PCs.
+- A bridge code is encrypted for the accepted PC and expires in 15 minutes. It also works for requests still waiting after an update.
+- Fixed a race that could leave a removed member waiting for the last signed list when connected over a bridge.
+
 ## 0.19.0
 
 - On supported Linux systems, Settings has a new Plugins tab contributed by JumperLuko. The tab loads its catalog from GitHub or GitLab only after you accept. Each plugin downloads separately when you enable it.

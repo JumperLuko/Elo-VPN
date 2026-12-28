@@ -53,7 +53,7 @@ Checked in December 2026 against the pages of [Hamachi](https://vpn.net/), [Radm
 
 ### Windows 10 and 11
 
-**[Download Elo for Windows (.zip)](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.19.0/elo-vpn-0.19.0-windows.zip)** or [get the installer directly (.exe)](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.19.0/elo-vpn-0.19.0-windows-setup.exe). Both downloads contain the same installer. You can also get them from [GitLab](https://gitlab.com/kxinha/Elo-VPN/-/tree/updates/v0.19.0).
+**[Download Elo for Windows (.zip)](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.19.1/elo-vpn-0.19.1-windows.zip)** or [get the installer directly (.exe)](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.19.1/elo-vpn-0.19.1-windows-setup.exe). Both downloads contain the same installer. You can also get them from [GitLab](https://gitlab.com/kxinha/Elo-VPN/-/tree/updates/v0.19.1).
 
 | System | Version installed |
 |---|---|
@@ -61,13 +61,13 @@ Checked in December 2026 against the pages of [Hamachi](https://vpn.net/), [Radm
 | Windows 10, version 1809 or later, 64-bit | x64 |
 | Windows 11, 64-bit | x64 |
 
-1. If you downloaded the ZIP, extract it first. Open `elo-vpn-0.19.0-windows-setup.exe`.
+1. If you downloaded the ZIP, extract it first. Open `elo-vpn-0.19.1-windows-setup.exe`.
 2. Confirm the administrator prompt to install the service and virtual network adapter. The installer chooses the right version automatically.
 3. Open Elo from the Start menu or the icon next to the clock. You can use it as a regular user. Leave Windows Firewall on.
 
 The installer has no Authenticode signature, so Windows SmartScreen may warn you about an unknown publisher. Check the file against the project's [signed release checksums](#updates) before continuing.
 
-To install silently, run `elo-vpn-0.19.0-windows-setup.exe /S` as administrator. To remove Elo, open **Settings → Apps → Elo → Uninstall**. The uninstaller lets you choose whether to delete your networks, friends and keys.
+To install silently, run `elo-vpn-0.19.1-windows-setup.exe /S` as administrator. To remove Elo, open **Settings → Apps → Elo → Uninstall**. The uninstaller lets you choose whether to delete your networks, friends and keys.
 
 <p align="center"><img src="docs/images/windows.png" width="640" alt="Elo on Windows 11 with a Linux friend, a chat and the offer to watch a screen"></p>
 
@@ -79,11 +79,11 @@ We tested Windows 10 22H2 (32-bit and 64-bit) and Windows 11 x64 against Linux. 
 |---|---|
 | Install or update | `curl -fsSL https://raw.githubusercontent.com/Kxinha/Elo-VPN/main/install.sh \| sh` |
 | Download from GitLab | `curl -fsSL https://gitlab.com/kxinha/Elo-VPN/-/raw/main/install.sh \| ELO_MIRROR=gitlab sh` |
-| A certain version | `curl -fsSL https://raw.githubusercontent.com/Kxinha/Elo-VPN/main/install.sh \| ELO_VERSION=0.19.0 sh` |
+| A certain version | `curl -fsSL https://raw.githubusercontent.com/Kxinha/Elo-VPN/main/install.sh \| ELO_VERSION=0.19.1 sh` |
 | Remove, keep networks and keys | `curl -fsSL https://raw.githubusercontent.com/Kxinha/Elo-VPN/main/install.sh \| sh -s -- uninstall` |
 | Remove everything | `curl -fsSL https://raw.githubusercontent.com/Kxinha/Elo-VPN/main/install.sh \| sh -s -- uninstall --purge` |
 
-The installer picks the package of your system, checks its SHA256, checks the signature of the release when OpenSSL 3 is present, and hands the package to your package manager. The packages are also in the updates folders on [GitHub](https://github.com/Kxinha/Elo-VPN/tree/updates/v0.19.0) and [GitLab](https://gitlab.com/kxinha/Elo-VPN/-/tree/updates/v0.19.0).
+The installer picks the package of your system, checks its SHA256, checks the signature of the release when OpenSSL 3 is present, and hands the package to your package manager. The packages are also in the updates folders on [GitHub](https://github.com/Kxinha/Elo-VPN/tree/updates/v0.19.1) and [GitLab](https://gitlab.com/kxinha/Elo-VPN/-/tree/updates/v0.19.1).
 
 | Package | Tested on |
 |---|---|
@@ -103,6 +103,8 @@ On Linux Elo needs a 64 bit x86 PC, systemd, and a kernel with WireGuard and VXL
 4. Your friend pastes it. You see the name and the photo of who asks to get in, and press **Accept**. That is all: both PCs see each other.
 
 The request goes straight to your PC, but many routers block calls that they do not expect. When it does not arrive in 15 seconds, Elo shows your friend a **reply code**. You paste it in the same window, and then the name and the photo appear for you to accept.
+
+**Accepted but still waiting?** If another member of the network is online and can reach both computers, use a bridge code. Update the owner and the new member to Elo 0.19.1 or later. On the owner's PC, right-click the new member in that network and choose **Copy bridge code**. Send it privately. On the new PC, right-click the pending network, choose **Follow the request**, and paste the code under **Already accepted?** after 15 seconds. Choose **Join through a friend**. The code expires in 15 minutes. If the other member goes offline, ask for a fresh code when a helper is available.
 
 Each new member needs one invitation, from the owner of the network. The other members are introduced automatically, and they keep finding each other even when the owner is offline.
 
@@ -359,9 +361,14 @@ sequenceDiagram
   N-->>O: Request to get in (straight to the PC, if it gets there)
   N->>O: Otherwise the reply code, encrypted (chat)
   Note over O: Sees the name and the photo, accepts,<br>and signs the new member list
-  O-->>N: Both probe each other, and connect
   O->>M: New member list and addresses (inside the tunnels)
-  M-->>N: Connect directly
+  alt Direct connection
+    O-->>N: Signed member list over the tunnel
+  else Direct connection fails
+    O->>N: Encrypted bridge code (chat)
+    N->>M: Connect to a willing member
+    M-->>O: Carry packets between the two computers
+  end
 ```
 
 All codes are text that starts with `elo-`, with a checksum that catches copying mistakes. **None of them can be read by somebody who only finds it**, in a picture, in a chat or by asking an AI.
@@ -371,6 +378,8 @@ All codes are text that starts with `elo-`, with a checksum that catches copying
 **The invitation is encrypted for that code.** Inside are the name and public key of the network, the name, public key and addresses of the owner, and a 128 bit secret that belongs only to this invitation. Only the Elo that showed the code can open it.
 
 **The reply is encrypted** with a key made from that secret. Only the owner can read the address of the new member.
+
+**The bridge code** delivers the signed list and the addresses of up to three online helpers after acceptance. Only a PC with a pending request for that network can use its code. The helper uses the existing bridge protocol and can keep an older version with bridge support.
 
 **An invitation alone lets nobody in.** The owner always decides, by pressing **Accept**. Before that the new member has no tunnel to the PC of the owner: only the request and the photo pass, encrypted with the same key.
 
@@ -437,7 +446,7 @@ Every update has a list of its files signed with a key that is only on the maint
 
 Elo checks GitHub and GitLab in parallel when you open the window. Either site can provide the update. Versions through 0.8.0 look for updates on the releases pages. Starting with 0.9.0, Elo checks the `updates` branch on both sites. To check manually, turn off automatic checks and use **Check now**.
 
-For manual verification, download [SHA256SUMS](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.19.0/SHA256SUMS) and [SHA256SUMS.sig](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.19.0/SHA256SUMS.sig) beside the package and run these commands on Linux.
+For manual verification, download [SHA256SUMS](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.19.1/SHA256SUMS) and [SHA256SUMS.sig](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.19.1/SHA256SUMS.sig) beside the package and run these commands on Linux.
 
 ```sh
 printf -- '-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEACCNkvNoRlGDDMkC3THKO9n6DkgBsJ7RmFPY1xqDcV5M=\n-----END PUBLIC KEY-----\n' > elo.pem
@@ -450,7 +459,7 @@ On Windows, `Get-FileHash` in PowerShell shows the SHA256 of the installer, to c
 ## Limits
 
 - **Some pairs of networks cannot connect directly.** If both routers use a random port for every connection and there is no IPv6 on both sides, no direct method works. [A friend can carry the traffic](#the-bridge-of-a-friend). Turning on IPv6 in both routers, or a public IP address on one side, solves it without help.
-- **A new member needs a direct path to the owner once**, to get into the network. So the best owner is the friend with the easiest connection.
+- **A bridge needs a member with a direct path to both PCs.** If no such member is available, the new PC still needs a direct connection to the owner.
 - **Friends can find out your IP address.** The window does not show it, but a direct connection always tells it to the other PC, and the Elo of your friend finds it in the invitation. Use Elo with people you know.
 - **It is not a VPN to hide on the Internet.** Your browsing keeps going out through your own provider.
 - **On Windows** there is no version for ARM processors, nor for anything older than Windows 10 version 1809.
@@ -468,7 +477,8 @@ On Windows, `Get-FileHash` in PowerShell shows the SHA256 of the installer, to c
 | `elod on`, `elod off` | Connect, disconnect |
 | `elod create NAME` | New network |
 | `elod invite NET CODE` | Invitation for the code of a friend. The ids and your own code are in `elod status` |
-| `elod paste CODE` | Use an invitation or a reply |
+| `elod confirm NET ID` | Get a bridge code for an accepted member |
+| `elod paste CODE` | Use an invitation, reply or bridge code |
 | `elod admit NET ID`, `elod refuse NET ID` | Let in who asks, or not |
 | `elod ping NAME` | Delay to a friend, by name or address |
 | `elod say ADDRESS TEXT` | Send a message to a friend |
@@ -550,7 +560,7 @@ for arch in i686 x86_64; do
     "$arch-w64-mingw32-gcc" -O2 -s -static -o "build/win/$arch/wintool.exe" tests/wintool.c -lws2_32
 done
 export WINVMS=/path/to/Windows
-export WINSETUP="$PWD/dist/elo-vpn-0.19.0-windows-setup.exe"
+export WINSETUP="$PWD/dist/elo-vpn-0.19.1-windows-setup.exe"
 tests/winlab.sh win11 build easy ipv6 chat photo voice games protect inside6 back
 ```
 

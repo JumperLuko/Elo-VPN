@@ -362,6 +362,50 @@ def far(carry=True, hard=False):
     join('b'); join('c'); t = until(lambda: all(pr('a', n)['up'] for n in ('Bob', 'Cid')), 70); result('the owner reaches both', t is not None, f'{t}s')
     if carry: t = until(lambda: both('bridge'), 30); result('the bridge opens', t is not None, f'{t}s')
     return st('c')['ip']
+def part_bridge_join():
+    # Ana owns the network. Cid cannot reach Ana at all, even on the first day.
+    three()
+    if os.environ.get('OLD_HELPER'):
+        elo('b', 'quit'); time.sleep(.7); start('b', keep=True, elod=os.environ['OLD_HELPER']); ready('b')
+    for x, y in ('ac', 'ca'):
+        nft('r' + x, f"table inet wall {{ chain f {{ type filter hook forward priority -5; ip daddr {WAN[y]} drop\n}}\n}}")
+    join('b')
+    result('helper ready', until(lambda: pr('a', 'Bob').get('carry')) is not None)
+    n = net('a')['id']
+    elo('c', 'paste', invite('c'))
+    elo('a', 'paste', net('c')['code'])
+    cid = net('a')['asks'][0]['id']
+    def confirm(): return elo('a', 'confirm', n, cid, ok=False).strip()
+    result('no code before approval', confirm().startswith('err '))
+    elo('a', 'admit', n, cid)
+    time.sleep(2)
+    result('still waiting without a direct path', net('c')['state'] == 'joining' and not pr('a', 'Cid')['up'])
+    elo('b', 'carry', '0')
+    result('no contact shared after opting out', until(lambda: pr('a', 'Bob').get('carry') is False) is not None and confirm().startswith('err '))
+    elo('b', 'carry', '1')
+    until(lambda: pr('a', 'Bob').get('carry'))
+    code = confirm()
+    result('owner can deliver approval offline', code.startswith('elo-'))
+    if not code.startswith('elo-'): return
+    result('only the owner issues it', elo('b', 'confirm', n, cid, ok=False).startswith('err '))
+    result('private to Cid', elo('b', 'paste', code, ok=False).startswith('err ') and b'Bob' not in raw(code))
+    import hashlib, base64
+    damaged = bytearray(raw(code)[:-4])
+    damaged[-1] ^= 1
+    bad = 'elo-' + base64.b32encode(damaged + hashlib.blake2b(damaged, digest_size=4).digest()).decode().rstrip('=')
+    result('modified confirmation rejected', elo('c', 'paste', bad, ok=False).startswith('err ') and net('c')['state'] == 'joining')
+    result('incomplete code rejected', elo('c', 'paste', code[:-12], ok=False).startswith('err ') and net('c')['state'] == 'joining')
+    elo('c', 'quit'); time.sleep(.7); start('c', keep=True); ready('c')
+    result('wrong network rejected', elo('c', 'finish', 'wrong', code, ok=False).startswith('err '))
+    elo('c', 'finish', n, code)
+    result('pending request completed even after restart', net('c')['state'] == 'member' and len(net('c')['members']) == 2)
+    result('cannot reapply approval', elo('c', 'paste', code, ok=False).startswith('err '))
+    linked = until(lambda: pr('a', 'Cid')['bridge'] == 'Bob' == pr('c', 'Ana')['bridge'], 40)
+    result('first connection via Bob', linked is not None, str(linked))
+    result('bidirectional over bridge', linked is not None and ping_to('a', 'c') == ping_to('c', 'a') == 2)
+    elo('a', 'kick', n, cid)
+    result('removal propagates over helper', until(lambda: net('c')['state'] == 'out', 10) is not None)
+    result('removed member cannot restore old approval', confirm().startswith('err ') and elo('c', 'paste', code, ok=False).startswith('err '))
 def part_bridge(hard=False):
     far(False, hard); time.sleep(3)
     until(lambda: not hard or pr('b', 'Cid')['hint'] == 'both_hard', 35); result('nobody helps when all turned it off', not st('a')['carry'] and not pr('b', 'Cid')['up'] and (not hard or pr('b', 'Cid')['hint'] == 'both_hard'), pr('b', 'Cid')['hint'])

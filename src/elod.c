@@ -1845,20 +1845,25 @@ static void expel(struct net *t, int at)
     memmove(t->m[at], t->m[at + 1], (size_t)(t->n - 1 - at) * 32), t->n--;
     rnd(t->secret, 16); /* invitations sent before stop working */
     roster_sign(t);
-    if (p && p->state == S_UP) send_roster(p, t), usleep(30000);
+    if (p && p->state == S_UP) {
+        send_roster(p, t), usleep(30000);
+        /* Forward the last list before the bridge learns to drop this peer. */
+        if (p->bridge) relay_pump(p);
+    }
     tell_roster(t, 0);
     peers_sync(), save_state();
 }
 
 /* ---- codes ---- */
-/* Three codes, and none of them can be read by who only finds it:
+/* Four codes, and none of them can be read by who only finds it:
  *   C_CODE    of the new member: a public key that lives until Elo closes
  *   C_INVITE  of the owner: the network and where this PC is, sealed to that key
  *   C_REPLY   of the new member, when the request does not arrive by itself
+ *   C_CONFIRM after acceptance: the signed list and available bridges for the guest
  * C_OPEN and C_OLD are the invitation and the reply of before 0.13.0. The
  * first could be read by anybody. It still works to join somebody that did
  * not update; nobody gets into a network of this PC with it. */
-enum { C_OPEN = 2, C_OLD, C_CODE, C_INVITE, C_REPLY };
+enum { C_OPEN = 2, C_OLD, C_CODE, C_INVITE, C_REPLY, C_CONFIRM };
 /* The secret of one invitation comes from the code it was made for, the secret
  * of the network and the private key of the network. The owner keeps nothing
  * for each guest, and an invitation of before does not lead to it. */
@@ -1948,6 +1953,89 @@ static void reply_code(const struct net *t, char out[CODE_MAX])
 {
     uint8_t b[1 + SEAL_MAX] = {t->tagged ? C_REPLY : C_OLD};
     code_write(b, 1 + seal(t, b + 1), out);
+}
+
+/* When the owner and the guest cannot reach each other, the first signed
+ * list cannot travel inside their tunnel. Deliver it to the accepted PC by
+ * the same copy/paste route as the reply. No change to the bridge protocol.
+ * Header: type, random nonce (24), tag (16). Inside: timestamp, list length,
+ * signed list and up to three length-prefixed cards of willing bridges. */
+#define CONFIRM_HEAD 41
+#define CONTACTS 3
+_Static_assert(CONFIRM_HEAD + 6 + ROSTER_MAX + CONTACTS * (2 + CARD_MAX) <= BLOB_MAX, "confirmation fits");
+static void confirm_key(uint8_t k[32], const struct net *t, const struct peer *other)
+{
+    uint8_t context[16 + 32 + 32] = "elo confirm 1";
+    memcpy(context + 16, t->npub, 32), memcpy(context + 48, t->owner, 32);
+    crypto_blake2b_keyed(k, 32, other->kp, 32, context, sizeof context);
+}
+static const char *confirm_code(const struct net *t, const struct peer *guest, char out[CODE_MAX])
+{
+    if (!t->mine || t->state != N_MEMBER || !t->rn || !guest || member(t, guest->card.pub) <= 0) return "unknown";
+    uint8_t b[BLOB_MAX] = {C_CONFIRM}, plain[BLOB_MAX], k[32];
+    put32(plain, (uint32_t)(wall() / 1000));
+    plain[4] = (uint8_t)(t->rn >> 8), plain[5] = (uint8_t)t->rn;
+    memcpy(plain + 6, t->ros, (size_t)t->rn);
+    int n = 6 + t->rn, count = 0;
+    for (int i = 1; i < t->n && count < CONTACTS; i++) {
+        struct peer *p = by_pub(t->m[i]);
+        if (!p || p == guest || !beside_me(p) || !p->carry || !p->card.n) continue;
+        int len = card_pack(&p->card, plain + n + 2);
+        plain[n] = (uint8_t)(len >> 8), plain[n + 1] = (uint8_t)len;
+        n += 2 + len, count++;
+        send_card(p, guest), ask_soon(p);
+    }
+    if (!count) return "no_bridge";
+    rnd(b + 1, 24), confirm_key(k, t, guest);
+    crypto_aead_lock(b + CONFIRM_HEAD, b + 25, k, b + 1, b, 1, plain, (size_t)n);
+    crypto_wipe(k, sizeof k);
+    code_write(b, CONFIRM_HEAD + n, out);
+    return 0;
+}
+static const char *confirm_join(const uint8_t *b, int len, struct net *only)
+{
+    int n = len - CONFIRM_HEAD;
+    if (n <= 6) return "code";
+    uint8_t plain[BLOB_MAX], k[32];
+    for (int i = 0; i < MAX_NETS; i++) {
+        struct net *t = &nets[i];
+        if ((only && t != only) || !t->used || t->state != N_JOIN || t->mine) continue;
+        struct peer *owner = by_pub(t->owner);
+        if (!owner) continue;
+        confirm_key(k, t, owner);
+        int bad = crypto_aead_unlock(plain, b + 25, k, b + 1, b, 1, b + CONFIRM_HEAD, (size_t)n);
+        crypto_wipe(k, sizeof k);
+        if (bad) continue;
+        int64_t age = wall() / 1000 - get32(plain);
+        if (age < -300 || age > 900) return "expired";
+        int rn = (plain[4] << 8) | plain[5], at = 6 + rn, count = 0;
+        if (at >= n) return "code";
+        /* Validate everything before changing the pending request. */
+        struct net list = {0};
+        memcpy(list.npub, t->npub, 32);
+        if (roster_read(&list, plain + 6, rn) || list.ver <= t->ver ||
+            memcmp(list.owner, t->owner, 32) || member(&list, pub) <= 0) return "code";
+        struct card contacts[CONTACTS];
+        while (at < n) {
+            if (n - at < 2 || count == CONTACTS) return "code";
+            int size = (plain[at] << 8) | plain[at + 1];
+            at += 2;
+            struct card *c = &contacts[count++];
+            if (size > n - at || size > CARD_MAX || card_unpack(c, plain + at, size) ||
+                !c->n || member(&list, c->pub) <= 0 || !memcmp(c->pub, pub, 32)) return "code";
+            at += size;
+        }
+        on_roster(owner, plain + 6, rn);
+        if (t->state != N_MEMBER) return "code";
+        for (int j = 0; j < count; j++) {
+            struct peer *p = by_pub(contacts[j].pub);
+            if (p) card_news(p, &contacts[j], owner);
+        }
+        owner->bye = 0, owner->next_bridge = 0;
+        save_state();
+        return 0;
+    }
+    return "wrong_confirm";
 }
 
 /* ---- before the yes ---- */
@@ -2198,6 +2286,8 @@ static const char *paste(const char *text)
     struct card c;
     int n = code_read(b, text), tagged = 0;
     if (n < 2) return "code";
+    if (b[0] == C_CONFIRM) return confirm_join(b, n, 0);
+    if (n > 330) return "code";
     if (b[0] == C_CODE) return "is_code";
     if (b[0] == C_REPLY || b[0] == C_OLD) {
         int mine = 0;
@@ -3249,6 +3339,12 @@ static void command(struct client *c, char *l)
         err = net_create(arg);
     } else if (!strcmp(l, "paste")) {
         err = paste(arg);
+    } else if (!strcmp(l, "finish")) {
+        struct net *t = net_by_id(arg);
+        char *text = strchr(arg, ' ');
+        uint8_t b[BLOB_MAX];
+        int n = text ? code_read(b, text + 1) : -1;
+        err = t && n > 0 && b[0] == C_CONFIRM ? confirm_join(b, n, t) : "code";
     } else if (!strcmp(l, "pause")) { /* NET 1, or NET 0 to go on */
         struct net *t = net_by_id(arg);
         char *on = strchr(arg, ' ');
@@ -3265,7 +3361,7 @@ static void command(struct client *c, char *l)
         char *on = strchr(arg, ' ');
         if (!t || !on || (on[1] != '0' && on[1] != '1')) err = "unknown";
         else t->mute = on[1] == '1', save_state();
-    } else if (!strcmp(l, "leave") || !strcmp(l, "invite") || !strcmp(l, "reinvite") || !strcmp(l, "rename") || !strcmp(l, "kick") ||
+    } else if (!strcmp(l, "leave") || !strcmp(l, "confirm") || !strcmp(l, "invite") || !strcmp(l, "reinvite") || !strcmp(l, "rename") || !strcmp(l, "kick") ||
                !strcmp(l, "admit") || !strcmp(l, "refuse")) {
         struct net *t = net_by_id(arg);
         char *rest = strchr(arg, ' ');
@@ -3274,10 +3370,15 @@ static void command(struct client *c, char *l)
         else if (*l == 'l') net_leave(t);
         else if (!t->mine) err = "not_owner";
         else if (t->state == N_PAUSED && (!strcmp(l, "invite") || !strcmp(l, "admit"))) err = "paused";
-        else if (!strcmp(l, "invite")) {
+        else if (!strcmp(l, "invite") || !strcmp(l, "confirm")) {
             char code[CODE_MAX + 1];
-            err = invite_code(t, rest, code);
-            if (!err) { /* the answer is the invitation */
+            if (*l == 'i') err = invite_code(t, rest, code);
+            else {
+                struct peer *guest = 0;
+                for (int i = 1; i < t->n; i++) if (id_is(t->m[i], rest)) guest = by_pub(t->m[i]);
+                err = confirm_code(t, guest, code);
+            }
+            if (!err) { /* return the code */
                 client_send(c, strcat(code, "\n"));
                 return;
             }
@@ -3382,7 +3483,12 @@ static void command(struct client *c, char *l)
     if (err) snprintf(out, sizeof out, "err %s\n", err);
     client_send(c, err ? out : "ok\n");
 }
-/* Only a local photo upload may exceed the normal command limit. */
+/* Only local photos and signed membership lists need long lines. */
+static int line_too_long(const char *line, size_t len)
+{
+    if (len < 4095 || !strncmp(line, "photo set ", 10)) return 0;
+    return len > CODE_MAX + 256 || (strncmp(line, "paste ", 6) && strncmp(line, "finish ", 7));
+}
 #define CLIENT_BUF (2 * PHOTO_BYTES + 16)
 static void on_client(struct client *c)
 {
@@ -3396,7 +3502,7 @@ static void on_client(struct client *c)
     char *e;
     while (c->fd >= 0 && (e = strchr(c->in, '\n'))) {
         size_t k = (size_t)(e - c->in);
-        if (k >= 4095 && strncmp(c->in, "photo set ", 10)) return client_close(c);
+        if (line_too_long(c->in, k)) return client_close(c);
         static char line[CLIENT_BUF];
         memcpy(line, c->in, k), line[k] = 0;
         c->len -= (int)k + 1;
@@ -3404,7 +3510,7 @@ static void on_client(struct client *c)
         command(c, line);
         if (c->fd < 0) return;
     }
-    if (c->len >= CLIENT_BUF - 1 || (c->len >= 4095 && strncmp(c->in, "photo set ", 10))) client_close(c); /* one line that never ends */
+    if (c->len >= CLIENT_BUF - 1 || line_too_long(c->in, (size_t)c->len)) client_close(c); /* one line that never ends */
 }
 #ifdef _WIN32
 static void on_connect(void)
@@ -3613,7 +3719,7 @@ static int client_main(int argc, char **argv)
     int bad = 0, first = 1, len = 0, follow = !strcmp(argv[0], "watch") || !strcmp(argv[0], "tray");
     for (int i = 0; i < argc; i++) {
         size_t n = strlen(b);
-        snprintf(b + n, 4094 - n, "%s%s", i ? " " : "", argv[i]);
+        snprintf(b + n, CODE_MAX + 256 - n, "%s%s", i ? " " : "", argv[i]);
     }
     for (char *c = b; *c; c++) if (*c == '\n') *c = ' ';
     if (srv_open(sock_path)) return 1;
@@ -3657,7 +3763,7 @@ int main(int argc, char **argv)
         else {
             fprintf(stderr, "usage: elod [--stay] [-v]           run the service\n"
                             "       elod status | on | off | name TEXT | open 0|1 | lan 0|1 | create NAME | paste CODE\n"
-                            "            leave NET | pause NET 0|1 | mute NET 0|1 | rename NET NAME | invite NET CODE | reinvite NET | kick NET ID | admit NET ID | refuse NET ID\n"
+                            "            leave NET | pause NET 0|1 | mute NET 0|1 | rename NET NAME | invite NET CODE | confirm NET ID | reinvite NET | kick NET ID | admit NET ID | refuse NET ID\n"
                             "            allow 25565 | allow tcp/80,8000-8010 | deny udp/7777 | carry 1 | router 0|1 | retry | watch | quit\n"
                             "            ping NAME, or an address or id | say WHO TEXT\n"
                             "            verify SHA256SUMS SHA256SUMS.sig\n");
