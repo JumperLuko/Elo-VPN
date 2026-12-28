@@ -114,7 +114,7 @@ enum { LEASE = 3600 };
 static uint8_t nonce[12];
 
 /* life 0 closes it. want: the port outside, 0 when any will do. */
-static int pcp(int v6, int proto, int want, uint32_t life, struct ep *e)
+static int pcp(int v6, int want, uint32_t life, struct ep *e)
 {
     uint8_t q[60] = {2, 1}, a[1100];
     int s = socket(v6 ? AF_INET6 : AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0), n = -1;
@@ -123,7 +123,7 @@ static int pcp(int v6, int proto, int want, uint32_t life, struct ep *e)
     if (v6) memcpy(q + 8, &lan6_a.sin6_addr, 16);
     else q[18] = q[19] = 0xff, memcpy(q + 20, &lan_a, 4);
     memcpy(q + 24, nonce, 12);
-    q[36] = (uint8_t)proto;
+    q[36] = IPPROTO_UDP;
     put16(q + 40, port), put16(q + 42, (uint16_t)want);
     if (!v6) q[54] = q[55] = 0xff;
     if (v6) {
@@ -142,8 +142,8 @@ static int pcp(int v6, int proto, int want, uint32_t life, struct ep *e)
     memcpy(e->a, a + 56, 4);
     return OPENED;
 }
-/* which: 1 UDP, 2 TCP. life 0 closes it. */
-static int natpmp(int which, int want, uint32_t life, struct ep *e)
+/* life 0 closes it. */
+static int natpmp(int want, uint32_t life, struct ep *e)
 {
     uint8_t q[12] = {0}, a[64];
     struct sockaddr_in g = {.sin_family = AF_INET, .sin_port = htons(5351), .sin_addr = gw};
@@ -154,9 +154,9 @@ static int natpmp(int which, int want, uint32_t life, struct ep *e)
         if (n >= 12 && !a[2] && !a[3]) {
             *e = (struct ep){0};
             memcpy(e->a, a + 8, 4);
-            q[1] = (uint8_t)which;
+            q[1] = 1;
             put16(q + 4, port), put16(q + 6, (uint16_t)want), put32(q + 8, life);
-            if (ask(s, q, 12, a, sizeof a) >= 16 && a[1] == 128 + which && !a[2] && !a[3]) e->port = (uint16_t)(a[10] << 8 | a[11]), r = OPENED;
+            if (ask(s, q, 12, a, sizeof a) >= 16 && a[1] == 129 && !a[2] && !a[3]) e->port = (uint16_t)(a[10] << 8 | a[11]), r = OPENED;
         }
     }
     close(s);
@@ -294,20 +294,20 @@ no:
     close(s);
     return -1;
 }
-static int upnp_add(const char *proto, int ext, int lease)
+static int upnp_add(int ext, int lease)
 {
     char a[900];
     snprintf(a, sizeof a, "<NewRemoteHost></NewRemoteHost><NewExternalPort>%d</NewExternalPort>"
-             "<NewProtocol>%s</NewProtocol><NewInternalPort>%d</NewInternalPort>"
+             "<NewProtocol>UDP</NewProtocol><NewInternalPort>%d</NewInternalPort>"
              "<NewInternalClient>%s</NewInternalClient><NewEnabled>1</NewEnabled>"
              "<NewPortMappingDescription>Elo</NewPortMappingDescription>"
-             "<NewLeaseDuration>%d</NewLeaseDuration>", ext, proto, port, lan, lease);
+             "<NewLeaseDuration>%d</NewLeaseDuration>", ext, port, lan, lease);
     return soap(wan_url, wan_type, "AddPortMapping", a);
 }
-static void upnp_del(const char *proto, int ext)
+static void upnp_del(int ext)
 {
     char a[300], who[64];
-    snprintf(a, sizeof a, "<NewRemoteHost></NewRemoteHost><NewExternalPort>%d</NewExternalPort><NewProtocol>%s</NewProtocol>", ext, proto);
+    snprintf(a, sizeof a, "<NewRemoteHost></NewRemoteHost><NewExternalPort>%d</NewExternalPort><NewProtocol>UDP</NewProtocol>", ext);
     /* it may be of another PC by now */
     if (soap(wan_url, wan_type, "GetSpecificPortMappingEntry", a) == 200 && !tag(page, "NewInternalClient", who, sizeof who) && !strcmp(who, lan))
         soap(wan_url, wan_type, "DeletePortMapping", a);
@@ -324,9 +324,8 @@ static int upnp(int need4, int need6)
         int lease = LEASE;
         for (int t = 0, ext = port; t < 5 && !ep_parse(&e, ip, 1); t++) {
             char err[16] = "";
-            if (upnp_add("UDP", ext, lease) == 200) {
+            if (upnp_add(ext, lease) == 200) {
                 say("map UPnP %s %d\n", ip, ext), r = OPENED;
-                upnp_add("TCP", ext, lease);
                 break;
             }
             tag(page, "errorCode", err, sizeof err);
@@ -347,12 +346,12 @@ static int upnp(int need4, int need6)
 static void shut(const char *how, int ext, const char *pin, int id, int ok4, int ok6)
 {
     struct ep e;
-    if (ok4 && !strcmp(how, "PCP")) pcp(0, IPPROTO_UDP, 0, 0, &e), pcp(0, IPPROTO_TCP, 0, 0, &e);
-    if (ok4 && !strcmp(how, "NAT-PMP")) natpmp(1, 0, 0, &e), natpmp(2, 0, 0, &e);
-    if (ok6 && !strcmp(pin, "PCP")) pcp(1, IPPROTO_UDP, 0, 0, &e);
+    if (ok4 && !strcmp(how, "PCP")) pcp(0, 0, 0, &e);
+    if (ok4 && !strcmp(how, "NAT-PMP")) natpmp(0, 0, &e);
+    if (ok6 && !strcmp(pin, "PCP")) pcp(1, 0, 0, &e);
     int u4 = ok4 && !strcmp(how, "UPnP"), u6 = ok6 && !strcmp(pin, "UPnP");
     if ((!u4 && !u6) || upnp_find() < 0) return;
-    if (u4 && *wan_url) upnp_del("UDP", ext), upnp_del("TCP", ext);
+    if (u4 && *wan_url) upnp_del(ext);
     if (u6 && *pin_url) {
         char a[60];
         snprintf(a, sizeof a, "<UniqueID>%d</UniqueID>", id);
@@ -428,17 +427,12 @@ void helper_run(int fd, uint16_t p, const char *stun, const char *job)
         shut(how, ext, pin, id, ok4, ok6);
         return;
     }
-    if (ok6 && pcp(1, IPPROTO_UDP, port, LEASE, &e) == OPENED) say("pin PCP 0\n"), ok6 = 0;
+    if (ok6 && pcp(1, port, LEASE, &e) == OPENED) say("pin PCP 0\n"), ok6 = 0;
     if (ok4) {
-        /* TCP too, at the same number: for a friend whose network blocks UDP */
-        int r = pcp(0, IPPROTO_UDP, port, LEASE, &e), was = r;
-        if (r == OPENED) {
-            say("map PCP %s %d\n", ep_ip(&e), e.port);
-            pcp(0, IPPROTO_TCP, e.port, LEASE, &e);
-        } else if ((r = natpmp(1, port, LEASE, &e)) == OPENED) {
-            say("map NAT-PMP %s %d\n", ep_ip(&e), e.port);
-            natpmp(2, e.port, LEASE, &e);
-        }
+        /* only UDP: WireGuard gives strangers no answer, a TCP port would */
+        int r = pcp(0, port, LEASE, &e), was = r;
+        if (r == OPENED) say("map PCP %s %d\n", ep_ip(&e), e.port);
+        else if ((r = natpmp(port, LEASE, &e)) == OPENED) say("map NAT-PMP %s %d\n", ep_ip(&e), e.port);
         if (r == REFUSED) was = r;
         if (r != OPENED) r = upnp(1, ok6), ok6 = 0;
         if (r == REFUSED) was = r;

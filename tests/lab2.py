@@ -852,15 +852,18 @@ def part_router():
     topo({'pcfw': 1}, {'pcfw': 1}); door = lambda s: st(s)['router']['door']
     ns('ra', 'ip addr add 5.5.5.5/32 dev lo', ok=False); p = bg('ra', f'python3 {HERE}/fake_router.py natpmp 5.5.5.5', 'nat.log'); time.sleep(.3)
     start('a'); ready('a'); t = until(lambda: st('a')['map'], 6); n = st('a')['port']; result('NAT-PMP', st('a')['map'] == 'NAT-PMP' and door('a') == 'open', st('a')['map'])
-    result('UDP and TCP, the same port', until(lambda: opened('nat.log') == f'tcp/{n} udp/{n}', 3) is not None, opened('nat.log'))
+    result('only UDP, no port that answers strangers', until(lambda: opened('nat.log') == f'udp/{n}', 3) is not None, opened('nat.log'))
     elo('a', 'router', '0'); t = until(lambda: opened('nat.log') == '', 5); result('turned off, it closes', t is not None and door('a') == 'off' and not st('a')['map'], f'{t}s')
     elo('a', 'quit'); time.sleep(.6); start('a', keep=True); ready('a'); time.sleep(4); result('and stays off after a restart', door('a') == 'off' and opened('nat.log') == '')
-    elo('a', 'router', '1'); t = until(lambda: door('a') == 'open' and opened('nat.log') == f'tcp/{n} udp/{n}', 6); result('on again', t is not None, f'{t}s')
+    elo('a', 'router', '1'); t = until(lambda: door('a') == 'open' and opened('nat.log') == f'udp/{n}', 6); result('on again', t is not None, f'{t}s')
     elo('a', 'off'); t = until(lambda: opened('nat.log') == '', 5); result('disconnected, it closes', t is not None, f'{t}s')
     elo('a', 'on'); until(lambda: opened('nat.log'), 8); t0 = time.time(); elo('a', 'quit'); until(lambda: opened('nat.log') == '', 5); result('and with the program', opened('nat.log') == '', f'{time.time() - t0:.1f}s')
+    time.sleep(.6); start('a', keep=True); ready('a'); until(lambda: opened('nat.log'), 8)
+    ns('ra', 'tc qdisc add dev lan root netem delay 400ms'); elo('a', 'off'); elo('a', 'quit'); procs[-1].wait(8); left = opened('nat.log') # systemd ends the helper with the service
+    result('a slow router too, also right after it disconnected', left == '', left); ns('ra', 'tc qdisc del dev lan root')
     bg('rb', f'python3 {HERE}/fake_router.py upnp 6.6.6.6', 'upnp.log'); time.sleep(.3)
     start('b'); ready('b'); until(lambda: st('b')['map'], 10); j = st('b'); n = j['port'] + 1; result('UPnP', j['map'] == 'UPnP' and door('b') == 'open', j['map'] + ' ' + open(f'{T}/upnp.log').read()[-200:])
-    until(lambda: opened('upnp.log') == f'tcp/{n} udp/{n}', 3); result('the next port, because that one was taken', opened('upnp.log') == f'tcp/{n} udp/{n}', opened('upnp.log'))
+    until(lambda: opened('upnp.log') == f'udp/{n}', 3); result('the next port, because that one was taken', opened('upnp.log') == f'udp/{n}', opened('upnp.log'))
     t0 = time.time(); elo('b', 'quit'); t = until(lambda: opened('upnp.log') == '', 5); result('a lease without an end does not stay behind', t is not None, f'{time.time() - t0:.1f}s')
 def part_router_no():
     # the person hears why there is no open port
@@ -871,18 +874,11 @@ def part_router_no():
         start('a', keep=True); ready('a'); t = until(lambda: door('a') == 'refused', 14); result(kind + ' says no', t is not None and not st('a')['map'], f"{t}s {door('a')}"); elo('a', 'quit'); time.sleep(.4); p.kill(); p.wait()
     bg('rb', f'python3 {HERE}/fake_router.py natpmp 100.64.3.4', 'in.log'); time.sleep(.3)
     start('b'); ready('b'); t = until(lambda: door('b') == 'inside', 8); result('open, but behind another router', t is not None, f"{t}s {door('b')}")
-def part_router_tcp():
-    # Bob's network has no UDP, and neither router keeps the port: only the open one leads in
-    topo({'nat': 'hard'}, {'pcfw': 1, 'nat': 'hard', 'noudp': 1})
-    bg('ra', f'python3 {HERE}/fake_router.py natpmp {WAN["a"]}', 'nat.log'); time.sleep(.3)
-    start('a', name='Ana'); start('b', name='Bob'); ready('a'); until(lambda: opened('nat.log'), 6); n = st('a')['port']
-    ns('ra', f'nft add rule inet r dn iifname wan ip daddr {WAN["a"]} meta l4proto {{ tcp, udp }} th dport {n} dnat ip to 192.168.1.10')
-    pair(); r = wait_up(45); result('TCP by the open port', bool(r) and ping_to('a', 'b') == 2 and st('b')['peers'][0]['via'].startswith('TCP'), f"{r} {st('b')['peers'][0]['via']} {st('b')['peers'][0]['hint']}")
 def part_pcp():
     topo({'pcfw': 1, 'v6': 1}, {'pcfw': 1}); r = f'python3 {HERE}/fake_router.py pcp 5.5.5.5'
     bg('ra', r, 'pcp.log'); time.sleep(.3)
     start('a'); ready('a'); time.sleep(3); j = st('a'); result('PCP', j['map'] == 'PCP' and j['pin'], f"{j['map']} pin={j['pin']}")
-    n = j['port']; result('for UDP, TCP and IPv6', opened('pcp.log') == f'tcp/{n} udp/{n} v6/{n}', opened('pcp.log'))
+    n = j['port']; result('for UDP, IPv4 and IPv6', opened('pcp.log') == f'udp/{n} v6/{n}', opened('pcp.log'))
     procs[-1].kill(); time.sleep(.5); start('a', keep=True); ready('a'); time.sleep(3); result('after a crash the router knows it again', st('a')['map'] == 'PCP', st('a')['router']['door'])
     elo('a', 'quit'); until(lambda: opened('pcp.log') == '', 4); result('all closed at the end', opened('pcp.log') == '', opened('pcp.log'))
 try: globals()['part_' + part]()

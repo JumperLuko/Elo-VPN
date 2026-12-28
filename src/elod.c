@@ -1012,8 +1012,9 @@ static void tcp_dial(struct peer *p)
         struct ep e = p->card.c[i].e;
         int k = p->card.c[i].kind;
         if (k == K_LAN && !same_home(p)) continue;
+        if (k == K_MAPPED) continue; /* the router opens it for UDP only: strangers get no answer there */
         if (k == K_V4 && p->card.tcp) e.port = p->card.tcp, to[n++] = e;
-        if (k != K_V4 && k != K_MAPPED) e.port = p->card.port; /* the router opens the same number for TCP */
+        if (k != K_V4) e.port = p->card.port;
         if (!n || !ep_eq(&to[n - 1], &e)) to[n++] = e;
     }
     for (int i = 0; i < n; i++) {
@@ -2777,7 +2778,6 @@ static void net_down(void)
     int *f[] = {&ctl, &raw4, &raw6, &tstun};
     for (int i = 0; i < 4; i++) if (*f[i] >= 0) close(*f[i]), *f[i] = -1;
     door_shut();
-    if (quitting && helper_closing) helper_wait(3000), helper_stop();
     nl_link_del(IF_NET), nl_link_del(IF_WG);
 #ifndef USER_NET
     nft("table inet elo\ndelete table inet elo\ntable ip elo4\ndelete table ip elo4\n");
@@ -3768,6 +3768,7 @@ int main(int argc, char **argv)
     }
     say("closing");
     if (is_on) net_down();
+    if (helper_closing) helper_wait(3000), helper_stop(); /* also when it was disconnected just before */
     if (save_at) save_state();
     crypto_wipe(key, 32), crypto_wipe(once, 32);
     return 0;
