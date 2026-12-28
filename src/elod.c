@@ -1911,13 +1911,23 @@ static void on_roster(struct peer *p, const uint8_t *b, int n)
     if (!t || t->state == N_OUT) return;
     uint32_t v = (uint32_t)b[33] << 24 | (uint32_t)b[34] << 16 | (uint32_t)b[35] << 8 | b[36];
     if (v < t->ver) send_roster(p, t); /* the friend missed something */
-    if (v <= t->ver || roster_read(t, b, n)) return;
+    if (v <= t->ver) return;
+    uint8_t was[MAX_MEMBERS][32];
+    int had = t->n;
+    memcpy(was, t->m, (size_t)had * 32);
+    if (roster_read(t, b, n)) return;
     if (member(t, pub) < 0) {
         t->state = N_OUT, t->n = 0;
         say("%s: this PC is no longer a member", t->name);
     } else if (t->state != N_PAUSED) { /* paused: a friend of another network brought the new list, for later */
         if (t->state == N_JOIN) say("%s: joined", t->name);
         t->state = N_MEMBER;
+        /* Who was removed hears it from here too: the owner may only have reached
+         * it over this PC, which is about to forget it. */
+        for (int i = 0; i < had; i++) {
+            struct peer *x = member(t, was[i]) < 0 ? by_pub(was[i]) : 0;
+            if (x && x != p && x->state == S_UP) send_roster(x, t), let_out(x);
+        }
         tell_roster(t, p), ask_soon(p);
     }
     peers_sync(), save_soon();

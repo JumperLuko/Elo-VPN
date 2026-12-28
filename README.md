@@ -53,7 +53,7 @@ Checked in December 2026 against the pages of [Hamachi](https://vpn.net/), [Radm
 
 ### Windows 10 and 11
 
-**[Download Elo for Windows (.zip)](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.19.1/elo-vpn-0.19.1-windows.zip)** or [get the installer directly (.exe)](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.19.1/elo-vpn-0.19.1-windows-setup.exe). Both downloads contain the same installer. You can also get them from [GitLab](https://gitlab.com/kxinha/Elo-VPN/-/tree/updates/v0.19.1).
+**[Download Elo for Windows (.zip)](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.20.0/elo-vpn-0.20.0-windows.zip)** or [get the installer directly (.exe)](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.20.0/elo-vpn-0.20.0-windows-setup.exe). Both downloads contain the same installer. You can also get them from [GitLab](https://gitlab.com/kxinha/Elo-VPN/-/tree/updates/v0.20.0).
 
 | System | Version installed |
 |---|---|
@@ -61,13 +61,13 @@ Checked in December 2026 against the pages of [Hamachi](https://vpn.net/), [Radm
 | Windows 10, version 1809 or later, 64-bit | x64 |
 | Windows 11, 64-bit | x64 |
 
-1. If you downloaded the ZIP, extract it first. Open `elo-vpn-0.19.1-windows-setup.exe`.
+1. If you downloaded the ZIP, extract it first. Open `elo-vpn-0.20.0-windows-setup.exe`.
 2. Confirm the administrator prompt to install the service and virtual network adapter. The installer chooses the right version automatically.
 3. Open Elo from the Start menu or the icon next to the clock. You can use it as a regular user. Leave Windows Firewall on.
 
 The installer has no Authenticode signature, so Windows SmartScreen may warn you about an unknown publisher. Check the file against the project's [signed release checksums](#updates) before continuing.
 
-To install silently, run `elo-vpn-0.19.1-windows-setup.exe /S` as administrator. To remove Elo, open **Settings → Apps → Elo → Uninstall**. The uninstaller lets you choose whether to delete your networks, friends and keys.
+To install silently, run `elo-vpn-0.20.0-windows-setup.exe /S` as administrator. To remove Elo, open **Settings → Apps → Elo → Uninstall**. The uninstaller lets you choose whether to delete your networks, friends and keys.
 
 <p align="center"><img src="docs/images/windows.png" width="640" alt="Elo on Windows 11 with a Linux friend, a chat and the offer to watch a screen"></p>
 
@@ -79,11 +79,11 @@ We tested Windows 10 22H2 (32-bit and 64-bit) and Windows 11 x64 against Linux. 
 |---|---|
 | Install or update | `curl -fsSL https://raw.githubusercontent.com/Kxinha/Elo-VPN/main/install.sh \| sh` |
 | Download from GitLab | `curl -fsSL https://gitlab.com/kxinha/Elo-VPN/-/raw/main/install.sh \| ELO_MIRROR=gitlab sh` |
-| A certain version | `curl -fsSL https://raw.githubusercontent.com/Kxinha/Elo-VPN/main/install.sh \| ELO_VERSION=0.19.1 sh` |
+| A certain version | `curl -fsSL https://raw.githubusercontent.com/Kxinha/Elo-VPN/main/install.sh \| ELO_VERSION=0.20.0 sh` |
 | Remove, keep networks and keys | `curl -fsSL https://raw.githubusercontent.com/Kxinha/Elo-VPN/main/install.sh \| sh -s -- uninstall` |
 | Remove everything | `curl -fsSL https://raw.githubusercontent.com/Kxinha/Elo-VPN/main/install.sh \| sh -s -- uninstall --purge` |
 
-The installer picks the package of your system, checks its SHA256, checks the signature of the release when OpenSSL 3 is present, and hands the package to your package manager. The packages are also in the updates folders on [GitHub](https://github.com/Kxinha/Elo-VPN/tree/updates/v0.19.1) and [GitLab](https://gitlab.com/kxinha/Elo-VPN/-/tree/updates/v0.19.1).
+The installer picks the package of your system, checks its SHA256, checks the signature of the release when OpenSSL 3 is present, and hands the package to your package manager. The packages are also in the updates folders on [GitHub](https://github.com/Kxinha/Elo-VPN/tree/updates/v0.20.0) and [GitLab](https://gitlab.com/kxinha/Elo-VPN/-/tree/updates/v0.20.0).
 
 | Package | Tested on |
 |---|---|
@@ -319,20 +319,23 @@ In a local test with Windows 10 x64 in a virtual machine and a Linux peer, the t
 
 Most homes sit behind a router, and many behind a second one at the provider (CGNAT). Those let traffic out, but refuse what comes in uninvited. The way around it is to have both sides call at the same time: each router sees an outgoing call and lets the answer in.
 
-`elod` tries the methods below by itself, several at the same time, and keeps the best path that answers.
+`elod` tries the methods below by itself, the best one first. When nobody answers in 1 to 2 seconds, the next one joins in, and the ones before keep trying. The first that answers becomes the path.
 
 | # | Method | When it helps |
 |---|---|---|
 | 1 | Local network | Both PCs are in the same house |
-| 2 | Direct IPv6 | Both have IPv6. There is no address translation to get around |
-| 3 | IPv6 through UDP port 500 | Routers that block IPv6 calls but let IKE through |
-| 4 | Port opened by the router (PCP, NAT-PMP, UPnP) | The router accepts requests to open a port |
-| 5 | UDP hole punching, IPv4 | The usual case, also behind CGNAT |
-| 6 | Port prediction | A router that changes ports in a regular order |
-| 7 | 256 ports against guesses | One of the two routers uses a random port for every connection |
-| 8 | TCP hole punching | UDP is blocked in one of the networks |
+| 2 | Local network, through the router | Both PCs are in the same house and cannot see each other: a Wi-Fi that isolates its devices, or a virtual machine on macvtap and its host |
+| 3 | Direct IPv6 | Both have IPv6. There is no address translation to get around |
+| 4 | IPv6 through UDP port 500 | Routers that block IPv6 calls but let IKE through |
+| 5 | Port opened by the router (PCP, NAT-PMP, UPnP) | The router accepts requests to open a port |
+| 6 | UDP hole punching, IPv4 | The usual case, also behind CGNAT |
+| 7 | Port prediction | A router that changes ports in a regular order |
+| 8 | 256 ports against guesses | One of the two routers uses a random port for every connection |
+| 9 | TCP hole punching | UDP is blocked in one of the networks |
 
 The probes leave from the very port that WireGuard uses, so the opening they make in the router is the one that the traffic needs. In the lab a usual connection takes less than a second, TCP takes 1 to 4 seconds, and the many ports method about 15 to 30 seconds.
+
+**Through the router (2)** needs Elo 0.20.0 on both PCs, IPv4, and a router that hands the packets back. Some guest networks refuse that on purpose, and then the next method gets its turn. On Linux only the packets of Elo take that way, and on Windows it is a route to that one address, made only when it does not answer directly. Both disappear when they are no longer needed.
 
 There is no method that uses a server of somebody else. When both networks refuse all of these, a friend can help.
 
@@ -446,7 +449,7 @@ Every update has a list of its files signed with a key that is only on the maint
 
 Elo checks GitHub and GitLab in parallel when you open the window. Either site can provide the update. Versions through 0.8.0 look for updates on the releases pages. Starting with 0.9.0, Elo checks the `updates` branch on both sites. To check manually, turn off automatic checks and use **Check now**.
 
-For manual verification, download [SHA256SUMS](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.19.1/SHA256SUMS) and [SHA256SUMS.sig](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.19.1/SHA256SUMS.sig) beside the package and run these commands on Linux.
+For manual verification, download [SHA256SUMS](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.20.0/SHA256SUMS) and [SHA256SUMS.sig](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.20.0/SHA256SUMS.sig) beside the package and run these commands on Linux.
 
 ```sh
 printf -- '-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEACCNkvNoRlGDDMkC3THKO9n6DkgBsJ7RmFPY1xqDcV5M=\n-----END PUBLIC KEY-----\n' > elo.pem
@@ -560,7 +563,7 @@ for arch in i686 x86_64; do
     "$arch-w64-mingw32-gcc" -O2 -s -static -o "build/win/$arch/wintool.exe" tests/wintool.c -lws2_32
 done
 export WINVMS=/path/to/Windows
-export WINSETUP="$PWD/dist/elo-vpn-0.19.1-windows-setup.exe"
+export WINSETUP="$PWD/dist/elo-vpn-0.20.0-windows-setup.exe"
 tests/winlab.sh win11 build easy ipv6 chat photo voice games protect inside6 back
 ```
 

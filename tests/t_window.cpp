@@ -191,6 +191,7 @@ int main(int argc, char **argv)
         st->tabs->setCurrentIndex(Settings::General);
         ok("the port in the router is wanted from the start", st->door->isChecked());
         st->door->click();
+        ok("a friend reached through the router", way(QJsonObject{{"via", "router"}}).contains("router") && way(QJsonObject{{"via", "LAN"}}) == "local network");
         ok("and can be turned off", until([&] { return a.s->now["router"].toObject()["door"] == "off" && !st->door->isChecked(); }));
         st->door->click();
         ok("and on again", until([&] { return a.s->now["router"].toObject()["want"].toBool() && st->door->isChecked(); }));

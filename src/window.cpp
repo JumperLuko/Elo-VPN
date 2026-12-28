@@ -398,7 +398,7 @@ static QString why(const QString &h)
 static QString way(const QJsonObject &p)
 {
     QString v = p["via"].toString();
-    return v == "bridge" ? T("through ", "por ") + p["bridge"].toString() : v == "LAN" ? T("local network", "rede local") : v;
+    return v == "bridge" ? T("through ", "por ") + p["bridge"].toString() : v == "LAN" ? T("local network", "rede local") : v == "router" ? T("local network, through the router", "rede local, pelo roteador") : v;
 }
 static QString ask_help() { return T("A friend connected to both can join them, with Help friends connect on in Settings, Network.", "Um amigo conectado aos dois pode fazer a ponte, com Ajudar amigos a se conectar ligado em Configurações, Rede."); }
 
@@ -1267,7 +1267,7 @@ public:
         // the public address of a friend is not shown: windows end up in pictures
         put("via", !up ? none : via == "bridge" ? T("Through ", "Por meio de ") + p["bridge"].toString() : T("Direct, PC to PC", "Direta, de PC a PC"));
         put("path", !up ? p["hint"] == "both_hard" ? ask_help() : none : via == "bridge" ? T("Your friend carries it and cannot read it. Elo keeps looking for a direct path.", "Esse amigo leva os dados e não consegue ler. O Elo continua procurando um caminho direto.")
-            : via == "LAN" ? T("Same local network", "Mesma rede local") : via == "TCP" ? T("Internet, over TCP", "Internet, por TCP") : T("Internet, over ", "Internet, por ") + via);
+            : via == "LAN" ? T("Same local network", "Mesma rede local") : via == "router" ? T("Same local network, through the router. The two PCs cannot see each other directly.", "Mesma rede local, pelo roteador. Os dois PCs não se enxergam direto.") : via == "TCP" ? T("Internet, over TCP", "Internet, por TCP") : T("Internet, over ", "Internet, por ") + via);
         put("carry", !p["carry"].isBool() ? !up ? none : T("needs Elo 0.11.1 there", "precisa do Elo 0.11.1 lá") : p["carry"].toBool() ? T("Yes, carries for others", "Sim, leva dados de outros") : T("No", "Não"));
         put("inet", nat.isEmpty() ? none : QStringList{p["net6"].toBool() ? T("IPv4 and IPv6", "IPv4 e IPv6") : T("no IPv6", "sem IPv6"),
             nat == "noudp" ? T("UDP blocked", "UDP bloqueado") : nat == "hard" ? T("hard NAT", "NAT difícil") : T("easy NAT", "NAT fácil")}.join("  ·  "));

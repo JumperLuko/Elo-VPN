@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.20.0
+
+- New way to connect: two PCs in the same house that cannot see each other now meet through the router. This is the case of a virtual machine on macvtap and its host, and of a Wi-Fi that isolates its devices. It needs no friend and no bridge code. Both PCs need Elo 0.20.0, and some routers may refuse it.
+- Elo tries the ways to connect in order, the best one first: local network, local network through the router, IPv6, IPv4, TCP, and the bridge of a friend at the end. The next one joins in when the ones before do not answer.
+- When the friend in the middle of a bridge freezes, Elo notices it in about 20 seconds and looks for another way. It took more than a minute.
+- Fixed: a member removed while connected over a bridge sometimes did not hear about it on a busy PC.
+
 ## 0.19.1
 
 - A new member can now join through a friend even when the first direct connection to the owner fails. After accepting the request, right-click the new member and choose **Copy bridge code**. The new member pastes it in **Follow the request**. Both ends need Elo 0.19.1. The friend in the middle can keep an older version with bridge support and must be reachable from both PCs.
