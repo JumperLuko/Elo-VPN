@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.17.0
+
+- Turn off one network on this PC with a right click, and keep the others. You stay a member, and need no new invitation to turn it on again. The friends you only have there see you offline.
+- Leave one network without notices: right click it and choose Turn off notices. Its messages, files, calls, shared screens and friends who come online stay silent, and the window still counts what you did not read.
+- Right click a network to move it up or down in the list. The order stays on this PC.
+- A new address of your PC, as many homes get each day with IPv6, no longer interrupts the friends who are connected. On Windows that is so for the friends reached over another address, such as IPv4.
+- JumperLuko wrote these changes. Thank you!
+
 ## 0.16.1
 
 - Windows: when the antivirus stops a new version, Elo says so, and not that the download did not finish. Your Elo goes on working as it was.
