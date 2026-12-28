@@ -148,7 +148,7 @@ int main(int argc, char **argv)
         auto names = [](Pick *p) { QStringList l; for (auto *b : p->g->buttons()) l << b->text(); return l.join(", "); };
         OK("sizes and speeds", d && names(d->size) == "720p, 1080p, Native" && names(d->speed) == "15 fps, 30 fps, 60 fps, 120 fps", d ? names(d->size) + "; " + names(d->speed) : QString());
         OK("1080p at 30 fps at first", d && d->size->g->checkedId() == 1 && d->speed->g->checkedId() == 1);
-        OK("balanced at first, and it says how much", d && names(d->take) == "Light, Balanced, Full" && d->take->g->checkedId() == Balanced && d->cost->text().contains("4.9 Mbit/s"), d ? d->cost->text() : QString());
+        OK("full at first, and it says how much", d && names(d->take) == "Light, Balanced, Full" && d->take->g->checkedId() == Full && d->cost->text().contains("9.8 Mbit/s"), d ? d->cost->text() : QString());
         if (d) { // each one reaches the capture, and stays for the next time
             auto real = d->go;
             QList<int> asked;
@@ -195,8 +195,13 @@ int main(int argc, char **argv)
         OK("1080p at once", c.mine->job->height == 1080 && goes_out(1080, 1920), size_now());
         d->speed->g->button(2)->click();
         OK("60 fps at once", c.mine->job->fps == 60 && last->fps == 60 && until([&] { return c.mine && c.mine->job->rate >= 45; }), QString::number(c.mine->job->rate));
-        OK("the connection too, and the next time it is the same", d->take->g->checkedId() == Balanced && c.mine->job->share == Balanced && (d->take->g->button(Full)->click(), c.mine->job->share == Full) && ShareDialog::budget().take == Full && d->cost->text().contains("fill the connection") && is("going"), d->cost->text());
-        d->take->g->button(Balanced)->click();
+        OK("the connection too, and the next time it is the same", d->take->g->checkedId() == Full && c.mine->job->share == Full && (d->take->g->button(Balanced)->click(), c.mine->job->share == Balanced) && ShareDialog::budget().take == Balanced && d->cost->text().contains("Leaves room") && is("going"), d->cost->text());
+        d->take->g->button(Full)->click();
+        auto most = [&](int m) { d->limit->setCurrentIndex(d->limit->findData(m)), emit d->limit->activated(d->limit->currentIndex()); };
+        most(5);
+        OK("a limit for the upload, at once and for the next time", c.mine->job->limit == 5000 && ShareDialog::budget().limit == 5000 && d->cost->text().contains("5 Mbit/s") && is("going"), d->cost->text());
+        most(0);
+        OK("and none again", !c.mine->job->limit && !ShareDialog::budget().limit && c.mine->job->share == Full);
         auto listen_to = [&](const QString &what) { d->sound->setCurrentIndex(d->sound->findData(what)), emit d->sound->activated(d->sound->currentIndex()); return Tone::asked; };
         until([&] { return said("no sound"); }, 10000);
         OK("a program as the sound", listen_to("Firefox") == "Firefox" && until([&] { return said("firefox"); }, 10000));

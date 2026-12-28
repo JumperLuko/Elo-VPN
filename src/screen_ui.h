@@ -25,7 +25,7 @@
 // everybody else at home still fit beside them.
 enum Take { Light, Balanced, Full };
 struct Budget {
-    int take = Balanced, limit = 0;    // limit: kbit/s for all who watch together, set by the person; 0 is none
+    int take = Full, limit = 0;    // limit: kbit/s for all who watch together, set by the person; 0 is none
     int most(int height, int fps) const // for one who watches
     {
         qint64 h = qMin(height, 2160), m = h * h * 16 / 9 * fps / 1000 / 8 + 2000;
@@ -44,7 +44,7 @@ struct Budget {
 struct ScreenJob : Job {
     // who shares. All of it can change while it goes on
     std::atomic<int> height{1080}, fps{30}; // the most that goes out
-    std::atomic<int> share{Balanced}, limit{0};
+    std::atomic<int> share{Full}, limit{0};
     Budget budget() const { Budget b; b.take = share, b.limit = limit; return b; }
     void spend(const Budget &b) { share = b.take, limit = b.limit; }
     std::shared_ptr<Capture> from;     // where the picture comes from
@@ -586,6 +586,7 @@ public:
     Pick *size = new Pick({"720p", "1080p", T("Native", "Nativa")}), *speed = new Pick({"15 fps", "30 fps", "60 fps", "120 fps"});
     Pick *take = new Pick({T("Light", "Econômica"), T("Balanced", "Equilibrada"), T("Full", "Máxima")});
     QLabel *use = label("", look::soft, .93), *cost = label("", look::soft, .93);
+    QComboBox *limit = new QComboBox;
     QPushButton *yes = button("", true), *no = button("");
     const bool group;
 #ifdef Q_OS_WIN
@@ -596,8 +597,8 @@ public:
     std::vector<Hearing::Program> programs;
     int kind = -1;            // whether the list of sounds is the one of a window
     static QSettings &file() { static QSettings f("elo", "elo"); return f; }
-    static constexpr int Limits[] = {0, 2, 5, 10, 20, 50}; // Mbit/s, in the settings
-    static Budget budget() { Budget b; b.take = qBound(0, file().value("screen/take", int(Balanced)).toInt(), 2), b.limit = qBound(0, file().value("screen/limit", 0).toInt(), 1000) * 1000; return b; }
+    static constexpr int Limits[] = {0, 2, 5, 10, 20, 50}; // Mbit/s, for all who watch
+    static Budget budget() { Budget b; b.take = qBound(0, file().value("screen/take", int(Full)).toInt(), 2), b.limit = qBound(0, file().value("screen/limit", 0).toInt(), 1000) * 1000; return b; }
     ShareDialog(QWidget *p, const QString &who, const Capture::Want *now = nullptr, int height = 0) : QDialog(p), want(now ? *now : Capture::Want()), live(now), group(who.isEmpty())
     {
         setWindowTitle(live ? T("Change what you share", "Trocar o que você mostra") : T("Share screen", "Compartilhar tela"));
@@ -627,7 +628,14 @@ public:
 #endif
         auto *c = new Card;
         c->in->addWidget(label(T("Picture", "Imagem"), look::text, 1, true)), c->in->addWidget(size), c->in->addWidget(speed), c->in->addWidget(use);
-        c->in->addSpacing(4), c->in->addWidget(label(T("Connection", "Conexão"), look::text, 1, true)), c->in->addWidget(take), c->in->addWidget(cost);
+        c->in->addSpacing(4), c->in->addLayout([this] {
+            auto *h = new QHBoxLayout;
+            h->addWidget(label(T("Connection", "Conexão"), look::text, 1, true), 1), h->addWidget(limit);
+            return h;
+        }()), c->in->addWidget(take), c->in->addWidget(cost);
+        for (int m : Limits) limit->addItem(m ? T("Up to ", "Até ") + QString::number(m) + " Mbit/s" : T("No limit", "Sem limite"), m);
+        limit->setCurrentIndex(qMax(0, limit->findData(budget().limit / 1000))), limit->setAccessibleName(T("Most upload for all who watch, together", "Máximo de upload para todos que assistem, juntos")), limit->setToolTip(limit->accessibleName());
+        connect(limit, &QComboBox::activated, this, [this] { file().setValue("screen/limit", limit->currentData().toInt()), fill(), at_once(); });
         take->g->button(budget().take)->setChecked(true);
         c->in->addSpacing(4), v->addWidget(c);
         int fps = live ? want.fps : file().value("screen/fps", file().value("screen/speed", 0).toInt() ? 60 : 30).toInt(); // screen/speed is from before 0.11.0

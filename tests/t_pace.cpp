@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Kxinha. This credit must be kept, see the end of LICENSE.
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
 // How much of a connection a shared screen takes. The two ends of a screen
 // talk through a router made here, with a certain speed and a queue, like the
 // one of a home: what waits in that queue also delays everybody else there.

@@ -13,11 +13,10 @@ undo() {
   case $kind in
     firewalld)
       for i in elo0 elowg0; do fw removeInterface ss trusted $i; done
-      for i in udp tcp; do fw removePort sss "$zone" "$port" $i; done ;;
+      fw removePort sss "$zone" "$port" udp ;;
     ufw)
       for i in elo0 elowg0; do ufw delete allow in on $i; done
-      ufw delete allow "$port/udp"
-      ufw delete allow "$port/tcp" ;;
+      ufw delete allow "$port/udp" ;;
   esac
 } >/dev/null
 case $1 in
@@ -31,14 +30,12 @@ case $1 in
       [ -n "$zone" ] || zone=$(busctl call org.fedoraproject.FirewallD1 /org/fedoraproject/FirewallD1 org.fedoraproject.FirewallD1 getDefaultZone | sed 's/^s "\(.*\)"$/\1/')
       echo "firewalld $port $zone" >"$state"
       for i in elo0 elowg0; do fw changeZoneOfInterface ss trusted $i; done
-      # strangers get no answer here: WireGuard only talks to known keys. TCP
-      # is for friends whose network blocks UDP, and Elo only listens while it looks for them
-      for i in udp tcp; do fw addPort sssi "$zone" "$port" $i 0; done
+      # strangers get no answer here: WireGuard only talks to known keys
+      fw addPort sssi "$zone" "$port" udp 0
     elif command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q '^Status: active'; then
       echo "ufw $port -" >"$state"
       for i in elo0 elowg0; do ufw allow in on $i; done
       ufw allow "$port/udp"
-      ufw allow "$port/tcp"
     fi >/dev/null ;;
   down) undo ;;
 esac
