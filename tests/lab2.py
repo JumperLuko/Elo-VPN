@@ -454,6 +454,71 @@ def part_bridge_direct():
     for x in 'bc': ns('r' + x, 'nft delete table inet wall')
     t = until(lambda: both('IPv4'), 60); out = q.communicate()[0]; lost = int(re.search(r'(\d+) packets transmitted, (\d+)', out).group(1)) - out.count('bytes from')
     result('a direct path takes over', t is not None and both('IPv4') and ping_to('b', 'c') == 2, f"{t}s, {lost} pings lost"); result('without a gap', lost < 12, str(lost))
+def one_home(apart=True, turns=True, C=None):
+    """Ana and Bob behind the same router. apart: like the guests of a Wi-Fi or a
+    virtual machine on macvtap, each one only sees the router. turns: whether the
+    router sends back a packet for the network that it came from."""
+    topo({'pcfw': 1}, {'pcfw': 1}, C)
+    ns('pb', 'ip link del eth0'); link('ra', 'lanb', 'pb', 'eth0')
+    for c in ('link set lan down', 'link set lan name lana', 'addr flush dev lana', 'link add lan type bridge', 'link set lana master lan', 'link set lanb master lan',
+              'link set lana up', 'link set lanb up', 'addr add 192.168.1.1/24 dev lan', 'link set lan up'): ns('ra', 'ip ' + c)
+    if apart: [ns('ra', f'bridge link set dev {i} isolated on') for i in ('lana', 'lanb')]
+    if not turns: nft('ra', 'table inet stubborn { chain f { type filter hook forward priority -5; iifname lan oifname lan drop\n}\n}')
+    for c in ('addr add 192.168.1.11/24 dev eth0', 'link set eth0 up', 'route add default via 192.168.1.1'): ns('pb', 'ip ' + c)
+    time.sleep(.3)
+def hit(s, sig): next(p for p in reversed(procs) if f'{T}/{s}.sock ' in p.args and p.poll() is None).send_signal(sig) # only the one of this run
+def by_router(s): return 'to 192.168.1.' in ns('p' + s, 'ip rule') # the rule of Elo: only its own packets
+def part_behind():
+    # only the router reaches both: it takes the packets from one to the other
+    one_home(); result('they cannot see each other', 'bytes from' not in ns('pa', 'ping -c2 -i.2 -W1 192.168.1.11', ok=False))
+    start('a', name='Ana'); start('b', name='Bob'); ready('a'), ready('b'); elo('a', 'create', 'Casa'); n = net('a')['id']
+    elo('b', 'paste', invite('b')); t = until(lambda: net('a')['asks'], 14); result('the request gets there without a reply code', t is not None, f'{t}s')
+    if t is None: elo('a', 'paste', net('b')['code'])
+    result('and the guest knows that', until(lambda: net('b')['heard'], 8) is not None)
+    elo('a', 'admit', n, net('a')['asks'][0]['id']); ok = lambda: pr('a', 'Bob')['via'] == 'router' == pr('b', 'Ana')['via']
+    t = until(ok, 15); result('connected through the router', t is not None, f"{t}s {pr('a', 'Bob')['via']} {pr('b', 'Ana')['via']}")
+    if t is None: return
+    result('data both ways', ping_to('a', 'b') == 2 == ping_to('b', 'a')); ip = st('b')['ip']
+    result('other programs go the usual way', 'via' not in ns('pa', 'ip route get 192.168.1.11'))
+    # "you could go straight there", says the router, also when it is not so
+    mac = {s: re.search(r'ether (\S+)', ns('p' + s, 'ip link show eth0')).group(1) for s in 'ab'}
+    ns('pa', f"ip neigh replace 192.168.1.11 lladdr {mac['b']} dev eth0 nud permanent"); ns('pb', f"ip neigh replace 192.168.1.10 lladdr {mac['a']} dev eth0 nud permanent")
+    got = ns('pa', f'ping -c40 -i.1 -W1 {ip}', ok=False).count('bytes from'); said = int(re.search(r'IcmpOutRedirects\s+(\d+)', ns('ra', 'nstat -az IcmpOutRedirects')).group(1))
+    result('a router that says "go straight" is not believed', said > 0 and got == 40 and ok(), f'{said} times, {got} of 40')
+    for s in 'ab': ns('p' + s, 'ip neigh flush all nud permanent')
+    hit('a', 9); time.sleep(.5); result('a crash leaves the rule', by_router('a')); start('a', keep=True); result('and the next start takes it away', not by_router('a'))
+    t = until(ok, 30); result('back after the crash', t is not None and ping_to('a', 'b') == 2, f'{t}s')
+    for s in 'ab': elo(s, 'quit')
+    time.sleep(1); left = [ns('p' + s, 'ip rule | grep -c 47710; ip route show table 47710', ok=False).strip() for s in 'ab']; result('nothing left behind', left == ['0', '0'], str(left))
+def part_behind_first():
+    # two PCs that do see each other: straight, also when one of them was already trying the router
+    one_home(apart=False); start('a', name='Ana'); start('b', name='Bob'); pair(); ok = lambda: pr('a', 'Bob')['via'] == 'LAN' == pr('b', 'Ana')['via']
+    t = until(ok, 10); result('straight', t is not None and t < 3, f"{t}s {pr('a', 'Bob')['via']}"); result('and no rule for that', not by_router('a') and not by_router('b'))
+    for s in 'ab': elo(s, 'quit')
+    time.sleep(.7); start('a', keep=True); result('alone, it tries the router', until(lambda: by_router('a'), 12) is not None); time.sleep(9)
+    start('b', keep=True); t = until(ok, 12); result('the friend comes: straight again', t is not None and not by_router('a') and not by_router('b'), f"{t}s {pr('a', 'Bob')['via']}")
+def part_behind_no():
+    # a router that does not send it back: the next ways get their turn, up to a friend of both
+    one_home(turns=False, C={'pcfw': 1})
+    for s, n in (('a', 'Ana'), ('b', 'Bob'), ('c', 'Cid')): start(s, name=n); ready(s)
+    elo('c', 'create', 'Casa'); join('a', 'c'); join('b', 'c'); ok = lambda: pr('a', 'Bob')['bridge'] == 'Cid' == pr('b', 'Ana')['bridge']
+    t = until(ok, 40); result('the friend carries', t is not None and ping_to('a', 'b') == 2, f"{t}s {pr('a', 'Bob')['via']}")
+    result('and the rule goes away', until(lambda: not by_router('a') and not by_router('b'), 5) is not None)
+def part_order():
+    # the best way first; the next one only when it had its time
+    V = {'pcfw': 1, 'v6': 1}; topo(V, V); nft('inet', f"table inet see {{ chain f {{ type filter hook forward priority -5; ip saddr {WAN['a']} ip daddr {WAN['b']} udp length 64 counter\n}}\n}}")
+    seen = lambda: int(re.search(r'packets (\d+)', ns('inet', 'nft list table inet see')).group(1))
+    start('a', name='Ana'); start('b', name='Bob'); pair(); r = wait_up(15); time.sleep(1); result('IPv6 before IPv4', bool(r) and r[1]['via'] == 'IPv6', f"{r and round(r[0], 1)}s"); result('IPv4 was not even tried', seen() == 0, f'{seen()} packets')
+    for s in 'ab': elo(s, 'quit')
+    time.sleep(.7); nft('inet', 'table inet no6 { chain f { type filter hook forward priority -5; meta nfproto ipv6 udp dport != 3478 udp sport != 3478 drop\n}\n}')
+    for s in 'ab': start(s, keep=True)
+    r = wait_up(20); result('IPv6 shut: IPv4 gets its turn', bool(r) and r[1]['via'] == 'IPv4' and r[0] < 9 and seen() > 0, f"{r and round(r[0], 1)}s")
+def part_bridge_stuck():
+    # the Elo in the middle hangs, its tunnels do not: the bridge is over, and nobody should think that it works
+    far(); result('over the bridge', until(lambda: both('bridge')) is not None); hit('a', 19)
+    t = until(lambda: not pr('b', 'Cid')['up'] and not pr('c', 'Bob')['up'], 60); result('noticed', t is not None and t < 25, f'{t}s')
+    hit('a', 18); t = until(lambda: both('bridge'), 40); result('and used again when it wakes up', t is not None and ping_to('b', 'c') == 2, f'{t}s')
+    time.sleep(35); result('a quiet bridge stays', both('bridge') and pr('b', 'Cid')['for'] > 30, str(pr('b', 'Cid').get('for')))
 def part_lossy():
     # one packet in seven gets lost: the lists and what each Elo can do arrive all the same
     three()
