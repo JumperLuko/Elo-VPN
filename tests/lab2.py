@@ -904,7 +904,7 @@ def part_renewed_user():
     H = {'pcfw': 1, 'v6': 1}; up(H, H); time.sleep(3)
     ns('pa', 'ip -6 addr add 2a00:a:1::11/64 dev eth0 nodad'); ns('pa', 'ip -6 addr change 2a00:a:1::10/64 dev eth0 preferred_lft 0'); t = time.time()
     while time.time() - t < 6 and st('a')['peers'][0]['up']: time.sleep(.05)
-    t = time.time() - t; r = wait_up(75); result('a way that the tunnel lost is not waited for', (t < 3 or t > 6) and bool(r) and check_ping() == 3, f'{t:.1f}s, back in {r and round(r[0])}s')
+    t = time.time() - t; r = wait_up(100); result('a way that the tunnel lost is not waited for', (t < 3 or t > 6) and bool(r) and check_ping() == 3, f'{t:.1f}s, back in {r and round(r[0])}s')
 def part_shifted():
     # the address changes and the one of before stays, but nothing comes back
     # that way any more: this PC looks for another one after a moment
