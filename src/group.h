@@ -370,7 +370,7 @@ static void group_presence_in(struct net *t, struct peer *p, const uint8_t *b, i
         for (int k = 0; k < MAX_CLIENTS; k++) seen |= greading[k].on && !memcmp(greading[k].net, t->id, 8);
         static const char *const names[] = {"screen", "window", "screen sound", "window sound"};
         snprintf(l, sizeof l, "screen %02x%02x%02x%02x\t%s\t%s\n", t->id[0], t->id[1], t->id[2], t->id[3], t->name, names[b[27] & 3]);
-        if (!seen && now >= p->seat_tell) clients_event(l), p->seat_tell = now + 3000;
+        if (!seen && !t->mute && now >= p->seat_tell) clients_event(l), p->seat_tell = now + 3000;
     }
     p->seat_flags = flags, p->seat_until = now + GROUP_LOST, p->seat_what = b[27];
     memcpy(p->seat_net, t->id, 8), memcpy(p->seat_call, b + 11, 8), memcpy(p->seat_key, b + 19, 8);
