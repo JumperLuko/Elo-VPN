@@ -8,6 +8,10 @@
 #define ELO_TUNNEL_H
 #include "elo.h"
 
+/* Local socket used by a WireGuard endpoint (ep.via). */
+#define VIA_IKE 1
+#define VIA_ALT 2
+
 int tun_news(void);                                            /* a socket that wakes up the main loop */
 void tun_heard(void);                                          /* it did; now both of these, until they return -1 */
 void tun_again(void);                                          /* or stop before that, and be woken up once more */

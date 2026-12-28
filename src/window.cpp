@@ -512,10 +512,16 @@ public:
 // A small question mark: the mouse, a click or the keyboard shows the answer.
 class Hint : public Glyph {
 public:
-    Hint(const QString &name, const QString &text) : Glyph(Why, text)
+    Hint(const QString &name, const QString &text) : Glyph(Why, "")
     {
-        setFixedSize(20, 20), setCursor(Qt::WhatsThisCursor), setAccessibleName(name), setAccessibleDescription(QTextDocumentFragment::fromHtml(text).toPlainText());
+        setFixedSize(20, 20), setCursor(Qt::WhatsThisCursor), setAccessibleName(name), answer(text);
         connect(this, &QAbstractButton::clicked, this, &Hint::tell);
+    }
+    void answer(const QString &text)
+    {
+        if (toolTip() == text) return;
+        setToolTip(text), setAccessibleDescription(QTextDocumentFragment::fromHtml(text).toPlainText());
+        if (underMouse()) QToolTip::hideText();
     }
     void tell() { QToolTip::showText(mapToGlobal(QPoint(0, height() - 10)), toolTip(), this, rect(), 60000); }
     void enterEvent(QEnterEvent *e) override { Glyph::enterEvent(e), tell(); }
@@ -1190,13 +1196,15 @@ public:
     QElapsedTimer since;
     double rx = -1, tx = -1;
     QString speed = "—";
-    void row(Card *c, const QString &k, const QString &name, bool copy = false)
+    Hint *how = new Hint(T("How did we connect?", "Como nos conectamos?"), "");
+    void row(Card *c, const QString &k, const QString &name, bool copy = false, Hint *help = nullptr)
     {
         auto *h = new QHBoxLayout;
         auto *n = label(name, look::faint, .95), *t = label("", look::text, .95);
         n->setFixedWidth(116), n->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
         t->setTextInteractionFlags(Qt::TextSelectableByMouse), t->setMinimumHeight(22), val[k] = t;
         h->setSpacing(6), h->addWidget(n), h->addWidget(t, 1);
+        if (help) h->addWidget(help);
         if (copy) {
             auto *g = cp[k] = new Glyph(Glyph::Copy, T("Copy ", "Copiar ") + name);
             g->setFixedSize(30, 24);
@@ -1233,7 +1241,9 @@ public:
         auto *a = new Card, *b = new Card, *c = new Card;
         for (Card *x : {a, b, c}) x->in->setSpacing(3), v->addWidget(x);
         row(a, "ip", T("IPv4 address", "Endereço IPv4"), true), row(a, "ip6", T("IPv6 address", "Endereço IPv6"), true), row(a, "nets", T("Networks", "Redes"));
-        row(b, "via", T("Connection", "Conexão")), row(b, "path", T("Path", "Caminho")), row(b, "inet", T("Internet", "Internet")), row(b, "carry", T("Lends Internet", "Empresta internet")), row(b, "ms", T("Delay", "Atraso"));
+        row(b, "via", T("Connection", "Conexão")), row(b, "method", T("Method", "Método"), false, how);
+        row(b, "ports", T("Ports", "Portas"));
+        row(b, "inet", T("Internet", "Internet")), row(b, "carry", T("Lends Internet", "Empresta internet")), row(b, "ms", T("Delay", "Atraso"));
         row(b, "speed", T("Right now", "Agora")), row(b, "total", T("Total", "Total"));
         row(c, "ver", T("Elo version", "Versão do Elo")), row(c, "mac", T("MAC address", "Endereço MAC"), true), row(c, "key", T("Public key", "Chave pública"), true), row(c, "shake", T("Keys renewed", "Chaves trocadas"));
         connect(ping, &QPushButton::clicked, this, [this] {
@@ -1243,11 +1253,80 @@ public:
         connect(s, &Service::changed, this, &FriendDialog::fill);
         fill(), resize(430, 10), fit_to(this), ping->setFocus();
     }
+    void connection(const QJsonObject &p, bool up)
+    {
+        const QString via = p["via"].toString(), m = p["method"].toString(), none = "—";
+        bool relay = via == "bridge";
+        QString name, detail;
+        auto describe = [&](const QString &method, const QString &text) { name = method, detail = text; };
+        if (!up) {
+            put("via", p["hint"] == "both_hard" ? ask_help() : none);
+        } else if (m == "checking") {
+            put("via", T("Checking new path…", "Verificando novo caminho…"));
+        } else if (relay) {
+            put("via", T("Relay through ", "Relay por ") + p["bridge"].toString());
+            describe(T("Encrypted relay", "Relay criptografado"),
+                T("A friend forwards WireGuard packets between the two PCs. Only the two ends can read the data. There is no direct port to this PC. Elo keeps trying to connect directly.",
+                  "Um amigo encaminha os pacotes do WireGuard entre os dois PCs. Só as duas pontas conseguem ler os dados. Não há porta direta com esse PC. O Elo continua tentando conectar vocês diretamente."));
+        } else {
+            QString route = via == "LAN" || via == "router" ? T("Local network", "Rede local") : via;
+            put("via", T("Direct", "Direta") + (route.isEmpty() ? "" : "  ·  " + route));
+            if (m == "lan") describe(T("UDP on the LAN", "UDP na rede local"),
+                T("Elo reached the other PC at its local IPv4 address. WireGuard sends UDP packets straight to that PC without going out to the Internet.",
+                  "O Elo alcançou o outro PC pelo IPv4 da rede local. O WireGuard envia pacotes UDP direto para ele, sem passar pela internet."));
+            else if (m == "router") describe(T("UDP via router", "UDP pelo roteador"),
+                T("The PCs share a network but could not reach each other directly. The router forwards the UDP packets back onto the same network, even when Wi-Fi isolates devices.",
+                  "Os PCs estão na mesma rede, mas não conseguiram se alcançar diretamente. O roteador encaminha os pacotes UDP de volta à rede local, mesmo quando o Wi-Fi isola os dispositivos."));
+            else if (m == "ipv6") describe(T("Direct UDP", "UDP direto"),
+                T("The PCs exchanged UDP probes over IPv6. The firewalls let the replies through and WireGuard uses the same path, without IPv4 port translation.",
+                  "Os PCs trocaram pacotes de teste por UDP no IPv6. Os firewalls deixaram as respostas passar e o WireGuard usa o mesmo caminho, sem a tradução de portas do IPv4."));
+            else if (m == "ipv6-500") describe(T("UDP over port 500", "UDP pela porta 500"),
+                T("Some routers let IPv6 traffic through on UDP port 500, normally used by IKE. Elo reached the other end using this port. WireGuard still encrypts the tunnel.",
+                  "Alguns roteadores permitem tráfego IPv6 na porta UDP 500, normalmente usada pelo IKE. O Elo conseguiu conectar por essa porta. A criptografia do túnel continua sendo do WireGuard."));
+            else if (m == "mapped") describe(T("UDP port mapping", "UDP com porta mapeada"),
+                T("The other PC advertised a port opened by its router. The router forwards UDP packets from that external port to Elo on the PC. Routers can do this with PCP, NAT-PMP or UPnP.",
+                  "O outro PC anunciou uma porta aberta pelo roteador dele. O roteador encaminha os pacotes UDP dessa porta externa para o Elo no PC. Isso pode ser feito por PCP, NAT-PMP ou UPnP."));
+            else if (m == "punch") describe("UDP hole punching",
+                T("Both PCs send UDP probes to the advertised IPv4 ports. When a router uses NAT, outgoing packets create a temporary mapping that can let replies through. WireGuard uses the path that answered.",
+                  "Os PCs enviam pacotes UDP de teste às portas IPv4 anunciadas. Quando há NAT, a saída cria um mapeamento temporário no roteador que pode deixar a resposta entrar. O WireGuard usa o caminho que respondeu."));
+            else if (m == "seen") describe(T("UDP to observed port", "UDP na porta observada"),
+                T("Elo learned the source port from a packet sent by the other PC. A UDP probe to that port got a reply, so WireGuard could use it even if the NAT had changed the port.",
+                  "O Elo descobriu a porta de origem de um pacote do outro PC. O teste UDP enviado a essa porta recebeu resposta e o WireGuard pôde usá-la mesmo que o NAT tenha trocado a porta."));
+            else if (m == "predict") describe(T("UDP port prediction", "UDP com previsão de porta"),
+                T("The other NAT assigned ports at regular intervals. Elo tried the next ports in that sequence. A predicted port answered and WireGuard confirmed the path.",
+                  "O NAT do outro lado atribuiu portas em intervalos regulares. O Elo testou as próximas portas da sequência. Uma das portas previstas respondeu e o WireGuard confirmou o caminho."));
+            else if (m == "multi") describe(T("Multiple UDP ports", "Múltiplas portas UDP"),
+                T("Elo tried up to 256 local UDP ports in parallel to create different NAT mappings. A reply arrived on the local port shown here and Elo kept using it for this friend.",
+                  "O Elo testou até 256 portas UDP locais em paralelo para criar mapeamentos diferentes no NAT. A resposta chegou à porta local exibida aqui e o Elo manteve essa porta para este amigo."));
+            else if (m == "guess") describe(T("UDP port search", "Busca de porta UDP"),
+                T("Elo tried random UDP ports while the other PC could open several NAT mappings. A probe found a port that replied and WireGuard confirmed the path.",
+                  "O Elo testou portas UDP aleatórias enquanto o outro PC podia abrir vários mapeamentos no NAT. Um teste encontrou uma porta que respondeu e o WireGuard confirmou o caminho."));
+            else if (m == "roam") describe(T("UDP after a change", "UDP após mudança de rota"),
+                T("WireGuard received authenticated packets from a new address or port and switched to it. The ports shown are the ones in use now.",
+                  "O WireGuard recebeu pacotes autenticados de outro endereço ou porta e passou a usá-lo. As portas exibidas são as atuais."));
+            else if (m == "tcp-in" || m == "tcp-out") describe(m == "tcp-in" ? T("Incoming TCP", "TCP de entrada") : T("Outgoing TCP", "TCP de saída"),
+                T("When UDP does not connect in time, both PCs try to open TCP connections and listen for each other. Elo carries encrypted WireGuard packets over the TCP connection that worked.",
+                  "Quando o UDP não conecta a tempo, os dois PCs tentam abrir conexões TCP e aceitam conexões de entrada. O Elo transporta os pacotes criptografados do WireGuard pela conexão TCP que funcionou."));
+        }
+        QString ports = none;
+        if (!detail.isEmpty() && !relay) {
+            auto number = [&](const char *key) { int n = p[key].toInt(); return n > 0 && n <= 65535 ? QString::number(n) : none; };
+            ports = T("Local %1  ·  Remote %2", "Local %1  ·  Remota %2").arg(number("localPort"), number("remotePort"));
+            if (!p["mapping"].toString().isEmpty()) detail += T(" Your friend saw your PC on external port %1, mapped by %2.", " Seu amigo viu seu PC na porta externa %1, mapeada por %2.").arg(number("observedPort"), p["mapping"].toString());
+            else if (p["observedPort"].toInt() > 0) detail += T(" During the test your friend saw your packets coming from port %1.", " No teste, seu amigo recebeu seus pacotes com a porta de origem %1.").arg(number("observedPort"));
+            detail += T("\n\nLocal is the port on this PC. Remote is the port this PC reaches. NAT can make it different from the port on your friend's PC.",
+                        "\n\nLocal é a porta deste PC. Remota é a porta que este PC alcança. O NAT pode fazer com que ela seja diferente da porta no PC do seu amigo.");
+        }
+        put("method", name.isEmpty() ? none : name), put("ports", ports);
+        how->answer(detail.isEmpty() ? QString() : "<table width='350'><tr><td><b>" + name.toHtmlEscaped() + "</b><br>" + detail.toHtmlEscaped().replace("\n", "<br>") + "</td></tr></table>");
+        how->setVisible(!detail.isEmpty());
+    }
     void fill()
     {
         QJsonObject p = friend_of(s, id);
         if (p.isEmpty()) {
             if (s->alive) reject(); // no longer in any network
+            else connection({}, false);
             return;
         }
         bool up = p["up"].toBool(), on = s->now["on"].toBool();
@@ -1263,11 +1342,7 @@ public:
         QStringList in;
         for (const auto &x : s->now["nets"].toArray()) if (x.toObject()["members"].toArray().contains(id)) in << x.toObject()["name"].toString();
         put("nets", in.isEmpty() ? none : in.join(", "));
-        QString via = p["via"].toString();
-        // the public address of a friend is not shown: windows end up in pictures
-        put("via", !up ? none : via == "bridge" ? T("Relay, through the Internet of ", "Relay, pela internet de ") + p["bridge"].toString() : T("Direct, PC to PC", "Direta, de PC a PC"));
-        put("path", !up ? p["hint"] == "both_hard" ? ask_help() : none : via == "bridge" ? T("What you send uses the Internet of this friend, who cannot read it. Elo keeps looking for a direct path.", "O que vocês trocam gasta a internet desse amigo, que não consegue ler. O Elo continua procurando um caminho direto.")
-            : via == "LAN" ? T("Same local network", "Mesma rede local") : via == "router" ? T("Same local network, through the router. The two PCs cannot see each other directly.", "Mesma rede local, pelo roteador. Os dois PCs não se enxergam direto.") : via == "TCP" ? T("Internet, over TCP", "Internet, por TCP") : T("Internet, over ", "Internet, por ") + via);
+        connection(p, up);
         put("carry", !p["carry"].isBool() ? !up ? none : T("needs Elo 0.21.0 there", "precisa do Elo 0.21.0 lá") : p["carry"].toBool() ? T("Yes, accepted to be a relay", "Sim, aceitou ser relay") : T("No", "Não"));
         put("inet", nat.isEmpty() ? none : QStringList{p["net6"].toBool() ? T("IPv4 and IPv6", "IPv4 e IPv6") : T("no IPv6", "sem IPv6"),
             nat == "noudp" ? T("UDP blocked", "UDP bloqueado") : nat == "hard" ? T("hard NAT", "NAT difícil") : T("easy NAT", "NAT fácil")}.join("  ·  "));

@@ -58,5 +58,22 @@ int main(void)
     int n = group_status(t, g, sizeof g), k = 0;
     for (char *c = g; (c = strstr(c, "\"key\"")); c++) k++;
     ok("sixteen screens at most in the state, and it fits", n < (int)sizeof g && (int)strlen(g) == n && k == GROUP_SCREENS && !strcmp(g + n - 2, "]}"));
+    /* Properties follow the tunnel, not the last attempted address. */
+    struct peer *p = &peers[0];
+    port = 28000, p->state = S_UP, p->cur_kind = K_MAPPED;
+    ep_parse(&p->cur, "192.0.2.20", 40000), p->w_ep = p->cur;
+    ep_parse(&mapped, "192.0.2.10", 32100), strcpy(map_how, "PCP");
+    struct path_info path = path_info(p);
+    ok("mapped destination alone says nothing about our router", !strcmp(path.method, "mapped") && !*path.mapping);
+    p->outside = mapped, p->cur_kind = K_PREDICT, path = path_info(p);
+    ok("predicted port and matching local mapping", !strcmp(path.method, "predict") && !strcmp(path.mapping, "PCP") && path.observed == 32100);
+    p->alt = 42000, p->alt_ep = p->cur, path = path_info(p);
+    ok("alternate port", path.local == 42000 && path.remote == 40000 && !strcmp(path.method, "multi"));
+    p->w_ep.port++, path = path_info(p);
+    ok("roaming clears old method and ports", !strcmp(path.method, "roam") && path.local == port && path.remote == 40001 && !path.observed && !*path.mapping);
+    ep_parse(&p->w_ep, "2001:db8::1", 500), path = path_info(p);
+    ok("IPv6 port 500", !strcmp(path.method, "ipv6-500") && path.remote == 500);
+    p->state = S_TRY, p->moving = 1, path = path_info(p);
+    ok("unconfirmed path has no ports", !strcmp(path.method, "checking") && !path.local && !path.remote);
     return bad;
 }

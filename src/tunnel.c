@@ -31,8 +31,6 @@
 #define OUTER (20 + 8 + 8 + 14) /* IP, UDP, VXLAN, Ethernet */
 #define PACKET 2048
 #define MAX_ALT 48
-#define VIA_IKE 1
-#define VIA_ALT 2
 #define MAX_QUEUE 256    /* from anybody */
 #define MAX_FRIENDS 4096 /* from friends: in a large network all of them talk at once */
 

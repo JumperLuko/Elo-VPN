@@ -37,6 +37,7 @@ int x_connect(int s, const void *a, socklen_t n);
 int x_listen(int s, int n);
 int x_accept4(int s, void *a, socklen_t *n, int flags);
 int x_getsockname(int s, void *a, socklen_t *n);
+int x_getpeername(int s, void *a, socklen_t *n);
 int x_setsockopt(int s, int level, int name, const void *v, socklen_t n);
 int x_getsockopt(int s, int level, int name, void *v, socklen_t *n);
 ssize_t x_send(int s, const void *b, size_t n, int flags);
@@ -51,6 +52,7 @@ int x_close(int s);
 #define listen x_listen
 #define accept4 x_accept4
 #define getsockname x_getsockname
+#define getpeername x_getpeername
 #define setsockopt x_setsockopt
 #define getsockopt x_getsockopt
 #define send x_send

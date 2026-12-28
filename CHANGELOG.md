@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.22.0
+
+- Right-click a friend and open Properties to see how Elo connected and which local and remote ports it uses. The details follow the connection when the path changes.
+- Click the question mark beside Method to learn how that path works and why the port your friend sees can be different. Public IP addresses stay hidden.
+- A relay shows who carries the encrypted traffic. No internal ports appear as a direct connection.
+
 ## 0.21.1
 
 - Fixed: a friend with an older Elo could still be used as a relay without having accepted, when one of the two PCs at the ends also had an older version. Elo now refuses that.

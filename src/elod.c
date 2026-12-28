@@ -83,7 +83,10 @@ enum { T_RAW4 = 1, T_RAW6, T_LISTEN, T_NL, T_SIG, T_HELPER, T_CTL, T_CLIENT, T_A
 #endif
 enum { V_RAW, V_ALT, V_TCP, V_BRIDGE, V_MEET };
 
-struct cand { uint8_t kind; struct ep e; int64_t ok, bad; };
+/* A prediction and a random guess can reach the same address as an ordinary
+ * probe. The friend echoes the transaction ID even on older versions. */
+enum { K_PREDICT = K_SEEN + 1, K_GUESS, K_ROAM };
+struct cand { uint8_t kind, answered; struct ep e, outside; int64_t ok, bad; };
 /* Only the window ever decodes an image file. The service and friends see
  * one fixed size of pixels, in pieces small enough for a tunnel packet. */
 enum { PHOTO_PART = 1152, PHOTO_PARTS = PHOTO_BYTES / PHOTO_PART, PHOTO_ALL = (1u << PHOTO_PARTS) - 1 };
@@ -97,7 +100,7 @@ struct half { uint16_t seq; uint8_t have, pad; uint16_t n[2]; uint8_t b[2][BRIDG
 struct peer {
     int used, state, nc, cur_kind, ms, bye, over_tcp;
     struct card card;
-    uint8_t id[4], kp[32], mac[6], txid[8];
+    uint8_t id[4], kp[32], mac[6], txid[8], predict_id[8], guess_id[8];
     uint32_t ip, under;
     char ver[16];        /* the Elo of the friend, as it says; empty before 0.5.0 */
     int in6;             /* and whether it has the IPv6 address of the network */
@@ -116,7 +119,7 @@ struct peer {
     int attempts;
     int64_t request_at, send_at;
     struct cand cand[MAX_CAND];
-    struct ep cur;
+    struct ep cur, outside; /* our address as seen in the winning reply */
     int64_t burst, since, next_ping, first_ok, set_at, rx_at, up_at, hello_at, ask_at, ask_gap, told_at, next_spray, next_alt, next_tcp, ping_back, kick, w_hs, seen_up; /* seen_up: heard for the last time while connected */
     int news;                /* came online, and nobody was told yet */
     struct ep w_ep;      /* last reading of the tunnel */
@@ -140,7 +143,7 @@ struct peer {
     uint16_t seq;
     struct half *halves;
 };
-struct tconn { int fd, peer, up; int64_t born; int inlen, outlen, outat; uint8_t *in, *out; };
+struct tconn { int fd, peer, up, dialed; int64_t born; int inlen, outlen, outat; uint8_t *in, *out; };
 struct echo { uint64_t token; int64_t at; long seq; };
 struct client { int fd, watch, tray, len, necho; unsigned told; char *in; struct echo echo[4]; };
 struct door { uint32_t ip; uint16_t port; int64_t until; };
@@ -784,7 +787,7 @@ static void cand_add(struct peer *p, int kind, const struct ep *e)
         memmove(p->cand + at, p->cand + at + 1, (size_t)(MAX_CAND - 1 - at) * sizeof *p->cand);
         at = MAX_CAND - 1;
     } else p->nc++;
-    p->cand[at] = (struct cand){(uint8_t)kind, *e, 0, 0};
+    p->cand[at] = (struct cand){.kind = (uint8_t)kind, .e = *e};
 }
 static void cands_from_card(struct peer *p)
 {
@@ -852,7 +855,7 @@ static void search(struct peer *p, int64_t burst)
     p->next_meet = now + 700, p->met_n = 0;
     p->state = S_SEARCH, p->first_ok = 0, p->ms = -1, p->turn = now;
     for (int i = 0; i < p->nc; i++) p->cand[i].ok = p->cand[i].bad = 0;
-    rnd(p->txid, 8);
+    rnd(p->txid, 8), rnd(p->predict_id, 8), rnd(p->guess_id, 8);
     if (now + burst > p->burst) p->burst = now + burst;
     p->next_ping = now;
 }
@@ -870,6 +873,7 @@ static void wg_path(struct peer *p, const struct ep *e, int kind)
     p->moving = p->state == S_UP; /* the friend does not go away meanwhile */
     p->doubt = 0;
     if (!p->bridge) p->quiet = now + 3000; /* what still comes over the bridge must not pull WireGuard back to it */
+    p->outside = (struct ep){0};
     p->cur = *e, p->cur_kind = kind, p->state = S_TRY, p->set_at = now, p->rx_set = p->rx;
     /* two handshakes that cross cancel each other: one side starts, the other
      * only does it when nothing came */
@@ -898,10 +902,18 @@ static int64_t choose(struct peer *p)
     if (now < at) return at;
     if (p->alt) p->alt = 0, firewall();
     if (p->over_tcp || p->bridge) tcp_close_peer(p);
-    wg_path(p, &p->cand[best].e, p->cand[best].kind);
+    wg_path(p, &p->cand[best].e, p->cand[best].answered);
+    p->outside = p->cand[best].outside;
     return 0;
 }
 
+/* An authenticated UDP reply includes the source address the friend saw. */
+static struct ep as_seen(const uint8_t *b)
+{
+    struct ep e = {.v6 = b[20], .port = (uint16_t)(b[37] << 8 | b[38])};
+    memcpy(e.a, b + 21, 16);
+    return e;
+}
 static void on_knock(const uint8_t *b, int n, const struct ep *from);
 static void on_probe(const uint8_t *b, int n, const struct ep *from, int via, int arg)
 {
@@ -945,13 +957,27 @@ static void on_probe(const uint8_t *b, int n, const struct ep *from, int via, in
         else if (via == V_BRIDGE && p->state == S_SEARCH) probe(p, 1, p->txid, V_BRIDGE, arg, 0);
         return;
     }
-    if (b[4] != 2 || memcmp(b + 12, p->txid, 8)) return;
+    if (b[4] != 2) return;
+    int how = 0;
+    if (memcmp(b + 12, p->txid, 8)) {
+        if (via != V_RAW) return;
+        if (!memcmp(b + 12, p->predict_id, 8)) how = K_PREDICT;
+        else if (!memcmp(b + 12, p->guess_id, 8)) how = K_GUESS;
+        else return;
+    }
     if (p->state == S_UP && !p->over_tcp && !p->bridge) return;
     if (via == V_RAW) {
         cand_add(p, K_SEEN, from);
         for (int i = 0; i < p->nc; i++) if (ep_eq(&p->cand[i].e, from)) {
-            if (!p->cand[i].ok) dbg("%s: answer from %s", p->card.name, eps(from));
-            p->cand[i].ok = now;
+            struct cand *c = &p->cand[i];
+            /* Keep the first proof. A ping back to a discovered port can
+             * also succeed before choose() runs. */
+            if (!c->ok || now - c->ok >= 20000) {
+                dbg("%s: answer from %s", p->card.name, eps(from));
+                c->answered = how ? (uint8_t)how : c->kind;
+                c->outside = as_seen(b);
+            }
+            c->ok = now;
         }
         if (!p->first_ok) p->first_ok = now;
     } else if (via == V_ALT && wants_path(p)) {
@@ -972,6 +998,7 @@ static void on_probe(const uint8_t *b, int n, const struct ep *from, int via, in
         firewall();
         if (p->bridge) tcp_close_peer(p);
         wg_path(p, &p->alt_ep, K_SEEN);
+        p->outside = as_seen(b);
     } else if (via == V_TCP && wants_path(p)) {
         struct ep l;
         if (relay_open(p, &l)) return;
@@ -995,7 +1022,7 @@ static int tcp_slot(int fd, int peer)
     for (int i = 0; i < MAX_TCP; i++) if (tcps[i].fd < 0) {
         int one = 1;
         setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
-        tcps[i] = (struct tconn){.fd = fd, .peer = peer, .born = now};
+        tcps[i] = (struct tconn){.fd = fd, .peer = peer, .dialed = peer >= 0, .born = now};
         return i;
     }
     close(fd);
@@ -2850,7 +2877,7 @@ static void wg_news(struct peer *p)
             int home = !e->v6 && e->a[0] == 127;
             if (p->bridge && !home) say("%s: direct again, %s", p->card.name, eps(e)), tcp_close_peer(p), alts_close(p, -1), p->quiet = now + 3000, p->had = 0;
             else if (home && !p->bridge) p->bridge = p->seen;
-            p->cur = *e, dirty = 1;
+            p->cur = *e, p->cur_kind = K_ROAM, dirty = 1;
             /* the friend comes through the router: the straight way back may be shut */
             if (!p->bridge && at_home(ip_of(e)) && p->gate != ip_of(e)) p->doubt = now + PROOF, p->asked = 0;
         }
@@ -2884,7 +2911,7 @@ static void spray(struct peer *p)
         uint16_t r;
         rnd(&r, 2);
         t.port = (uint16_t)(1024 + r % 64512);
-        ping(p, &t);
+        probe(p, 1, p->guess_id, V_RAW, 0, &t);
     }
 }
 static void many_ports(struct peer *p)
@@ -2980,7 +3007,7 @@ look:
                 for (int k = 1; k <= 16; k++) {
                     struct ep e = p->cand[i].e;
                     e.port = (uint16_t)(e.port + p->card.delta * k);
-                    if (e.port >= 1024) ping(p, &e);
+                    if (e.port >= 1024) probe(p, 1, p->predict_id, V_RAW, 0, &e);
                 }
         }
     }
@@ -3235,7 +3262,7 @@ static int peer_new(const uint8_t k[32], int admitted)
     for (int i = 0; i < MAX_PEERS; i++) if (!peers[i].used) {
         peers[i] = n, p = &peers[i];
         if (spare_take(k, &p->card)) cands_from_card(p);
-        rnd(p->txid, 8);
+        rnd(p->txid, 8), rnd(p->predict_id, 8), rnd(p->guess_id, 8);
         if (is_on) peer_kernel(p, 1), search(p, 120000);
         return 0;
     }
@@ -3266,12 +3293,65 @@ static const char *hint(const struct peer *p)
     }
     return "waiting";
 }
+/* Only the confirmed path belongs in Properties. In particular, cur is a
+ * loopback socket for TCP and a relay, and may be a trial while moving. */
+struct path_info {
+    const char *method;
+    uint16_t local, remote, observed;
+    const char *mapping;
+};
+static struct path_info path_info(const struct peer *p)
+{
+    struct path_info r = {.method = "", .mapping = ""};
+    if (p->state == S_TRY && p->moving) r.method = "checking";
+    if (p->state != S_UP) return r;
+    if (p->bridge) {
+        r.method = "relay";
+        return r;
+    }
+    if (p->over_tcp) {
+        if (p->tc < 0) return r;
+        const struct tconn *t = &tcps[p->tc];
+        struct sockaddr_storage a;
+        socklen_t n = sizeof a;
+        struct ep e;
+        if (!getpeername(t->fd, (void *)&a, &n) && !ep_from_sa(&e, &a)) r.remote = e.port;
+        n = sizeof a;
+        if (!getsockname(t->fd, (void *)&a, &n) && !ep_from_sa(&e, &a)) r.local = e.port;
+        r.method = t->dialed ? "tcp-out" : "tcp-in";
+        return r;
+    }
+    const struct ep *e = &p->w_ep;
+    if (!e->port || (!e->v6 && e->a[0] == 127)) return r;
+    int kind = ep_eq(e, &p->cur) ? p->cur_kind : K_ROAM;
+    r.local = port, r.remote = e->port;
+#ifdef USER_NET
+    if (e->via == VIA_IKE) r.local = 500;
+    if (p->alt && e->via == VIA_ALT + p->alt_at) r.local = p->alt;
+#else
+    if (p->alt && ep_eq(e, &p->alt_ep)) r.local = p->alt;
+#endif
+    if (e->v6) r.method = r.local == 500 || r.remote == 500 ? "ipv6-500" : "ipv6";
+    else if (!ep_public(e)) r.method = p->gate == ip_of(e) ? "router" : "lan";
+    else {
+        r.method = p->alt && r.local == p->alt ? "multi" :
+            kind == K_MAPPED ? "mapped" : kind == K_PREDICT ? "predict" :
+            kind == K_GUESS ? "guess" : kind == K_ROAM ? "roam" : kind == K_SEEN ? "seen" : "punch";
+        /* A router mapping can coincide with the port discovered by STUN.
+         * Only mention it if the friend actually saw us there. */
+        if (kind != K_ROAM && !p->outside.v6) {
+            r.observed = p->outside.port;
+            if (mapped.port && ep_eq(&mapped, &p->outside)) r.mapping = map_how;
+        }
+    }
+    return r;
+}
 static char *status(void)
 {
     static char *b;
     size_t cap = 8192, n = 0;
     for (int i = 0; i < MAX_NETS; i++) if (nets[i].used) cap += 4600 + (size_t)nets[i].n * 12;
-    for (int i = 0; i < MAX_PEERS; i++) if (peers[i].used) cap += 900;
+    for (int i = 0; i < MAX_PEERS; i++) if (peers[i].used) cap += 1024;
     char *more = realloc(b, cap);
     if (!more) return "{}\n";
     b = more;
@@ -3349,6 +3429,14 @@ static char *status(void)
         if (up && p->bridge) jstr(b, cap, &n, peers[p->bridge - 1].card.name);
         ADD("\"");
         /* for the properties of the friend */
+        struct path_info path = path_info(p);
+        if (*path.method) {
+            ADD(",\"method\":\"%s\"", path.method);
+            if (path.local) ADD(",\"localPort\":%u", path.local);
+            if (path.remote) ADD(",\"remotePort\":%u", path.remote);
+            if (path.observed) ADD(",\"observedPort\":%u", path.observed);
+            if (*path.mapping) ADD(",\"mapping\":\"%s\"", path.mapping);
+        }
         int net6 = 0;
         for (int k = 0; k < p->card.n; k++) if (p->card.c[k].kind == K_V6) net6 = 1;
         ADD(",\"ip6\":\"%s\",\"ver\":\"%s\",\"net6\":%s,\"nat\":\"%s\",\"shake\":%lld", p->in6 ? ip6s(p->id) : "", p->ver, net6 ? "true" : "false",

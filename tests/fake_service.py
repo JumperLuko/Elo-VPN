@@ -14,7 +14,7 @@ S = dict(version='0.1.0', on=True, ready=True, error='', name='Alice', ip='10.66
 CODE = 'elo-' + 'aebcq7xk2m5wz3nd' * 15
 N = lambda i, n, st='member', mine=False, members=(), asks=(), code='', mute=False: dict(id=i, name=n, state=st, mine=mine, mute=mute, members=list(members), asks=list(asks), code=code)
 if kind == 'full':
-    S['peers'] = [P('a1b2c3d4', 'Bob', '10.66.12.9', True, via='IPv6', ms=14), P('51b2c3d4', 'Carol', '10.66.140.77', True, via='IPv4', ms=31), P('01b2c3d4', 'Office laptop with a very long name', '10.66.3.4', True, via='bridge', ms=52),
+    S['peers'] = [P('a1b2c3d4', 'Bob', '10.66.12.9', True, via='IPv6', ms=14, method='ipv6', localPort=24601, remotePort=28516), P('51b2c3d4', 'Carol', '10.66.140.77', True, via='IPv4', ms=31, method='punch', localPort=24601, remotePort=42173), P('01b2c3d4', 'Office laptop with a very long name', '10.66.3.4', True, via='bridge', ms=52),
                   P('91b2c3d4', 'Dave', '10.66.3.5', hint='connecting'), P('e1b2c3d4', 'Erin', '10.66.3.6', hint='waiting'), P('71b2c3d4', 'João', '10.66.3.7', hint='both_hard')]
     S['nets'] = [N('n1', 'Friday night', mine=True, members=['a1b2c3d4', '51b2c3d4', '91b2c3d4'], asks=[dict(id='x', name='Grace', photo='')]), N('n2', 'Minecraft at Erin', mute=True, members=['e1b2c3d4', '01b2c3d4', '71b2c3d4']),
                  N('n3', 'Studio', 'joining', members=['e1b2c3d4'], code=CODE[:200]) | dict(heard=kind2 == 'heard', asked=0 if kind2 == 'fresh' else 60)]
@@ -45,7 +45,7 @@ if kind == 'full':
     if kind2 == 'code': S['nets'][0]['asks'] = []
     photos = {S['photo']: landscape(False), S['peers'][0]['photo']: landscape(True)}
 if docs:
-    S['peers'][0]['ver'] = S['version'] = '0.21.1'
+    S['peers'][0]['ver'] = S['version'] = '0.22.0'
     CHAT = [M(2, True, text='Ready in five minutes!'), M(3, True, text='Can you send me the modpack?'),
             M(5, False, 'done', file='modpack.zip', size=48_200_000, path='/home/alice/Downloads/modpack.zip'),
             M(7, True, 'going', file='recording.mkv', size=1_840_000_000), M(8, False, 'wait', file='map.tar.gz', size=212_000_000)]

@@ -140,6 +140,17 @@ def case(name, A, B, via, t=20, gap=0):
         elif not r: result(name, False, 'no connection\n' + ''.join(open(f'{T}/{s}.log').read()[-500:] for s in 'ab') + json.dumps(st('a')))
         else:
             pings = check_ping(); result(name, pings == 3 and r[1]['via'] == via, f'{r[0]:.1f}s via {r[1]["via"]}/{r[2]["via"]} pings {pings}/3')
+            a, b = r[1:]
+            ways = (a.get('method'), b.get('method'))
+            ports = all(0 < p.get(k, 0) <= 65535 for p in (a, b) for k in ('localPort', 'remotePort'))
+            if via == 'IPv4':
+                ports = ports and a.get('observedPort') == b.get('remotePort') and b.get('observedPort') == a.get('remotePort')
+            if 'hard' in name:
+                methods = all(m in ('multi', 'guess', 'predict', 'seen', 'punch', 'roam') for m in ways)
+            else:
+                methods = all(m in {'TCP': ('tcp-in', 'tcp-out'), 'IPv4': ('punch', 'seen'), 'IPv6': ('ipv6',)}[via] for m in ways)
+                ports = ports and a['localPort'] == b['remotePort'] == st('a')['port'] and b['localPort'] == a['remotePort'] == st('b')['port']
+            result(name + ' methods and ports', methods and ports, f"{ways} {a.get('localPort')}/{a.get('remotePort')} {b.get('localPort')}/{b.get('remotePort')}")
     except SystemExit as e: result(name, False, str(e))
     finally: clean()
 if __name__ == '__main__':

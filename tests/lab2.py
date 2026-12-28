@@ -412,6 +412,7 @@ def part_bridge(hard=False):
     far(False, hard); time.sleep(3)
     until(lambda: not hard or pr('b', 'Cid')['hint'] == 'both_hard', 35); result('nobody lends the Internet without a yes', not st('a')['carry'] and not pr('b', 'Cid')['up'] and (not hard or pr('b', 'Cid')['hint'] == 'both_hard'), pr('b', 'Cid')['hint'])
     elo('a', 'relay', '1'); t = until(lambda: both('bridge')); result('a friend carries', t is not None and pr('b', 'Cid')['bridge'] == 'Ana' == pr('c', 'Bob')['bridge'], f"{t}s {pr('b', 'Cid')}")
+    result('no loopback ports on a relay', all(p.get('method') == 'relay' and 'localPort' not in p and 'remotePort' not in p for p in (pr('b', 'Cid'), pr('c', 'Bob'))))
     result('ping over the bridge', ping_to('b', 'c') == 2 == ping_to('c', 'b')); ip = st('c')['ip']
     result('large packets too', ns('pb', f'ping -c5 -i.1 -W2 -s1200 {ip}', ok=False).count('bytes from') == 5 == ns('pb', f'ping -c5 -i.1 -W2 -s8000 {ip}', ok=False).count('bytes from'))
     result('the one in the middle knows that it helps', st('a')['carrying'] == 2, str(st('a')['carrying']))
@@ -503,11 +504,15 @@ def part_bridge_ends():
     time.sleep(.8); start('c', keep=True); t = until(lambda: both('bridge'), 40); result('back again', t is not None, f'{t}s')
 def part_bridge_direct():
     ip = far()
+    peer = pr('b', 'Cid')
+    result('relay hides internal ports', peer.get('method') == 'relay' and 'localPort' not in peer and 'remotePort' not in peer)
     # the way opens: the direct path takes over and nothing breaks
     q = sp.Popen(f'exec ip netns exec pb ping -i.1 -w25 {ip}', shell=True, text=True, stdout=sp.PIPE); time.sleep(2)
     for x in 'bc': ns('r' + x, 'nft delete table inet wall')
     t = until(lambda: both('IPv4'), 60); out = q.communicate()[0]; lost = int(re.search(r'(\d+) packets transmitted, (\d+)', out).group(1)) - out.count('bytes from')
     result('a direct path takes over', t is not None and both('IPv4') and ping_to('b', 'c') == 2, f"{t}s, {lost} pings lost"); result('without a gap', lost < 12, str(lost))
+    peer = pr('b', 'Cid')
+    result('direct ports replace the relay', peer.get('localPort') == st('b')['port'] and peer.get('remotePort') == st('c')['port'])
 def one_home(apart=True, turns=True, C=None):
     """Ana and Bob behind the same router. apart: like the guests of a Wi-Fi or a
     virtual machine on macvtap, each one only sees the router. turns: whether the
@@ -534,6 +539,7 @@ def part_behind():
     t = until(ok, 15); result('connected through the router', t is not None, f"{t}s {pr('a', 'Bob')['via']} {pr('b', 'Ana')['via']}")
     if t is None: return
     result('data both ways', ping_to('a', 'b') == 2 == ping_to('b', 'a')); ip = st('b')['ip']
+    result('method and ports through the router', pr('a', 'Bob').get('method') == 'router' and pr('a', 'Bob').get('remotePort') == st('b')['port'])
     result('other programs go the usual way', 'via' not in ns('pa', 'ip route get 192.168.1.11'))
     # "you could go straight there", says the router, also when it is not so
     mac = {s: re.search(r'ether (\S+)', ns('p' + s, 'ip link show eth0')).group(1) for s in 'ab'}

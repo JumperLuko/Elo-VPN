@@ -117,6 +117,16 @@ int main(int argc, char **argv)
     auto *fr = new FriendDialog(a.s, &a, bob);
     fr->show();
     ok("properties: addresses, version, network", until([&] { return fr->val["ip6"]->text().startsWith("fd66:e10::") && fr->val["ver"]->text() == ELO_VERSION && fr->val["nets"]->text() == "Noite do Zé \"2\"" && fr->val["shake"]->text().endsWith("ago"); }));
+    auto ports = [&] { return fr->val["ports"]->text() == QString("Local %1  ·  Remote %2").arg(a.s->now["port"].toInt()).arg(b.s->now["port"].toInt()); };
+    ok("properties: UDP method, live ports and technical help", ports() && fr->val["method"]->text().contains("UDP") && fr->how->isVisible() && fr->how->accessibleDescription().contains("WireGuard"));
+    fr->how->click();
+    ok("properties: question mark explains NAT", QToolTip::text().contains("NAT"));
+    QToolTip::hideText();
+    fr->connection({{"via", "bridge"}, {"bridge", "Ana"}}, true);
+    ok("properties: relay has no direct ports", fr->val["ports"]->text() == "—" && fr->how->toolTip().contains("no direct port"));
+    fr->connection({{"via", "IPv4"}}, true);
+    ok("properties: older service has no guessed method", fr->val["method"]->text() == "—" && fr->how->isHidden());
+    fr->fill();
     fr->cp["ip6"]->click();
     ok("properties: copy", QGuiApplication::clipboard()->text() == b.s->now["ip6"].toString() && !b.s->now["ip6"].toString().isEmpty());
     ok("properties: speed", until([&] { return fr->val["speed"]->text().contains("/s"); }));
@@ -125,8 +135,10 @@ int main(int argc, char **argv)
     ok("ping answers each second", until([&] { return pi->got >= 3; }, 5000) && !pi->gone && pi->most < 1000 && pi->low->text().endsWith(" ms"));
     b.power->click();
     ok("ping says when the friend leaves", until([&] { return pi->msg->isVisible(); }, 6000));
+    ok("properties: path cleared when offline", fr->val["ports"]->text() == "—" && fr->how->isHidden());
     b.power->click();
     ok("ping goes on when the friend is back", until([&, n = pi->got] { return pi->got > n + 1 && !pi->msg->isVisible(); }, 20000));
+    ok("properties: ports return on reconnect", ports() && fr->how->isVisible());
     pi->close(), fr->close(), i->close();
     {
         QString id = a.s->now["peers"].toArray()[0].toObject()["id"].toString();

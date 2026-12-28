@@ -11,6 +11,7 @@
 #undef connect
 #undef listen
 #undef getsockname
+#undef getpeername
 #undef setsockopt
 #undef getsockopt
 #undef send
@@ -96,6 +97,7 @@ int x_accept4(int s, void *a, socklen_t *n, int flags)
     return quiet(c, SOCK_STREAM | flags);
 }
 int x_getsockname(int s, void *a, socklen_t *n) { return getsockname((SOCKET)s, a, n) ? fail() : 0; }
+int x_getpeername(int s, void *a, socklen_t *n) { return getpeername((SOCKET)s, a, n) ? fail() : 0; }
 int x_setsockopt(int s, int l, int o, const void *v, socklen_t n) { return setsockopt((SOCKET)s, l, o, v, n) ? fail() : 0; }
 int x_getsockopt(int s, int l, int o, void *v, socklen_t *n) { return getsockopt((SOCKET)s, l, o, v, n) ? fail() : 0; }
 ssize_t x_send(int s, const void *b, size_t n, int flags)
