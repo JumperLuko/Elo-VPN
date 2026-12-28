@@ -366,6 +366,8 @@ The chat still matters. Whoever can change your messages on the way could put an
 
 A network can have up to 255 members, and each PC can be in up to 64 networks, with 512 friends in all. Above 31 members everybody needs Elo 0.6.0 or newer. Members of one network do not see those of another.
 
+**To stay out of one network for a while**, right click it and choose **Turn off on this PC**. You stay a member: its friends see you offline, and turning it on again needs no new invitation. A friend who is also with you in another network that is on stays connected. While your own network is off, nobody can join it through you.
+
 ## Encryption
 
 | What | How |
@@ -455,6 +457,7 @@ On Windows, `Get-FileHash` in PowerShell shows the SHA256 of the installer, to c
 | `elod allow 25565` | Allow a port, TCP and UDP |
 | `elod allow tcp/80,8000-8010` | Several ports, only TCP |
 | `elod deny 25565` | Close it again |
+| `elod pause NET 1`, `elod pause NET 0` | Turn off one network on this PC, and on again |
 | `elod carry 1`, `elod carry 0` | [Help friends connect](#the-bridge-of-a-friend), or stop |
 | `elod --help` | All the others |
 
