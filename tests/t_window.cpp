@@ -154,7 +154,7 @@ int main(int argc, char **argv)
             auto *roll = static_cast<QScrollArea *>(st->tabs->widget(i));
             whole = whole && roll->verticalScrollBar()->maximum() == 0;
         }
-        ok("five tabs of the same height, short enough for a small notebook", st->tabs->count() == 5 && tall.size() == 1 && st->height() <= 500);
+        ok("six tabs of the same height, short enough for a small notebook", st->tabs->count() == 6 && tall.size() == 1 && st->height() <= 500);
         ok("nothing is cut in any tab", whole);
         auto told = [&](const char *k) { return a.s->now["tell"].toObject()[k].toBool(); };
         ok("the notices are on from the start", st->arrives->isChecked() && st->joins->isChecked() && st->arrival->isChecked());
@@ -176,10 +176,10 @@ int main(int argc, char **argv)
         a.u->state = Updater::Idle, a.u->version.clear(), emit a.u->changed();
         ok("and no dot without one", bar->tabText(Settings::About) == "About");
         QTest::keyClick(bar, Qt::Key_Left);
-        ok("the arrows change the tab", st->tabs->currentIndex() == (PluginRun::can() ? Settings::Extra : Settings::Network));
+        ok("the arrows change the tab", st->tabs->currentIndex() == (PluginRun::can() ? Settings::Extra : Settings::Direct));
         st->tabs->setCurrentIndex(Settings::General), st->go("nonsense", {}, st->unnamed);
         ok("a problem with the name is told beside the name", until([&] { return st->unnamed->isVisible() && !st->msg->isVisible(); }));
-        st->unnamed->hide(), st->fit(), st->tabs->setCurrentIndex(Settings::Network);
+        st->unnamed->hide(), st->fit(), st->tabs->setCurrentIndex(Settings::Direct);
         QJsonObject was = a.s->now, wide = was;
         wide["v6"] = true, wide["router"] = QJsonObject{{"want", true}, {"door", "open"}}, wide["port"] = 65535, wide["ready"] = true, a.s->now = wide, emit a.s->changed(), QCoreApplication::processEvents();
         ok("the window grows when the line of the network does", st->net->height() > st->net->fontMetrics().height() * 3 / 2 && static_cast<QScrollArea *>(st->tabs->currentWidget())->verticalScrollBar()->maximum() == 0);
@@ -188,7 +188,6 @@ int main(int argc, char **argv)
             ok("the router says no, and the person reads why", !st->net->text().contains("router") && st->door_says->text() == Settings::doors(d) && st->height() <= 500);
         }
         a.s->now = was, emit a.s->changed();
-        st->tabs->setCurrentIndex(Settings::General);
         ok("the port in the router is wanted from the start", st->door->isChecked());
         st->door->click();
         ok("a friend reached through the router", way(QJsonObject{{"via", "router"}}).contains("router") && way(QJsonObject{{"via", "LAN"}}) == "local network");
@@ -196,25 +195,46 @@ int main(int argc, char **argv)
         st->door->click();
         ok("and on again", until([&] { return a.s->now["router"].toObject()["want"].toBool() && st->door->isChecked(); }));
     }
-    auto knows = [&](bool on) { return until([&] { return st->help->isChecked() == on && b.s->now["peers"].toArray()[0].toObject()["carry"].toBool() == on; }); };
-    ok("helping friends is on from the start, and the friend knows", knows(true));
+    auto told = [&](const char *what, bool on) { return until([&] { return b.s->now["peers"].toArray()[0].toObject()[what].toBool() == on; }); };
+    ok("introducing friends is on from the start, and the friend knows", st->help->isChecked() && told("meets", true));
     st->help->click();
-    ok("the switch turns it off", knows(false));
+    ok("the switch turns it off", told("meets", false) && until([&] { return !st->help->isChecked(); }));
     st->help->click();
-    ok("and on", knows(true));
+    ok("and on", told("meets", true) && until([&] { return st->help->isChecked(); }));
+    {
+        auto open = [&]() -> SureDialog * { for (auto *w : st->findChildren<QDialog *>()) if (auto *q = dynamic_cast<SureDialog *>(w)) return q; return nullptr; };
+        auto asks = [&] { return until([&] { return open() && open()->isVisible(); }) ? open() : nullptr; };
+        auto press = [](SureDialog *q, const char *name) { for (auto *w : q->findChildren<QPushButton *>()) if (w->text() == name) w->click(); };
+        ok("lending the Internet is off from the start", !st->relay->isChecked() && st->most_row->isHidden() && !a.s->now["carry"].toBool());
+        st->relay->click();
+        auto *q = asks();
+        ok("the switch only asks, with a warning", q && !st->relay->isChecked() && !a.s->now["carry"].toBool() && [&] { for (auto *l : q->findChildren<QLabel *>()) if (l->text().contains("YOUR INTERNET")) return true; return false; }());
+        ok("Enter does not accept by accident", q && q->focusWidget() && qobject_cast<QPushButton *>(q->focusWidget())->text() == "Deny");
+        if (QString d = qEnvironmentVariable("ELO_RELAY"); q && !d.isEmpty()) q->grab().save(d);
+        if (q) press(q, "Deny");
+        ok("Deny: nothing changes", until([&] { return !open(); }) && !st->relay->isChecked() && !a.s->now["carry"].toBool());
+        st->relay->click();
+        if ((q = asks())) press(q, "Accept");
+        ok("Accept: on, and the friend knows", told("carry", true) && until([&] { return st->relay->isChecked() && !st->most_row->isHidden(); }));
+        st->most->setCurrentIndex(st->most->findData(10)), emit st->most->activated(st->most->currentIndex());
+        ok("and with the limit it still fits a small notebook", st->height() <= 500);
+        ok("the limit is kept by the service", until([&] { return a.s->now["carry_max"].toInt() == 10; }));
+        until([&] { return !open(); }), st->relay->click();
+        ok("off again without a question", told("carry", false) && until([&] { return !st->relay->isChecked() && st->most_row->isHidden(); }) && !open());
+    }
     {
         auto tip = [] { for (auto *w : QApplication::topLevelWidgets()) if (w->inherits("QTipLabel") && w->isVisible()) return static_cast<QLabel *>(w); return static_cast<QLabel *>(nullptr); };
-        st->tabs->setCurrentIndex(Settings::Network), QCoreApplication::processEvents();
+        st->tabs->setCurrentIndex(Settings::Direct), QCoreApplication::processEvents();
         QEnterEvent in(QPointF(9, 9), QPointF(9, 9), QPointF(st->why_help->mapToGlobal(QPoint(9, 9))));
         QCoreApplication::sendEvent(st->why_help, &in);
-        ok("the question mark explains the bridge", until([&] { return tip() && tip()->text().contains("Is it safe?"); }));
+        ok("the question mark explains it", until([&] { return tip() && tip()->text().contains("Is it safe?"); }));
         if (QString d = qEnvironmentVariable("ELO_TIP"); !d.isEmpty() && tip()) tip()->grab().save(d);
         QEvent out(QEvent::Leave);
         QCoreApplication::sendEvent(st->why_help, &out);
         ok("and goes away with the mouse", until([&] { return !tip(); }));
         QTest::mouseClick(st->why_help, Qt::LeftButton);
         ok("a click shows it too", until([&] { return !!tip(); }));
-        QToolTip::hideText();
+        QToolTip::hideText(), st->tabs->setCurrentIndex(Settings::Network), st->activateWindow(); // no window manager here gives it back after the question
     }
     st->port->setText("25565"), st->add->click();
     ok("port allowed", until([&] { return st->list->count() == 1; }));

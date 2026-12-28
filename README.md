@@ -2,7 +2,7 @@
 
 **A private network between friends, with no company in the middle.** Elo joins Linux and Windows computers in different homes as if they were on the same local network, to play, share files or reach any service. The connection goes straight from one PC to the other, encrypted with WireGuard.
 
-Elo is a free and open source alternative to Hamachi and Radmin VPN, with a real Linux version. There is no account, no company server that knows your network, and no relay of a company that carries your traffic. When two friends cannot reach each other, [a third friend can join them](#the-bridge-of-a-friend).
+Elo is a free and open source alternative to Hamachi and Radmin VPN, with a real Linux version. There is no account, no company server that knows your network, and no relay of a company that carries your traffic. A friend of both [helps two PCs find each other](#help-from-a-friend), and carries their traffic only after accepting to lend the Internet.
 
 <p align="center"><img src="docs/images/tour.gif" width="800" alt="Tour of Elo: the list of friends, the code and the invitation, the chat with files, and a group call with two shared screens"></p>
 
@@ -21,7 +21,7 @@ Elo is a free and open source alternative to Hamachi and Radmin VPN, with a real
 - [Plugins](#plugins)
 - [How it works](#how-it-works)
 - [Connection methods](#connection-methods)
-- [The bridge of a friend](#the-bridge-of-a-friend)
+- [Help from a friend](#help-from-a-friend)
 - [Invitations](#invitations)
 - [Encryption](#encryption)
 - [Protection of your PC](#protection-of-your-pc)
@@ -53,7 +53,7 @@ Checked in December 2026 against the pages of [Hamachi](https://vpn.net/), [Radm
 
 ### Windows 10 and 11
 
-**[Download Elo for Windows (.zip)](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.20.0/elo-vpn-0.20.0-windows.zip)** or [get the installer directly (.exe)](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.20.0/elo-vpn-0.20.0-windows-setup.exe). Both downloads contain the same installer. You can also get them from [GitLab](https://gitlab.com/kxinha/Elo-VPN/-/tree/updates/v0.20.0).
+**[Download Elo for Windows (.zip)](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.21.0/elo-vpn-0.21.0-windows.zip)** or [get the installer directly (.exe)](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.21.0/elo-vpn-0.21.0-windows-setup.exe). Both downloads contain the same installer. You can also get them from [GitLab](https://gitlab.com/kxinha/Elo-VPN/-/tree/updates/v0.21.0).
 
 | System | Version installed |
 |---|---|
@@ -61,13 +61,13 @@ Checked in December 2026 against the pages of [Hamachi](https://vpn.net/), [Radm
 | Windows 10, version 1809 or later, 64-bit | x64 |
 | Windows 11, 64-bit | x64 |
 
-1. If you downloaded the ZIP, extract it first. Open `elo-vpn-0.20.0-windows-setup.exe`.
+1. If you downloaded the ZIP, extract it first. Open `elo-vpn-0.21.0-windows-setup.exe`.
 2. Confirm the administrator prompt to install the service and virtual network adapter. The installer chooses the right version automatically.
 3. Open Elo from the Start menu or the icon next to the clock. You can use it as a regular user. Leave Windows Firewall on.
 
 The installer has no Authenticode signature, so Windows SmartScreen may warn you about an unknown publisher. Check the file against the project's [signed release checksums](#updates) before continuing.
 
-To install silently, run `elo-vpn-0.20.0-windows-setup.exe /S` as administrator. To remove Elo, open **Settings → Apps → Elo → Uninstall**. The uninstaller lets you choose whether to delete your networks, friends and keys.
+To install silently, run `elo-vpn-0.21.0-windows-setup.exe /S` as administrator. To remove Elo, open **Settings → Apps → Elo → Uninstall**. The uninstaller lets you choose whether to delete your networks, friends and keys.
 
 <p align="center"><img src="docs/images/windows.png" width="640" alt="Elo on Windows 11 with a Linux friend, a chat and the offer to watch a screen"></p>
 
@@ -79,11 +79,11 @@ We tested Windows 10 22H2 (32-bit and 64-bit) and Windows 11 x64 against Linux. 
 |---|---|
 | Install or update | `curl -fsSL https://raw.githubusercontent.com/Kxinha/Elo-VPN/main/install.sh \| sh` |
 | Download from GitLab | `curl -fsSL https://gitlab.com/kxinha/Elo-VPN/-/raw/main/install.sh \| ELO_MIRROR=gitlab sh` |
-| A certain version | `curl -fsSL https://raw.githubusercontent.com/Kxinha/Elo-VPN/main/install.sh \| ELO_VERSION=0.20.0 sh` |
+| A certain version | `curl -fsSL https://raw.githubusercontent.com/Kxinha/Elo-VPN/main/install.sh \| ELO_VERSION=0.21.0 sh` |
 | Remove, keep networks and keys | `curl -fsSL https://raw.githubusercontent.com/Kxinha/Elo-VPN/main/install.sh \| sh -s -- uninstall` |
 | Remove everything | `curl -fsSL https://raw.githubusercontent.com/Kxinha/Elo-VPN/main/install.sh \| sh -s -- uninstall --purge` |
 
-The installer picks the package of your system, checks its SHA256, checks the signature of the release when OpenSSL 3 is present, and hands the package to your package manager. The packages are also in the updates folders on [GitHub](https://github.com/Kxinha/Elo-VPN/tree/updates/v0.20.0) and [GitLab](https://gitlab.com/kxinha/Elo-VPN/-/tree/updates/v0.20.0).
+The installer picks the package of your system, checks its SHA256, checks the signature of the release when OpenSSL 3 is present, and hands the package to your package manager. The packages are also in the updates folders on [GitHub](https://github.com/Kxinha/Elo-VPN/tree/updates/v0.21.0) and [GitLab](https://gitlab.com/kxinha/Elo-VPN/-/tree/updates/v0.21.0).
 
 | Package | Tested on |
 |---|---|
@@ -228,7 +228,7 @@ Every network is also a group. The balloon beside its name opens a chat for all,
 - **One screen at a time**: the arrow at the edge of the chat leaves only the large one in the window, without the chat and the others. Click it again and everything comes back. The button **Only this screen**, on the picture, puts away just the other screens. One that is out of sight is silent, and uses no Internet when the friend who shows it also has Elo 0.16.0.
 - **Upload**: there is no server in the middle, so your PC sends a copy to each person, also of a file. A voice takes about 24 kbit/s each. A screen in 1080p at 30 frames per second takes up to 10 Mbit/s for each one who watches. With **Balanced** it is up to 5 for each one and 10 in all, which more people share. It is compressed only once. A friend with a slow connection gets a lighter picture, up to 720p, and the others keep the full one.
 - **Security**: messages, voices and screens travel in the encrypted tunnel of each pair, and count only when they come from a PC in the signed member list. A removed member is out of the call at once.
-- Two members that cannot connect to each other do not hear each other either, unless [a friend is their bridge](#the-bridge-of-a-friend). What the bridge carries it cannot read or hear.
+- Two members that cannot connect to each other do not hear each other either, unless [a friend is their relay](#help-from-a-friend). What the relay carries it cannot read or hear.
 
 <p align="center"><img src="docs/images/focus.png" width="620" alt="The same group after a click on the arrow: only the large screen, with a line that says 1 more screen"></p>
 
@@ -312,8 +312,8 @@ In a local test with Windows 10 x64 in a virtual machine and a Linux peer, the t
 - **STUN**: your PC asks Google (`stun.l.google.com`) and Cloudflare (`stun.cloudflare.com`, `turn.cloudflare.com`) "from which address do you see me?". They see your IP address and port, which any website also sees. They learn nothing about your networks, codes or friends. Without this question a PC behind a router cannot know its own public port.
 - **Updates**: the window asks GitHub and GitLab for the newest version when it opens. You can turn this off.
 - **Plugins** contact GitHub or GitLab only with your permission. The site sees your IP address. Plugins with network permission can make their own connections.
-- **Your router** is asked to open a port for Elo, and to close it when Elo disconnects. That request does not leave your home. You can turn it off in **Settings → General → Open a port in the router**, where you also see what the router answered.
-- **Everything else goes only to your friends.** It goes straight to each one, or, encrypted, through a friend that serves as a bridge.
+- **Your router** is asked to open a port for Elo, and to close it when Elo disconnects. That request does not leave your home. You can turn it off in **Settings → P2P → Open a port in the router**, where you also see what the router answered.
+- **Everything else goes only to your friends.** It goes straight to each one, or, encrypted, through a friend who accepted to be a relay.
 
 ## Connection methods
 
@@ -337,20 +337,23 @@ The probes leave from the very port that WireGuard uses, so the opening they mak
 
 **Through the router (2)** needs Elo 0.20.0 on both PCs, IPv4, and a router that hands the packets back. Some guest networks refuse that on purpose, and then the next method gets its turn. On Linux only the packets of Elo take that way, and on Windows it is a route to that one address, made only when it does not answer directly. Both disappear when they are no longer needed.
 
-There is no method that uses a server of somebody else. When both networks refuse all of these, a friend can help.
+There is no method that uses a server of somebody else. When both networks refuse all of these, only a friend who accepted to be a relay can help.
 
-### The bridge of a friend
+### Help from a friend
 
-Two members that cannot reach each other can talk through the PC of a third one, as long as that one is connected to both and the three are in the same network. This is on from the start, in **Settings → Network → Help friends connect**, and each person can turn it off there. The question mark beside it explains what it does.
+A third member who is connected to both can help in two ways. They are two separate options in **Settings → P2P**, and the question mark beside each one explains it.
 
+**Help friends connect** is on from the start. Your PC is a meeting point: it tells one friend that the other is looking for it, with the newest address of each, and both try at the same moment. Then they connect **directly** and your PC is out of it. It costs a few small messages. It helps most when an address has just changed, or when one of the routers uses random ports. In the lab two friends found each other again in 6 seconds after a new IPv6 address, and in 14 seconds without a meeting point.
+
+**Use my connection as a relay** is off until you turn it on and accept the warning. When two friends cannot connect directly, what they send to each other passes through **your Internet**.
+
+- **It is the very last resort.** Every direct method gets its time first, which takes about 20 to 35 seconds. Elo keeps looking for a direct path while the relay works, and changes over by itself.
+- **It uses your download and upload.** You can set a limit, and the settings show how many friends are using it.
 - **You cannot read what passes.** WireGuard encrypts it on one end and only the other end has the key. Your PC sees who talks to whom, when and how much.
-- **It uses your Internet**, download and upload, with no limit. The settings show how many friends are using it.
-- **A direct path always wins.** Elo tries that first, for up to 10 seconds, and keeps looking for one while the bridge works. It changes over by itself.
-- **There is only one bridge on the way**, and it opens nothing on your PC or in your home network.
+- **There is only one relay on the way**, and it opens nothing on your PC or in your home network.
+- **Nobody is a relay without accepting.** Versions before 0.21.0 had this on from the start, so updating turns it off, and Elo 0.21.0 does not use a friend with an older version as a relay.
 
-**Properties** of a friend says whether the connection is direct or through whom, and whether that friend helps others. The delay is the sum of both ways. In the lab, where the PC in the middle has no limit of Internet, a bridge carried 700 Mbit/s or more.
-
-All three PCs need Elo 0.11.1 or later. In 0.11.1 and 0.12.0 it was off until turned on. Updating from them turns it on once, and after that your choice stays.
+**Properties** of a friend says whether the connection is direct or through whose Internet, and whether that friend accepted to be a relay. The delay is the sum of both ways. In the lab, where the PC in the middle has no limit of Internet, a relay carried 700 Mbit/s or more.
 
 ## Invitations
 
@@ -382,7 +385,7 @@ All codes are text that starts with `elo-`, with a checksum that catches copying
 
 **The reply is encrypted** with a key made from that secret. Only the owner can read the address of the new member.
 
-**The bridge code** delivers the signed list and the addresses of up to three online helpers after acceptance. Only a PC with a pending request for that network can use its code. The helper uses the existing bridge protocol and can keep an older version with bridge support.
+**The bridge code** delivers the signed list and the addresses of up to three online helpers after acceptance. Only a PC with a pending request for that network can use its code. The helper needs **Help friends connect** on, and brings the new member into the network. The new member and the owner then still need a direct path, or a relay, to talk to each other.
 
 **An invitation alone lets nobody in.** The owner always decides, by pressing **Accept**. Before that the new member has no tunnel to the PC of the owner: only the request and the photo pass, encrypted with the same key.
 
@@ -421,7 +424,7 @@ A friend is not a stranger, but the PC of a friend can be infected. With **Prote
 
 - friends reach only the ports that you allow, for TCP, UDP or both;
 - answers to connections that you started, `ping`, the chat, and the search for games still work. That search never reaches services of the system, like remote desktop;
-- nothing passes through your PC to your home network. From one friend to another only [the bridge](#the-bridge-of-a-friend) does, encrypted, and you can turn it off.
+- nothing passes through your PC to your home network. From one friend to another only [the relay](#help-from-a-friend) does, encrypted, and only if you accepted to be one.
 
 The rules are the same for IPv4 and IPv6. Messages that announce IPv6 routers or neighbours are always dropped, also with the protection off, so the PC of a friend cannot pose as your router.
 
@@ -449,7 +452,7 @@ Every update has a list of its files signed with a key that is only on the maint
 
 Elo checks GitHub and GitLab in parallel when you open the window. Either site can provide the update. Versions through 0.8.0 look for updates on the releases pages. Starting with 0.9.0, Elo checks the `updates` branch on both sites. To check manually, turn off automatic checks and use **Check now**.
 
-For manual verification, download [SHA256SUMS](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.20.0/SHA256SUMS) and [SHA256SUMS.sig](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.20.0/SHA256SUMS.sig) beside the package and run these commands on Linux.
+For manual verification, download [SHA256SUMS](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.21.0/SHA256SUMS) and [SHA256SUMS.sig](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.21.0/SHA256SUMS.sig) beside the package and run these commands on Linux.
 
 ```sh
 printf -- '-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEACCNkvNoRlGDDMkC3THKO9n6DkgBsJ7RmFPY1xqDcV5M=\n-----END PUBLIC KEY-----\n' > elo.pem
@@ -461,8 +464,8 @@ On Windows, `Get-FileHash` in PowerShell shows the SHA256 of the installer, to c
 
 ## Limits
 
-- **Some pairs of networks cannot connect directly.** If both routers use a random port for every connection and there is no IPv6 on both sides, no direct method works. [A friend can carry the traffic](#the-bridge-of-a-friend). Turning on IPv6 in both routers, or a public IP address on one side, solves it without help.
-- **A bridge needs a member with a direct path to both PCs.** If no such member is available, the new PC still needs a direct connection to the owner.
+- **Some pairs of networks cannot connect directly.** If both routers use a random port for every connection and there is no IPv6 on both sides, no direct method works. [A friend who accepts can carry the traffic](#help-from-a-friend). Turning on IPv6 in both routers, or a public IP address on one side, solves it without help.
+- **A relay is a member with a direct path to both PCs who accepted to lend the Internet.** Without one, two PCs that cannot connect directly stay disconnected.
 - **Friends can find out your IP address.** The window does not show it, but a direct connection always tells it to the other PC, and the Elo of your friend finds it in the invitation. Use Elo with people you know.
 - **It is not a VPN to hide on the Internet.** Your browsing keeps going out through your own provider.
 - **On Windows** there is no version for ARM processors, nor for anything older than Windows 10 version 1809.
@@ -491,7 +494,9 @@ On Windows, `Get-FileHash` in PowerShell shows the SHA256 of the installer, to c
 | `elod pause NET 1`, `elod pause NET 0` | Turn off one network on this PC, and on again |
 | `elod mute NET 1`, `elod mute NET 0` | No notices of one network, or again |
 | `elod router 0`, `elod router 1` | Do not ask the router for an open port, or ask again |
-| `elod carry 1`, `elod carry 0` | [Help friends connect](#the-bridge-of-a-friend), or stop |
+| `elod meet 1`, `elod meet 0` | [Help friends connect](#help-from-a-friend) directly, or stop |
+| `elod relay 1`, `elod relay 0` | [Lend your Internet](#help-from-a-friend) to friends who cannot connect directly, or stop |
+| `elod relay_max 10` | Lend at most 10 Mbit/s, or `0` for no limit |
 | `elod --help` | All the others |
 
 ## Build and test
@@ -563,7 +568,7 @@ for arch in i686 x86_64; do
     "$arch-w64-mingw32-gcc" -O2 -s -static -o "build/win/$arch/wintool.exe" tests/wintool.c -lws2_32
 done
 export WINVMS=/path/to/Windows
-export WINSETUP="$PWD/dist/elo-vpn-0.20.0-windows-setup.exe"
+export WINSETUP="$PWD/dist/elo-vpn-0.21.0-windows-setup.exe"
 tests/winlab.sh win11 build easy ipv6 chat photo voice games protect inside6 back
 ```
 

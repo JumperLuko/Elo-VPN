@@ -398,9 +398,9 @@ static QString why(const QString &h)
 static QString way(const QJsonObject &p)
 {
     QString v = p["via"].toString();
-    return v == "bridge" ? T("through ", "por ") + p["bridge"].toString() : v == "LAN" ? T("local network", "rede local") : v == "router" ? T("local network, through the router", "rede local, pelo roteador") : v;
+    return v == "bridge" ? T("Internet of ", "internet de ") + p["bridge"].toString() : v == "LAN" ? T("local network", "rede local") : v == "router" ? T("local network, through the router", "rede local, pelo roteador") : v;
 }
-static QString ask_help() { return T("A friend connected to both can join them, with Help friends connect on in Settings, Network.", "Um amigo conectado aos dois pode fazer a ponte, com Ajudar amigos a se conectar ligado em Configurações, Rede."); }
+static QString ask_help() { return T("The last way is a friend connected to both who lends the Internet: Settings, P2P, Use my connection as a relay.", "A última saída é um amigo conectado aos dois emprestar a internet: Configurações, P2P, Usar minha conexão como relay."); }
 
 // ---------------------------------------------------------------- widgets
 #include "photo_ui.h"
@@ -1063,7 +1063,7 @@ public:
 // "Are you sure?"
 class SureDialog : public QDialog {
 public:
-    SureDialog(QWidget *p, const QString &title, const QString &q, const QString &more, const QString &yes, std::function<void()> done) : QDialog(p)
+    SureDialog(QWidget *p, const QString &title, const QString &q, const QString &more, const QString &yes, std::function<void()> done, const QString &not_that = T("Cancel", "Cancelar")) : QDialog(p)
     {
         setWindowTitle(title);
         auto *v = new QVBoxLayout(this);
@@ -1071,7 +1071,7 @@ public:
         auto *c = new Card;
         CodeDialog::head(c, q, more), v->addWidget(c);
         auto *h = new QHBoxLayout;
-        auto *no = button(T("Cancel", "Cancelar")), *ok = button(yes, true);
+        auto *no = button(not_that), *ok = button(yes, true);
         h->addWidget(no, 1), h->addWidget(ok, 1), h->setSpacing(8), v->addLayout(h);
         connect(no, &QPushButton::clicked, this, &QDialog::reject);
         connect(ok, &QPushButton::clicked, this, [this, done] { done(), accept(); });
@@ -1233,7 +1233,7 @@ public:
         auto *a = new Card, *b = new Card, *c = new Card;
         for (Card *x : {a, b, c}) x->in->setSpacing(3), v->addWidget(x);
         row(a, "ip", T("IPv4 address", "Endereço IPv4"), true), row(a, "ip6", T("IPv6 address", "Endereço IPv6"), true), row(a, "nets", T("Networks", "Redes"));
-        row(b, "via", T("Connection", "Conexão")), row(b, "path", T("Path", "Caminho")), row(b, "inet", T("Internet", "Internet")), row(b, "carry", T("Helps connect", "Ajuda a conectar")), row(b, "ms", T("Delay", "Atraso"));
+        row(b, "via", T("Connection", "Conexão")), row(b, "path", T("Path", "Caminho")), row(b, "inet", T("Internet", "Internet")), row(b, "carry", T("Lends Internet", "Empresta internet")), row(b, "ms", T("Delay", "Atraso"));
         row(b, "speed", T("Right now", "Agora")), row(b, "total", T("Total", "Total"));
         row(c, "ver", T("Elo version", "Versão do Elo")), row(c, "mac", T("MAC address", "Endereço MAC"), true), row(c, "key", T("Public key", "Chave pública"), true), row(c, "shake", T("Keys renewed", "Chaves trocadas"));
         connect(ping, &QPushButton::clicked, this, [this] {
@@ -1265,10 +1265,10 @@ public:
         put("nets", in.isEmpty() ? none : in.join(", "));
         QString via = p["via"].toString();
         // the public address of a friend is not shown: windows end up in pictures
-        put("via", !up ? none : via == "bridge" ? T("Through ", "Por meio de ") + p["bridge"].toString() : T("Direct, PC to PC", "Direta, de PC a PC"));
-        put("path", !up ? p["hint"] == "both_hard" ? ask_help() : none : via == "bridge" ? T("Your friend carries it and cannot read it. Elo keeps looking for a direct path.", "Esse amigo leva os dados e não consegue ler. O Elo continua procurando um caminho direto.")
+        put("via", !up ? none : via == "bridge" ? T("Relay, through the Internet of ", "Relay, pela internet de ") + p["bridge"].toString() : T("Direct, PC to PC", "Direta, de PC a PC"));
+        put("path", !up ? p["hint"] == "both_hard" ? ask_help() : none : via == "bridge" ? T("What you send uses the Internet of this friend, who cannot read it. Elo keeps looking for a direct path.", "O que vocês trocam gasta a internet desse amigo, que não consegue ler. O Elo continua procurando um caminho direto.")
             : via == "LAN" ? T("Same local network", "Mesma rede local") : via == "router" ? T("Same local network, through the router. The two PCs cannot see each other directly.", "Mesma rede local, pelo roteador. Os dois PCs não se enxergam direto.") : via == "TCP" ? T("Internet, over TCP", "Internet, por TCP") : T("Internet, over ", "Internet, por ") + via);
-        put("carry", !p["carry"].isBool() ? !up ? none : T("needs Elo 0.11.1 there", "precisa do Elo 0.11.1 lá") : p["carry"].toBool() ? T("Yes, carries for others", "Sim, leva dados de outros") : T("No", "Não"));
+        put("carry", !p["carry"].isBool() ? !up ? none : T("needs Elo 0.21.0 there", "precisa do Elo 0.21.0 lá") : p["carry"].toBool() ? T("Yes, accepted to be a relay", "Sim, aceitou ser relay") : T("No", "Não"));
         put("inet", nat.isEmpty() ? none : QStringList{p["net6"].toBool() ? T("IPv4 and IPv6", "IPv4 e IPv6") : T("no IPv6", "sem IPv6"),
             nat == "noudp" ? T("UDP blocked", "UDP bloqueado") : nat == "hard" ? T("hard NAT", "NAT difícil") : T("easy NAT", "NAT fácil")}.join("  ·  "));
         int ms = p["ms"].toInt(-1);
@@ -1793,13 +1793,15 @@ public:
 
 class Settings : public QDialog {
 public:
-    enum { General, Alerts, Network, Extra, About, Pages };
+    enum { General, Alerts, Network, Direct, Extra, About, Pages };
     Service *s;
     QLineEdit *name = new QLineEdit, *port = new QLineEdit;
-    Switch *guard = new Switch, *lan = new Switch, *help = new Switch, *door = new Switch;
+    Switch *guard = new Switch, *lan = new Switch, *help = new Switch, *relay = new Switch, *door = new Switch;
     QLabel *door_says = nullptr;
-    QLabel *helping = nullptr;
-    Hint *why_help = new Hint(T("What is this?", "O que é isto?"), bridge_text());
+    QLabel *lending = nullptr;
+    Hint *why_help = new Hint(T("What is this?", "O que é isto?"), meet_text()), *why_relay = new Hint(T("What is this?", "O que é isto?"), relay_text());
+    QWidget *most_row = new QWidget;
+    Choice *most = new Choice;
     Pick *proto = new Pick({"TCP + UDP", "TCP", "UDP"});
     QListWidget *list = new QListWidget;
     QLabel *msg = label("", look::trouble), *net = label("", look::faint, .92);
@@ -1818,30 +1820,48 @@ public:
     QLabel *unnamed = label("", look::trouble);
     QPushButton *github = button("GitHub"), *gitlab = button("GitLab");
     QTabWidget *tabs = new QTabWidget;
-    QWidget *pages[Pages] = {new QWidget, new QWidget, new QWidget, new QWidget, new QWidget};
+    QWidget *pages[Pages] = {new QWidget, new QWidget, new QWidget, new QWidget, new QWidget, new QWidget};
     // "25565 7777 - 7780; 80" as the service wants it: "25565,7777-7780,80"
     static QString ports_of(QString t)
     {
         static const QRegularExpression dash("\\s*[-\u2013]\\s*"), gap("[\\s,;]+");
         return t.replace(dash, "-").split(gap, Qt::SkipEmptyParts).join(',');
     }
-    static QString helps(int n)
+    static QString lends(int n)
     {
-        return n ? T("Friends using this PC now: ", "Amigos usando este PC agora: ") + QString::number(n)
-                 : T("Be the bridge of two who cannot connect.", "Ser a ponte de dois que não se conectam.");
+        return n ? T("Friends using your Internet now: ", "Amigos usando sua internet agora: ") + QString::number(n)
+                 : T("For friends who cannot connect directly. Uses your Internet.", "Para amigos que não se conectam direto. Usa a sua internet.");
     }
-    static QString bridge_text()
+    static QString part(const QString &t, const QString &s) { return "<p style='margin:5px 3px'><b>" + t + "</b><br>" + s + "</p>"; }
+    static QString meet_text()
     {
-        auto part = [](const QString &t, const QString &s) { return "<p style='margin:5px 3px'><b>" + t + "</b><br>" + s + "</p>"; };
         return "<table width='350'><tr><td>" +
-            part(T("Why it helps", "Por que ajuda"), T("Some routers refuse every direct connection between two friends. A third friend, connected to both in the same network, can join them. The more of you leave this on, the better the chance that everybody connects.",
-                 "Alguns roteadores recusam toda conexão direta entre dois amigos. Um terceiro, conectado aos dois na mesma rede, pode fazer a ponte. Quanto mais gente deixa ligado, maior a chance de todos se conectarem.")) +
-            part(T("How Elo works with it", "Como o Elo funciona com ela"), T("The direct path always comes first. The bridge is only used when there is none, and Elo goes back to the direct one by itself as soon as it opens.",
-                 "O caminho direto vem sempre primeiro. A ponte só entra quando não existe um, e o Elo volta sozinho para o direto assim que ele abre.")) +
-            part(T("Is it safe?", "É seguro?"), T("Yes. What passes is encrypted from one friend to the other, and your PC does not have the key. You cannot read or hear it, only see who talks to whom and how much. It opens nothing on your PC or in your home.",
-                 "Sim. O que passa vai criptografado de um amigo ao outro, e o seu PC não tem a chave. Você não consegue ler nem ouvir, só ver quem fala com quem e quanto. Isso não abre nada no seu PC nem na sua casa.")) +
-            part(T("What it uses", "O que ela usa"), T("Your Internet, only while two friends need you. You can turn it off at any time.", "A sua internet, só enquanto dois amigos precisam de você. Dá para desligar quando quiser.")) + "</td></tr></table>";
+            part(T("What it does", "O que faz"), T("When two friends of the same network look for each other, your PC tells one that the other is there, and both try at the same moment. Then they connect directly, without you.",
+                 "Quando dois amigos da mesma rede se procuram, o seu PC avisa um que o outro está ali, e os dois tentam no mesmo instante. Depois eles se conectam direto, sem você.")) +
+            part(T("What it uses", "O que usa"), T("Almost nothing: a few small messages. Their games, calls and files do not pass through your PC.",
+                 "Quase nada: algumas mensagens pequenas. Os jogos, as chamadas e os arquivos deles não passam pelo seu PC.")) +
+            part(T("Is it safe?", "É seguro?"), T("Yes. It opens nothing on your PC or in your home.", "Sim. Não abre nada no seu PC nem na sua casa.")) + "</td></tr></table>";
     }
+    static QString relay_text()
+    {
+        return "<table width='350'><tr><td>" +
+            part(T("When it is used", "Quando é usado"), T("Only at the very end. Elo tries every direct way first, and goes on looking for one while your PC helps. When it opens, your PC is out of it.",
+                 "Só no fim de tudo. O Elo tenta antes todos os caminhos diretos, e continua procurando um enquanto o seu PC ajuda. Quando ele abre, o seu PC sai do meio.")) +
+            part(T("What it uses", "O que usa"), T("Your download and your upload, for all that the two send to each other. You can set a limit.",
+                 "O seu download e o seu upload, para tudo que os dois trocarem. Você pode pôr um limite.")) +
+            part(T("Is it safe?", "É seguro?"), T("Yes. What passes is encrypted from one friend to the other, and your PC does not have the key. You only see who talks to whom and how much.",
+                 "Sim. O que passa vai criptografado de um amigo ao outro, e o seu PC não tem a chave. Você só vê quem fala com quem e quanto.")) + "</td></tr></table>";
+    }
+    // Nothing goes over the Internet of a person who did not read this and accept.
+    void ask_relay()
+    {
+        auto *q = new SureDialog(this, relay_name(), T("Lend your Internet to friends?", "Emprestar a sua internet aos amigos?"),
+            T("If two people in your networks cannot connect directly (P2P), what they send to each other will go through YOUR INTERNET. It uses your download and upload, and can slow down your games and calls.\n\nYou cannot read what they send, and they get no access to your PC through this. You can turn it off at any time.",
+              "Se duas pessoas das suas redes não conseguirem se conectar direto (P2P), o que elas trocarem vai passar pela SUA INTERNET. Isso usa o seu download e upload, e pode deixar seus jogos e chamadas mais lentos.\n\nVocê não consegue ler o que elas mandam, e isso não dá a elas acesso ao seu PC. Você pode desligar quando quiser."),
+            T("Accept", "Aceitar"), [this] { go("relay 1"); }, T("Deny", "Recusar"));
+        q->setAttribute(Qt::WA_DeleteOnClose), q->setModal(true), q->open();
+    }
+    static QString relay_name() { return T("Use my connection as a relay", "Usar minha conexão como relay"); }
     static QHBoxLayout *option(const QString &t, const QString &sub, QWidget *w)
     {
         auto *h = new QHBoxLayout;
@@ -1866,7 +1886,7 @@ public:
         auto *all = new QVBoxLayout(this);
         all->setContentsMargins(0, 0, 0, 0), all->addWidget(tabs), tabs->tabBar()->setDrawBase(false), tabs->setUsesScrollButtons(false);
         QVBoxLayout *v[Pages];
-        const QString titles[] = {T("General", "Geral"), T("Alerts", "Avisos"), T("Network", "Rede"), "Plugins", T("About", "Sobre")};
+        const QString titles[] = {T("General", "Geral"), T("Alerts", "Avisos"), T("Network", "Rede"), "P2P", "Plugins", T("About", "Sobre")};
         for (int i = 0; i < Pages; i++) {
             auto *roll = new QScrollArea; // only rolls on a very small screen
             roll->setWidget(pages[i]), roll->setWidgetResizable(true), roll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff), roll->setFocusPolicy(Qt::NoFocus);
@@ -1892,12 +1912,24 @@ public:
         pv->addWidget(proto), pv->addLayout(ph), pv->addWidget(msg), msg->hide(), pv->addLayout(pl);
         b->in->addWidget(ports);
         c->in->addLayout(option(T("Games on the network", "Jogos na rede"), T("Games find matches of friends by themselves.", "Os jogos acham sozinhos as partidas dos amigos."), lan));
-        auto *hl = option(T("Help friends connect", "Ajudar amigos a se conectar"), helps(0), help);
-        auto *hv = static_cast<QVBoxLayout *>(hl->itemAt(0)->layout());
-        auto *hs = new QHBoxLayout;
-        helping = qobject_cast<QLabel *>(hv->itemAt(1)->widget()), helping->setWordWrap(false), hv->removeWidget(helping);
-        hs->setSpacing(5), hs->addWidget(helping), hs->addWidget(why_help, 0, Qt::AlignVCenter), hs->addStretch(), hv->addLayout(hs);
-        c->in->addSpacing(4), c->in->addLayout(hl), help->setAccessibleName(T("Help friends connect", "Ajudar amigos a se conectar"));
+        auto *k = new Card;
+        auto asked = [](QVBoxLayout *to, const QString &t, const QString &sub, Hint *why, Switch *w) { // with a question mark beside the name
+            auto *h = option(t, sub, w);
+            auto *l = static_cast<QVBoxLayout *>(h->itemAt(0)->layout());
+            auto *n = l->itemAt(0)->widget();
+            auto *line = new QHBoxLayout;
+            static_cast<QLabel *>(n)->setWordWrap(false), l->removeWidget(n);
+            line->setSpacing(5), line->addWidget(n), line->addWidget(why, 0, Qt::AlignVCenter), line->addStretch(), l->insertLayout(0, line);
+            to->addLayout(h), w->setAccessibleName(t);
+            return qobject_cast<QLabel *>(l->itemAt(1)->widget());
+        };
+        asked(k->in, T("Help friends connect", "Ajudar amigos a se conectar"), T("Your PC tells two friends where to meet. They connect directly.", "Seu PC diz a dois amigos onde se encontrar. Eles se conectam direto."), why_help, help);
+        k->in->addSpacing(4);
+        lending = asked(k->in, relay_name(), lends(0), why_relay, relay);
+        auto *kl = new QHBoxLayout(most_row);
+        kl->setContentsMargins(0, 2, 0, 0), kl->addWidget(label(T("Limit", "Limite"), look::soft, .95), 1), kl->addWidget(most), k->in->addWidget(most_row), most_row->hide();
+        for (int m : {0, 5, 10, 25, 50, 100}) most->addItem(m ? T("Up to ", "Até ") + QString::number(m) + " Mbit/s" : T("No limit", "Sem limite"), m);
+        most->setAccessibleName(T("Most that friends may use of your Internet", "Máximo que os amigos podem usar da sua internet")), most->setToolTip(most->accessibleName());
         auto *d = new Card;
         d->in->addLayout(option(T("Updates", "Atualizações"), T("Look for a new version when Elo opens.", "Procurar versão nova quando o Elo abre."), autoup));
         auto *uh = new QHBoxLayout;
@@ -1955,9 +1987,10 @@ public:
         const QString link = "<a style='color:#a6a8b0' href='https://github.com/Kxinha/Elo-VPN%1'>%2</a>";
         more->setTextFormat(Qt::RichText), more->setTextInteractionFlags(Qt::TextBrowserInteraction), more->setOpenExternalLinks(true), more->setAlignment(Qt::AlignHCenter);
         more->setText(link.arg("", T("Source code", "Código fonte")) + "&nbsp; · &nbsp;" + link.arg("/issues", T("Report a problem", "Relatar um problema")) + "&nbsp; · &nbsp;" + link.arg("/blob/main/LICENSE", T("GPL 3 license", "Licença GPL 3")));
-        for (QWidget *w : {a, e, r}) v[General]->addWidget(w);
+        for (QWidget *w : {a, e}) v[General]->addWidget(w);
+        for (QWidget *w : std::initializer_list<QWidget *>{r, k, net}) v[Direct]->addWidget(w);
         for (QWidget *w : {f, f2, f3}) v[Alerts]->addWidget(w);
-        for (QWidget *w : std::initializer_list<QWidget *>{b, c, net}) v[Network]->addWidget(w);
+        for (QWidget *w : std::initializer_list<QWidget *>{b, c}) v[Network]->addWidget(w);
         for (QWidget *w : std::initializer_list<QWidget *>{g, h, d, more}) v[About]->addWidget(w);
         if (PluginRun::can()) v[Extra]->addWidget(new PluginsPage(u, s->findChild<VoiceCall *>()), 1);
         else tabs->setTabVisible(Extra, false);
@@ -1968,7 +2001,9 @@ public:
         });
         connect(guard, &QAbstractButton::clicked, this, [this] { go(guard->isChecked() ? "open 1" : "open 0"); });
         connect(lan, &QAbstractButton::clicked, this, [this] { go(lan->isChecked() ? "lan 0" : "lan 1"); });
-        connect(help, &QAbstractButton::clicked, this, [this] { go(help->isChecked() ? "carry 0" : "carry 1"); });
+        connect(help, &QAbstractButton::clicked, this, [this] { go(help->isChecked() ? "meet 0" : "meet 1"); });
+        connect(relay, &QAbstractButton::clicked, this, [this] { if (relay->isChecked()) go("relay 0"); else ask_relay(); });
+        connect(most, &QComboBox::activated, this, [this] { go("relay_max " + most->currentData().toString()); });
         auto allow = [this] {
             QString t = ports_of(port->text());
             port->setFocus();
@@ -2041,13 +2076,19 @@ public:
         const QJsonObject &o = s->now;
         picture->setEnabled(o.contains("photo"));
         guard->set(!o["open"].toBool()), ports->setEnabled(guard->isChecked()), lan->set(o["lan"].toBool());
-        help->set(o["carry"].toBool()), help->setEnabled(o.contains("carry"));
+        help->set(o["meet"].toBool()), help->setEnabled(o.contains("meet"));
+        relay->set(o["carry"].toBool()), relay->setEnabled(o.contains("meet"));
+        if (int m = o["carry_max"].toInt(); m != most->currentData().toInt()) {
+            if (most->findData(m) < 0) most->addItem(T("Up to ", "Até ") + QString::number(m) + " Mbit/s", m); // set in a terminal
+            most->setCurrentIndex(most->findData(m));
+        }
+        if (relay->isChecked() == most_row->isHidden()) most_row->setVisible(relay->isChecked()), isVisible() ? fit() : void();
         const QJsonObject way = o["router"].toObject();
         door->set(way["want"].toBool()), door->setEnabled(o.contains("router"));
         if (QString t = doors(way["door"].toString()); t != door_says->text()) door_says->setText(t), isVisible() ? fit() : void();
         const QJsonObject tell = o["tell"].toObject();
         arrives->set(tell["online"].toBool()), joins->set(tell["joined"].toBool()), arrives->setEnabled(o.contains("tell")), joins->setEnabled(o.contains("tell"));
-        if (QString t = helps(o["carrying"].toInt()); t != helping->text()) helping->setText(t), isVisible() ? fit() : void();
+        if (QString t = lends(o["carrying"].toInt()); t != lending->text()) lending->setText(t), isVisible() ? fit() : void();
         QStringList l;
         for (const auto &a : o["allow"].toArray()) l << a.toString();
         if (l != list->property("have").toStringList() || !list->property("have").isValid()) {
@@ -2325,7 +2366,7 @@ public:
             ? T("Both routers change ports for every connection and there is no IPv6 on both sides.\nTurn IPv6 on in both routers, or ask one provider for a public IP address.",
                 "Os dois roteadores trocam a porta a cada conexão e não há IPv6 dos dois lados.\nAtive o IPv6 nos dois roteadores, ou peça um IP público a um dos provedores.") + "\n" + ask_help() : QString();
         QLocale l;
-        QString t = p["via"] == "bridge" ? T("Through ", "Por meio de ") + p["bridge"].toString() + T(", encrypted from end to end", ", criptografado de ponta a ponta") : T("Direct and encrypted from end to end", "Direto e criptografado de ponta a ponta");
+        QString t = p["via"] == "bridge" ? T("Relay, through the Internet of ", "Relay, pela internet de ") + p["bridge"].toString() + T(", encrypted from end to end", ", criptografado de ponta a ponta") : T("Direct and encrypted from end to end", "Direto e criptografado de ponta a ponta");
         return t + "\n" + T("Received ", "Recebido ") + l.formattedDataSize(qint64(p["rx"].toDouble())) + ", " + T("sent ", "enviado ") + l.formattedDataSize(qint64(p["tx"].toDouble()));
     }
     void fill()
@@ -2545,7 +2586,7 @@ int main(int argc, char **argv)
             photo->show(), photo->grab().save(d + "-photo.png"), photo->close();
             auto *b = new Settings(w.s, w.u, &w);
             b->show();
-            for (int i = 0; i < b->tabs->count(); i++) b->tabs->setCurrentIndex(i), QApplication::processEvents(), b->grab().save(d + QStringList{"-settings", "-alerts", "-network", "-plugins", "-about"}[i] + ".png");
+            for (int i = 0; i < b->tabs->count(); i++) b->tabs->setCurrentIndex(i), QApplication::processEvents(), b->grab().save(d + QStringList{"-settings", "-alerts", "-network", "-p2p", "-plugins", "-about"}[i] + ".png");
             b->close();
             w.u->state = Updater::Found, w.u->version = "0.5.0", w.u->notes = "Connects faster after the PC wakes up.\nThe list of ports can be sorted.\nCorrections in the Portuguese texts.";
             auto *c = new UpdateDialog(w.u, &w);

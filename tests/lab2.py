@@ -358,9 +358,9 @@ def far(carry=True, hard=False):
     else:
         three()
         for x, y in ('bc', 'cb'): nft('r' + x, f"table inet wall {{ chain f {{ type filter hook forward priority -5; ip daddr {WAN[y]} drop\n}}\n}}")
-    if not carry: [elo(s, 'carry', '0') for s in 'abc']
+    if carry: elo('a', 'relay', '1')
     join('b'); join('c'); t = until(lambda: all(pr('a', n)['up'] for n in ('Bob', 'Cid')), 70); result('the owner reaches both', t is not None, f'{t}s')
-    if carry: t = until(lambda: both('bridge'), 30); result('the bridge opens', t is not None, f'{t}s')
+    if carry: t = until(lambda: both('bridge'), 45); result('the bridge opens', t is not None, f'{t}s')
     return st('c')['ip']
 def part_bridge_join():
     # Ana owns the network. Cid cannot reach Ana at all, even on the first day.
@@ -370,7 +370,7 @@ def part_bridge_join():
     for x, y in ('ac', 'ca'):
         nft('r' + x, f"table inet wall {{ chain f {{ type filter hook forward priority -5; ip daddr {WAN[y]} drop\n}}\n}}")
     join('b')
-    result('helper ready', until(lambda: pr('a', 'Bob').get('carry')) is not None)
+    result('helper ready', until(lambda: pr('a', 'Bob').get('meets')) is not None)
     n = net('a')['id']
     elo('c', 'paste', invite('c'))
     elo('a', 'paste', net('c')['code'])
@@ -380,10 +380,10 @@ def part_bridge_join():
     elo('a', 'admit', n, cid)
     time.sleep(2)
     result('still waiting without a direct path', net('c')['state'] == 'joining' and not pr('a', 'Cid')['up'])
-    elo('b', 'carry', '0')
-    result('no contact shared after opting out', until(lambda: pr('a', 'Bob').get('carry') is False) is not None and confirm().startswith('err '))
-    elo('b', 'carry', '1')
-    until(lambda: pr('a', 'Bob').get('carry'))
+    elo('b', 'meet', '0')
+    result('no contact shared after opting out', until(lambda: pr('a', 'Bob').get('meets') is False) is not None and confirm().startswith('err '))
+    elo('b', 'meet', '1')
+    until(lambda: pr('a', 'Bob').get('meets'))
     code = confirm()
     result('owner can deliver approval offline', code.startswith('elo-'))
     if not code.startswith('elo-'): return
@@ -400,6 +400,8 @@ def part_bridge_join():
     elo('c', 'finish', n, code)
     result('pending request completed even after restart', net('c')['state'] == 'member' and len(net('c')['members']) == 2)
     result('cannot reapply approval', elo('c', 'paste', code, ok=False).startswith('err '))
+    result('in the network, and nobody carries', until(lambda: pr('b', 'Cid')['up'], 20) is not None and not pr('a', 'Cid')['up'])
+    elo('b', 'relay', '1')
     linked = until(lambda: pr('a', 'Cid')['bridge'] == 'Bob' == pr('c', 'Ana')['bridge'], 40)
     result('first connection via Bob', linked is not None, str(linked))
     result('bidirectional over bridge', linked is not None and ping_to('a', 'c') == ping_to('c', 'a') == 2)
@@ -408,8 +410,8 @@ def part_bridge_join():
     result('removed member cannot restore old approval', confirm().startswith('err ') and elo('c', 'paste', code, ok=False).startswith('err '))
 def part_bridge(hard=False):
     far(False, hard); time.sleep(3)
-    until(lambda: not hard or pr('b', 'Cid')['hint'] == 'both_hard', 35); result('nobody helps when all turned it off', not st('a')['carry'] and not pr('b', 'Cid')['up'] and (not hard or pr('b', 'Cid')['hint'] == 'both_hard'), pr('b', 'Cid')['hint'])
-    elo('a', 'carry', '1'); t = until(lambda: both('bridge')); result('a friend carries', t is not None and pr('b', 'Cid')['bridge'] == 'Ana' == pr('c', 'Bob')['bridge'], f"{t}s {pr('b', 'Cid')}")
+    until(lambda: not hard or pr('b', 'Cid')['hint'] == 'both_hard', 35); result('nobody lends the Internet without a yes', not st('a')['carry'] and not pr('b', 'Cid')['up'] and (not hard or pr('b', 'Cid')['hint'] == 'both_hard'), pr('b', 'Cid')['hint'])
+    elo('a', 'relay', '1'); t = until(lambda: both('bridge')); result('a friend carries', t is not None and pr('b', 'Cid')['bridge'] == 'Ana' == pr('c', 'Bob')['bridge'], f"{t}s {pr('b', 'Cid')}")
     result('ping over the bridge', ping_to('b', 'c') == 2 == ping_to('c', 'b')); ip = st('c')['ip']
     result('large packets too', ns('pb', f'ping -c5 -i.1 -W2 -s1200 {ip}', ok=False).count('bytes from') == 5 == ns('pb', f'ping -c5 -i.1 -W2 -s8000 {ip}', ok=False).count('bytes from'))
     result('the one in the middle knows that it helps', st('a')['carrying'] == 2, str(st('a')['carrying']))
@@ -431,18 +433,67 @@ print(n)" """, 'sink.log'); time.sleep(.4)
 s=socket.create_connection(('{ip}',5001));e=time.time()+5;b=bytes(1<<18)
 while time.time()<e: s.sendall(b)
 s.close()" """); time.sleep(1); n = int(open(f'{T}/sink.log').read() or 0); result('moves data', n > 20_000_000, f'{n * 8 / 5e6:.0f} Mbit/s'); result('still on the bridge', both('bridge'))
-def part_bridge_default():
-    # on for a new PC, and for one that updates: 0.11.1 and 0.12.0 wrote a zero for who never chose. A choice made here stays.
-    topo({}, {}); start('a', name='Ana'); ready('a'); result('on from the start', st('a')['carry'])
+def part_relay_default():
+    # Lending the Internet is a yes that somebody gave here, and never one of an older version, where it was on without a question.
+    topo({}, {}); start('a', name='Ana'); ready('a'); x = st('a'); result('introduces friends, lends nothing', (x['meet'], x['carry'], x['carry_max']) == (True, False, 0))
     def edit(f): elo('a', 'quit'); time.sleep(.6); t = open(f'{T}/a.state').read(); open(f'{T}/a.state', 'w').write(f(t)); start('a', keep=True); ready('a')
-    edit(lambda t: re.sub('(?m)^bridge .*$', 'carry 0', t)); result('on after an update', st('a')['carry'])
-    elo('a', 'carry', '0'); edit(lambda t: t); result('who turns it off keeps it off', not st('a')['carry'])
-    elo('a', 'carry', '1'); edit(lambda t: t); result('and on again', st('a')['carry'])
+    for old in ('bridge 1', 'carry 1'): edit(lambda t: re.sub('(?m)^(meet|relay|relay_max|bridge|carry) .*\n', '', t).replace('\nport ', f'\n{old}\nport ', 1)); x = st('a'); result(f'after an update with "{old}": off', (x['meet'], x['carry']) == (True, False))
+    elo('a', 'relay', '1'), elo('a', 'relay_max', '10'), elo('a', 'meet', '0'); edit(lambda t: t); x = st('a'); result('the choice stays', (x['meet'], x['carry'], x['carry_max']) == (False, True, 10))
+    result('a limit that is no number', all(elo('a', 'relay_max', v, ok=False).startswith('err ') for v in ('-1', 'x', '10x', '')) and st('a')['carry_max'] == 10)
+def part_relay_last():
+    # every direct way had its time before the Internet of a friend is used, also TCP
+    three(); elo('a', 'relay', '1')
+    for x, y in ('bc', 'cb'): nft('r' + x, f"table inet wall {{ chain f {{ type filter hook forward priority -5; ip daddr {WAN[y]} meta l4proto udp counter drop\n ip daddr {WAN[y]} tcp flags syn counter drop\n}}\n}}")
+    tries = lambda s: [int(n) for n in re.findall(r'packets (\d+)', ns('r' + s, 'nft list table inet wall'))]
+    join('b'); join('c'); until(lambda: pr('a', 'Bob')['up'] and pr('a', 'Cid')['up']); t = until(lambda: both('bridge'), 45); n = tries('b'), tries('c')
+    result('UDP and TCP first, then the relay', t is not None and t > 15 and all(x > 0 for k in n for x in k), f'{t}s, UDP and TCP tries {n}')
+    result('and both know whose Internet it is', pr('b', 'Cid')['bridge'] == 'Ana' == pr('c', 'Bob')['bridge'])
+    # the limit of who lends
+    ip = st('c')['ip']; elo('c', 'allow', 'tcp/5001')
+    def speed():
+        bg('pc', f"""python3 -c "import socket,time
+s=socket.create_server(('{ip}',5001));c,_=s.accept();n=0;t=time.time()
+while 1:
+    d=c.recv(1<<20)
+    if not d: break
+    n+=len(d)
+print(n*8/1e6/(time.time()-t))" """, 'sink.log'); time.sleep(.4)
+        ns('pb', f"""python3 -c "import socket,time
+s=socket.create_connection(('{ip}',5001));s.setsockopt(socket.SOL_SOCKET,socket.SO_SNDBUF,262144);e=time.time()+6;b=bytes(1<<16)
+while time.time()<e: s.sendall(b)
+s.close()" """); until(lambda: open(f'{T}/sink.log').read(), 10); return float(open(f'{T}/sink.log').read() or 0)
+    elo('a', 'relay_max', '10'); v = speed(); result('the limit is kept', 4 < v < 11.5, f'{v:.1f} of 10 Mbit/s'); result('and the friends stay connected', both('bridge') and ping_to('b', 'c') == 2)
+    elo('a', 'relay_max', '0'); v = speed(); result('no limit', v > 40, f'{v:.0f} Mbit/s')
+def part_meet():
+    # Ana knows both. She tells one that the other looks for it, and carries nothing.
+    H = {'pcfw': 1, 'v6': 1}; topo({'pcfw': 1}, H, H) # she is reached over IPv4: that stays when the IPv6 of Bob changes, as it does every day
+    for s, n in (('a', 'Ana'), ('b', 'Bob'), ('c', 'Cid')): start(s, name=n); ready(s)
+    elo('a', 'create', 'Casa'); join('b'); join('c'); t = until(lambda: both('IPv6'), 20); result('all connected', t is not None, f'{t}s')
+    time.sleep(3)
+    # Bob gets another address: his old one is gone at once, and Cid goes on calling there
+    ns('pb', 'ip -6 addr del 2a00:b:1::10/64 dev eth0'); ns('pb', 'ip -6 addr add 2a00:b:1::11/64 dev eth0 nodad'); ns('pb', 'ip -6 route replace default via 2a00:b:1::1')
+    ns('rb', f'nft insert rule inet r pass_ ip daddr {WAN["c"]} drop') # and only IPv6 is left between them
+    t0 = time.time(); until(lambda: not pr('b', 'Cid')['up'], 12); t = until(lambda: pr('b', 'Cid')['up'] and pr('c', 'Bob')['up'] and ping_to('b', 'c') == 2, 40); d = time.time() - t0
+    met = [f'met at Ana' in open(f'{T}/{s}.log').read() for s in 'bc']
+    result('a new address: found again at once', t is not None and d < 20, f'{d:.0f}s {met}'); result('through Ana, who carried nothing', all(met) and st('a')['carrying'] == 0 and both('IPv6'), pr('b', 'Cid')['via'])
+def part_meet_off():
+    # who does not want to be a meeting point is none, and nobody carries: not connected, and Elo says why
+    far(False); result('they heard of each other', until(lambda: all('met at Ana' in open(f'{T}/{s}.log').read() for s in 'bc'), 8) is not None); result('and nobody carries', not pr('b', 'Cid')['up'] and st('a')['carrying'] == 0)
+    elo('a', 'meet', '0'); until(lambda: not pr('b', 'Ana')['meets']); n = [open(f'{T}/{s}.log').read().count('met at') for s in 'bc']
+    for s in 'bc': elo(s, 'retry')
+    time.sleep(9); result('turned off, no more', n == [open(f'{T}/{s}.log').read().count('met at') for s in 'bc'], str(n))
+def part_relay_old():
+    # OLD=an Elo before 0.21.0 in the middle: it would carry, but its person never said yes
+    if 'OLD' not in os.environ: return result('needs OLD, nothing tested here', True)
+    three(); elo('a', 'quit'); time.sleep(.7); start('a', keep=True, elod=os.environ['OLD']); ready('a')
+    for x, y in ('bc', 'cb'): nft('r' + x, f"table inet wall {{ chain f {{ type filter hook forward priority -5; ip daddr {WAN[y]} drop\n}}\n}}")
+    join('b'); join('c'); t = until(lambda: pr('a', 'Bob')['up'] and pr('a', 'Cid')['up'], 30); time.sleep(35)
+    result('an older Elo is not used', t is not None and not pr('b', 'Cid')['up'] and st('a')['carrying'] == 0 and pr('b', 'Ana')['carry'] is None, st('a')['version'])
 def part_bridge_hard(): part_bridge(True)
 def part_bridge_ends():
     far()
-    elo('a', 'carry', '0'); t = until(lambda: not pr('b', 'Cid')['up'] and not pr('c', 'Bob')['up'], 8); result('turned off, it stops at once', t is not None, f'{t}s')
-    elo('a', 'carry', '1'); t = until(lambda: both('bridge')); result('and on again', t is not None, f'{t}s')
+    elo('a', 'relay', '0'); t = until(lambda: not pr('b', 'Cid')['up'] and not pr('c', 'Bob')['up'], 8); result('turned off, it stops at once', t is not None, f'{t}s')
+    elo('a', 'relay', '1'); t = until(lambda: both('bridge')); result('and on again', t is not None, f'{t}s')
     elo('a', 'quit'); t = until(lambda: not pr('b', 'Cid')['up'] and not pr('c', 'Bob')['up'], 8); result('the bridge leaves', t is not None, f'{t}s')
     time.sleep(.8); start('a', keep=True); t = until(lambda: both('bridge'), 40); result('it comes back, still willing', st('a')['carry'] and t is not None and ping_to('b', 'c') == 2, f'{t}s')
     elo('c', 'quit'); t = until(lambda: pr('b', 'Cid')['hint'] == 'left', 5); result('goodbye over the bridge', t is not None, f'{t}s')
@@ -505,7 +556,7 @@ def part_behind_no():
     # a router that does not send it back: the next ways get their turn, up to a friend of both
     one_home(turns=False, C={'pcfw': 1})
     for s, n in (('a', 'Ana'), ('b', 'Bob'), ('c', 'Cid')): start(s, name=n); ready(s)
-    elo('c', 'create', 'Casa'); join('a', 'c'); join('b', 'c'); ok = lambda: pr('a', 'Bob')['bridge'] == 'Cid' == pr('b', 'Ana')['bridge']
+    elo('c', 'relay', '1'); elo('c', 'create', 'Casa'); join('a', 'c'); join('b', 'c'); ok = lambda: pr('a', 'Bob')['bridge'] == 'Cid' == pr('b', 'Ana')['bridge']
     t = until(ok, 40); result('the friend carries', t is not None and ping_to('a', 'b') == 2, f"{t}s {pr('a', 'Bob')['via']}")
     result('and the rule goes away', until(lambda: not by_router('a') and not by_router('b'), 15) is not None)
 def part_order():

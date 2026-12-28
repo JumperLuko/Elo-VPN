@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.21.0
+
+- Help friends connect now does only that: your PC tells two friends where to meet, both try at the same moment, and they connect directly. Their games, calls and files no longer pass through your Internet.
+- New option, off from the start: Use my connection as a relay. If two friends cannot connect directly, their traffic uses your Internet. Elo shows a warning first and nothing happens until you accept. You can set a limit in Mbit/s.
+- **After this update nobody is a relay until they accept.** Two friends who only reached each other through a third one stay disconnected until somebody in the network turns the new option on.
+- The relay is the last resort. Every direct way gets its time first, also TCP, which now starts sooner.
+- A friend whose address changed is found again faster when both of you are connected to a third one.
+- The window says whose Internet a connection is using.
+- The settings have a new P2P tab with everything about connecting: the port in the router, help for friends and the relay.
+
 ## 0.20.0
 
 - New way to connect: two PCs in the same house that cannot see each other now meet through the router. This is the case of a virtual machine on macvtap and its host, and of a Wi-Fi that isolates its devices. It needs no friend and no bridge code. Both PCs need Elo 0.20.0, and some routers may refuse it.
