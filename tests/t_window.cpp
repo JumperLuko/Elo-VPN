@@ -243,6 +243,21 @@ int main(int argc, char **argv)
     ok("the other one still has it", state(a) == "member" && a.tree->topLevelItem(0)->childCount() == 1);
     if (auto *w = b.tree->itemWidget(off->child(0), 0)) w->findChild<QAbstractButton *>()->click();
     ok("and turn on again", until([&] { return state(b) == "member" && up(a) && up(b); }, 20000));
+    {
+        auto choose = [&](const char *what) {
+            bool found = false;
+            QTimer::singleShot(200, &b, [&] {
+                auto *m = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+                for (QAction *x : m ? m->actions() : QList<QAction *>()) if (x->text() == what) x->trigger(), found = true;
+                if (m) m->close();
+            });
+            b.menu(b.tree->visualItemRect(b.tree->topLevelItem(0)).center());
+            return found;
+        };
+        auto mute = [&] { return b.tree->topLevelItem(0)->data(0, Data).toJsonObject()["mute"].toBool(); };
+        ok("no notices of this network", choose("Turn off notices") && until([&] { return mute(); }));
+        ok("and notices again", choose("Turn on notices") && until([&] { return !mute(); }));
+    }
     a.order("leave " + a.s->now["nets"].toArray()[0].toObject()["id"].toString());
     ok("deleted network", until([&] { return a.s->now["nets"].toArray().isEmpty() && b.s->now["nets"].toArray()[0].toObject()["state"] == "out"; }));
     { // the order of the networks: of the person, on this PC

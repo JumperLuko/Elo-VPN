@@ -184,6 +184,7 @@ static void group_tell(struct gtalk *t)
 {
     struct net *n = group_net(t->net);
     char l[400], s[121];
+    if (n && n->mute) t->untold = 0; /* the window still counts them */
     if (!t->untold || !t->last || !n || now < t->told) return;
     snprintf(s, sizeof s, "%s: %.*s", t->last->name, 60, t->last->text), text_clean(s, sizeof s - 1, 1);
     for (char *c = s; *c; c++) if (*c == '\n') *c = ' ';
@@ -381,7 +382,7 @@ static void group_presence_in(struct net *t, struct peer *p, const uint8_t *b, i
         else if (!was && now - p->up_at > 3000) group_joined(t, p); /* not who was there before the way to them opened */
         return;
     }
-    if (flags & G_RING && memcmp(bell_last, b + 11, 8) && !bell.until && now >= bell.next && !group_busy() && !voice.peer) {
+    if (flags & G_RING && memcmp(bell_last, b + 11, 8) && !bell.until && now >= bell.next && !group_busy() && !voice.peer && !t->mute) {
         char l[96];
         memcpy(bell_last, b + 11, 8), memcpy(bell.net, t->id, 8), memcpy(bell.call, b + 11, 8);
         bell.until = now + GROUP_RINGS + 5000, bell.next = now + 5000, dirty = 1;

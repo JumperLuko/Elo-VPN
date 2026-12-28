@@ -45,6 +45,11 @@ int main(void)
     have4 = 0, run(1000), lost(4), run(200000), have4 = 1, run(1000), up(4), ok("quiet after the Internet came back", !*run(5000));
     run(100000), lost(4), now += 3600000, online_tick(), up(4), ok("quiet after this PC slept", !*run(5000));
     run(100000), lost(4), run(130000), tell_online = 0, up(4), ok("turned off: only for the sound", !strcmp(run(5000), "online 0 1 05050505\tp4\tFriday\n"));
+    tell_online = 1, t->mute = 1, run(100000), lost(4), run(130000), up(4), ok("a network without notices", !*run(5000));
+    struct net *o = &nets[1];
+    o->used = 1, o->state = N_MEMBER, o->n = 1, strcpy(o->name, "Work"), memcpy(o->m[0], peers[4].card.pub, 32);
+    run(100000), lost(4), lost(3), run(130000), up(4), up(3), ok("who is in another one too: with its name", !strcmp(run(5000), "online 1 1 05050505\tp4\tWork\n"));
+    o->used = t->mute = 0;
     is_on = 0, run(1000), is_on = 1, run(1000), lost(1), run(20000), up(1), ok("quiet after connecting again", !*run(5000));
     /* every friend shows a screen: the state has room for them */
     char g[2400];

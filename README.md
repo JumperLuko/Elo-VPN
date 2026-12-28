@@ -242,7 +242,7 @@ Elo plays a short sound when a message, a file or a screen arrives and that chat
 
 <p align="center"><img src="docs/images/alerts.png" width="330" alt="Alerts tab of the settings with a switch for each notice and sound"></p>
 
-**Settings → Alerts** has a switch for each one, and for the notices that come with them. Friends who were already online when you connected are not announced, and neither is one whose connection only dropped for a moment.
+**Settings → Alerts** has a switch for each one, and for the notices that come with them. To hear nothing of one network, right click it and choose **Turn off notices**: messages, calls and friends who come online there stay silent, and the window still counts what you did not read. What a friend writes only to you still comes. Friends who were already online when you connected are not announced, and neither is one whose connection only dropped for a moment.
 
 ## How it works
 
@@ -458,6 +458,7 @@ On Windows, `Get-FileHash` in PowerShell shows the SHA256 of the installer, to c
 | `elod allow tcp/80,8000-8010` | Several ports, only TCP |
 | `elod deny 25565` | Close it again |
 | `elod pause NET 1`, `elod pause NET 0` | Turn off one network on this PC, and on again |
+| `elod mute NET 1`, `elod mute NET 0` | No notices of one network, or again |
 | `elod carry 1`, `elod carry 0` | [Help friends connect](#the-bridge-of-a-friend), or stop |
 | `elod --help` | All the others |
 
