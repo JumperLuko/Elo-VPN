@@ -421,7 +421,7 @@ if __name__ == '__main__':
     vm = None; signal.signal(signal.SIGTERM, stop) # by timeout: no more cases, the VM and its disk go too
     try:
         vm = boot(); prepare()
-        for c in PICK or [*CONNECT, 'protect', 'inside6', 'chat', 'photo', 'voice', 'games', 'back', 'behind', 'knock', 'joins', 'speed']:
+        for c in PICK or [*CONNECT, 'protect', 'inside6', 'chat', 'photo', 'voice', 'games', 'back', 'behind', 'bridge', 'knock', 'joins', 'speed']:
             try: connect(c) if c in CONNECT else globals()[c]()
             except (SystemExit, Exception) as e: result(c, False, f'{type(e).__name__}: {e}')
             finally: clean()

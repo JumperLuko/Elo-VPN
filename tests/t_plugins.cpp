@@ -49,7 +49,7 @@ static int run(QApplication &app, char **argv)
     site("good"), st->show();
     QSet<int> tall;
     for (int i = 0; i < st->tabs->count(); i++) st->tabs->setCurrentIndex(i), QTest::qWait(30), tall << st->height();
-    check("five tabs of the same height, short enough for a small notebook", st->tabs->count() == 5 && tall.size() == 1 && *tall.begin() <= 500);
+    check("six tabs of the same height, short enough for a small notebook", st->tabs->count() == 6 && tall.size() == 1 && *tall.begin() <= 500);
     st->tabs->setCurrentIndex(Settings::Alerts), st->tabs->setCurrentIndex(Settings::Extra), QTest::qWait(300);
     check("the warning comes first, and nobody is asked for anything", page->accept->isVisible() && page->deny->isVisible() && !page->shop->isVisible() && asked().isEmpty());
     shot(st, "plugins-1");
