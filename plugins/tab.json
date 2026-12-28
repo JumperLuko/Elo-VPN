@@ -1,0 +1,10 @@
+[
+  {
+    "title": { "en": "Voice calls", "pt": "Chamadas de voz" },
+    "plugins": ["louder-voice"]
+  },
+  {
+    "title": { "en": "Other plugins", "pt": "Outros plugins" },
+    "plugins": ["*"]
+  }
+]

@@ -1,0 +1,28 @@
+{
+  "id": "louder-voice",
+  "version": "1.0.0",
+  "api": 1,
+  "name": { "en": "Louder voice", "pt": "Voz mais alta" },
+  "about": {
+    "en": "For a microphone that is too quiet: your friends hear you louder in calls.",
+    "pt": "Para um microfone baixo demais: seus amigos ouvem você mais alto nas chamadas."
+  },
+  "author": "JumperLuko",
+  "license": "GPL-3.0-or-later",
+  "uses": ["voice"],
+  "settings": [
+    {
+      "key": "more",
+      "type": "choice",
+      "name": { "en": "How much", "pt": "Quanto" },
+      "about": { "en": "It never goes over what the sound can carry, so a shout does not crackle.", "pt": "Nunca passa do que o som aguenta, então um grito não estala." },
+      "values": [
+        { "value": "little", "en": "A little", "pt": "Pouco" },
+        { "value": "good", "en": "Good", "pt": "Bastante" },
+        { "value": "most", "en": "The most", "pt": "Máximo" }
+      ],
+      "default": "good"
+    }
+  ],
+  "platforms": ["linux-x86_64", "windows-x86_64"]
+}

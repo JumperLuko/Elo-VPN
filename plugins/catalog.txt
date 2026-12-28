@@ -1,0 +1,5 @@
+# One more each time that a catalog is published. Elo refuses a lower one than
+# the last it saw, so that nobody can bring an old plugin back.
+number 1
+# A plugin that turned out to be bad. Elo turns it off in every PC that asks.
+# taken-back ID

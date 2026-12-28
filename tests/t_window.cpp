@@ -145,12 +145,12 @@ int main(int argc, char **argv)
         QTabBar *bar = st->tabs->tabBar();
         QSet<int> tall;
         bool whole = true;
-        for (int i = 0; i < 4; i++) {
+        for (int i = 0; i < Settings::Pages; i++) {
             st->tabs->setCurrentIndex(i), QCoreApplication::processEvents(), tall << st->height();
             auto *roll = static_cast<QScrollArea *>(st->tabs->widget(i));
             whole = whole && roll->verticalScrollBar()->maximum() == 0;
         }
-        ok("four tabs of the same height, short enough for a small notebook", st->tabs->count() == 4 && tall.size() == 1 && st->height() <= 500);
+        ok("five tabs of the same height, short enough for a small notebook", st->tabs->count() == 5 && tall.size() == 1 && st->height() <= 500);
         ok("nothing is cut in any tab", whole);
         auto told = [&](const char *k) { return a.s->now["tell"].toObject()[k].toBool(); };
         ok("the notices are on from the start", st->arrives->isChecked() && st->joins->isChecked() && st->arrival->isChecked());
@@ -172,7 +172,7 @@ int main(int argc, char **argv)
         a.u->state = Updater::Idle, a.u->version.clear(), emit a.u->changed();
         ok("and no dot without one", bar->tabText(Settings::About) == "About");
         QTest::keyClick(bar, Qt::Key_Left);
-        ok("the arrows change the tab", st->tabs->currentIndex() == Settings::Network);
+        ok("the arrows change the tab", st->tabs->currentIndex() == (PluginRun::can() ? Settings::Extra : Settings::Network));
         st->tabs->setCurrentIndex(Settings::General), st->go("nonsense", {}, st->unnamed);
         ok("a problem with the name is told beside the name", until([&] { return st->unnamed->isVisible() && !st->msg->isVisible(); }));
         st->unnamed->hide(), st->fit(), st->tabs->setCurrentIndex(Settings::Network);

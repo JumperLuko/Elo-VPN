@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- On supported Linux systems, Settings has a new Plugins tab contributed by JumperLuko. The tab loads its catalog from GitHub or GitLab only after you accept. Each plugin downloads separately when you enable it.
+
 ## 0.18.0
 
 - Voice calls can take the noise of a fan or an air conditioner out of your microphone. Turn on Reduce the noise around me in the audio settings of the call. It is off from the start, and your friends need no new version.

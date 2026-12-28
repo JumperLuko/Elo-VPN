@@ -34,7 +34,7 @@ MOC := $(firstword $(wildcard $(shell pkg-config --variable=libexecdir Qt6Core 2
 # The sound, and the screen: the parts of the window that are compiled apart.
 AUDIO = build/audio.o build/video.o build/capture.o build/video/libelovideo.a build/rnnoise/rnnoise.a
 SOUND_LIBS = -lopus $(PW_LIBS) -ldl -pthread -Wl,--gc-sections
-UI = src/window.cpp src/voice_ui.h src/audio.h src/capture.h src/video.h src/chat_ui.h src/screen_ui.h src/room_ui.h src/group_ui.h src/media_ui.h src/media.h src/photo_ui.h src/elo.h build/window.moc
+UI = src/window.cpp src/voice_ui.h src/audio.h src/capture.h src/video.h src/chat_ui.h src/screen_ui.h src/room_ui.h src/group_ui.h src/media_ui.h src/media.h src/photo_ui.h src/plugins_ui.h src/plugin_box.h src/elo.h build/window.moc
 PART = $(CXX) $(CPPFLAGS) -O2 $(CXXFLAGS) -std=c++17 -fPIC -ffunction-sections -fdata-sections -Ibuild -Ibuild/video/include
 build/video/libelovideo.a: packaging/video.sh
 	packaging/video.sh
@@ -85,6 +85,13 @@ build/t_window: tests/t_window.cpp $(AUDIO) $(UI)
 	$(CXX) -O1 -g -fsanitize=address,undefined -std=c++17 -fPIC -Ibuild $(QT_CFLAGS) -o $@ $< $(QT_LIBS) $(AUDIO) $(SOUND_LIBS) $(shell pkg-config --cflags --libs Qt6Test)
 build/t_voice: tests/t_voice.cpp $(AUDIO) $(UI)
 	$(CXX) -O1 -g -fsanitize=address,undefined -std=c++17 -fPIC -Ibuild $(QT_CFLAGS) -o $@ $< $(QT_LIBS) $(AUDIO) $(SOUND_LIBS) $(shell pkg-config --cflags --libs Qt6Test)
+# The separate plugin tree and its tests are only in a repository checkout.
+ifneq ($(wildcard plugins/tab.json),)
+build/t_plugins: tests/t_plugins.cpp $(AUDIO) $(UI)
+	$(CXX) -O1 -g -fsanitize=address,undefined -std=c++17 -fPIC -Ibuild $(QT_CFLAGS) -o $@ $< $(QT_LIBS) $(AUDIO) $(SOUND_LIBS) $(shell pkg-config --cflags --libs Qt6Test)
+else
+build/t_plugins: ;
+endif
 build/t_chat: tests/t_chat.cpp $(AUDIO) $(UI)
 	$(CXX) -O1 -g -fsanitize=address,undefined -std=c++17 -fPIC -Ibuild $(QT_CFLAGS) -o $@ $< $(QT_LIBS) $(AUDIO) $(SOUND_LIBS) $(shell pkg-config --cflags --libs Qt6Test)
 build/t_files: tests/t_files.cpp tests/t_chat.cpp $(AUDIO) $(UI) build/elo-media
@@ -118,8 +125,9 @@ build/t_online: tests/t_online.c $(SVC) src/group.h src/voice.h src/elo.h
 build/t_wg: tests/t_wg.c src/wg.c src/filter.c src/code.c src/wg.h src/filter.h
 	@mkdir -p build
 	$(CC) -g -O1 $(WARN) -fsanitize=address,undefined -o $@ tests/t_wg.c src/wg.c src/filter.c src/code.c vendor/monocypher.c
-check: build/samples.ok build/t_media build/t_files build/elod build/elod-user build/t_window build/t_chat build/t_voice build/t_screen build/t_group build/t_pace build/fuzz_chat build/fuzz_group build/fuzz_join build/t_online build/t_wg build/t_talk
+check: build/samples.ok build/t_media build/t_files build/elod build/elod-user build/t_window build/t_chat build/t_voice build/t_screen build/t_group build/t_pace build/fuzz_chat build/fuzz_group build/fuzz_join build/t_online build/t_wg build/t_talk build/t_plugins
 	build/t_talk
+	if [ -f tests/plugins.sh ]; then tests/plugins.sh; fi
 	QT_QPA_PLATFORM=offscreen build/t_pace
 	build/fuzz_chat
 	build/fuzz_group

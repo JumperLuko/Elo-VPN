@@ -38,7 +38,8 @@ trap 'rm -rf "$work" /tmp/elo-changes.$$' EXIT
 rm -rf "$out"; mkdir -p "$out"
 
 mkdir "$work/tree"
-git ls-files -co --exclude-standard -z | while IFS= read -r -d '' f; do [ ! -e "$f" ] || printf '%s\0' "$f"; done | tar --null -T - -cf - | tar -C "$work/tree" -xf -
+# The optional catalog and plugin sources have their own distribution channel.
+git ls-files -co --exclude-standard -z -- . ':!plugins' ':!tests/plugin_try.c' ':!tests/t_plugins.cpp' ':!tests/plugins.sh' | while IFS= read -r -d '' f; do [ ! -e "$f" ] || printf '%s\0' "$f"; done | tar --null -T - -cf - | tar -C "$work/tree" -xf -
 if [ -n "${ELO_AS:-}" ]; then
   sed -i "s/^#define ELO_VERSION \"$version\"/#define ELO_VERSION \"$ELO_AS\"/" "$work"/tree/src/elo.[ch]
   version=$ELO_AS

@@ -1054,6 +1054,7 @@ static QJsonObject net_of(const Service *s, const QString &id)
     for (const auto &x : s->now["nets"].toArray()) if (x.toObject()["id"] == id) return x.toObject();
     return {};
 }
+static std::function<void(int16_t *)> plugins_voice(); // plugins_ui.h
 static QString called(const QJsonObject &p) { return p["name"].toString().isEmpty() ? p["ip"].toString() : p["name"].toString(); }
 static QString millis(double ms) { return ms < 0 ? QString("—") : QLocale().toString(ms, 'f', ms < 10 ? 1 : 0) + " ms"; }
 
@@ -1477,7 +1478,7 @@ private:
         push = settings().value("voice/hold", false).toBool();
         quiet = settings().value("voice/quiet", false).toBool();
         volume = qBound(0, settings().value("voice/volume", 100).toInt(), 100);
-        audio.reset(new VoiceAudio);
+        audio.reset(new VoiceAudio), audio->through(plugins_voice());
 #ifndef ELO_TEST
         outputOk = audio->start(false, device(false).toStdString());
         inputOk = audio->start(true, device(true).toStdString());
@@ -1558,6 +1559,7 @@ public:
 signals:
     void changed();
 private:
+    friend class Plugins; // the same sites, and the same signature
     struct Release { QString version, dir, by_version; };
     QList<Release> found; // the newest first
     QTemporaryDir dir;
@@ -1605,13 +1607,14 @@ private:
     }
     void set(State s, const QString &t = {}) { state = s, step = t; emit changed(); }
     void fail(const QString &t) { trouble = t, set(Failed); }
-    void run(const QString &program, const QStringList &args, std::function<void(int, const QString &)> done)
+    QProcess *run(const QString &program, const QStringList &args, std::function<void(int, const QString &)> done)
     {
         auto *p = new QProcess(this);
         p->setProcessChannelMode(QProcess::MergedChannels), p->setStandardInputFile(QProcess::nullDevice());
         connect(p, &QProcess::finished, this, [p, done](int code, QProcess::ExitStatus how) { p->deleteLater(), done(how == QProcess::NormalExit ? code : -1, QString::fromUtf8(p->readAll())); });
         connect(p, &QProcess::errorOccurred, this, [p, done](QProcess::ProcessError e) { if (e == QProcess::FailedToStart) p->deleteLater(), done(-1, p->errorString()); });
         p->start(program, args);
+        return p;
     }
     // from a site into the folder to; done hears whether all of them came
 #ifdef Q_OS_WIN
@@ -1687,6 +1690,7 @@ private:
         }, 300);
     }
 };
+#include "plugins_ui.h"
 class UpdateDialog : public QDialog {
 public:
     Updater *u;
@@ -1753,7 +1757,7 @@ public:
 
 class Settings : public QDialog {
 public:
-    enum { General, Alerts, Network, About };
+    enum { General, Alerts, Network, Extra, About, Pages };
     Service *s;
     QLineEdit *name = new QLineEdit, *port = new QLineEdit;
     Switch *guard = new Switch, *lan = new Switch, *help = new Switch, *door = new Switch;
@@ -1778,7 +1782,7 @@ public:
     QLabel *unnamed = label("", look::trouble);
     QPushButton *github = button("GitHub"), *gitlab = button("GitLab");
     QTabWidget *tabs = new QTabWidget;
-    QWidget *pages[4] = {new QWidget, new QWidget, new QWidget, new QWidget};
+    QWidget *pages[Pages] = {new QWidget, new QWidget, new QWidget, new QWidget, new QWidget};
     // "25565 7777 - 7780; 80" as the service wants it: "25565,7777-7780,80"
     static QString ports_of(QString t)
     {
@@ -1825,9 +1829,9 @@ public:
         setWindowTitle(T("Settings", "Configurações"));
         auto *all = new QVBoxLayout(this);
         all->setContentsMargins(0, 0, 0, 0), all->addWidget(tabs), tabs->tabBar()->setDrawBase(false), tabs->setUsesScrollButtons(false);
-        QVBoxLayout *v[4];
-        const QString titles[] = {T("General", "Geral"), T("Alerts", "Avisos"), T("Network", "Rede"), T("About", "Sobre")};
-        for (int i = 0; i < 4; i++) {
+        QVBoxLayout *v[Pages];
+        const QString titles[] = {T("General", "Geral"), T("Alerts", "Avisos"), T("Network", "Rede"), "Plugins", T("About", "Sobre")};
+        for (int i = 0; i < Pages; i++) {
             auto *roll = new QScrollArea; // only rolls on a very small screen
             roll->setWidget(pages[i]), roll->setWidgetResizable(true), roll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff), roll->setFocusPolicy(Qt::NoFocus);
             roll->viewport()->setAutoFillBackground(false), pages[i]->setAutoFillBackground(false);
@@ -1919,6 +1923,8 @@ public:
         for (QWidget *w : {f, f2, f3}) v[Alerts]->addWidget(w);
         for (QWidget *w : std::initializer_list<QWidget *>{b, c, net}) v[Network]->addWidget(w);
         for (QWidget *w : std::initializer_list<QWidget *>{g, h, d, more}) v[About]->addWidget(w);
+        if (PluginRun::can()) v[Extra]->addWidget(new PluginsPage(u, s->findChild<VoiceCall *>()), 1);
+        else tabs->setTabVisible(Extra, false);
         for (auto *l : v) l->addStretch();
         name->setText(s->now["name"].toString());
         connect(name, &QLineEdit::editingFinished, this, [this] {
@@ -2497,7 +2503,7 @@ int main(int argc, char **argv)
             photo->show(), photo->grab().save(d + "-photo.png"), photo->close();
             auto *b = new Settings(w.s, w.u, &w);
             b->show();
-            for (int i = 0; i < 4; i++) b->tabs->setCurrentIndex(i), QApplication::processEvents(), b->grab().save(d + QStringList{"-settings", "-alerts", "-network", "-about"}[i] + ".png");
+            for (int i = 0; i < b->tabs->count(); i++) b->tabs->setCurrentIndex(i), QApplication::processEvents(), b->grab().save(d + QStringList{"-settings", "-alerts", "-network", "-plugins", "-about"}[i] + ".png");
             b->close();
             w.u->state = Updater::Found, w.u->version = "0.5.0", w.u->notes = "Connects faster after the PC wakes up.\nThe list of ports can be sorted.\nCorrections in the Portuguese texts.";
             auto *c = new UpdateDialog(w.u, &w);
