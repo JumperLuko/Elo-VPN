@@ -351,17 +351,19 @@ void helper_kill(void)
     if (helper_thread) WaitForSingleObject(helper_thread, INFINITE), CloseHandle(helper_thread), helper_thread = 0;
     if (helper_out) CloseHandle(helper_out), helper_out = 0;
 }
-int helper_spawn(uint16_t port, const char *stun)
+/* until it ends by itself */
+void helper_wait(int ms) { if (helper_thread) WaitForSingleObject(helper_thread, (DWORD)ms); }
+int helper_spawn(uint16_t port, const char *stun, const char *what)
 {
     SECURITY_ATTRIBUTES sa = {.nLength = sizeof sa, .bInheritHandle = TRUE};
     HANDLE in, token = 0, own = 0;
     PROCESS_INFORMATION pi;
-    wchar_t exe[MAX_PATH * 2], *cmd, *st = wide(stun);
+    wchar_t exe[MAX_PATH * 2], *cmd, *st = wide(stun), *wh = wide(what);
     SIZE_T size = 0;
     helper_kill();
     hlen = hend = 0;
     GetModuleFileNameW(0, exe, MAX_PATH * 2);
-    if (!CreatePipe(&helper_out, &in, &sa, 0)) return free(st), -1;
+    if (!CreatePipe(&helper_out, &in, &sa, 0)) return free(st), free(wh), -1;
     SetHandleInformation(helper_out, HANDLE_FLAG_INHERIT, 0);
     /* as LocalService, or in the tests as who runs them, and without the privileges: it can do next to nothing */
     if (!LogonUserW(L"LocalService", L"NT AUTHORITY", 0, LOGON32_LOGON_SERVICE, LOGON32_PROVIDER_DEFAULT, &own) &&
@@ -370,17 +372,17 @@ int helper_spawn(uint16_t port, const char *stun)
     if (own) CloseHandle(own);
     InitializeProcThreadAttributeList(0, 1, 0, &size);
     STARTUPINFOEXW si = {.StartupInfo = {.cb = sizeof si, .dwFlags = STARTF_USESTDHANDLES, .hStdOutput = in}, .lpAttributeList = malloc(size)};
-    size_t cap = wcslen(exe) + wcslen(st) + 40;
+    size_t cap = wcslen(exe) + wcslen(st) + wcslen(wh) + 40;
     cmd = malloc(cap * sizeof *cmd);
     int ok = 0;
     if (cmd && token && si.lpAttributeList && InitializeProcThreadAttributeList(si.lpAttributeList, 1, 0, &size)) {
-        _snwprintf(cmd, cap, L"\"%ls\" helper %u \"%ls\"", exe, port, st);
+        _snwprintf(cmd, cap, L"\"%ls\" helper %u \"%ls\" \"%ls\"", exe, port, st, wh);
         UpdateProcThreadAttribute(si.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, &in, sizeof in, 0, 0);
         ok = CreateProcessAsUserW(token, exe, cmd, 0, 0, TRUE, CREATE_NO_WINDOW | CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT, 0, 0, &si.StartupInfo, &pi);
         if (!ok) note("helper", GetLastError());
         DeleteProcThreadAttributeList(si.lpAttributeList);
     }
-    free(cmd), free(st), free(si.lpAttributeList), CloseHandle(in);
+    free(cmd), free(st), free(wh), free(si.lpAttributeList), CloseHandle(in);
     if (token) CloseHandle(token);
     if (!ok) return CloseHandle(helper_out), helper_out = 0, -1;
     /* it ends with this program, starts nothing and keeps to a little memory */
@@ -729,7 +731,7 @@ int main(void)
     if ((n == 2 || (n == 3 && !strcmp(a[2], "purge"))) && !strcmp(a[1], "uninstall")) return uninstall(n == 3);
     if (n == 3 && !strcmp(a[1], "update")) return update(w[2]);
     if (port_start()) return 1;
-    if (n == 4 && !strcmp(a[1], "helper")) return helper_run(1, (uint16_t)atoi(a[2]), a[3]), 0;
+    if (n == 5 && !strcmp(a[1], "helper")) return helper_run(1, (uint16_t)atoi(a[2]), a[3], a[4]), 0;
     r = elo_main(n, a);
     pipes_end();
     return r;

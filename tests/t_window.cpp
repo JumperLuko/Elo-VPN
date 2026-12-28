@@ -177,9 +177,19 @@ int main(int argc, char **argv)
         ok("a problem with the name is told beside the name", until([&] { return st->unnamed->isVisible() && !st->msg->isVisible(); }));
         st->unnamed->hide(), st->fit(), st->tabs->setCurrentIndex(Settings::Network);
         QJsonObject was = a.s->now, wide = was;
-        wide["v6"] = true, wide["map"] = "natpmp", wide["port"] = 65535, wide["ready"] = true, a.s->now = wide, emit a.s->changed(), QCoreApplication::processEvents();
+        wide["v6"] = true, wide["router"] = QJsonObject{{"want", true}, {"door", "open"}}, wide["port"] = 65535, wide["ready"] = true, a.s->now = wide, emit a.s->changed(), QCoreApplication::processEvents();
         ok("the window grows when the line of the network does", st->net->height() > st->net->fontMetrics().height() * 3 / 2 && static_cast<QScrollArea *>(st->tabs->currentWidget())->verticalScrollBar()->maximum() == 0);
+        for (const char *d : {"inside", "refused", "silent"}) {
+            wide["router"] = QJsonObject{{"want", true}, {"door", d}}, a.s->now = wide, emit a.s->changed(), QCoreApplication::processEvents();
+            ok("the router says no, and the person reads why", !st->net->text().contains("router") && st->door_says->text() == Settings::doors(d) && st->height() <= 500);
+        }
         a.s->now = was, emit a.s->changed();
+        st->tabs->setCurrentIndex(Settings::General);
+        ok("the port in the router is wanted from the start", st->door->isChecked());
+        st->door->click();
+        ok("and can be turned off", until([&] { return a.s->now["router"].toObject()["door"] == "off" && !st->door->isChecked(); }));
+        st->door->click();
+        ok("and on again", until([&] { return a.s->now["router"].toObject()["want"].toBool() && st->door->isChecked(); }));
     }
     auto knows = [&](bool on) { return until([&] { return st->help->isChecked() == on && b.s->now["peers"].toArray()[0].toObject()["carry"].toBool() == on; }); };
     ok("helping friends is on from the start, and the friend knows", knows(true));

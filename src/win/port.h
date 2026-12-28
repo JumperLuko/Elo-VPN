@@ -109,7 +109,8 @@ int srv_send(const char *b);
 int srv_recv(char *b, size_t n, int ms);        /* 0 = it closed, -1 = nothing in that time (ms < 0: waits for ever) */
 void srv_show(const char *b, size_t n);
 /* the child process that talks with the router */
-int helper_spawn(uint16_t port, const char *stun);
+int helper_spawn(uint16_t port, const char *stun, const char *job);
+void helper_wait(int ms);
 int helper_read(void *b, size_t n);
 void helper_kill(void);
 

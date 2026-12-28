@@ -95,6 +95,6 @@ void text_clean(char *s, size_t max, int message); /* a message may have lines a
 void file_clean(char *s, size_t max);              /* only a name, never a path */
 
 /* ---- helper.c: runs in a short lived child process ---- */
-void helper_run(int out, uint16_t port, const char *stun);
+void helper_run(int out, uint16_t port, const char *stun, const char *job);
 
 #endif

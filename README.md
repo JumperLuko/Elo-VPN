@@ -296,7 +296,7 @@ In a local test with Windows 10 x64 in a virtual machine and a Linux peer, the t
 
 - **STUN**: your PC asks Google (`stun.l.google.com`) and Cloudflare (`stun.cloudflare.com`, `turn.cloudflare.com`) "from which address do you see me?". They see your IP address and port, which any website also sees. They learn nothing about your networks, codes or friends. Without this question a PC behind a router cannot know its own public port.
 - **Updates**: the window asks GitHub and GitLab for the newest version when it opens. You can turn this off.
-- **Your router** is asked to open a port for Elo. That request does not leave your home.
+- **Your router** is asked to open a port for Elo, and to close it when Elo disconnects. That request does not leave your home. You can turn it off in **Settings → General → Open a port in the router**, where you also see what the router answered.
 - **Everything else goes only to your friends.** It goes straight to each one, or, encrypted, through a friend that serves as a bridge.
 
 ## Connection methods
@@ -310,7 +310,7 @@ Most homes sit behind a router, and many behind a second one at the provider (CG
 | 1 | Local network | Both PCs are in the same house |
 | 2 | Direct IPv6 | Both have IPv6. There is no address translation to get around |
 | 3 | IPv6 through UDP port 500 | Routers that block IPv6 calls but let IKE through |
-| 4 | Port opened by the router (PCP, NAT-PMP, UPnP) | The router accepts requests to open a port |
+| 4 | Port opened by the router (PCP, NAT-PMP, UPnP), UDP and TCP | The router accepts requests to open a port |
 | 5 | UDP hole punching, IPv4 | The usual case, also behind CGNAT |
 | 6 | Port prediction | A router that changes ports in a regular order |
 | 7 | 256 ports against guesses | One of the two routers uses a random port for every connection |
@@ -461,6 +461,7 @@ On Windows, `Get-FileHash` in PowerShell shows the SHA256 of the installer, to c
 | `elod deny 25565` | Close it again |
 | `elod pause NET 1`, `elod pause NET 0` | Turn off one network on this PC, and on again |
 | `elod mute NET 1`, `elod mute NET 0` | No notices of one network, or again |
+| `elod router 0`, `elod router 1` | Do not ask the router for an open port, or ask again |
 | `elod carry 1`, `elod carry 0` | [Help friends connect](#the-bridge-of-a-friend), or stop |
 | `elod --help` | All the others |
 
