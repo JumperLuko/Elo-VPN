@@ -1070,6 +1070,7 @@ static int local_addrs(void)
 }
 /* A PC can have several addresses. The one for new connections changes while
  * the old one goes on, as the temporary ones of IPv6 do every day. */
+#ifndef USER_NET
 static int still_mine(struct ep e)
 {
     struct sockaddr_storage s;
@@ -1079,6 +1080,17 @@ static int still_mine(struct ep e)
     int ok = fd >= 0 && !bind(fd, (void *)&s, n);
     if (fd >= 0) close(fd);
     return ok;
+}
+#endif
+/* whether the way of this friend can go on after the change */
+static int way_stays(const struct peer *p)
+{
+    const struct ep *was = p->cur.v6 ? &was6 : &was4;
+#ifdef USER_NET /* the packets leave from the address that the system prefers now */
+    return !memcmp(was, p->cur.v6 ? &local6 : &local4, sizeof *was);
+#else /* the kernel goes on with the one it was using */
+    return still_mine(*was);
+#endif
 }
 static void ctl_send(struct peer *p, const void *b, size_t n);
 static void sync_with(struct peer *p), ask_soon(struct peer *p);
@@ -1212,7 +1224,7 @@ static void refresh(void)
     for (int i = 0; i < MAX_PEERS; i++) if (peers[i].used) {
         struct peer *p = &peers[i];
         int inside = p->over_tcp || p->bridge; /* its address is a socket of this PC */
-        if (p->state == S_UP && (inside || still_mine(p->cur.v6 ? was6 : was4))) p->doubt = now + PROOF, p->asked = 0;
+        if (p->state == S_UP && (inside || way_stays(p))) p->doubt = now + PROOF, p->asked = 0;
         else search(p, 120000);
     }
     dirty = 1;

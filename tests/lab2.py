@@ -761,21 +761,36 @@ def part_moved():
     t = time.time(); time.sleep(6)
     while time.time() - t < 220 and check_ping() != 3: time.sleep(2)
     result('new address, same codes', check_ping() == 3, f'{time.time() - t:.0f}s')
-def part_renewed():
+def renews(ip):
     # the temporary IPv6 address of a PC gives its place to a new one, as it
-    # does every day: the old one still works, and nobody notices anything
-    H = {'pcfw': 1, 'v6': 1}; a, b = up(H, H); time.sleep(3)
-    p = sp.Popen(f'exec ip netns exec pa ping -i.1 -W1 {b}', shell=True, text=True, stdout=sp.PIPE); time.sleep(1); seen = []
+    # does every day: whether its friend stayed there all the time
+    p = sp.Popen(f'exec ip netns exec pa ping -i.1 -W1 {ip}', shell=True, text=True, stdout=sp.PIPE); time.sleep(1); seen = []
     for n in (11, 12):
         ns('pa', f'ip -6 addr add 2a00:a:1::{n}/64 dev eth0 nodad'); ns('pa', f'ip -6 addr change 2a00:a:1::{n - 1}/64 dev eth0 preferred_lft 0')
         t = time.time()
         while time.time() - t < 6: time.sleep(.2); seen.append(all(st(s)['peers'][0]['up'] for s in 'ab'))
     p.send_signal(2); t = p.communicate()[0]; n = re.search(r'(\d+) packets transmitted, (\d+)', t)
-    result('a renewed address drops nobody', all(seen) and n.group(1) == n.group(2) and pr('a', 'Bob')['via'] == 'IPv6', t.split('\n')[-3])
+    return all(seen) and n.group(1) == n.group(2), t.split('\n')[-3]
+def part_renewed():
+    # the old one still works, and nobody notices anything
+    H = {'pcfw': 1, 'v6': 1}; a, b = up(H, H); time.sleep(3); ok, t = renews(b)
+    result('a renewed address drops nobody', ok and pr('a', 'Bob')['via'] == 'IPv6', t)
     result('nobody was connected again', open(f'{T}/a.log').read().count('Bob: connected') == 1 and open(f'{T}/b.log').read().count('Ana: connected') == 1)
     # and the friend was told, over the connection that is still there
     result('the friend knows the new one', '2a00000a000100000000000000000012' in open(f'{T}/b.state').read())
     elo('b', 'quit'); time.sleep(.5); start('b', keep=True); r = wait_up(20); result('and finds this PC again', bool(r) and check_ping() == 3, f'{r and round(r[0], 1)}s')
+def part_renewed4():
+    # a friend without IPv6 has nothing to do with that. The tunnel of Windows
+    # always leaves by the newest address, and has to know the difference.
+    a, b = up({'pcfw': 1, 'v6': 1}, {'pcfw': 1}); time.sleep(3); ok, t = renews(b)
+    result('nor a friend who is reached over IPv4', ok and pr('a', 'Bob')['via'] == 'IPv4', t + ' ' + pr('a', 'Bob')['via'])
+def part_renewed_user():
+    # when the friend is reached over the one that changed, that tunnel cannot
+    # stay on the old address: it looks for another way without waiting
+    H = {'pcfw': 1, 'v6': 1}; up(H, H); time.sleep(3)
+    ns('pa', 'ip -6 addr add 2a00:a:1::11/64 dev eth0 nodad'); ns('pa', 'ip -6 addr change 2a00:a:1::10/64 dev eth0 preferred_lft 0'); t = time.time()
+    while time.time() - t < 6 and st('a')['peers'][0]['up']: time.sleep(.05)
+    t = time.time() - t; r = wait_up(20); result('a way that the tunnel lost is not waited for', (t < 3 or t > 6) and bool(r) and check_ping() == 3, f'{t:.1f}s')
 def part_shifted():
     # the address changes and the one of before stays, but nothing comes back
     # that way any more: this PC looks for another one after a moment
