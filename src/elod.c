@@ -1683,27 +1683,47 @@ static void bridge_out(struct peer *b, struct peer *p, const uint8_t *d, int n)
     m[7] = all == 2, memcpy(m + 8, d, (size_t)a), ctl_send(b, m, (size_t)a + 8);
     if (all == 2) m[7] = 2, memcpy(m + 8, d + a, (size_t)(n - a)), ctl_send(b, m, (size_t)(n - a) + 8);
 }
-/* The limit that the person set, in Mbit/s. What is above it is lost, and the
- * two ends slow down as with any full line. The small packets always pass: they
- * are what keeps the connection alive. */
-static int too_much(int n)
+/* The limit that the person set, in Mbit/s. What is above it waits a moment for
+ * its turn, and is lost when too much waits already: the two ends slow down as
+ * with any full line. The small packets always pass: they are what keeps the
+ * connection alive. */
+static struct { uint8_t to[4], b[8 + BRIDGE_FIT]; int n; } late[512];
+static int late_at, late_n;
+static int64_t late_bytes, room, room_at; /* what waits, and what may go now */
+static int64_t late_rate(void) { return (int64_t)carry_max * 125; } /* bytes in a ms */
+static int64_t late_most(void) { return late_rate() * 100 > 64000 ? late_rate() * 100 : 64000; } /* in a burst, and waiting */
+static int64_t late_go(void) /* returns when the next one can go */
 {
-    static int64_t left, at;
-    int64_t rate = (int64_t)carry_max * 125, cap = rate * 100 > 64000 ? rate * 100 : 64000; /* bytes in a ms, and in a burst */
+    if (!late_n && !carry_max) return now + 3600000;
+    room += (now - room_at) * late_rate(), room_at = now;
+    if (room > late_most()) room = late_most();
+    for (; late_n; late_n--, late_at = (late_at + 1) % 512) {
+        int n = late[late_at].n;
+        if (carry_max && room < n) return now + (n - room + late_rate() - 1) / late_rate();
+        struct peer *d = by_id(late[late_at].to);
+        if (carry_on && d && beside_me(d)) ctl_send(d, late[late_at].b, (size_t)n);
+        room -= n, late_bytes -= n;
+    }
+    return now + 3600000;
+}
+/* 1: it waits, or is lost */
+static int too_much(const struct peer *d, const uint8_t *b, int n)
+{
     if (!carry_max || n <= 200) return 0;
-    left = now - at > 1000 ? cap : left + (now - at) * rate, at = now;
-    if (left > cap) left = cap;
-    if (left < n) return 1;
-    left -= n;
-    return 0;
+    late_go();
+    if (!late_n && room >= n) return room -= n, 0;
+    if (late_n == 512 || late_bytes + n > late_most() || n > (int)sizeof late->b) return 1;
+    int at = (late_at + late_n++) % 512;
+    memcpy(late[at].to, d->id, 4), memcpy(late[at].b, b, (size_t)n), late[at].n = n, late_bytes += n;
+    return 1;
 }
 static void bridge_carry(struct peer *p, uint8_t *b, int n)
 {
     struct peer *d = by_id(b + 1);
     if (carry_on && d && d != p && d->bridged && beside_me(p) && beside_me(d) && together(p, d)) {
         p->carry_at = d->carry_at = now;
-        if (too_much(n)) return;
-        b[0] = 'Y', memcpy(b + 1, p->id, 4), ctl_send(d, b, (size_t)n);
+        b[0] = 'Y', memcpy(b + 1, p->id, 4);
+        if (!too_much(d, b, n)) ctl_send(d, b, (size_t)n);
     } else if (now - p->gone_at > 500) {
         b[0] = 'x', p->gone_at = now, ctl_send(p, b, 5);
     }
@@ -1724,7 +1744,8 @@ static void bridge_in(struct peer *b, const uint8_t *m, int n)
     const uint8_t *d = m + 8;
     uint8_t whole[2 * BRIDGE_HALF];
     int part = m[7];
-    if (!p || p == b || !p->admitted || !beside_me(b) || !together(p, b) || part > 2) return;
+    /* with a friend before 0.21.0 at the other end it may come through somebody who never said yes */
+    if (!p || p == b || !p->admitted || !b->carry || !beside_me(b) || !together(p, b) || part > 2) return;
     n -= 8;
     if (part) {
         uint16_t seq = (uint16_t)(m[5] << 8 | m[6]);
@@ -3122,6 +3143,7 @@ static void net_down(void)
 #ifndef USER_NET
     nft("table inet elo\ndelete table inet elo\ntable ip elo4\ndelete table ip elo4\n");
 #endif
+    late_n = 0, late_bytes = 0;
     is_on = ready = in6_on = 0, have_card = 0, dirty = 1;
 }
 #ifdef _WIN32
@@ -4061,6 +4083,8 @@ int main(int argc, char **argv)
         int64_t next = tick();
         if (quitting) break;
         now = mono();
+        int64_t turn = late_go();
+        if (turn < next) next = turn;
         int n = epoll_wait(ep, ev, 32, next <= now ? 0 : next - now > 3600000 ? 3600000 : (int)(next - now));
         now = mono();
         for (int k = 0; k < n; k++) {

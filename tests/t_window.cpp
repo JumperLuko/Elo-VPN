@@ -234,6 +234,10 @@ int main(int argc, char **argv)
         ok("and goes away with the mouse", until([&] { return !tip(); }));
         QTest::mouseClick(st->why_help, Qt::LeftButton);
         ok("a click shows it too", until([&] { return !!tip(); }));
+        for (auto *w : {st->why_relay, st->why_door}) {
+            QToolTip::hideText(), until([&] { return !tip(); }), QTest::mouseClick(w, Qt::LeftButton);
+            ok("every option about connecting has its question mark", w->isVisible() && until([&] { return tip() && tip()->text() == w->toolTip() && tip()->text().contains("Is it safe?"); }));
+        }
         QToolTip::hideText(), st->tabs->setCurrentIndex(Settings::Network), st->activateWindow(); // no window manager here gives it back after the question
     }
     st->port->setText("25565"), st->add->click();

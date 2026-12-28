@@ -462,7 +462,7 @@ print(n*8/1e6/(time.time()-t))" """, 'sink.log'); time.sleep(.4)
 s=socket.create_connection(('{ip}',5001));s.setsockopt(socket.SOL_SOCKET,socket.SO_SNDBUF,262144);e=time.time()+6;b=bytes(1<<16)
 while time.time()<e: s.sendall(b)
 s.close()" """); until(lambda: open(f'{T}/sink.log').read(), 10); return float(open(f'{T}/sink.log').read() or 0)
-    elo('a', 'relay_max', '10'); v = speed(); result('the limit is kept', 4 < v < 11.5, f'{v:.1f} of 10 Mbit/s'); result('and the friends stay connected', both('bridge') and ping_to('b', 'c') == 2)
+    elo('a', 'relay_max', '10'); v = speed(); result('the limit is kept, and is there to be used', 7 < v < 11.5, f'{v:.1f} of 10 Mbit/s'); result('and the friends stay connected', both('bridge') and ping_to('b', 'c') == 2)
     elo('a', 'relay_max', '0'); v = speed(); result('no limit', v > 40, f'{v:.0f} Mbit/s')
 def part_meet():
     # Ana knows both. She tells one that the other looks for it, and carries nothing.
@@ -482,13 +482,16 @@ def part_meet_off():
     elo('a', 'meet', '0'); until(lambda: not pr('b', 'Ana')['meets']); n = [open(f'{T}/{s}.log').read().count('met at') for s in 'bc']
     for s in 'bc': elo(s, 'retry')
     time.sleep(9); result('turned off, no more', n == [open(f'{T}/{s}.log').read().count('met at') for s in 'bc'], str(n))
-def part_relay_old():
+def part_relay_old_end(): part_relay_old(True)
+def part_relay_old(end=False):
     # OLD=an Elo before 0.21.0 in the middle: it would carry, but its person never said yes
     if 'OLD' not in os.environ: return result('needs OLD, nothing tested here', True)
-    three(); elo('a', 'quit'); time.sleep(.7); start('a', keep=True, elod=os.environ['OLD']); ready('a')
+    # end: also at one end, and that one does ask it
+    three()
+    for s in 'ac' if end else 'a': elo(s, 'quit'); time.sleep(.7); start(s, keep=True, elod=os.environ['OLD']); ready(s)
     for x, y in ('bc', 'cb'): nft('r' + x, f"table inet wall {{ chain f {{ type filter hook forward priority -5; ip daddr {WAN[y]} drop\n}}\n}}")
     join('b'); join('c'); t = until(lambda: pr('a', 'Bob')['up'] and pr('a', 'Cid')['up'], 30); time.sleep(35)
-    result('an older Elo is not used', t is not None and not pr('b', 'Cid')['up'] and st('a')['carrying'] == 0 and pr('b', 'Ana')['carry'] is None, st('a')['version'])
+    result('an older Elo is not used', t is not None and not pr('b', 'Cid')['up'] and (end or st('a')['carrying'] == 0) and pr('b', 'Ana')['carry'] is None, st('a')['version'])
 def part_bridge_hard(): part_bridge(True)
 def part_bridge_ends():
     far()

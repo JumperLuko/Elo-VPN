@@ -1799,7 +1799,7 @@ public:
     Switch *guard = new Switch, *lan = new Switch, *help = new Switch, *relay = new Switch, *door = new Switch;
     QLabel *door_says = nullptr;
     QLabel *lending = nullptr;
-    Hint *why_help = new Hint(T("What is this?", "O que é isto?"), meet_text()), *why_relay = new Hint(T("What is this?", "O que é isto?"), relay_text());
+    Hint *why_help = new Hint(T("What is this?", "O que é isto?"), meet_text()), *why_relay = new Hint(T("What is this?", "O que é isto?"), relay_text()), *why_door = new Hint(T("What is this?", "O que é isto?"), door_text());
     QWidget *most_row = new QWidget;
     Choice *most = new Choice;
     Pick *proto = new Pick({"TCP + UDP", "TCP", "UDP"});
@@ -1845,12 +1845,22 @@ public:
     static QString relay_text()
     {
         return "<table width='350'><tr><td>" +
-            part(T("When it is used", "Quando é usado"), T("Only at the very end. Elo tries every direct way first, and goes on looking for one while your PC helps. When it opens, your PC is out of it.",
-                 "Só no fim de tudo. O Elo tenta antes todos os caminhos diretos, e continua procurando um enquanto o seu PC ajuda. Quando ele abre, o seu PC sai do meio.")) +
+            part(T("When it is used", "Quando é usado"), T("Only at the very end, when no direct way opened. Elo goes on looking for one while your PC helps. When it opens, your PC is out of it. If a relay in use drops, Elo comes back to it sooner, after a short new try.",
+                 "Só no fim de tudo, quando nenhum caminho direto abriu. O Elo continua procurando um enquanto o seu PC ajuda. Quando ele abre, o seu PC sai do meio. Se um relay em uso cair, o Elo volta a ele mais cedo, depois de uma nova tentativa curta.")) +
             part(T("What it uses", "O que usa"), T("Your download and your upload, for all that the two send to each other. You can set a limit.",
                  "O seu download e o seu upload, para tudo que os dois trocarem. Você pode pôr um limite.")) +
             part(T("Is it safe?", "É seguro?"), T("Yes. What passes is encrypted from one friend to the other, and your PC does not have the key. You only see who talks to whom and how much.",
                  "Sim. O que passa vai criptografado de um amigo ao outro, e o seu PC não tem a chave. Você só vê quem fala com quem e quanto.")) + "</td></tr></table>";
+    }
+    static QString door_text()
+    {
+        return "<table width='350'><tr><td>" +
+            part(T("What it does", "O que faz"), T("Elo asks your router to open one port for it. Friends then reach this PC directly, also when their own router makes it hard.",
+                 "O Elo pede ao seu roteador para abrir uma porta para ele. Assim os amigos chegam direto a este PC, mesmo quando o roteador deles dificulta.")) +
+            part(T("What it needs", "Do que precisa"), T("A router with UPnP, NAT-PMP or PCP turned on. If it refuses, Elo goes on without it and tries the other ways.",
+                 "Um roteador com UPnP, NAT-PMP ou PCP ligado. Se ele recusar, o Elo segue sem isso e tenta os outros caminhos.")) +
+            part(T("Is it safe?", "É seguro?"), T("Yes. It is one UDP port, only for Elo, and your other programs stay closed. The router closes it when Elo ends or you turn this off.",
+                 "Sim. É uma porta UDP, só para o Elo, e os seus outros programas continuam fechados. O roteador fecha a porta quando o Elo termina ou você desliga isto.")) + "</td></tr></table>";
     }
     // Nothing goes over the Internet of a person who did not read this and accept.
     void ask_relay()
@@ -1942,8 +1952,7 @@ public:
         e->in->addSpacing(4), e->in->addLayout(option(T("Show media in the chat", "Mostrar mídia no chat"), T("Pictures, videos and sound of the files you accepted.", "Imagens, vídeos e sons dos arquivos que você aceitou."), embeds)), embeds->setAccessibleName(T("Show media in the chat", "Mostrar mídia no chat"));
         connect(embeds, &QAbstractButton::clicked, this, [this] { Chats::file().setValue("media/show", !embeds->isChecked()), embeds->set(show_media()), emit s->changed(); });
         auto *r = new Card;
-        auto *rl = option(T("Open a port in the router", "Abrir uma porta no roteador"), doors(""), door);
-        door_says = qobject_cast<QLabel *>(rl->itemAt(0)->layout()->itemAt(1)->widget()), r->in->addLayout(rl), door->setAccessibleName(T("Open a port in the router", "Abrir uma porta no roteador"));
+        door_says = asked(r->in, T("Open a port in the router", "Abrir uma porta no roteador"), doors(""), why_door, door);
         connect(door, &QAbstractButton::clicked, this, [this] { go(door->isChecked() ? "router 0" : "router 1"); });
         auto *f = new Card, *f2 = new Card, *f3 = new Card;
         auto alert = [](Card *k, const QString &t, const QString &sub, Switch *w) { if (k->in->count()) k->in->addSpacing(4); k->in->addLayout(option(t, sub, w)), w->setAccessibleName(t); };
