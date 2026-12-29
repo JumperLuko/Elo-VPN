@@ -1019,6 +1019,26 @@ def part_plugins():
     elo('c', 'on'); result('plugins: and comes back', B.until(lambda w: f'plug {x} {ic} 1 {first(ib, ic)}' in w.said, 30), str(heard(B)))
     elo('c', 'quit'); time.sleep(.6); start('c', keep=True); meet('bc', 20); B.said.clear(); result('plugins: after a restart it has none', not any(' 1 ' in l for l in heard(B.hear(2)))); C = Win('c'); C.ask(f'plugins {x}'); result('plugins: until its window says so', B.until(lambda w: f'plug {x} {ic} 1 {first(ib, ic)}' in w.said, 10), str(heard(B)))
     B.said.clear(); elo('c', 'leave', net('c')['id']); result('plugins: one that leaves the network has none', B.until(lambda w: f'plug {x} {ic} 0 {first(ib, ic)}' in w.said, 10), str(heard(B)))
+def part_plugin_windows():
+    # three windows, each in its own PC, with one plugin that all of them have
+    if not os.path.exists(os.path.dirname(ELOD) + '/plugin_talk'): return result('plugin windows: only from a checkout of the repository', True)
+    three(); join('b'); meet('ab', 15); join('c'); meet('abc', 20); here = os.path.dirname(ELOD); import hashlib
+    d = os.environ.get('TMPDIR', '/tmp') + f'/elo-plugins.{os.getpid()}'; q = []; os.makedirs(d); prog = open(f'{here}/plugin_talk', 'rb').read()
+    words = lambda t: {'en': t, 'pt': t}
+    for n in ('talk', 'crash'):
+        o = {'id': n, 'version': '1.0.0', 'api': 2, 'name': words(n), 'about': words('For the tests.'), 'author': 'tests', 'license': 'GPL-3.0-or-later', 'uses': ['friends'], 'platforms': ['linux-x86_64'],
+             'settings': [{'key': 'do', 'type': 'text', 'name': words('What'), 'default': n}, {'key': 'send', 'type': 'number', 'min': 0, 'max': 999, 'name': words('MB'), 'default': 0}],
+             'files': {'linux-x86_64': {'at': 0, 'size': len(prog), 'sha256': hashlib.sha256(prog).hexdigest()}}}
+        open(f'{d}/{n}.eloplugin', 'wb').write(b'EloPlugin 1\n' + json.dumps(o).encode() + b'\n' + prog)
+    for s, who in (('b', 'bob'), ('c', 'cid'), ('a', 'ana')):
+        os.makedirs(f'{d}/{who}'); q.append(sp.Popen(f'exec ip netns exec p{s} env -u DISPLAY -u WAYLAND_DISPLAY ASAN_OPTIONS=detect_leaks=0 HOME={d}/{who} XDG_CONFIG_HOME={d}/{who}/c XDG_DATA_HOME={d}/{who}/d QT_QPA_PLATFORM={SCREEN} {here}/t_link {T}/{s}.sock {who} {d}/{who} {d}/talk.eloplugin {d}/crash.eloplugin', shell=True, text=True, stdout=sp.PIPE, stderr=sp.STDOUT))
+    end = time.time() + 150
+    for p in reversed(q):
+        try: said = p.communicate(timeout=max(1, end - time.time()))[0]
+        except sp.TimeoutExpired: p.kill(); said = p.communicate()[0] + 'took too long\n'
+        print(said, end='', flush=True); result('plugin window ends well', p.returncode == 0)
+    sh(f'rm -rf {d}')
+
 def part_groups():
     # three windows, each in its own PC; the last one has 4 Mbit/s down
     three(); join('b'); meet('ab', 15); join('c'); meet('abc', 20); ns('rc', 'tc qdisc add dev lan root netem rate 4mbit delay 20ms limit 60')

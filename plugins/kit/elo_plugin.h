@@ -9,12 +9,22 @@
  *   'T'  one line of text, UTF-8, without the end of line
  *   'V'  20 ms of the microphone: a number (4 bytes) and 320 samples, 16 kHz,
  *        signed 16 bits. The answer has the same number, within 8 ms.
+ *   'D'  to or from a friend (API 2): its id (4 bytes) and at most ELO_DATA
+ *        bytes. It arrives whole, in order and once, as long as the friend stays.
  *
  * Lines from Elo                        Lines from the plugin
  *   elo API VERSION LANGUAGE  first       ready          it can start
  *   set KEY VALUE   a setting, also       note TEXT      shown under its name
  *                   when it changes       trouble TEXT   the same, as an error
  *   go              all settings came
+ *   friend ID NAME  this friend has the same plugin on, and is connected
+ *   gone ID         no longer
+ *   full ID         too much waits for this friend: send nothing more until
+ *   room ID         there is room again
+ *
+ * A plugin uses "voice" (API 1) and lives as long as a call, or "friends"
+ * (API 2) and lives as long as it is on. An ID in a line has 8 hex digits.
+ * What a friend sends can be anything: check it as what comes from the Internet.
  *
  * A line that is not known is skipped, so that both sides can grow. */
 #ifndef ELO_PLUGIN_H
@@ -34,7 +44,7 @@
 #define elo_write(b, n) write(1, b, n)
 #endif
 
-enum { ELO_API = 1, ELO_SAMPLES = 320, ELO_PIECE = 65536 };
+enum { ELO_API = 2, ELO_SAMPLES = 320, ELO_PIECE = 65536, ELO_DATA = ELO_PIECE - 4 };
 struct elo_voice { uint32_t number; int16_t pcm[ELO_SAMPLES]; };
 
 static inline int elo_all(void *b, size_t n, int out)
@@ -58,6 +68,22 @@ static inline int elo_send(int kind, const void *body, size_t n)
     return elo_all(b, n + 4, 1);
 }
 static inline int elo_say(const char *line) { return elo_send('T', line, strlen(line)); }
+/* n bytes for one friend; the other side gets them as one piece */
+static inline int elo_give(const uint8_t id[4], const void *data, size_t n)
+{
+    uint8_t h[8] = {(uint8_t)(n + 4), (uint8_t)((n + 4) >> 8), (uint8_t)((n + 4) >> 16), 'D', id[0], id[1], id[2], id[3]};
+    return n && n <= ELO_DATA && elo_all(h, 8, 1) && elo_all((void *)(uintptr_t)data, n, 1);
+}
+/* the ID of a line as the 4 bytes of a piece */
+static inline int elo_id(uint8_t id[4], const char *hex)
+{
+    for (int i = 0; i < 8; i++) {
+        int c = hex[i], v = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
+        if (v < 0) return 0;
+        id[i / 2] = (uint8_t)(i % 2 ? id[i / 2] | v : v << 4);
+    }
+    return 1;
+}
 /* The next piece, in b, which has room for ELO_PIECE + 1. A line gets a zero at
  * the end. Returns its kind, or 0 when Elo is gone. */
 static inline int elo_next(uint8_t *b, size_t *n)
