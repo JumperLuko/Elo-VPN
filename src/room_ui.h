@@ -476,6 +476,10 @@ public:
             if (!rec->begin()) toast->say(T("Microphone unavailable. Check audio settings.", "Microfone indisponível. Confira o áudio."), true);
             tools();
         });
+        rec->keep = [this](const QByteArray &file) {
+            QFile f(Chats::own_folder() + QString("/draft-%1.opus").arg(quintptr(this)));
+            return f.open(QIODevice::WriteOnly) && f.setPermissions(QFile::ReadOwner | QFile::WriteOwner) && f.write(file) == file.size() ? f.fileName() : QString();
+        };
         rec->done = [this](const QByteArray &file, int seconds) {
             tools(), pen->setFocus();
             if (file.isEmpty()) return;
@@ -547,10 +551,13 @@ public:
     {
         std::function<bool()> up;
         if (!i->net.isEmpty() && !i->mine) up = [this, i] { return friend_of(s, i->from())["up"].toBool(); };
-        if (Spoken::seconds(i->file, i->size) >= 0) return new SpokenBubble(i, [this, i](bool yes) {
-            if (!yes) return c->drop(id, i);
-            c->hear(id, i, [w = QPointer<Room>(this)](const QString &e) { if (w) w->toast->say(e, true); });
-        }, up);
+        if (Spoken::seconds(i->file, i->size) >= 0) {
+            auto *b = new SpokenBubble(i, [this, i](bool yes) {
+                if (!yes) return c->drop(id, i);
+                c->hear(id, i, [w = QPointer<Room>(this)](const QString &e) { if (w) w->toast->say(e, true); });
+            }, up);
+            return b->view->over = [this, i] { if (!i->mine) follow(i); }, b;
+        }
         return new FileBubble(i, [this, i](bool yes) {
             auto bad = [w = QPointer<Room>(this)](const QString &e) { if (w) w->toast->say(e, true); };
             pen->setFocus(); // the button that was pressed goes away
@@ -559,6 +566,20 @@ public:
             if (i->state == "done") return void(QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(i->place()).path()))); // never the file itself
             c->accept(id, i, this, bad);
         }, up);
+    }
+    // after a voice message, the next one, when it comes right after and was not heard
+    void follow(const ItemP &i)
+    {
+        bool after = false;
+        for (int k = 0; k < lines->count(); k++) {
+            auto *b = dynamic_cast<Bubble *>(lines->itemAt(k)->widget());
+            if (!b || b->i->note) continue;
+            if (b->i == i) { after = true; continue; }
+            if (!after) continue;
+            auto *v = dynamic_cast<SpokenBubble *>(b);
+            if (v && !i->mine && !v->i->mine && !v->i->heard && v->view->play_->isEnabled()) v->view->start();
+            return;
+        }
     }
     virtual void sync() = 0;          // the tiles that belong there now, then arrange()
     virtual void close_screens() = 0; // the person had enough

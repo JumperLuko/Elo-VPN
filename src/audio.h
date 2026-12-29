@@ -55,6 +55,7 @@ public:
     void add(const int16_t *pcm);    // 20 ms, VoiceAudio::Samples; what is too much is left out
     double seconds() const;
     int level() const;               // how loud the last piece was, 0 to 100
+    static int loudness(const int16_t *pcm, unsigned n); // the same, of any
     std::string file();              // the whole file; nothing comes after it. Empty when there is nothing
 private:
     struct State;

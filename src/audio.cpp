@@ -380,13 +380,17 @@ void VoiceNote::add(const int16_t *pcm)
     auto &s = *impl;
     std::lock_guard<std::mutex> guard(s.lock);
     if (s.over || !s.encoder || s.samples >= int64_t(Longest) * VoiceAudio::Rate) return;
-    int64_t e = 0;
-    for (unsigned i = 0; i < VoiceAudio::Samples; i++) e += int32_t(pcm[i]) * pcm[i];
-    double db = 10 * std::log10(double(e) / VoiceAudio::Samples / (32768. * 32768) + 1e-9); // -55 dB is a quiet room
-    s.loud = int(std::clamp((db + 55) * 2.2, 0., 100.));
+    s.loud = loudness(pcm, VoiceAudio::Samples);
     std::copy_n(pcm, int(VoiceAudio::Samples), s.pcm + s.held);
     s.held += VoiceAudio::Samples, s.samples += VoiceAudio::Samples;
     if (s.held == State::Whole) s.encode();
+}
+int VoiceNote::loudness(const int16_t *pcm, unsigned n)
+{
+    int64_t e = 0;
+    for (unsigned i = 0; i < n; i++) e += int32_t(pcm[i]) * pcm[i];
+    double db = 10 * std::log10(double(e) / std::max(1u, n) / (32768. * 32768) + 1e-9); // -55 dB is a quiet room
+    return int(std::clamp((db + 55) * 2.2, 0., 100.));
 }
 double VoiceNote::seconds() const
 {

@@ -41,6 +41,17 @@ int main(int argc, char **argv)
     auto spoken = [&](const QList<ItemP> &l, const QString &name) { ItemP r; for (const ItemP &i : l) if (i->file.startsWith(name)) r = i; return r; };
     auto bubble = [](Room *k, const ItemP &i) { return i ? dynamic_cast<SpokenBubble *>(k->shown.value(i->key)) : nullptr; };
     if (ana) {
+        for (double v : {1.5, 2.}) { // half a minute of a tone, faster: shorter, and as high as before
+            std::vector<int16_t> x(MEDIA_RATE * 30), y;
+            for (size_t i = 0; i < x.size(); i++) x[i] = int16_t(8000 * std::sin(double(i) * 6.283185 * 200 / MEDIA_RATE));
+            size_t goes_on = 0;
+            int16_t p[Spoken::Piece];
+            for (double at = 0; at < double(x.size()); at += Spoken::Piece * v) Spoken::faster(x, size_t(at), goes_on, p), y.insert(y.end(), p, p + Spoken::Piece);
+            int waves = 0, jumps = 0;
+            for (size_t i = 1; i < y.size() - MEDIA_RATE / 10; i++) waves += y[i - 1] < 0 && y[i] >= 0, jumps += std::abs(y[i] - y[i - 1]) > 450;
+            const double s = double(y.size()) / MEDIA_RATE, hz = waves / (s - .1);
+            OK("faster, with the same voice", std::abs(s - 30 / v) < .05 && std::abs(hz - 200) < 3 && jumps < 4, QString("%1x: %2 s, %3 Hz, %4 jumps").arg(v).arg(s).arg(hz).arg(jumps));
+        }
         const QString id = id_of("Bob");
         c.show(id);
         ChatWindow *k = c.windows[id];
@@ -68,8 +79,24 @@ int main(int argc, char **argv)
         OK("as long as it was said", std::abs(double(v->whole) / MEDIA_RATE - 2.4) < .02);
         mark("first");
         OK("the friend heard it", until([&] { return i->state == "done"; }, 40000) && bubble(k, i)->sub->text().endsWith("heard") && !bubble(k, i)->sub->text().contains("not"), bubble(k, i)->sub->text());
-        // taken back before it was heard
+        OK("its shape is there", until([&] { return i->wave.size() == Spoken::Bars; }) && *std::max_element(i->wave.begin(), i->wave.end()) > 50 && bubble(k, i)->view->line->bars == i->wave);
+        // heard here before it goes
         seen("heard-bob");
+        k->mic->click(), speak(k->rec, 1.2), shot(k, "spoken-record"), k->rec->hear->click();
+        const QString draft = k->rec->draft ? k->rec->draft->path : QString();
+        OK("it can be heard before it goes", until([&] { return k->rec->draft && k->rec->draft->playing; }) && QFileInfo::exists(draft) && !k->rec->audio && !spoken(c.all[id], "voice-0m01s"), draft);
+        shot(k, "spoken-draft");
+        QTest::keyClick(k->rec, Qt::Key_Return);
+        OK("and goes", until([&] { return (i = spoken(c.all[id], "voice-0m01s")) && i->state == "wait"; }) && !k->rec->draft && !QFileInfo::exists(draft));
+        k->mic->click(), speak(k->rec, 1.1), k->rec->hear->click();
+        const QString other = k->rec->draft ? k->rec->draft->path : QString();
+        k->rec->bin->click(), QTest::qWait(300);
+        OK("or not", !other.isEmpty() && !QFileInfo::exists(other) && spoken(c.all[id], "voice-0m01s") == i);
+        k->mic->click(), speak(k->rec, 1.6), k->rec->go->click(), until([&] { return !!spoken(c.all[id], "voice-0m02s (2)"); });
+        k->pen->setPlainText("texto"), k->go->click(), until([&] { return c.all[id].last()->text == "texto" && c.all[id].last()->state == "sent"; });
+        k->mic->click(), speak(k->rec, 4), k->rec->go->click(), until([&] { return !!spoken(c.all[id], "voice-0m04s"); });
+        // taken back before it was heard
+        seen("row-bob");
         k->mic->click(), speak(k->rec, 5), k->rec->go->click();
         until([&] { return (i = spoken(c.all[id], "voice-0m05s")) && i->state == "wait"; }), seen("five-bob");
         OK("it can be taken back", bubble(k, i) && !bubble(k, i)->undo->isHidden());
@@ -130,6 +157,25 @@ int main(int argc, char **argv)
         v->play_->click(), t.start();
         OK("and on from there", until([&] { return v->playing; }) && until([&] { return !v->playing; }, 5000) && t.elapsed() < 2200, QString("%1 ms").arg(t.elapsed()));
         QTest::qWait(100), mark("heard");
+        OK("its shape", i->wave.size() == Spoken::Bars && i->heard);
+        // several in a row
+        until([&] { return !!spoken(c.all[id], "voice-0m04s"); });
+        const ItemP one = spoken(c.all[id], "voice-0m01s"), two = spoken(c.all[id], "voice-0m02s (2)"), far = spoken(c.all[id], "voice-0m04s");
+        if (!one || !two || !far) return ok("several in a row", false), 1;
+        shot(k, "spoken-row");
+        bubble(k, one)->view->play_->click();
+        OK("one plays", until([&] { return bubble(k, one)->view->playing; }) && one->heard && !two->heard);
+        OK("and then the next one", until([&] { return bubble(k, two)->view->playing; }) && !bubble(k, one)->view->playing && two->heard);
+        until([&] { return !bubble(k, two)->view->playing; }), QTest::qWait(700);
+        OK("but none after a text", !bubble(k, far)->view->playing && !far->heard && far->state == "wait");
+        QPushButton *fast = bubble(k, two)->view->fast;
+        fast->click();
+        OK("faster, for all of them", fast->text().startsWith("1") && fast->text().size() == 4 && bubble(k, one)->view->fast->text() == fast->text(), fast->text());
+        t.start(), bubble(k, two)->view->play_->click(), until([&] { return bubble(k, two)->view->playing; }), shot(k, "spoken-fast");
+        const qint64 began_ = t.elapsed();
+        until([&] { return !bubble(k, two)->view->playing; });
+        OK("it takes less time", t.elapsed() - began_ < 1400, QString("%1 ms for 1.6 s").arg(t.elapsed() - began_));
+        fast->click(), fast->click(), mark("row");
         OK("the next one", got("voice-0m05s"));
         v = bubble(k, i)->view, mark("five");
         OK("was taken back, and does not play", until([&] { return i->state == "cancelled"; }) && !v->play_->isEnabled(), bubble(k, i)->sub->text());
@@ -156,7 +202,7 @@ int main(int argc, char **argv)
     shot(g, "spoken-group");
     v->play_->click();
     OK("plays too", until([&] { return v->playing; }) && until([&] { return !v->playing; }), i->path);
-    if (me == "bob") OK("two with the same name are two files", QDir(Chats::pasted()).entryList({"voice-0m02s*"}, QDir::Files).size() == 2, QDir(Chats::pasted()).entryList(QDir::Files).join(' '));
+    if (me == "bob") OK("the same name again is another file", QDir(Chats::pasted()).entryList({"voice-0m02s*"}, QDir::Files).size() == 3, QDir(Chats::pasted()).entryList(QDir::Files).join(' '));
     mark("done"), seen("done-ana");
     return bad;
 }

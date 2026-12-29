@@ -231,6 +231,8 @@ struct Item {
     int reach = 0, got = 0;  // a file of mine in a group: who was told of it, and who has it
     std::vector<std::shared_ptr<Job>> sends; // the copies on their way
     std::shared_ptr<Media> media;
+    QByteArray wave;         // of a voice message: how loud each part is
+    bool heard = false;      // and whether it was played here
     QString who;             // in a group: who wrote it, when it was not me
     bool mine = false, note = false; // note: something that happened, not a message
     qint64 at = 0, size = 0;
