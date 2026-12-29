@@ -989,6 +989,36 @@ def part_muted():
     i = st('b')['peers'][0]['id']; a = pr('b', 'Ana')['id']; elo('a', 'say', next(p['id'] for p in st('a')['peers'] if p['name'] == 'Bob'), 'só para você'); result('what a friend writes only to me still comes', f'msg {a}' in heard('b'))
     elo('b', 'quit'); time.sleep(.6); start('b', keep=True); meet('ab', 15); result('also after a restart', net('b')['mute'])
     result('and on again', elo('b', 'mute', n, '0') == 'ok\n' and not net('b')['mute']); result('bad orders', elo('b', 'mute', n, ok=False) == 'err unknown\n' == elo('b', 'mute', 'ffffffff', '1', ok=False))
+def part_plugins():
+    # the same plugin on two PCs finds itself: only the service, the window is a script
+    three(); join('b'); meet('ab', 15); join('c'); meet('abc', 20); A, B, C = Win('a'), Win('b'), Win('c')
+    ia, ib, ic = pr('b', 'Ana')['id'], pr('a', 'Bob')['id'], pr('a', 'Cid')['id']; x, y, z = 'aa' * 8, 'bb' * 8, 'cc' * 8; tok = 'cd' * 16
+    heard = lambda w: [l for l in w.said if l.startswith(('plug ', 'door '))]
+    first = lambda me, him: int(me < him)
+    result('plugins: with nothing on, nothing is said', A.ask(f'plugins {x} {y}') == 'ok' and not heard(B.hear(3)) and not heard(C.hear(.1)) and not heard(A.hear(.1)))
+    result('plugins: each hears who has the same one', B.ask(f'plugins {z} {x}') == 'ok' and A.until(lambda w: heard(w) == [f'plug {x} {ib} 1 {first(ia, ib)}'], 5) and B.until(lambda w: heard(w) == [f'plug {x} {ia} 1 {first(ib, ia)}'], 5), str((heard(A), heard(B))))
+    result('plugins: and nobody else does', not heard(C.hear(.3)))
+    (P, ip, Q, iq, q) = (A, ia, B, ib, 'b') if ia < ib else (B, ib, A, ia, 'a')
+    result('plugins: a door for that friend', P.ask(f'plugin {x} {iq} 7001 {tok}') == 'ok' and Q.until(lambda w: f'door {x} {ip} 7001 {tok}' in w.said, 5), str(heard(Q)))
+    bg('p' + ('a' if P is A else 'b'), 'python3 -m http.server 7001', 'g.log'); time.sleep(.6); to = st('a' if P is A else 'b')['ip']
+    result('plugins: which only that friend can call', tcp_try(to, 7001) == 'open' if q == 'b' else sp.run(f"ip netns exec pa curl -s -m3 -o /dev/null http://{to}:7001/", shell=True).returncode == 0)
+    result('plugins: and not another one', sp.run(f"ip netns exec pc curl -s -m3 -o /dev/null http://{to}:7001/", shell=True).returncode != 0)
+    result('plugins: the other side opens none', Q.ask(f'plugin {x} {ip} 7001 {tok}') == 'ok' and not any(l.startswith('door') for l in P.hear(1).said))
+    result('plugins: not for one that the friend has not', P.ask(f'plugin {y if P is A else z} {iq} 7001 {tok}') == 'err gone' and P.ask(f'plugin {x} {ic} 7001 {tok}') == 'err gone')
+    bad = [A.ask(l) for l in ('plugins x', f'plugins {x}{x}', f'plugins {x},{y}', 'plugins ' + ' '.join([x] * 17), f'plugin {x} {ib} 0 {tok}', f'plugin {x} {ib} 70000 {tok}', f'plugin {x} {ib} 7001 {tok}ff', f'plugin {x} {ib}', 'plugin')]
+    result('plugins: bad orders', set(bad) == {'err command'}, str(bad))
+    C.ask(f'plugins {y} {x}'); result('plugins: a third one', A.until(lambda w: f'plug {y} {ic} 1 {first(ia, ic)}' in w.said and f'plug {x} {ic} 1 {first(ia, ic)}' in w.said, 5) and B.until(lambda w: f'plug {x} {ic} 1 {first(ib, ic)}' in w.said, 5))
+    A.said.clear(), B.said.clear(); A.ask(f'plugins {y} {x} {z}'); result('plugins: one more, and only the news is told', A.until(lambda w: f'plug {z} {ib} 1 {first(ia, ib)}' in w.said, 5) and len(heard(A.hear(1))) == 1 and heard(B.hear(.1)) == [f'plug {z} {ia} 1 {first(ib, ia)}'], str((heard(A), heard(B))))
+    for r_ in 'abc': nft('r' + r_, 'table inet bad { chain f { type filter hook forward priority -5; meta l4proto udp numgen random mod 100 < 30 drop\n}\n}')
+    A.said.clear(), B.said.clear(), C.said.clear(); A.ask('plugins'); result('plugins: off, also with 30% lost', B.until(lambda w: f'plug {x} {ia} 0 {first(ib, ia)}' in w.said and f'plug {z} {ia} 0 {first(ib, ia)}' in w.said, 20) and C.until(lambda w: f'plug {x} {ia} 0 {first(ic, ia)}' in w.said, 20), str(heard(B)))
+    A.ask(f'plugins {x}'); result('plugins: on again, with 30% lost', A.until(lambda w: {f'plug {x} {ib} 1 {first(ia, ib)}', f'plug {x} {ic} 1 {first(ia, ic)}'} <= set(w.said), 20) and B.until(lambda w: f'plug {x} {ia} 1 {first(ib, ia)}' in w.said, 20), str(heard(A)))
+    for r_ in 'abc': ns('r' + r_, 'nft delete table inet bad')
+    N = Win('a'); result('plugins: another window without any changes nothing', N.ask('plugins') == 'ok' and not heard(B.hear(1))[len(heard(B)):]); N.k.close()
+    B.said.clear(); A.k.close(); result('plugins: the window ends, and the friends hear it', B.until(lambda w: f'plug {x} {ia} 0 {first(ib, ia)}' in w.said, 8), str(heard(B)))
+    B.said.clear(); elo('c', 'off'); result('plugins: a friend leaves', B.until(lambda w: f'plug {x} {ic} 0 {first(ib, ic)}' in w.said, 15), str(heard(B)))
+    elo('c', 'on'); result('plugins: and comes back', B.until(lambda w: f'plug {x} {ic} 1 {first(ib, ic)}' in w.said, 30), str(heard(B)))
+    elo('c', 'quit'); time.sleep(.6); start('c', keep=True); meet('bc', 20); B.said.clear(); result('plugins: after a restart it has none', not any(' 1 ' in l for l in heard(B.hear(2)))); C = Win('c'); C.ask(f'plugins {x}'); result('plugins: until its window says so', B.until(lambda w: f'plug {x} {ic} 1 {first(ib, ic)}' in w.said, 10), str(heard(B)))
+    B.said.clear(); elo('c', 'leave', net('c')['id']); result('plugins: one that leaves the network has none', B.until(lambda w: f'plug {x} {ic} 0 {first(ib, ic)}' in w.said, 10), str(heard(B)))
 def part_groups():
     # three windows, each in its own PC; the last one has 4 Mbit/s down
     three(); join('b'); meet('ab', 15); join('c'); meet('abc', 20); ns('rc', 'tc qdisc add dev lan root netem rate 4mbit delay 20ms limit 60')

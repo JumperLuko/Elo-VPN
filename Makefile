@@ -72,13 +72,13 @@ build/elo-media: src/media.c src/media.h build/media/lib/libavcodec.a
 build/elo: src/elo.c src/rt.h src/dbus.h
 	@mkdir -p build
 	$(CC) $(TRAY_CFLAGS) -o $@ src/elo.c $(TRAY_LDFLAGS)
-build/elod: $(SVC) src/elo.h src/voice.h src/group.h src/chat.h src/update_key.h vendor/monocypher.h
+build/elod: $(SVC) src/elo.h src/voice.h src/group.h src/plug.h src/chat.h src/update_key.h vendor/monocypher.h
 	@mkdir -p build
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(SVC_CFLAGS) -o $@ $(SVC) $(LDFLAGS) -pie -Wl,--gc-sections -Wl,-z,relro,-z,now -s
 # the service as on Windows, with the traffic in tunnel.c, to test it here against the kernel
 USER = src/elod.c src/chat.c src/nl.c src/tunnel.c src/wg.c src/filter.c src/code.c src/helper.c vendor/monocypher.c vendor/monocypher-ed25519.c
 USER_FLAGS ?= -O2
-build/elod-user: $(USER) src/elo.h src/voice.h src/group.h src/chat.h src/os.h src/wg.h src/filter.h src/tunnel.h src/thread.h
+build/elod-user: $(USER) src/elo.h src/voice.h src/group.h src/plug.h src/chat.h src/os.h src/wg.h src/filter.h src/tunnel.h src/thread.h
 	@mkdir -p build
 	$(CC) -D_GNU_SOURCE -DUSER_NET -std=gnu11 $(WARN) $(USER_FLAGS) -o $@ $(USER) -lpthread
 build/t_window: tests/t_window.cpp $(AUDIO) $(UI)
@@ -113,25 +113,29 @@ build/t_talk: tests/t_talk.cpp src/talk_apps.h
 	$(CXX) -std=c++17 $(WARN) -o $@ $<
 build/fuzz_chat: tests/fuzz_chat.c src/chat.c src/chat.h src/code.c
 	$(CC) -g -O1 -D_GNU_SOURCE $(WARN) -fsanitize=address,undefined -fno-sanitize-recover=all -o $@ tests/fuzz_chat.c src/chat.c src/code.c vendor/monocypher.c
-build/fuzz_group: tests/fuzz_group.c $(SVC) src/group.h src/voice.h src/elo.h
+build/fuzz_group: tests/fuzz_group.c $(SVC) src/group.h src/plug.h src/voice.h src/elo.h
 	@mkdir -p build
 	$(CC) -g -O1 -D_GNU_SOURCE -std=gnu11 -fsanitize=address,undefined -fno-sanitize-recover=all -o $@ $< $(filter-out src/elod.c,$(SVC))
-build/fuzz_join: tests/fuzz_join.c $(SVC) src/group.h src/voice.h src/elo.h
+build/fuzz_join: tests/fuzz_join.c $(SVC) src/group.h src/plug.h src/voice.h src/elo.h
 	@mkdir -p build
 	$(CC) -g -O1 -D_GNU_SOURCE -std=gnu11 -fsanitize=address,undefined -fno-sanitize-recover=all -o $@ $< $(filter-out src/elod.c,$(SVC))
-build/t_online: tests/t_online.c $(SVC) src/group.h src/voice.h src/elo.h
+build/fuzz_plug: tests/fuzz_plug.c $(SVC) src/group.h src/plug.h src/voice.h src/elo.h
+	@mkdir -p build
+	$(CC) -g -O1 -D_GNU_SOURCE -std=gnu11 -fsanitize=address,undefined -fno-sanitize-recover=all -o $@ $< $(filter-out src/elod.c,$(SVC))
+build/t_online: tests/t_online.c $(SVC) src/group.h src/plug.h src/voice.h src/elo.h
 	@mkdir -p build
 	$(CC) -g -O1 -D_GNU_SOURCE -std=gnu11 -fsanitize=address,undefined -fno-sanitize-recover=all -o $@ $< $(filter-out src/elod.c,$(SVC))
 build/t_wg: tests/t_wg.c src/wg.c src/filter.c src/code.c src/wg.h src/filter.h
 	@mkdir -p build
 	$(CC) -g -O1 $(WARN) -fsanitize=address,undefined -o $@ tests/t_wg.c src/wg.c src/filter.c src/code.c vendor/monocypher.c
-check: build/samples.ok build/t_media build/t_files build/elod build/elod-user build/t_window build/t_chat build/t_voice build/t_screen build/t_group build/t_pace build/fuzz_chat build/fuzz_group build/fuzz_join build/t_online build/t_wg build/t_talk build/t_plugins
+check: build/samples.ok build/t_media build/t_files build/elod build/elod-user build/t_window build/t_chat build/t_voice build/t_screen build/t_group build/t_pace build/fuzz_chat build/fuzz_group build/fuzz_join build/fuzz_plug build/t_online build/t_wg build/t_talk build/t_plugins
 	build/t_talk
 	if [ -f tests/plugins.sh ]; then tests/plugins.sh; fi
 	QT_QPA_PLATFORM=offscreen build/t_pace
 	build/fuzz_chat
 	build/fuzz_group
 	build/fuzz_join
+	build/fuzz_plug
 	build/t_online
 	build/t_wg
 	tests/media.sh
@@ -140,7 +144,7 @@ check: build/samples.ok build/t_media build/t_files build/elod build/elod-user b
 	USER_NET=ab tests/run.sh $(CURDIR)/build/elod "hard nat A" "hard nat B"
 	USER_NET=ab LAB=lab2.py tests/run.sh $(CURDIR)/build/elod renewed4 renewed_user behind behind_first relay_last meet no_way off_on direct_join
 	LAB=lab2.py tests/run.sh $(CURDIR)/build/elod direct_join confirm_timeout window_confirm
-	LAB=lab2.py tests/run.sh $(CURDIR)/build/elod voice voices group muted groups gfiles files online photo screen slow fast chat crowd lossy inside6 firewall return again rejoin net two_nets paused reach knock bridge_join bridge_stuck bridge_ends bridge_direct relay_default relay_last meet meet_off no_way off_on wg_blocked behind behind_first behind_no order secret fraud window talk router router_no pcp renewed renewed4 shifted
+	LAB=lab2.py tests/run.sh $(CURDIR)/build/elod voice voices group muted groups gfiles files plugins online photo screen slow fast chat crowd lossy inside6 firewall return again rejoin net two_nets paused reach knock bridge_join bridge_stuck bridge_ends bridge_direct relay_default relay_last meet meet_off no_way off_on wg_blocked behind behind_first behind_no order secret fraud window talk router router_no pcp renewed renewed4 shifted
 clean:
 	rm -rf build
 .PHONY: all check clean
