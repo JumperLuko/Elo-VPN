@@ -1083,6 +1083,23 @@ def part_access_ask():
     elo('c', 'off'); result('ask: who goes away asks for nothing', until(lambda: 'wants' not in pr('a', 'Cid'), 10) is not None); elo('c', 'on'); result('ask: and goes on when back', until(lambda: 'wants' in pr('a', 'Cid'), 40) is not None and until(lambda: 'lets' in pr('c', 'Ana'), 8) is not None)
     bad = [B.ask('access ' + x) for x in (f'ask tcp/0 {ia}', f'ask x {ia}', 'ask tcp/1 ffffffff', f'ask 1,2,3,4,5,6,7,8,9 {ia}', f'yes 1 {ia}', f'no x {ia}', 'yes 1', f'ask tcp/1@0 {ia}')]; result('ask: wrong orders', bad == ['err port', 'err port', 'err unknown', 'err full', 'err gone', 'err gone', 'err command', 'err command'], str(bad))
     elo('a', 'off'); time.sleep(1); result('ask: not to who is away', B.ask(f'access ask tcp/1 {ia}') == 'err not_up')
+def part_access_block():
+    # Ana has nothing to do with Bob any more; Cid goes on with both
+    three(); join('b'); join('c'); meet('abc', 25); a = st('a')['ip']; to, talk, alive = access_tools(a); A, B = Win('a'), Win('b'); ia, ib, ic = pr('b', 'Ana')['id'], pr('a', 'Bob')['id'], pr('a', 'Cid')['id']; n = net('a')['id']
+    elo('a', 'allow', '8000'); elo('a', 'access', 'allow', 'tcp/8001', 'Bob'); t = talk('b'); time.sleep(1); live = alive(t); up_ = lambda s, w: next((p['up'] for p in st(s)['peers'] if p['name'] == w), None)
+    ip = st('b')['ip']; elo('a', 'access', 'block', '1', 'Bob'); result('block: he sees her leave', live and until(lambda: up_('b', 'Ana') is False, 5) is not None and pr('b', 'Ana')['hint'] == 'left', str(pr('b', 'Ana')['hint']))
+    result('block: no ports, no ping, no messages', not alive(t) and not to('b', 8000) and ping_to('b', 'a') == 0 and B.ask(f'say {ia} oi') == 'err not_up' and 'nobody' in sp.run(['ip', 'netns', 'exec', 'pa', ELOD, '--sock', f'{T}/a.sock', 'ping', ip], text=True, capture_output=True).stderr)
+    result('block: in the list of the network, to undo it', net('a')['blocked'] == [{'id': ib, 'name': 'Bob'}] and net('a')['members'] == [ic] and up_('a', 'Bob') is None and net('b')['state'] == 'member' and ia in net('b')['members'], str(net('a')['blocked']))
+    result('block: Cid goes on with both', to('c', 8000) and ping_to('c', 'b') == 2 and ping_to('c', 'a') == 2)
+    time.sleep(12); result('block: it stays so, also when he tries', B.ask('retry') == 'ok' and until(lambda: up_('b', 'Ana'), 8) is None and pr('b', 'Ana')['hint'] != 'no_way', pr('b', 'Ana')['hint'])
+    elo('a', 'rename', n, 'Outro nome'); result('block: the news of the network reach him by the others', until(lambda: net('b')['name'] == 'Outro nome', 15) is not None)
+    elo('a', 'quit'); time.sleep(.6); start('a', keep=True); until(lambda: up_('a', 'Cid'), 25); time.sleep(3); result('block: after a restart too', up_('a', 'Bob') is None and net('a')['blocked'] == [{'id': ib, 'name': 'Bob'}] and not up_('b', 'Ana'))
+    elo('a', 'access', 'block', '0', 'Bob'); result('block: undone, and the ports of his own are gone', until(lambda: up_('b', 'Ana') and up_('a', 'Bob'), 25) is not None and to('b', 8000) and not to('b', 8001) and not net('a')['blocked'])
+    elo('b', 'access', 'block', '1', ia); until(lambda: not up_('a', 'Bob'), 5); elo('b', 'access', 'block', '1', 'Cid'); result('block: everybody, also the owner', until(lambda: not up_('c', 'Bob'), 5) is not None and len(net('b')['blocked']) == 2 and not st('b')['peers'] and net('b')['state'] == 'member')
+    elo('b', 'access', 'block', '0', ia); elo('b', 'access', 'block', '0', ic); result('block: and back', meet('abc', 30) is not None)
+    elo('a', 'access', 'block', '1', ib); elo('a', 'kick', n, ib); time.sleep(1); result('block: who was removed is not in the list', not net('a')['blocked'] and until(lambda: net('b')['state'] == 'out', 15) is not None); elo('b', 'leave', n)
+    join('b'); result('block: let in again by hand', until(lambda: up_('b', 'Ana') and up_('a', 'Bob'), 25) is not None and not net('a')['blocked'])
+    result('block: wrong orders', [elo('a', 'access', *x.split(), ok=False) for x in ('block 1 Zed', 'block 2 Bob', 'block 1', 'block 1 ' + n)] == ['err unknown\n', 'err command\n', 'err command\n', 'err command\n'])
 def part_access_window():
     up(); r = sp.run(['ip', 'netns', 'exec', 'pa', f'{os.path.dirname(ELOD)}/t_access', f'{T}/a.sock', f'{T}/b.sock'], env={**os.environ, 'QT_QPA_PLATFORM': SCREEN, 'LANG': 'en_US.UTF-8', 'ASAN_OPTIONS': 'detect_leaks=0'}, text=True, capture_output=True)
     print(r.stdout + r.stderr[-3000:], end=''); result('access: the windows end well', r.returncode == 0)

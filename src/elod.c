@@ -1637,9 +1637,9 @@ static int together(const struct peer *a, const struct peer *b)
         if (nets[i].used && nets[i].state == N_MEMBER && member(&nets[i], a->card.pub) >= 0 && member(&nets[i], b->card.pub) >= 0) return 1;
     return 0;
 }
-static int only_paused(const uint8_t k[32])
+static int only_paused(const uint8_t k[32]) /* or blocked: its addresses are kept too */
 {
-    for (int i = 0; i < MAX_NETS; i++) if (nets[i].used && nets[i].state == N_PAUSED && member(&nets[i], k) >= 0) return 1;
+    for (int i = 0; i < MAX_NETS; i++) if (nets[i].used && (nets[i].state == N_PAUSED || (nets[i].state == N_MEMBER && blocked(k))) && member(&nets[i], k) >= 0) return 1;
     return 0;
 }
 /* the newest card of each */
@@ -1657,6 +1657,11 @@ static int spare_take(const uint8_t k[32], struct card *c)
 {
     for (int i = 0; i < nspare; i++) if (!memcmp(spare[i].pub, k, 32)) return *c = spare[i], spare[i] = spare[--nspare], 1;
     return 0;
+}
+static const char *spare_name(const uint8_t k[32])
+{
+    for (int i = 0; i < nspare; i++) if (!memcmp(spare[i].pub, k, 32)) return spare[i].name;
+    return "";
 }
 static void net_ids(struct net *t) { crypto_blake2b(t->id, 8, t->npub, 32); }
 
@@ -2135,7 +2140,7 @@ static void peers_sync(void)
         int joining = 0;
         p->admitted = 0;
         for (int k = 0; k < MAX_NETS; k++) if (nets[k].used) {
-            if (nets[k].state == N_MEMBER && member(&nets[k], p->card.pub) >= 0) p->admitted = 1;
+            if (nets[k].state == N_MEMBER && member(&nets[k], p->card.pub) >= 0 && !blocked(p->card.pub)) p->admitted = 1;
             if (nets[k].state == N_JOIN && !memcmp(nets[k].owner, p->card.pub, 32)) joining = 1;
         }
         if (!p->admitted && !joining) peer_drop(p);
@@ -2150,7 +2155,7 @@ static void peers_sync(void)
         struct net *t = &nets[k];
         if (t->state == N_JOIN && !by_pub(t->owner)) peer_new(t->owner, 0);
         for (int i = 0; t->state == N_MEMBER && i < t->n; i++)
-            if (memcmp(t->m[i], pub, 32) && !by_pub(t->m[i])) peer_new(t->m[i], 1);
+            if (memcmp(t->m[i], pub, 32) && !by_pub(t->m[i]) && !blocked(t->m[i])) peer_new(t->m[i], 1);
     }
     grants_sync();
     dirty = 1;
@@ -2562,6 +2567,7 @@ static const char *admit(struct net *t, const struct card *c, const struct ep *f
         if (!k->missing) face = k->photo, k->photo = 0;
         ask_clear(k);
     }
+    if (blocked(c->pub)) grant_block(c->pub, 0); /* let in by hand */
     peers_sync();
     struct peer *p = by_pub(c->pub);
     if (p && !p->photo && face) p->photo = face, face = 0; /* seen already, no need to ask again */
@@ -3510,7 +3516,7 @@ static char *status(void)
 {
     static char *b;
     size_t cap = 8192, n = 0;
-    for (int i = 0; i < MAX_NETS; i++) if (nets[i].used) cap += 4600 + (size_t)nets[i].n * 12;
+    for (int i = 0; i < MAX_NETS; i++) if (nets[i].used) cap += 4600 + (size_t)nets[i].n * 12 + MAX_LISTS * 110;
     for (int i = 0; i < MAX_PEERS; i++) if (peers[i].used) cap += 1024;
     for (int i = 0; i < MAX_LISTS; i++) if (grants[i].used) cap += 700;
     for (int i = 0; i < MAX_PEERS; i++) if (peers[i].used && guest_of(&peers[i], &(struct guest){0})) cap += 1500;
@@ -3554,6 +3560,13 @@ static char *status(void)
         for (int k = 0, f = 1; k < (t->state == N_JOIN ? 1 : t->n); k++) {
             struct peer *p = by_pub(t->state == N_JOIN ? t->owner : t->m[k]);
             if (p) ADD("%s\"%02x%02x%02x%02x\"", f ? "" : ",", p->id[0], p->id[1], p->id[2], p->id[3]), f = 0;
+        }
+        ADD("],\"blocked\":[");
+        for (int k = 0, f = 1; k < t->n && t->state == N_MEMBER; k++) if (blocked(t->m[k])) {
+            uint8_t h[32];
+            crypto_blake2b(h, 32, t->m[k], 32);
+            ADD("%s{\"id\":\"%02x%02x%02x%02x\",\"name\":\"", f ? "" : ",", h[0], h[1], h[2], h[3]), f = 0;
+            jstr(b, cap, &n, spare_name(t->m[k])), ADD("\"}");
         }
         ADD("],\"asks\":[");
         for (int k = 0, f = 1; k < MAX_ASK && t->state != N_PAUSED; k++) if (t->ask[k].used && !t->ask[k].refused) {
@@ -4345,6 +4358,7 @@ int main(int argc, char **argv)
                             "            allow 25565 | allow tcp/80,8000-8010 | deny udp/7777 | meet 0|1 | relay 0|1 | relay_max MBITS | router 0|1 | retry | watch | quit\n"
                             "            access allow tcp/22 WHO | access allow tcp/22@60 WHO | access deny tcp/22 WHO | access everybody 0|1 WHO\n"
                             "                ports of a friend or a network, here for 60 minutes; everybody: the ports that are for all\n"
+                            "            access block 0|1 WHO\n"
                             "            access ask tcp/22@60 WHO | access unask - WHO | access yes SEQ WHO | access no SEQ WHO      may I? and the answer\n"
                             "            ping NAME, or an address or id | say WHO TEXT\n"
                             "            verify SHA256SUMS SHA256SUMS.sig\n");

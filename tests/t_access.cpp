@@ -128,6 +128,17 @@ int main(int argc, char **argv)
     press(1);
     ok("and refused", until([&] { return !row() && !e->ask->add->isEnabled() && e->state->text().contains(T("said no", "recusou")); }) && !e->stop->isVisible());
     e->side->g->button(0)->click(), ok("back to this PC", e->here->isVisible() && !e->there->isVisible()), e->reject(), delete e;
+    // blocked, and back
+    ok("the menu can block", click(a, a.tree->topLevelItem(0)->child(0), T("Block…", "Bloquear…")).contains(T("Block…", "Bloquear…")));
+    auto *q = top<SureDialog>(&a);
+    if (!q) return 1;
+    shot(q, "block"), q->findChildren<QPushButton *>().last()->click();
+    ok("blocked: he stays in the list, to undo it", until([&] { auto *i = a.tree->topLevelItem(0)->child(0); return i && i->data(0, Data).toJsonObject()["hint"] == "barred"; }) && a.s->now["peers"].toArray().isEmpty() && a.tree->topLevelItem(0)->childCount() == 1);
+    ok("and she is offline for him", until([&] { return !friend_of(b.s, ana)["up"].toBool(); }));
+    shot(&a, "blocked"), emit a.tree->itemDoubleClicked(a.tree->topLevelItem(0)->child(0), 0), ok("no chat with him", a.chats->windows.isEmpty());
+    ok("the menu has one line", click(a, a.tree->topLevelItem(0)->child(0), T("Unblock", "Desbloquear")).size() == 1);
+    ok("unblocked, and together again without ports", until([&] { return friend_()["up"].toBool(); }, 25000) && ports(friend_()).isEmpty());
+    order(a.s, "access allow tcp/22 " + bob), until([&] { return !ports(friend_()).isEmpty(); });
     {
         Settings st(a.s, a.u, &a);
         st.show(), st.tabs->setCurrentIndex(Settings::Network), QCoreApplication::processEvents();

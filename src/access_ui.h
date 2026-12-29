@@ -97,7 +97,7 @@ public:
             a->showPeer(s, friend_of(s, id)), h->addWidget(a);
             connect(s, &Service::photoReady, a, [this, a] { a->showPeer(s, friend_of(s, id)); });
         }
-        reach->setTextInteractionFlags(Qt::TextSelectableByMouse), l->setSpacing(1), l->addWidget(title), l->addWidget(reach), h->setSpacing(10), h->addLayout(l, 1), v->addLayout(h);
+        reach->setTextInteractionFlags(Qt::TextSelectableByMouse), reach->setWordWrap(false), l->setSpacing(1), l->addWidget(title), l->addWidget(reach), h->setSpacing(10), h->addLayout(l, 1), v->addLayout(h);
         auto *a = new Card;
         auto *ah = new QHBoxLayout, *lh = new QHBoxLayout;
         auto *al = new QVBoxLayout;
@@ -173,14 +173,14 @@ public:
         QString nm = net ? o["name"].toString() : called(o), l = port_names(s->now["allow"].toArray());
         const QJsonArray own = a["ports"].toArray();
         title->setText(nm), mine->setText(mine->fontMetrics().elidedText(net ? T("Only for this network", "Só para esta rede") : T("Only for ", "Só para ") + nm, Qt::ElideRight, 170)), all->set(uses);
-        general->setText(open ? T("Protect this PC is off, so everything is open.", "Proteger este PC está desligado, então vale tudo.") : l.isEmpty() ? T("The one in Settings, Network. It is empty now.", "A de Configurações, Rede. Está vazia agora.") : T("Now it has ", "Agora ela tem ") + l + ".");
         // of a friend the service knows the sum; of a network it is these two
         QJsonObject r = o["reach"].toObject();
         bool every = net ? uses : r.isEmpty() || r["everybody"].toBool();
+        general->setText(uses && !every ? T("No network with this friend uses it.", "Nenhuma rede com este amigo usa ela.") : open ? T("Protect this PC is off, so everything is open.", "Proteger este PC está desligado, então vale tudo.") : l.isEmpty() ? T("The one in Settings, Network. It is empty now.", "A de Configurações, Rede. Está vazia agora.") : T("Now it has ", "Agora ela tem ") + l + ".");
         QStringList has;
         for (const QJsonArray &x : {net ? own : r["ports"].toArray(), every ? s->now["allow"].toArray() : QJsonArray()}) if (QString t = port_names(x); !t.isEmpty()) has << t;
-        reach->setText(every && open ? T("Reaches everything on this PC", "Alcança tudo neste PC") : has.isEmpty() ? T("Reaches no port on this PC", "Não alcança nenhuma porta deste PC") : T("Reaches ", "Alcança ") + has.join(", "));
-        if (side && side->g->checkedId()) reach->setText(o["ip"].toString()); // to use what is open there
+        QString full = side && side->g->checkedId() ? o["ip"].toString() /* to use what is open there */ : every && open ? T("Reaches everything on this PC", "Alcança tudo neste PC") : has.isEmpty() ? T("Reaches no port on this PC", "Não alcança nenhuma porta deste PC") : T("Reaches ", "Alcança ") + has.join(", ");
+        reach->setText(reach->fontMetrics().elidedText(full, Qt::ElideRight, net ? 360 : 310)), reach->setToolTip(full);
         QStringList have;
         for (const auto &x : own) have << x.toString();
         if (have != list->property("have").toStringList() || !list->property("have").isValid()) {

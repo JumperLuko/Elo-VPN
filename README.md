@@ -489,6 +489,8 @@ When you close a port, who is using it at that moment is cut off. Files, calls a
 
 The other half of the window, **PC of** your friend, shows what is open for you there, and asks for more, also for a time. Your friend gets a notice, and the request shows up in the list of friends with **Allow** and a button to refuse. Nothing opens by itself. After a refusal the same friend is not heard about it for 10 minutes. Both PCs need this version of Elo; to an older one nothing changes, and it is not told what is open.
 
+To have nothing to do with somebody who is in a network of yours, right click the friend and choose **Block…**. It is only on your PC: no messages, calls, files, `ping` or ports between the two of you, and that friend sees you as offline. The others notice nothing. The name stays in the list as **Blocked on this PC**, and a right click on it undoes that.
+
 A picture or a video can be made to attack the program that opens it. So the window never opens one. `elo-media` does, with the file already open and nothing else: before it reads the first byte it gives up everything but memory and time. On Linux a seccomp filter refuses every other call to the system, so it cannot open a file, use the network or start a program. On Windows it runs in an AppContainer without any permission, at low integrity, and cannot start other programs. When it falls or does not answer, the window goes on and the file stays a file.
 
 Each [plugin](#plugins) runs in a separate process. Elo verifies the signed catalog and checks every download against it. Developer mode also accepts unsigned local files. Their checksums detect corruption but do not establish trust. The Linux client requires Landlock ABI 3 or later and seccomp to restrict file access and network use. A plugin that talks to friends has no connection of its own. The window carries its data through the tunnel, over a port that only that friend can call and a one-time token. The tab is hidden on other systems.
@@ -526,6 +528,7 @@ On Windows, `Get-FileHash` in PowerShell shows the SHA256 of the installer, to c
 - **Some pairs of networks cannot connect directly.** If both routers use a random port for every connection and there is no IPv6 on both sides, no direct method works. [A friend who accepts can carry the traffic](#help-from-a-friend). Turning on IPv6 in both routers, or a public IP address on one side, solves it without help.
 - **A relay is a member with a direct path to both PCs who accepted to lend the Internet.** Without one, two PCs that cannot connect directly stay disconnected.
 - **Friends can find out your IP address.** The window does not show it, but a direct connection always tells it to the other PC, and the Elo of your friend finds it in the invitation. Use Elo with people you know.
+- **Going back to an older version of Elo** forgets the [access of each friend](#access-for-one-friend-or-one-network): who was held back has the general list again, and who was blocked is back.
 - **It is not a VPN to hide on the Internet.** Your browsing keeps going out through your own provider.
 - **On Windows** there is no version for ARM processors, nor for anything older than Windows 10 version 1809.
 - **Sharing the screen** needs Windows 10 version 1903 or newer, or Wayland on Linux. On Windows 10 before version 2004, and on Linux with PulseAudio instead of PipeWire, the shared sound includes your call.
@@ -554,6 +557,7 @@ On Windows, `Get-FileHash` in PowerShell shows the SHA256 of the installer, to c
 | `elod access allow tcp/22 WHO`, `elod access deny tcp/22 WHO` | [Ports of one friend or network](#access-for-one-friend-or-one-network), by name or id |
 | `elod access allow tcp/22@60 WHO` | The same, for 60 minutes |
 | `elod access ask tcp/22@60 WHO` | Ask a friend for it. `elod access yes SEQ WHO` or `no` answers: the number is in `elod status` |
+| `elod access block 1 WHO` | Block a friend on this PC. `0` undoes it |
 | `elod access everybody 0 WHO` | Without the ports that are for everybody. `1` gives them back |
 | `elod pause NET 1`, `elod pause NET 0` | Turn off one network on this PC, and on again |
 | `elod mute NET 1`, `elod mute NET 0` | No notices of one network, or again |

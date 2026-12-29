@@ -11,12 +11,15 @@
  *
  * A port can have an end, after which it is as if it had been closed by hand.
  *
+ * A person can also be blocked: then it is no friend of this PC, as if it had
+ * left (peers_sync), and only here. The others in the network keep it.
+ *
  * When any of this changes the firewall asks again for each connection, so a
  * port that is closed also ends what came by it. Chat, calls, files and ping
  * belong to Elo and go on. What it says to the friend is in access_ask.h; older
  * versions skip these lines of the state. */
 struct grant {
-    int used, net, shut;  /* net: of a network, not of a person; shut: without the ports for everybody */
+    int used, net, shut, blocked;  /* net: of a network, not of a person; shut: without the ports for everybody; blocked: a person that is no friend here */
     uint8_t who[32];      /* the key of the person, or the 8 bytes of the network */
     struct list l;
     int64_t until[LIST_PORTS]; /* when each port ends, by the clock on the wall; 0 = it does not */
@@ -24,6 +27,9 @@ struct grant {
 static struct grant grants[MAX_LISTS];
 static int talks_stale;   /* the rules changed: maybe there is something to tell, see access_ask.h */
 
+static int id_is(const uint8_t k[32], const char *h);
+static void peers_sync(void);
+static const char *spare_name(const uint8_t k[32]); /* of somebody that is not a friend at the moment */
 static const char *talk_order(const char *what, char *v, const char *who); /* access_ask.h */
 
 static struct grant *grant_of(const uint8_t *who, int net)
@@ -31,10 +37,24 @@ static struct grant *grant_of(const uint8_t *who, int net)
     for (int i = 0; i < MAX_LISTS; i++) if (grants[i].used && grants[i].net == net && !memcmp(grants[i].who, who, net ? 8 : 32)) return &grants[i];
     return 0;
 }
+static void grant_tidy(struct grant *g) { if (!g->l.n && !g->shut && !g->blocked) g->used = 0; }
+static int blocked(const uint8_t k[32])
+{
+    const struct grant *g = grant_of(k, 0);
+    return g && g->blocked;
+}
+/* a friend, now or when a network is turned on again */
+static int known_friend(const uint8_t k[32])
+{
+    for (int i = 0; i < MAX_NETS; i++) if (nets[i].used && (nets[i].state == N_MEMBER || nets[i].state == N_PAUSED) && member(&nets[i], k) >= 0) return 1;
+    return by_pub(k) != 0;
+}
 static struct grant *grant_new(const uint8_t *who, int net)
 {
     struct grant *g = grant_of(who, net);
     for (int i = 0; i < MAX_LISTS && !g; i++) if (!grants[i].used) g = &grants[i], *g = (struct grant){.used = 1, .net = net}, memcpy(g->who, who, net ? 8 : 32);
+    /* no room: who was held back and is not a friend any more makes some */
+    for (int i = 0; i < MAX_LISTS && !g; i++) if (!grants[i].net && !known_friend(grants[i].who)) g = &grants[i], *g = (struct grant){.used = 1, .net = net}, memcpy(g->who, who, net ? 8 : 32);
     return g;
 }
 static void lease_drop(struct grant *g, int k)
@@ -54,12 +74,6 @@ static int lease_add(struct grant *g, struct rule r, int64_t until)
     if (g->l.n == LIST_PORTS) return -1;
     g->l.r[g->l.n] = r, g->until[g->l.n++] = until;
     return 0;
-}
-/* a friend, now or when a network is turned on again */
-static int known_friend(const uint8_t k[32])
-{
-    for (int i = 0; i < MAX_NETS; i++) if (nets[i].used && (nets[i].state == N_MEMBER || nets[i].state == N_PAUSED) && member(&nets[i], k) >= 0) return 1;
-    return by_pub(k) != 0;
 }
 /* what this friend has: which lists, and whether the ports for everybody. 0 = the same as anybody */
 static int guest_of(const struct peer *p, struct guest *g)
@@ -98,7 +112,7 @@ static void grants_sync(void)
         int there = !g->net && known_friend(g->who);
         for (int k = 0; k < MAX_NETS && g->net; k++) there |= nets[k].used && !memcmp(nets[k].id, g->who, 8);
         if (!there) g->l.n = 0, g->shut &= !g->net;
-        if (!g->l.n && !g->shut) g->used = 0;
+        grant_tidy(g);
         any = 1;
     }
     if (any && is_on) firewall();
@@ -114,7 +128,7 @@ static int64_t grants_tick(void)
             if (g->until[k] <= t) lease_drop(g, k), ended = 1;
             else if (g->until[k] - t < next) next = g->until[k] - t;
         }
-        if (!g->l.n && !g->shut) g->used = 0;
+        grant_tidy(g);
     }
     if (ended) dirty = 1, save_state();
     if (ended || late) late = is_on && firewall();
@@ -130,7 +144,7 @@ static void grants_save(FILE *f)
 {
     for (int i = 0; i < MAX_LISTS; i++) if (grants[i].used) {
         const struct grant *g = &grants[i];
-        fprintf(f, "access %c %d ", g->net ? 'n' : 'p', g->shut), hex(f, g->who, g->net ? 8 : 32), fputs("\n", f);
+        fprintf(f, "access %c %d ", g->net ? 'n' : 'p', g->shut | g->blocked << 1), hex(f, g->who, g->net ? 8 : 32), fputs("\n", f);
         for (int k = 0; k < g->l.n; k++) fprintf(f, "lease %d %d %d %lld\n", g->l.r[k].proto, g->l.r[k].lo, g->l.r[k].hi, (long long)g->until[k]);
     }
 }
@@ -141,7 +155,7 @@ static void grant_load(const char *l)
     int net = *l == 'n', len = net ? 8 : 32;
     const char *h = l + 4;
     grant_read = 0;
-    if (strlen(l) > 4 && unhex(&h, who, len) == len && (grant_read = grant_new(who, net))) grant_read->shut = l[2] == '1';
+    if (strlen(l) > 4 && unhex(&h, who, len) == len && (grant_read = grant_new(who, net))) grant_read->shut = l[2] == '1' || l[2] == '3', grant_read->blocked = !net && (l[2] == '2' || l[2] == '3');
 }
 static void lease_load(const char *l)
 {
@@ -153,9 +167,10 @@ static void lease_load(const char *l)
 static const char *access_to(const char *s, uint8_t who[32], int *net) /* an id, an address or a name */
 {
     const struct net *t = net_by_id(s);
-    const struct peer *p = t ? 0 : peer_find(s);
+    const struct peer *p = t || !*s ? 0 : peer_find(s);
     for (int i = 0; i < MAX_NETS && !t && !p; i++) if (nets[i].used && !strcasecmp(nets[i].name, s)) t = &nets[i];
     if (t && t->state != N_MEMBER && t->state != N_PAUSED) return "not_member";
+    for (int i = 0; i < MAX_LISTS && !t && !p; i++) if (grants[i].used && *s && grants[i].blocked && (id_is(grants[i].who, s) || !strcasecmp(spare_name(grants[i].who), s))) return memcpy(who, grants[i].who, 32), *net = 0, NULL;
     if (t) memset(who, 0, 32), memcpy(who, t->id, 8), *net = 1;
     else if (p) memcpy(who, p->card.pub, 32), *net = 0;
     return t || p ? 0 : "unknown";
@@ -179,6 +194,14 @@ static const char *grant_give(const uint8_t *who, int net, const struct rule *r,
     for (int i = 0; i < n && !err; i++) if (lease_add(g, r[i], minutes ? wall() + minutes * 60000 : 0)) err = "full";
     return grants_done(err);
 }
+static const char *grant_block(const uint8_t *who, int on)
+{
+    struct grant *g = on ? grant_new(who, 0) : grant_of(who, 0);
+    if (!g) return on ? "full" : NULL;
+    if (on) g->l.n = 0; /* what it had does not come back with it */
+    g->blocked = on, grant_tidy(g);
+    return peers_sync(), save_state(), NULL;
+}
 /* "tcp/22@60": takes the minutes off */
 static int minutes_of(char *v, long *minutes)
 {
@@ -187,7 +210,8 @@ static int minutes_of(char *v, long *minutes)
     *minutes = strtol(end + 1, &rest, 10), *end = 0;
     return *rest || *minutes < 1 || *minutes > 65535; /* 45 days */
 }
-/* "allow PORTS WHO", or PORTS@MINUTES for that long; "deny PORTS WHO", and "everybody 0|1 WHO": whether the ports for everybody are for this one too */
+/* "allow PORTS WHO", or PORTS@MINUTES for that long; "deny PORTS WHO",
+ * "everybody 0|1 WHO": whether the ports for everybody are for this one too; "block 0|1 WHO" */
 static const char *access_order(char *what)
 {
     char *v = strchr(what, ' '), *to = v ? strchr(v + 1, ' ') : 0;
@@ -198,7 +222,7 @@ static const char *access_order(char *what)
     if (!to) return "command";
     *v++ = 0, *to++ = 0;
     if (!strcmp(what, "ask") || !strcmp(what, "unask") || !strcmp(what, "yes") || !strcmp(what, "no")) return talk_order(what, v, to);
-    if (strcmp(what, "everybody")) {
+    if (strcmp(what, "everybody") && strcmp(what, "block")) {
         if (!gives && strcmp(what, "deny")) return "command";
         if (gives && minutes_of(v, &minutes)) return "command";
         if ((k = parse_rules(v, r)) < 0) return "port";
@@ -206,12 +230,13 @@ static const char *access_order(char *what)
     const char *err = access_to(to, who, &net);
     if (err) return err;
     if (gives) return grant_give(who, net, r, k, minutes);
+    if (*what == 'b') return net ? "command" : grant_block(who, *v == '1');
     memcpy(grants_old, grants, sizeof grants);
     struct grant *g = grant_new(who, net);
     if (!g) return "full";
     if (*what == 'e') g->shut = *v == '0';
     for (int i = 0; i < k; i++) lease_del(g, r[i]);
-    if (!g->l.n && !g->shut) g->used = 0;
+    grant_tidy(g);
     return grants_done(0);
 }
 /* for the window: what is set for it ("tcp/22@1767052800" with its end, in seconds since 1970), and what a friend has in all */

@@ -394,6 +394,7 @@ static QString why(const QString &h)
     if (h == "connecting" || h == "starting") return T("Connecting…", "Conectando…");
     if (h == "off") return T("You are disconnected", "Você está desconectado");
     if (h == "left") return T("Offline", "Offline");
+    if (h == "barred") return T("Blocked on this PC", "Bloqueado neste PC");
     if (h == "offline") return T("You have no Internet", "Você está sem internet");
     if (h == "blocked") return T("UDP is blocked, trying TCP", "UDP bloqueado, tentando TCP");
     if (h == "both_hard") return T("Both networks block direct connections", "As duas redes barram conexão direta");
@@ -2457,7 +2458,7 @@ public:
         connect(join, &QPushButton::clicked, this, [this] { show_dialog(new JoinDialog(s, this)); });
         look_of->call = [this](const QString &id) { chats->show(id); if (!chats->voice->busy()) chats->voice->join(id); };
         connect(tree, &QTreeWidget::itemClicked, this, [look_of](QTreeWidgetItem *i) { if (i->data(0, Kind) == KNet && !(look_of->pressed.isValid() && look_of->pressed.elapsed() < 600)) i->setExpanded(!i->isExpanded()); });
-        connect(tree, &QTreeWidget::itemDoubleClicked, this, [this, look_of](QTreeWidgetItem *i) { if (i->data(0, Kind) == KPeer && !(look_of->pressed.isValid() && look_of->pressed.elapsed() < 600)) chats->show(i->data(0, Data).toJsonObject()["id"].toString()); });
+        connect(tree, &QTreeWidget::itemDoubleClicked, this, [this, look_of](QTreeWidgetItem *i) { if (i->data(0, Kind) == KPeer && i->data(0, Data).toJsonObject()["hint"] != "barred" && !(look_of->pressed.isValid() && look_of->pressed.elapsed() < 600)) chats->show(i->data(0, Data).toJsonObject()["id"].toString()); });
         connect(tree, &QTreeWidget::itemCollapsed, this, [this](QTreeWidgetItem *i) { closed << i->data(0, Data).toJsonObject()["id"].toString(); });
         connect(tree, &QTreeWidget::itemExpanded, this, [this](QTreeWidgetItem *i) { closed.remove(i->data(0, Data).toJsonObject()["id"].toString()); });
         connect(tree, &QWidget::customContextMenuRequested, this, &Window::menu);
@@ -2560,6 +2561,8 @@ public:
                 act(T("Give up joining", "Desistir de entrar"), [=, this] { order("leave " + id); });
             } else if (d["state"] == "out") act(T("Remove from the list", "Tirar da lista"), [=, this] { order("leave " + id); });
             else act(T("Leave network…", "Sair da rede…"), [=, this] { sure(T("Leave network", "Sair da rede"), T("Leave ", "Sair de ") + nm + "?", T("To come back you will need a new invitation.", "Para voltar, você vai precisar de um novo convite."), T("Leave", "Sair"), "leave " + id); });
+        } else if (i->data(0, Kind) == KPeer && d["hint"] == "barred") {
+            act(T("Unblock", "Desbloquear"), [=, this] { order("access block 0 " + id); });
         } else if (i->data(0, Kind) == KPeer) {
             QString addr = d["ip"].toString();
             if (d["up"].toBool() && !d["chat"].toBool() && !Lines::news(d)) m.addAction(T("Chat (needs Elo 0.6.0 there)", "Conversar (precisa do Elo 0.6.0 lá)"))->setEnabled(false), m.addSeparator();
@@ -2575,6 +2578,10 @@ public:
             if (!d["up"].toBool()) act(T("Try again now", "Tentar de novo agora"), [this] { order("retry"); });
             act(T("Access to this PC…", "Acesso a este PC…"), [=, this] { show_dialog(new AccessDialog(s, this, id)); });
             act(T("Properties…", "Propriedades…"), [=, this] { show_dialog(new FriendDialog(s, this, id)); });
+            act(T("Block…", "Bloquear…"), [=, this] {
+                sure(T("Block", "Bloquear"), T("Block ", "Bloquear ") + called(d) + "?", T("On this PC only: no messages, calls, files, ping or ports, and this friend sees you as offline. The others in the network notice nothing. To undo it, right click the name in the list.",
+                     "Só neste PC: sem mensagens, chamadas, arquivos, ping ou portas, e esse amigo vê você offline. Os outros da rede não percebem nada. Para desfazer, clique com o botão direito no nome na lista."), T("Block", "Bloquear"), "access block 1 " + id);
+            });
             QJsonObject n = i->parent()->data(0, Data).toJsonObject();
             if (n["mine"].toBool()) {
                 m.addSeparator();
@@ -2650,6 +2657,7 @@ public:
             sh << n["id"].toString() + n["state"].toString();
             for (const auto &m : n["members"].toArray()) sh << m.toString();
             for (const auto &a : n["asks"].toArray()) sh << "?" + a.toObject()["id"].toString();
+            for (const auto &b : n["blocked"].toArray()) sh << "-" + b.toObject()["id"].toString();
             for (const auto &w : wishes(n, peers)) sh << "!" + w + QString::number(peers[w]["wants"].toObject()["seq"].toInt());
         }
         bool again = sh.join(' ') != shape;
@@ -2675,7 +2683,7 @@ public:
                 tree->setItemWidget(t, 0, w);
             }
             const QStringList want = wishes(n, peers);
-            int at = 0, lines = int(n["asks"].toArray().size() + want.size() + (st == "member" ? qMax(all, 1) : 1));
+            int barred = int(n["blocked"].toArray().size()), at = 0, lines = int(n["asks"].toArray().size() + want.size() + barred + (st == "member" ? qMax(all, barred ? 0 : 1) : 1));
             auto line = [&](int kind, const QJsonObject &d) {
                 auto *c = again ? new QTreeWidgetItem(t) : t->child(at);
                 at++;
@@ -2733,7 +2741,12 @@ public:
                     return a["name"].toString().localeAwareCompare(b["name"].toString()) < 0;
                 });
                 for (const QJsonObject &p : l) line(KPeer, p)->setToolTip(0, details(o, p));
-                if (l.isEmpty() && again) {
+                for (const auto &b : n["blocked"].toArray()) {
+                    QJsonObject p = b.toObject();
+                    p["hint"] = "barred"; // in the list only so that it can be undone
+                    line(KPeer, p);
+                }
+                if (l.isEmpty() && !barred && again) {
                     auto *c = line(KNote, {{"text", T("Nobody here yet", "Ninguém aqui ainda")}});
                     if (n["mine"].toBool()) buttons(c, {{T("Invite", "Convidar"), [this, id] { show_dialog(new InviteDialog(s, this, id)); }}});
                 }

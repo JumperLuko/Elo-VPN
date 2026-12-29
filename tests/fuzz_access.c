@@ -22,7 +22,7 @@ static void sane(void)
     static char b[1 << 20];
     for (int i = 0; i < MAX_LISTS; i++) {
         const struct grant *g = &grants[i];
-        assert(!g->used || g->l.n || g->shut), assert(g->l.n >= 0 && g->l.n <= LIST_PORTS);
+        assert(!g->used || g->l.n || g->shut || g->blocked), assert(g->l.n >= 0 && g->l.n <= LIST_PORTS);
         for (int k = 0; g->used && k < g->l.n; k++) {
             assert(g->l.r[k].proto >= R_TCP && g->l.r[k].proto <= R_BOTH && g->l.r[k].lo && g->l.r[k].hi >= g->l.r[k].lo);
             for (int m = 0; m < k; m++) assert(g->l.r[m].lo != g->l.r[k].lo || g->l.r[m].hi != g->l.r[k].hi || !(g->l.r[m].proto & g->l.r[k].proto)); /* one end for each */
@@ -48,6 +48,13 @@ static const char *ports(void)
     if (rand() % 2) snprintf(b + n, sizeof b - (size_t)n, "@%d", rand() % 50 ? 1 + rand() % 9 : rand() % 100000);
     return b;
 }
+static void people(void)
+{
+    for (int i = 0; i < 4; i++) { /* the last one was not admitted */
+        peers[i] = (struct peer){.used = 1, .state = S_UP, .opens = OPENS, .admitted = i < 3, .relay = -1, .tc = -1};
+        memset(peers[i].card.pub, i + 2, 32), memset(peers[i].id, i * 2 + 1, 4), snprintf(peers[i].card.name, NAME_MAX_LEN, "p%d", i);
+    }
+}
 int main(void)
 {
     static uint8_t b[2048];
@@ -62,10 +69,7 @@ int main(void)
         t->used = 1, t->state = N_MEMBER, t->n = 4 - i, memset(t->id, 0x10 + i, 8), snprintf(t->name, sizeof t->name, "n%d", i), memset(t->m[0], 1, 32);
         for (int k = 1; k < t->n; k++) memset(t->m[k], k + 1, 32);
     }
-    for (int i = 0; i < 4; i++) { /* the last one was not admitted */
-        peers[i].used = 1, peers[i].state = S_UP, peers[i].opens = OPENS, peers[i].admitted = i < 3;
-        memset(peers[i].card.pub, i + 2, 32), memset(peers[i].id, i * 2 + 1, 4), snprintf(peers[i].card.name, NAME_MAX_LEN, "p%d", i);
-    }
+    people();
     if (!freopen("/dev/null", "w", stderr)) return 1; /* it cannot save, and says so */
     for (int n = 0; n < 400000; n++) {
         struct peer *p = &peers[rand() % 4];
@@ -99,12 +103,13 @@ int main(void)
             const char *who = to < 4 ? peers[to].card.name : nets[rand() % 2].name;
             if (what < 2) snprintf(l, sizeof l, "allow %s %s", ports(), who);
             else if (what == 2) snprintf(l, sizeof l, "deny %s %s", ports(), who);
-            else if (what == 3) snprintf(l, sizeof l, "everybody %d %s", rand() % 2, who);
+            else if (what == 3) snprintf(l, sizeof l, "%s %d %s", rand() % 40 ? "everybody" : "block", rand() % 2, who);
             else if (what == 4) snprintf(l, sizeof l, "ask %s %s", ports(), who);
             else if (what == 5) snprintf(l, sizeof l, "unask - %s", who);
             else snprintf(l, sizeof l, "%s %d %s", what == 6 ? "yes" : "no", talks[to % 4].seq - !(rand() % 6), who);
             if (!(rand() % 30)) l[rand() % (int)strlen(l)] = (char)(33 + rand() % 90);
             const char *e = access_order(l);
+            if (what == 3) people(); /* one that was blocked is gone: again as before */
             if (what == 4 && !e) asked++;
             if (what == 6 && !e) yes++;
             if (what == 7 && !e) no++;
@@ -126,11 +131,11 @@ int main(void)
             fclose(f);
             for (int i = 0; i < MAX_LISTS; i++) if (old[i].used) {
                 const struct grant *g = grant_of(old[i].who, old[i].net);
-                assert(g && g->shut == old[i].shut);
+                assert(g && g->shut == old[i].shut && g->blocked == old[i].blocked);
                 for (int k = 0, m = 0; k < old[i].l.n; k++) if (!old[i].until[k] || old[i].until[k] > wall() + 1000) { while (m < g->l.n && !same_rule(g->l.r[m], old[i].l.r[k])) m++; assert(m < g->l.n && g->until[m] == old[i].until[k]); }
             }
             for (int i = rand() % 90; i; i--) { for (int k = 0; k < 60; k++) l[k] = "pn01 9-abcf"[rand() % 11]; l[rand() % 60] = 0; grant_load(l), lease_load(l); }
-            for (int i = 0; i < MAX_LISTS; i++) if (grants[i].used && !grants[i].l.n && !grants[i].shut) grants[i].used = 0;
+            for (int i = 0; i < MAX_LISTS; i++) if (grants[i].used && !grants[i].l.n) grant_tidy(&grants[i]);
         }
         if (!(rand() % 300)) peers[rand() % 3].state ^= S_UP;            /* friends come and go */
         if (!(rand() % 3000)) nets[1].n = 5 - nets[1].n, grants_sync(); /* and leave a network */
