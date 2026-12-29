@@ -149,11 +149,12 @@ static int64_t plug_tick(void)
             continue;
         }
         if (f->next && now >= f->next) {
-            if (f->asked == PLUG_ASKS) { /* an older version, or nothing on over there */
-                f->next = 0, f->known = 0, plug_has(f, 0);
-                continue;
+            if (f->asked == PLUG_ASKS) { /* an older version, nothing on over there, or a bad connection */
+                plug_has(f, 0);
+                if (!plug.n) { f->next = 0, f->known = 0; continue; }
             }
-            plug_say(p, f), f->next = now + (f->asked < 4 ? 500 << f->asked : 8000), f->asked++;
+            plug_say(p, f), f->next = now + (f->asked < 4 ? 500 << f->asked : f->asked < PLUG_ASKS ? 8000 : 60000);
+            if (f->asked <= PLUG_ASKS) f->asked++; /* then once a minute, while something is on here */
         }
         if (f->next && f->next < next) next = f->next;
     }

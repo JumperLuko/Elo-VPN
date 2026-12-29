@@ -77,5 +77,14 @@ int main(void)
     }
     printf("plugins: 2000000 packets, %d meetings, %d goodbyes, %d doors\n", found, lost, opened);
     assert(found && lost && opened);
+    /* a friend that hears nothing for a long time is still asked now and then,
+     * and no longer once nothing is on here */
+    plug_client_gone(w), memset(plugs, 0, sizeof plugs), peers[0].used = 1;
+    assert(!plug_list(w, "0101010101010101"));
+    for (int i = 0; i < 1200; i++) now += 500, plug_tick();
+    assert(plugs[0].known && plugs[0].next > now && plugs[0].next <= now + 60000);
+    assert(!plug_list(w, ""));
+    for (int i = 0; i < 1200; i++) now += 500, plug_tick();
+    assert(!plugs[0].known && !plugs[0].next);
     return 0;
 }
