@@ -1092,6 +1092,27 @@ def part_plugin_windows():
         print(said, end='', flush=True); result('plugin window ends well', p.returncode == 0)
     sh(f'rm -rf {d}')
 
+def part_access():
+    # the plugin Access, in the windows of Ana and Bob. Cid does not have it: nothing opens for him. More about the ports is in part lend
+    if not os.path.exists(os.path.dirname(ELOD) + '/plugin_access'): return result('access: only from a checkout of the repository', True)
+    import hashlib; three(); join('b'); meet('ab', 15); join('c'); meet('abc', 20); a, b = st('a')['ip'], st('b')['ip']; here = os.path.dirname(ELOD); d = os.environ.get('TMPDIR', '/tmp') + f'/elo-access.{os.getpid()}'; q = []; os.makedirs(d); prog = open(f'{here}/plugin_access', 'rb').read()
+    o = json.load(open(f'{HERE}/../plugins/access/plugin.json')); o.pop('platforms'); o['files'] = {'linux-x86_64': {'at': 0, 'size': len(prog), 'sha256': hashlib.sha256(prog).hexdigest()}}
+    open(f'{d}/access.eloplugin', 'wb').write(b'EloPlugin 1\n' + json.dumps(o).encode() + b'\n' + prog)
+    kernel = exe('a') == ELOD # else the service says no: only nftables does this
+    open(f'{T}/echo2.py', 'w').write(ECHO); open(f'{T}/talk.py', 'w').write(TALK); [bg('pa', f'python3 {T}/echo2.py {p}', f'echo{p}.log') for p in (8000, 25565)]; time.sleep(.5); size = lambda n: os.path.getsize(f'{T}/{n}.log')
+    if kernel: [bg('p' + w, f'python3 {T}/talk.py udp {a} {p}', f'{w}{p}.log') for w in 'bc' for p in (8000, 25565)]; time.sleep(1.5); result('access: shut at first', not any(size(w + p) for w in 'bc' for p in ('8000', '25565')))
+    for s, who in (('b', 'bob'), ('a', 'ana')):
+        os.makedirs(f'{d}/{who}'); q.append(sp.Popen(f'exec ip netns exec p{s} env -u DISPLAY -u WAYLAND_DISPLAY ASAN_OPTIONS=detect_leaks=0 {"KERNEL=1" if kernel else ""} HOME={d}/{who} XDG_CONFIG_HOME={d}/{who}/c XDG_DATA_HOME={d}/{who}/d QT_QPA_PLATFORM={SCREEN} {here}/t_access {T}/{s}.sock {who} {d}/{who} {d}/access.eloplugin', shell=True, text=True, stdout=sp.PIPE, stderr=sp.STDOUT))
+    end = time.time() + 150
+    for p in reversed(q):
+        try: said = p.communicate(timeout=max(1, end - time.time()))[0]
+        except sp.TimeoutExpired: p.kill(); said = p.communicate()[0] + 'took too long\n'
+        print(said, end='', flush=True); result('access: the window ends well', p.returncode == 0)
+    if kernel:
+        n = size('b8000'), size('b25565'); time.sleep(1); result('access: Bob reached both ports while they were open, and not after', min(n) > 5 and n == (size('b8000'), size('b25565')), str(n))
+        result('access: Cid, without the plugin, never did', not size('c8000') and not size('c25565'))
+    sh(f'rm -rf {d}')
+
 def part_spoken():
     # voice messages: three windows, each in its own PC
     three(); join('b'); meet('ab', 15); join('c'); meet('abc', 20); here = os.path.dirname(ELOD)

@@ -595,7 +595,7 @@ From a clean commit run `packaging/build.sh` and `packaging/sign.sh` with the ma
 | `tests/plugins.sh` | Consent, mirrors, signed downloads, local imports, isolation and voice calls. `make check` also connects the plugins of three PCs. Requires a repository checkout, `openssl` and `python3` |
 | `tests/t_capture.cpp` | What the screen capture of the system brings, picture and sound |
 | `build/t_spoken`, part `spoken` of the lab | Voice messages between three PCs, with files that only have their name |
-| `tests/fuzz.c`, `tests/fuzz_chat.c`, `tests/fuzz_group.c`, `tests/fuzz_join.c`, `tests/fuzz_plug.c` | Damaged and hostile codes and messages |
+| `tests/fuzz.c`, `tests/fuzz_chat.c`, `tests/fuzz_group.c`, `tests/fuzz_join.c`, `tests/fuzz_plug.c`, `tests/fuzz_access.c` | Damaged and hostile codes and messages |
 | `tests/t_online.c` | When a friend who comes online is announced, and when not |
 | `tests/t_wg.c` | The WireGuard of the Windows version and its filter of packets |
 

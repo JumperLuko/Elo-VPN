@@ -39,7 +39,7 @@ Friends must have the same plugin ID from the same source. A catalog plugin does
 
 ## Pages and ports
 
-API 3 is API 2 with two additions. An older Elo says that it needs a newer one.
+API 3 is API 2 with two additions. An older Elo says that it needs a newer one. [Access](access) uses both.
 
 **Pages.** `pages` in `plugin.json` names the windows of the plugin, in English and Portuguese: `friend` and `net` add a line to the right click of a friend and of a network, and `all` adds a button to the entry in the settings. The plugin sends what the window contains as lines of text, and Elo draws it with its own controls and sends back what was pressed. The name and picture of the friend, or the name of the plugin, come from Elo. A plugin can also tell the person that a connected friend wants something. [kit/elo_plugin.h](kit/elo_plugin.h) has the format.
 

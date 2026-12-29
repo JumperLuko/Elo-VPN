@@ -91,10 +91,18 @@ build/t_plugins: tests/t_plugins.cpp $(AUDIO) $(UI)
 	$(CXX) -O1 -g -fsanitize=address,undefined -std=c++17 -fPIC -Ibuild $(QT_CFLAGS) -o $@ $< $(QT_LIBS) $(AUDIO) $(SOUND_LIBS) $(shell pkg-config --cflags --libs Qt6Test)
 build/t_link: tests/t_link.cpp $(AUDIO) $(UI) build/plugin_talk
 	$(CXX) -O1 -g -fsanitize=address,undefined -std=c++17 -fPIC -Ibuild $(QT_CFLAGS) -o $@ $< $(QT_LIBS) $(AUDIO) $(SOUND_LIBS) $(shell pkg-config --cflags --libs Qt6Test)
+build/t_access: tests/t_access.cpp $(AUDIO) $(UI) build/plugin_access
+	$(CXX) -O1 -g -fsanitize=address,undefined -std=c++17 -fPIC -Ibuild $(QT_CFLAGS) -o $@ $< $(QT_LIBS) $(AUDIO) $(SOUND_LIBS) $(shell pkg-config --cflags --libs Qt6Test)
+build/fuzz_access: tests/fuzz_access.c plugins/access/access.c plugins/kit/elo_plugin.h
+	$(CC) -g -O1 $(WARN) -fsanitize=address,undefined -fno-sanitize-recover=all -o $@ $<
+build/plugin_access: plugins/access/access.c plugins/kit/elo_plugin.h
+	$(CC) -static -O2 -Wall -Wextra -Wshadow -o $@ $<
 build/plugin_talk: tests/plugin_talk.c plugins/kit/elo_plugin.h
 	$(CC) -static -O1 -Wall -Wextra -o $@ $<
 else
-build/t_plugins build/t_link: ;
+build/t_plugins build/t_link build/t_access: ;
+build/fuzz_access:
+	printf "#!/bin/sh\n" > $@ && chmod 755 $@
 endif
 build/t_chat: tests/t_chat.cpp $(AUDIO) $(UI)
 	$(CXX) -O1 -g -fsanitize=address,undefined -std=c++17 -fPIC -Ibuild $(QT_CFLAGS) -o $@ $< $(QT_LIBS) $(AUDIO) $(SOUND_LIBS) $(shell pkg-config --cflags --libs Qt6Test)
@@ -134,7 +142,7 @@ build/t_online: tests/t_online.c $(SVC) src/group.h src/plug.h src/lend.h src/vo
 build/t_wg: tests/t_wg.c src/wg.c src/filter.c src/code.c src/wg.h src/filter.h
 	@mkdir -p build
 	$(CC) -g -O1 $(WARN) -fsanitize=address,undefined -o $@ tests/t_wg.c src/wg.c src/filter.c src/code.c vendor/monocypher.c
-check: build/samples.ok build/t_media build/t_files build/t_spoken build/elod build/elod-user build/t_window build/t_chat build/t_voice build/t_screen build/t_group build/t_pace build/fuzz_chat build/fuzz_group build/fuzz_join build/fuzz_plug build/t_online build/t_wg build/t_talk build/t_plugins build/t_link
+check: build/samples.ok build/t_media build/t_files build/t_spoken build/elod build/elod-user build/t_window build/t_chat build/t_voice build/t_screen build/t_group build/t_pace build/fuzz_chat build/fuzz_group build/fuzz_join build/fuzz_plug build/t_online build/t_wg build/t_talk build/t_plugins build/t_link build/t_access build/fuzz_access
 	build/t_talk
 	if [ -f tests/plugins.sh ]; then tests/plugins.sh; fi
 	QT_QPA_PLATFORM=offscreen build/t_pace
@@ -142,6 +150,7 @@ check: build/samples.ok build/t_media build/t_files build/t_spoken build/elod bu
 	build/fuzz_group
 	build/fuzz_join
 	build/fuzz_plug
+	build/fuzz_access
 	build/t_online
 	build/t_wg
 	tests/media.sh

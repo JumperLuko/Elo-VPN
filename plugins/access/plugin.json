@@ -1,0 +1,20 @@
+{
+  "id": "access",
+  "version": "1.0.0",
+  "api": 3,
+  "name": { "en": "Access", "pt": "Acesso" },
+  "about": {
+    "en": "Ports of this PC for one friend or one network, for good or for some hours, between people who both have this plugin on. Right click one of them. A friend can also ask.",
+    "pt": "Portas deste PC para um amigo ou uma rede, de vez ou por algumas horas, entre quem tem este plugin ligado. Use o botão direito em um deles. Um amigo também pode pedir."
+  },
+  "author": "JumperLuko",
+  "license": "GPL-3.0-or-later",
+  "uses": ["friends", "ports"],
+  "pages": {
+    "friend": { "en": "Access", "pt": "Acesso" },
+    "net": { "en": "Access", "pt": "Acesso" },
+    "all": { "en": "Open ports", "pt": "Portas abertas" }
+  },
+  "settings": [],
+  "platforms": ["linux-x86_64"]
+}
