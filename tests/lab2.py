@@ -989,6 +989,19 @@ def part_muted():
     i = st('b')['peers'][0]['id']; a = pr('b', 'Ana')['id']; elo('a', 'say', next(p['id'] for p in st('a')['peers'] if p['name'] == 'Bob'), 'só para você'); result('what a friend writes only to me still comes', f'msg {a}' in heard('b'))
     elo('b', 'quit'); time.sleep(.6); start('b', keep=True); meet('ab', 15); result('also after a restart', net('b')['mute'])
     result('and on again', elo('b', 'mute', n, '0') == 'ok\n' and not net('b')['mute']); result('bad orders', elo('b', 'mute', n, ok=False) == 'err unknown\n' == elo('b', 'mute', 'ffffffff', '1', ok=False))
+def part_spoken():
+    # voice messages: three windows, each in its own PC
+    three(); join('b'); meet('ab', 15); join('c'); meet('abc', 20); here = os.path.dirname(ELOD)
+    d = os.environ.get('TMPDIR', '/tmp') + f'/elo-spoken.{os.getpid()}'; q = []
+    for s, who in (('b', 'bob'), ('c', 'cid'), ('a', 'ana')):
+        os.makedirs(f'{d}/{who}'); q.append(sp.Popen(f'exec ip netns exec p{s} env -u DISPLAY -u WAYLAND_DISPLAY ASAN_OPTIONS=detect_leaks=0 HOME={d}/{who} XDG_CONFIG_HOME={d}/{who}/c XDG_CACHE_HOME={d}/{who}/h QT_QPA_PLATFORM={SCREEN} {here}/t_spoken {T}/{s}.sock {who} {d}/{who}', shell=True, text=True, stdout=sp.PIPE, stderr=sp.STDOUT))
+    end = time.time() + 150
+    for p in reversed(q):
+        try: said = p.communicate(timeout=max(1, end - time.time()))[0]
+        except sp.TimeoutExpired: p.kill(); said = p.communicate()[0] + 'took too long\n'
+        print(said, end='', flush=True); result('window with voice messages ends well', p.returncode == 0)
+    sh(f'rm -rf {d}')
+
 def part_groups():
     # three windows, each in its own PC; the last one has 4 Mbit/s down
     three(); join('b'); meet('ab', 15); join('c'); meet('abc', 20); ns('rc', 'tc qdisc add dev lan root netem rate 4mbit delay 20ms limit 60')
