@@ -485,7 +485,9 @@ That list is for everybody. To give something to one friend, such as remote desk
 
 A friend is one PC with one address, so who is in two of your networks has what both allow. What you choose for the friend is stronger than the network: use it to hold somebody back.
 
-When you close a port, who is using it at that moment is cut off. Files, calls and screens that were accepted go on. Chat, calls, files and `ping` do not depend on any of this. Nobody is told, and who has ports of their own shows up in **Settings → Network**.
+When you close a port, who is using it at that moment is cut off. Files, calls and screens that were accepted go on. Chat, calls, files and `ping` do not depend on any of this. Who has ports of their own shows up in **Settings → Network**.
+
+The other half of the window, **PC of** your friend, shows what is open for you there, and asks for more, also for a time. Your friend gets a notice, and the request shows up in the list of friends with **Allow** and a button to refuse. Nothing opens by itself. After a refusal the same friend is not heard about it for 10 minutes. Both PCs need this version of Elo; to an older one nothing changes, and it is not told what is open.
 
 A picture or a video can be made to attack the program that opens it. So the window never opens one. `elo-media` does, with the file already open and nothing else: before it reads the first byte it gives up everything but memory and time. On Linux a seccomp filter refuses every other call to the system, so it cannot open a file, use the network or start a program. On Windows it runs in an AppContainer without any permission, at low integrity, and cannot start other programs. When it falls or does not answer, the window goes on and the file stays a file.
 
@@ -551,6 +553,7 @@ On Windows, `Get-FileHash` in PowerShell shows the SHA256 of the installer, to c
 | `elod deny 25565` | Close it again |
 | `elod access allow tcp/22 WHO`, `elod access deny tcp/22 WHO` | [Ports of one friend or network](#access-for-one-friend-or-one-network), by name or id |
 | `elod access allow tcp/22@60 WHO` | The same, for 60 minutes |
+| `elod access ask tcp/22@60 WHO` | Ask a friend for it. `elod access yes SEQ WHO` or `no` answers: the number is in `elod status` |
 | `elod access everybody 0 WHO` | Without the ports that are for everybody. `1` gives them back |
 | `elod pause NET 1`, `elod pause NET 0` | Turn off one network on this PC, and on again |
 | `elod mute NET 1`, `elod mute NET 0` | No notices of one network, or again |
@@ -607,7 +610,7 @@ From a clean commit run `packaging/build.sh` and `packaging/sign.sh` with the ma
 | `tests/plugins.sh` | Consent, mirrors, signed downloads, local imports, isolation and voice calls. `make check` also connects the plugins of three PCs. Requires a repository checkout, `openssl` and `python3` |
 | `tests/t_capture.cpp` | What the screen capture of the system brings, picture and sound |
 | `build/t_spoken`, part `spoken` of the lab | Voice messages between three PCs, with files that only have their name |
-| `tests/fuzz.c`, `tests/fuzz_chat.c`, `tests/fuzz_group.c`, `tests/fuzz_join.c`, `tests/fuzz_plug.c` | Damaged and hostile codes and messages |
+| `tests/fuzz.c`, `tests/fuzz_chat.c`, `tests/fuzz_group.c`, `tests/fuzz_join.c`, `tests/fuzz_plug.c`, `tests/fuzz_access.c` | Damaged and hostile codes and messages |
 | `build/t_access`, parts `access` of the lab | Who reaches which port, for a friend, a network and everybody, and that closing one ends the session |
 | `tests/t_online.c` | When a friend who comes online is announced, and when not |
 | `tests/t_wg.c` | The WireGuard of the Windows version and its filter of packets |

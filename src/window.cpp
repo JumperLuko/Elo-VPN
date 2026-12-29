@@ -375,6 +375,8 @@ static QString problem(const QString &e)
     if (e == "name") return T("Write a name.", "Escreva um nome.");
     if (e == "port") return T("Write ports from 1 to 65535. A range is like 7777-7780.", "Escreva portas de 1 a 65535. Um intervalo é assim: 7777-7780.");
     if (e == "firewall") return T("The system firewall refused the change.", "O firewall do sistema recusou a mudança.");
+    if (e == "no_access") return T("Your friend needs a newer Elo for this.", "Para isso, seu amigo precisa de um Elo mais novo.");
+    if (e == "refused") return T("Your friend said no. Wait some minutes to ask again.", "Seu amigo recusou. Espere alguns minutos para pedir de novo.");
     if (e == "no_voice") return T("Voice calls need Elo 0.9.0 on both PCs.", "Chamadas precisam do Elo 0.9.0 nos dois PCs.");
     if (e == "no_screen") return T("Screen sharing needs Elo 0.10.0 on both PCs.", "Compartilhar a tela precisa do Elo 0.10.0 nos dois PCs.");
     if (e == "nobody") return T("Nobody else is online with Elo 0.12.0 or later.", "Ninguém mais está online com o Elo 0.12.0 ou mais novo.");
@@ -767,6 +769,10 @@ public:
         pressed.start(), (x < Spot && d["group"].toObject()["can"].toInt() && call ? call : chat)(d["id"].toString());
         return false; // the list goes on, and sees that this was not a click to close the network
     }
+    static bool whole(const QTreeWidget *t, const QJsonObject &d) // what a friend asks for fits in its line
+    {
+        return QFontMetrics(sized(t->font(), .9)).horizontalAdvance(d["wish"].toString()) < t->viewport()->width() - 2 * Side - 58 - 20 - d["room"].toInt();
+    }
     static bool last(const QModelIndex &i) { return i.row() == i.model()->rowCount(i.parent()) - 1; }
     QSize sizeHint(const QStyleOptionViewItem &, const QModelIndex &i) const override
     {
@@ -831,7 +837,9 @@ public:
         } else {
             int x = r.left() + 20;
             if (k == KAsk) draw_photo(*g, QRectF(r.left() + 14, r.center().y() - 15.5, 32, 32), service->photo(d), d["name"].toString(), bold), x = r.left() + 58;
-            put(QRect(x, r.top(), r.right() - 18 - d["room"].toInt() - x, r.height()), o.font, k == KAsk ? look::text : look::faint, d["text"].toString());
+            int w = r.right() - 18 - d["room"].toInt() - x, h = o.fontMetrics.height(), y = r.center().y() - h + 1;
+            if (QString wish = d["wish"].toString(); !wish.isEmpty()) put(QRect(x, y - 1, w, h), bold, look::text, called(d)), put(QRect(x, y + h, w, h), small, look::soft, wish);
+            else put(QRect(x, r.top(), w, r.height()), o.font, k == KAsk ? look::text : look::faint, d["text"].toString());
         }
         g->restore();
     }
@@ -2584,6 +2592,18 @@ public:
         }
         if (!m.isEmpty()) m.exec(tree->viewport()->mapToGlobal(at));
     }
+    // The members of this network that ask for access. Who is in two shows up in the first one only.
+    QStringList wishes(const QJsonObject &n, const QHash<QString, QJsonObject> &peers) const
+    {
+        QStringList l;
+        for (const auto &m : n["members"].toArray()) {
+            QString who = m.toString(), first;
+            if (!peers[who].contains("wants")) continue;
+            for (const auto &x : ordered(s->now["nets"].toArray())) if (first.isEmpty() && x.toObject()["members"].toArray().contains(who)) first = x.toObject()["id"].toString();
+            if (first == n["id"].toString()) l << who;
+        }
+        return l;
+    }
     static QString details(const QJsonObject &me, const QJsonObject &p)
     {
         if (!p["up"].toBool()) return no_direct(me, p);
@@ -2630,6 +2650,7 @@ public:
             sh << n["id"].toString() + n["state"].toString();
             for (const auto &m : n["members"].toArray()) sh << m.toString();
             for (const auto &a : n["asks"].toArray()) sh << "?" + a.toObject()["id"].toString();
+            for (const auto &w : wishes(n, peers)) sh << "!" + w + QString::number(peers[w]["wants"].toObject()["seq"].toInt());
         }
         bool again = sh.join(' ') != shape;
         if (again) shape = sh.join(' '), tree->clear();
@@ -2653,7 +2674,8 @@ public:
                 connect(b, &QAbstractButton::clicked, this, [this, id] { show_dialog(new InviteDialog(s, this, id)); });
                 tree->setItemWidget(t, 0, w);
             }
-            int at = 0, lines = int(n["asks"].toArray().size() + (st == "member" ? qMax(all, 1) : 1));
+            const QStringList want = wishes(n, peers);
+            int at = 0, lines = int(n["asks"].toArray().size() + want.size() + (st == "member" ? qMax(all, 1) : 1));
             auto line = [&](int kind, const QJsonObject &d) {
                 auto *c = again ? new QTreeWidgetItem(t) : t->child(at);
                 at++;
@@ -2683,6 +2705,18 @@ public:
                 }
                 buttons(line(KAsk, d),
                         {{T("Accept", "Aceitar"), [this, id, who] { order("admit " + id + " " + who); }}, {"x", [this, id, who] { order("refuse " + id + " " + who); }}});
+            }
+            for (const QString &who : want) { // a friend that asks for a port, see access_ask.h
+                QJsonObject d = peers[who], w = d["wants"].toObject();
+                QString seq = QString::number(w["seq"].toInt()), wish = AccessDialog::wish(w), text = called(d) + T(" wants ", " quer ") + wish;
+                d["text"] = text, d["wish"] = T("Wants ", "Quer ") + wish;
+                if (!again) d["room"] = t->child(at)->data(0, Data).toJsonObject()["room"];
+                auto *c = line(KAsk, d);
+                c->setToolTip(0, text);
+                if (again) buttons(c, {{T("Allow", "Liberar"), [this, who, seq, text, c] {
+                    if (Lines::whole(tree, c->data(0, Data).toJsonObject())) order("access yes " + seq + " " + who);
+                    else sure(T("Allow access", "Liberar acesso"), T("Allow all of this?", "Liberar tudo isto?"), text, T("Allow", "Liberar"), "access yes " + seq + " " + who); // nobody says yes to what was cut
+                }}, {"x", [this, who, seq] { order("access no " + seq + " " + who); }}});
             }
             if (st == "joining") {
                 if (again) buttons(line(KNote, {{"text", T("Waiting to be let in", "Esperando liberarem")}}), {{T("Details…", "Detalhes…"), [this, id] { show_dialog(new JoinDialog(s, this, id)); }}});

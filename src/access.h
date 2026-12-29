@@ -13,8 +13,8 @@
  *
  * When any of this changes the firewall asks again for each connection, so a
  * port that is closed also ends what came by it. Chat, calls, files and ping
- * belong to Elo and go on. Nothing of this is told to anybody, and older versions
- * skip these lines of the state. */
+ * belong to Elo and go on. What it says to the friend is in access_ask.h; older
+ * versions skip these lines of the state. */
 struct grant {
     int used, net, shut;  /* net: of a network, not of a person; shut: without the ports for everybody */
     uint8_t who[32];      /* the key of the person, or the 8 bytes of the network */
@@ -22,6 +22,9 @@ struct grant {
     int64_t until[LIST_PORTS]; /* when each port ends, by the clock on the wall; 0 = it does not */
 };
 static struct grant grants[MAX_LISTS];
+static int talks_stale;   /* the rules changed: maybe there is something to tell, see access_ask.h */
+
+static const char *talk_order(const char *what, char *v, const char *who); /* access_ask.h */
 
 static struct grant *grant_of(const uint8_t *who, int net)
 {
@@ -194,6 +197,7 @@ static const char *access_order(char *what)
     int net = 0, k = 0, gives = !strncmp(what, "allow ", 6);
     if (!to) return "command";
     *v++ = 0, *to++ = 0;
+    if (!strcmp(what, "ask") || !strcmp(what, "unask") || !strcmp(what, "yes") || !strcmp(what, "no")) return talk_order(what, v, to);
     if (strcmp(what, "everybody")) {
         if (!gives && strcmp(what, "deny")) return "command";
         if (gives && minutes_of(v, &minutes)) return "command";

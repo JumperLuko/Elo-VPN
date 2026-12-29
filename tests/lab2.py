@@ -1058,6 +1058,31 @@ def part_access_time():
     time.sleep(1); live = alive(t); time.sleep(max(0, t0 + 57 - time.time())); still = alive(t, 1); time.sleep(3)
     result('access: a minute ends by itself, with the session in it', live and still and not alive(t) and [x.split('@')[0] for x in have()] == ['tcp/8001'] and to('b', 8001) and not to('b', 8000), str((live, still, have())))
     result('access: wrong times', [acc('allow', x, 'Bob', ok=False) for x in ('tcp/1@0', 'tcp/1@', 'tcp/1@x', 'tcp/1@99999999999', 'tcp/1@5@5')] == ['err command\n', 'err port\n', 'err port\n', 'err command\n', 'err command\n'])
+def part_access_ask():
+    # what a friend is told, and what it can ask for
+    three(); join('b'); join('c'); meet('abc', 25); A, B = Win('a'), Win('b'); ia, ib, ic = pr('b', 'Ana')['id'], pr('a', 'Bob')['id'], pr('a', 'Cid')['id']; tray = {}; to, talk, alive = access_tools(st('a')['ip'])
+    for s in 'ab': tray[s] = Win(s); tray[s].k.sendall(b'tray\n'); tray[s].hear(.2)
+    of = lambda w, n: next((p for p in w.now.get('peers', []) if p['name'] == n), {}); lets = lambda s='b': (pr(s, 'Ana').get('lets') or {}); bare = lambda l: sorted(x.split('@')[0] for x in l); said = lambda s, w: [l for l in tray[s].hear(.3).said if l.startswith(w)]
+    result('ask: at first nothing is open, and it is said', until(lambda: 'lets' in pr('b', 'Ana') and 'lets' in pr('a', 'Bob'), 8) is not None and lets() == {'every': False, 'ports': []}, str(lets()))
+    elo('a', 'allow', 'tcp/25565'); elo('a', 'access', 'allow', 'tcp/8000@30', 'Bob'); result('ask: Bob hears what is open for him', until(lambda: bare(lets().get('ports', [])) == ['tcp/25565', 'tcp/8000'], 5) is not None and abs(int([x for x in lets()['ports'] if '@' in x][0].split('@')[1]) - time.time() - 1800) < 61, str(lets()))
+    result('ask: and Cid only his', until(lambda: lets('c').get('ports') == ['tcp/25565'], 3) is not None, str(lets('c')))
+    elo('a', 'open', '1'); t = until(lambda: lets().get('every'), 5); elo('a', 'open', '0'); result('ask: also when everything is', t is not None and until(lambda: lets().get('every') is False, 5) is not None)
+    elo('a', 'deny', 'tcp/25565'); elo('a', 'access', 'deny', 'tcp/8000', 'Bob'); until(lambda: lets()['ports'] == [], 5)
+    result('ask: a request', B.ask(f'access ask tcp/8000@60 {ia}') == 'ok' and A.until(lambda w: of(w, 'Bob').get('wants', {}).get('ports') == ['tcp/8000'] and of(w, 'Bob')['wants']['minutes'] == 60, 5) and of(B.hear(.3), 'Ana').get('asked') == {'no': False, 'minutes': 60, 'ports': ['tcp/8000']}, str(of(A, 'Bob').get('wants')))
+    result('ask: one notice, and nothing opens by itself', said('a', 'wants') == [f'wants {ib}\tBob\tTCP 8000'] and not to('b', 8000)); seq = of(A, 'Bob')['wants']['seq']
+    result('ask: a yes to something else is none', A.ask(f'access yes {seq + 1} {ib}') == 'err gone' and A.ask(f'access yes {seq} {ic}') == 'err gone' and not to('b', 8000))
+    result('ask: yes', A.ask(f'access yes {seq} {ib}') == 'ok' and to('b', 8000) and not to('c', 8000) and B.until(lambda w: bare(of(w, 'Ana').get('lets', {}).get('ports', [])) == ['tcp/8000'] and 'asked' not in of(w, 'Ana'), 5) and said('b', 'given') == [f'given {ia}\tAna\tTCP 8000'] and 3500 < int(pr('a', 'Bob')['access']['ports'][0].split('@')[1]) - time.time() < 3601)
+    B.ask(f'access ask both/3389,22 {ia}'); A.until(lambda w: 'wants' in of(w, 'Bob'), 5); old = of(A, 'Bob')['wants']['seq']; B.ask(f'access ask 1-65535 {ia}'); A.until(lambda w: of(w, 'Bob')['wants']['seq'] != old, 5)
+    result('ask: another request in its place, and the yes was to the first', A.ask(f'access yes {old} {ib}') == 'err gone' and of(A, 'Bob')['wants']['ports'] == ['both/1-65535'] and bare(pr('a', 'Bob')['access']['ports']) == ['tcp/8000'])
+    result('ask: never mind', B.ask(f'access unask - {ia}') == 'ok' and A.until(lambda w: 'wants' not in of(w, 'Bob'), 5) and 'asked' not in of(B.hear(.3), 'Ana'))
+    B.ask(f'access ask tcp/22 {ia}'); A.until(lambda w: 'wants' in of(w, 'Bob'), 5); tray['b'].said.clear(); r = A.ask(f'access no {of(A, "Bob")["wants"]["seq"]} {ib}'); result('ask: no', r == 'ok' and B.until(lambda w: of(w, 'Ana').get('asked', {}).get('no'), 5) and said('b', 'denied') == [f'denied {ia}\tAna\tTCP 22'] and B.ask(f'access ask tcp/22 {ia}') == 'err refused')
+    tray['a'].said.clear(); B.ask(f'access unask - {ia}'); B.ask(f'access ask tcp/80 {ia}'); result('ask: after a no there is no other question', B.until(lambda w: of(w, 'Ana').get('asked', {}).get('no'), 5) and not said('a', 'wants') and 'wants' not in of(A.hear(.5), 'Bob'))
+    for r_ in 'abc': nft('r' + r_, 'table inet bad { chain f { type filter hook forward priority -5; meta l4proto udp numgen random mod 100 < 16 drop\n}\n}')
+    elo('a', 'allow', 'tcp/4000-4010'); elo('c', 'access', 'ask', 'both/3389', 'Ana'); result('ask: with 30% lost', until(lambda: 'tcp/4000-4010' in lets()['ports'] and lets('c').get('ports') == ['tcp/4000-4010'] and 'wants' in pr('a', 'Cid'), 40) is not None, str((lets(), lets('c'))))
+    for r_ in 'abc': ns('r' + r_, 'nft delete table inet bad')
+    elo('c', 'off'); result('ask: who goes away asks for nothing', until(lambda: 'wants' not in pr('a', 'Cid'), 10) is not None); elo('c', 'on'); result('ask: and goes on when back', until(lambda: 'wants' in pr('a', 'Cid'), 40) is not None and until(lambda: 'lets' in pr('c', 'Ana'), 8) is not None)
+    bad = [B.ask('access ' + x) for x in (f'ask tcp/0 {ia}', f'ask x {ia}', 'ask tcp/1 ffffffff', f'ask 1,2,3,4,5,6,7,8,9 {ia}', f'yes 1 {ia}', f'no x {ia}', 'yes 1', f'ask tcp/1@0 {ia}')]; result('ask: wrong orders', bad == ['err port', 'err port', 'err unknown', 'err full', 'err gone', 'err gone', 'err command', 'err command'], str(bad))
+    elo('a', 'off'); time.sleep(1); result('ask: not to who is away', B.ask(f'access ask tcp/1 {ia}') == 'err not_up')
 def part_access_window():
     up(); r = sp.run(['ip', 'netns', 'exec', 'pa', f'{os.path.dirname(ELOD)}/t_access', f'{T}/a.sock', f'{T}/b.sock'], env={**os.environ, 'QT_QPA_PLATFORM': SCREEN, 'LANG': 'en_US.UTF-8', 'ASAN_OPTIONS': 'detect_leaks=0'}, text=True, capture_output=True)
     print(r.stdout + r.stderr[-3000:], end=''); result('access: the windows end well', r.returncode == 0)

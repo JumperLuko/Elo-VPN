@@ -26,7 +26,7 @@ static QString port_names(const QJsonArray &rules)
 static QString port_left(const QString &rule)
 {
     qint64 end = rule.section('@', 1).toLongLong(), n = end - QDateTime::currentSecsSinceEpoch();
-    return !end ? QString() : FriendDialog::lasting(qMax<qint64>(60, n + 59));
+    return !end ? QString() : FriendDialog::lasting(qMax<qint64>(60, n + 59)).remove(QRegularExpression(" 0 (min|h)$"));
 }
 // For how long a port is given: the minutes are the data
 class HowLong : public Choice {
@@ -40,23 +40,56 @@ public:
     QString end() const { return currentData().toInt() ? "@" + currentData().toString() : QString(); }
 };
 
+// Ports to give, or to ask for: the usual ones with a click, others by hand.
+class PortsCard : public Card {
+public:
+    HowLong *time = new HowLong;
+    Pick *proto = new Pick({"TCP + UDP", "TCP", "UDP"});
+    QLineEdit *port = new QLineEdit;
+    QPushButton *add;
+    QLabel *msg = label("", look::trouble);
+    PortsCard(QLabel *title, Hint *why, const QString &verb, std::function<void(QString)> go) : add(button(verb))
+    {
+        auto *h = asked(title, why), *ph = new QHBoxLayout;
+        h->addWidget(time), in->addLayout(h);
+        in->addWidget(proto);
+        ph->setSpacing(8), ph->addWidget(port, 1), ph->addWidget(add), port->setPlaceholderText("25565, 7777-7780"), port->setMaxLength(300), in->addLayout(ph), in->addWidget(msg), msg->hide();
+        auto typed = [this, go] {
+            QString t = ports_of(port->text());
+            port->setFocus();
+            if (!t.isEmpty()) go(QStringList{"both/", "tcp/", "udp/"}[proto->g->checkedId()] + t + time->end());
+        };
+        connect(add, &QPushButton::clicked, this, typed), connect(port, &QLineEdit::returnPressed, this, typed);
+        connect(port, &QLineEdit::textEdited, this, [this] { if (msg->isVisible()) say({}); });
+    }
+    void say(const QString &problem) { msg->setText(problem), msg->setVisible(!problem.isEmpty()), fit_to(window()); }
+    static QHBoxLayout *asked(QLabel *t, Hint *why)
+    {
+        auto *h = new QHBoxLayout;
+        t->setWordWrap(false), h->setSpacing(5), h->addWidget(t), h->addWidget(why, 0, Qt::AlignVCenter), h->addStretch();
+        return h;
+    }
+};
+
 class AccessDialog : public QDialog {
 public:
     Service *s;
     QString id;
     bool net; // of a network, not of a friend
-    QLabel *title = label("", look::text, 1.25, true), *general = label("", look::soft, .93), *mine = label("", look::text, 1, true), *reach = label("", look::soft, .95), *msg = label("", look::trouble);
+    QLabel *title = label("", look::text, 1.25, true), *general = label("", look::soft, .93), *mine = label("", look::text, 1, true), *reach = label("", look::soft, .95);
     Switch *all = new Switch;
-    Pick *proto = new Pick({"TCP + UDP", "TCP", "UDP"});
-    HowLong *time = new HowLong;
-    QLineEdit *port = new QLineEdit;
+    PortsCard *give, *ask = nullptr;
     QListWidget *list = new QListWidget;
-    QPushButton *add = button(T("Allow", "Liberar")), *del = button(T("Remove", "Remover"));
+    QPushButton *del = button(T("Remove", "Remover"));
+    Pick *side = nullptr; // this PC, or the one of the friend
+    QWidget *here = new QWidget, *there = nullptr;
+    QLabel *his = nullptr, *state = nullptr;
+    QPushButton *stop = button(T("Cancel", "Cancelar"), false, true);
     AccessDialog(Service *sv, QWidget *p, const QString &who) : QDialog(p), s(sv), id(who), net(friend_of(sv, who).isEmpty())
     {
         setWindowTitle(T("Access to this PC", "Acesso a este PC"));
-        auto *v = new QVBoxLayout(this);
-        v->setContentsMargins(18, 18, 18, 18), v->setSpacing(12);
+        auto *v = new QVBoxLayout(this), *hv = new QVBoxLayout(here);
+        v->setContentsMargins(18, 18, 18, 18), v->setSpacing(12), hv->setContentsMargins(0, 0, 0, 0), hv->setSpacing(12);
         auto *h = new QHBoxLayout;
         auto *l = new QVBoxLayout;
         if (!net) {
@@ -64,40 +97,42 @@ public:
             a->showPeer(s, friend_of(s, id)), h->addWidget(a);
             connect(s, &Service::photoReady, a, [this, a] { a->showPeer(s, friend_of(s, id)); });
         }
-        l->setSpacing(1), l->addWidget(title), l->addWidget(reach), h->setSpacing(10), h->addLayout(l, 1), v->addLayout(h);
-        auto *a = new Card, *b = new Card;
-        auto *ah = new QHBoxLayout;
+        reach->setTextInteractionFlags(Qt::TextSelectableByMouse), l->setSpacing(1), l->addWidget(title), l->addWidget(reach), h->setSpacing(10), h->addLayout(l, 1), v->addLayout(h);
+        auto *a = new Card;
+        auto *ah = new QHBoxLayout, *lh = new QHBoxLayout;
         auto *al = new QVBoxLayout;
-        al->setSpacing(2), al->addLayout(asked(label(T("Use the general list", "Usar a lista geral"), look::text, 1, true), new Hint(T("What is this?", "O que é isto?"), rule_text()))), al->addWidget(general);
+        al->setSpacing(2), al->addLayout(PortsCard::asked(label(T("Use the general list", "Usar a lista geral"), look::text, 1, true), new Hint(T("What is this?", "O que é isto?"), rule_text()))), al->addWidget(general);
         ah->setSpacing(14), ah->addLayout(al, 1), ah->addWidget(all, 0, Qt::AlignVCenter), a->in->addLayout(ah), all->setAccessibleName(T("Use the general list", "Usar a lista geral"));
-        auto *bh = asked(mine, new Hint(T("How is it used?", "Como se usa?"), how_text()));
-        bh->addWidget(time), b->in->addLayout(bh);
-        auto *ph = new QHBoxLayout, *lh = new QHBoxLayout;
-        b->in->addWidget(proto);
-        ph->setSpacing(8), ph->addWidget(port, 1), ph->addWidget(add), port->setPlaceholderText("25565, 7777-7780"), port->setMaxLength(300), b->in->addLayout(ph), b->in->addWidget(msg), msg->hide();
-        lh->setSpacing(8), lh->addWidget(list, 1), lh->addWidget(del, 0, Qt::AlignTop), list->setFixedHeight(74), b->in->addLayout(lh);
-        v->addWidget(a), v->addWidget(b), v->addStretch();
-        connect(all, &QAbstractButton::clicked, this, [this] { go(QString("everybody ") + (all->isChecked() ? "0" : "1")); });
-        auto typed = [this] {
-            QString t = ports_of(port->text());
-            port->setFocus();
-            if (!t.isEmpty()) allow(QStringList{"both/", "tcp/", "udp/"}[proto->g->checkedId()] + t, [this] { port->clear(); });
-        };
-        connect(add, &QPushButton::clicked, this, typed), connect(port, &QLineEdit::returnPressed, this, typed);
-        connect(port, &QLineEdit::textEdited, this, [this] { if (msg->isVisible()) msg->hide(), fit_to(this); });
+        give = new PortsCard(mine, new Hint(T("How is it used?", "Como se usa?"), how_text()), T("Allow", "Liberar"), [this](const QString &r) { go("allow " + r, give); });
+        lh->setSpacing(8), lh->addWidget(list, 1), lh->addWidget(del, 0, Qt::AlignTop), list->setFixedHeight(74), give->in->addLayout(lh);
+        hv->addWidget(a), hv->addWidget(give), hv->addStretch();
+        if (!net) other_side(v);
+        v->addWidget(here), v->addStretch();
+        connect(all, &QAbstractButton::clicked, this, [this] { go(QString("everybody ") + (all->isChecked() ? "0" : "1"), give); });
         auto *key = new QAction(list);
         key->setShortcut(QKeySequence::Delete), key->setShortcutContext(Qt::WidgetShortcut), list->addAction(key);
         connect(key, &QAction::triggered, del, &QPushButton::click);
-        connect(del, &QPushButton::clicked, this, [this] { if (auto *i = list->currentItem()) go("deny " + i->data(Qt::UserRole).toString().section('@', 0, 0)); });
+        connect(del, &QPushButton::clicked, this, [this] { if (auto *i = list->currentItem()) go("deny " + i->data(Qt::UserRole).toString().section('@', 0, 0), give); });
         connect(list, &QListWidget::itemSelectionChanged, this, [this] { del->setEnabled(!list->selectedItems().isEmpty()); });
         connect(s, &Service::changed, this, &AccessDialog::fill);
         resize(400, 10), fill(), fit_to(this), setFocusPolicy(Qt::ClickFocus), setFocus();
     }
-    static QHBoxLayout *asked(QLabel *t, Hint *why)
+    // what this friend lets me reach, and a way to ask for more
+    void other_side(QVBoxLayout *v)
     {
-        auto *h = new QHBoxLayout;
-        t->setWordWrap(false), h->setSpacing(5), h->addWidget(t), h->addWidget(why, 0, Qt::AlignVCenter), h->addStretch();
-        return h;
+        there = new QWidget, his = label("", look::soft, .95), state = label("", look::soft, .95);
+        auto *tv = new QVBoxLayout(there);
+        auto *c = new Card;
+        QString nm = called(friend_of(s, id));
+        side = new Pick({T("This PC", "Este PC"), fontMetrics().elidedText(T("PC of ", "PC de ") + nm, Qt::ElideRight, 150).replace("&", "&&")});
+        CodeDialog::head(c, T("Open for you there", "Liberado para você lá"), {}), delete c->in->takeAt(1)->widget(), c->in->addWidget(his), his->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        ask = new PortsCard(label(T("Ask for access", "Pedir acesso"), look::text, 1, true), new Hint(T("How is it used?", "Como se usa?"), ask_text()), T("Ask", "Pedir"), [this](const QString &r) { go("ask " + r, ask); });
+        auto *sh = new QHBoxLayout;
+        sh->setSpacing(8), sh->addWidget(state, 1), sh->addWidget(stop, 0, Qt::AlignTop), ask->in->addLayout(sh);
+        connect(stop, &QPushButton::clicked, this, [this] { go("unask -", ask); });
+        tv->setContentsMargins(0, 0, 0, 0), tv->setSpacing(12), tv->addWidget(c), tv->addWidget(ask), tv->addStretch(), there->hide();
+        v->addWidget(side), v->addWidget(there);
+        connect(side->g, &QButtonGroup::idClicked, this, [this](int i) { here->setVisible(!i), there->setVisible(i), fill(), fit_to(this); });
     }
     static QString part(const QString &t, const QString &s) { return "<p style='margin:5px 3px'><b>" + t + "</b><br>" + s + "</p>"; }
     QString rule_text() const
@@ -115,14 +150,19 @@ public:
             part(T("Time limit", "Prazo"), T("Choose it before you press Allow. When it ends, the port closes by itself.", "Escolha antes de clicar em Liberar. Quando acaba, a porta fecha sozinha.")) +
             part(T("When you remove one", "Quando você remove uma"), T("Who is using it at that moment is cut off.", "Quem estiver usando naquela hora cai.")) + "</td></tr></table>";
     }
-    QJsonObject now() const { return net ? net_of(s, id) : friend_of(s, id); }
-    void allow(const QString &ports, std::function<void()> ok = {}) { go("allow " + ports + time->end(), ok); }
-    void go(const QString &what, std::function<void()> ok = {})
+    static QString ask_text()
     {
-        s->send("access " + what + " " + id, [w = QPointer<AccessDialog>(this), ok](const QString &e) {
+        return "<table width='350'><tr><td>" +
+            part(T("What happens", "O que acontece"), T("Your friend sees which ports you want and for how long, and says yes or no. Nothing opens by itself.", "Seu amigo vê quais portas você quer e por quanto tempo, e aceita ou não. Nada abre sozinho.")) +
+            part(T("Then", "Depois"), T("Use the address of your friend in the program.", "Use o endereço do seu amigo no programa.")) + "</td></tr></table>";
+    }
+    QJsonObject now() const { return net ? net_of(s, id) : friend_of(s, id); }
+    void go(const QString &what, PortsCard *from)
+    {
+        s->send("access " + what + " " + id, [w = QPointer<AccessDialog>(this), from](const QString &e) {
             if (!w) return;
-            w->msg->setText(e.isEmpty() ? QString() : e == "full" ? T("16 lines at most for each one.", "No máximo 16 linhas para cada um.") : problem(e)), w->msg->setVisible(!e.isEmpty()), fit_to(w);
-            if (e.isEmpty() && ok) ok();
+            from->say(e.isEmpty() ? QString() : e == "full" ? from == w->ask ? T("8 at a time at most.", "No máximo 8 por vez.") : T("16 lines at most for each one.", "No máximo 16 linhas para cada um.") : problem(e));
+            if (e.isEmpty()) from->port->clear();
         });
     }
     void fill()
@@ -140,6 +180,7 @@ public:
         QStringList has;
         for (const QJsonArray &x : {net ? own : r["ports"].toArray(), every ? s->now["allow"].toArray() : QJsonArray()}) if (QString t = port_names(x); !t.isEmpty()) has << t;
         reach->setText(every && open ? T("Reaches everything on this PC", "Alcança tudo neste PC") : has.isEmpty() ? T("Reaches no port on this PC", "Não alcança nenhuma porta deste PC") : T("Reaches ", "Alcança ") + has.join(", "));
+        if (side && side->g->checkedId()) reach->setText(o["ip"].toString()); // to use what is open there
         QStringList have;
         for (const auto &x : own) have << x.toString();
         if (have != list->property("have").toStringList() || !list->property("have").isValid()) {
@@ -148,12 +189,34 @@ public:
             del->setEnabled(false);
         }
         for (int i = 0; i < list->count(); i++) if (QString t = shown(have[i]); t != list->item(i)->text()) list->item(i)->setText(t);
-        if (QString now = general->text() + reach->text(); now != property("text")) setProperty("text", now), isVisible() ? fit_to(this) : void();
+        if (!net) fill_there(o, nm);
+        if (QString now = general->text() + reach->text() + (net ? QString() : his->text() + state->text()); now != property("text")) setProperty("text", now), isVisible() ? fit_to(this) : void();
     }
-    static QString shown(const QString &x)
+    void fill_there(const QJsonObject &o, const QString &nm)
     {
-        QString t = port_text(x), left = port_left(x);
-        return left.isEmpty() ? t : t + "   ·   " + left;
+        bool up = o["up"].toBool(), knows = up && o["opens"].toBool();
+        QJsonObject l = o["lets"].toObject(), q = o["asked"].toObject();
+        QStringList has;
+        for (const auto &x : l["ports"].toArray()) has << shown(x.toString(), " ");
+        QString lines = has.size() > 6 ? port_names(l["ports"].toArray()) : has.join("\n");
+        his->setText(!up ? T("This friend is not connected now.", "Este amigo não está conectado agora.") : !knows ? T("The Elo of your friend is older and does not say it.", "O Elo do seu amigo é mais antigo e não diz isso.")
+            : l.isEmpty() ? T("Asking…", "Perguntando…") : l["every"].toBool() ? T("Everything.", "Tudo.") : has.isEmpty() ? T("No port yet.", "Nenhuma porta ainda.") : lines);
+        bool wait = !q.isEmpty() && !q["no"].toBool(), no = q["no"].toBool();
+        state->setText(wait ? T("Asked for ", "Pedido: ") + port_names(q["ports"].toArray()) + T(". Waiting for ", ". Esperando ") + nm + "."
+            : no ? nm + T(" said no. You can ask again in some minutes.", " recusou. Você pode pedir de novo em alguns minutos.") : T("Your friend gets a notice and decides.", "Seu amigo recebe um aviso e decide."));
+        stop->setVisible(wait);
+        for (QWidget *w : QList<QWidget *>{ask->port, ask->add, ask->proto, ask->time}) w->setEnabled(knows && !no);
+    }
+    // "TCP 8080 for 1 h": what a friend asks for, in the list of the window
+    static QString wish(const QJsonObject &w)
+    {
+        int n = w["minutes"].toInt();
+        return port_names(w["ports"].toArray()) + (n ? T(" for ", " por ") + (n % 1440 == 0 ? QString::number(n / 1440) + (n > 1440 ? T(" days", " dias") : T(" day", " dia")) : n % 60 == 0 ? QString::number(n / 60) + " h" : QString::number(n) + " min") : QString());
+    }
+    static QString shown(const QString &x, const QString &gap = "   ")
+    {
+        QString t = port_text(x, gap), left = port_left(x);
+        return left.isEmpty() ? t : t + gap + "·" + gap + left;
     }
     // everybody with something of their own, to find them again
     static QList<QPair<QString, QString>> special(const Service *s)
