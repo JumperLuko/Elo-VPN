@@ -149,6 +149,7 @@ def part_photo():
 def part_voice():
     up(); time.sleep(1.5)
     A, B = Win('a'), Win('b')
+    for w in (A, B): w.until(lambda w: w.now['peers'][0].get('voice'), 5) # when the first word about it is lost, the next one takes up to 2 s
     pa, pb = A.now['peers'][0], B.now['peers'][0]
     result('both have voice', pa.get('voice') and pb.get('voice'))
     tray = socket.socket(socket.AF_UNIX); tray.settimeout(3); tray.connect(f'{T}/b.sock'); tray.sendall(b'tray\n'); tray.recv(999)
