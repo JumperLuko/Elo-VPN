@@ -480,7 +480,7 @@ Allow the port of a game only on the PC that hosts it. For example, `25565` for 
 
 That list is for everybody. To give something to one friend, such as remote desktop, right click the friend and choose **Access to this PC…**. The same line on a network is for all who are in it.
 
-- **Only for** this friend: ports that nobody else gets. Write them as in the settings. The program that uses the port has to be on in your PC.
+- **Only for** this friend: ports that nobody else gets, for good or for a time that you choose. Write them as in the settings. The program that uses the port has to be on in your PC.
 - **Use the general list**: turn it off and only the ports above get in, or none. That holds also with **Protect this PC** off, and games on the network do not see your PC either.
 
 A friend is one PC with one address, so who is in two of your networks has what both allow. What you choose for the friend is stronger than the network: use it to hold somebody back.
@@ -550,6 +550,7 @@ On Windows, `Get-FileHash` in PowerShell shows the SHA256 of the installer, to c
 | `elod allow tcp/80,8000-8010` | Several ports, only TCP |
 | `elod deny 25565` | Close it again |
 | `elod access allow tcp/22 WHO`, `elod access deny tcp/22 WHO` | [Ports of one friend or network](#access-for-one-friend-or-one-network), by name or id |
+| `elod access allow tcp/22@60 WHO` | The same, for 60 minutes |
 | `elod access everybody 0 WHO` | Without the ports that are for everybody. `1` gives them back |
 | `elod pause NET 1`, `elod pause NET 0` | Turn off one network on this PC, and on again |
 | `elod mute NET 1`, `elod mute NET 0` | No notices of one network, or again |

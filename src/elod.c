@@ -3503,7 +3503,7 @@ static char *status(void)
     size_t cap = 8192, n = 0;
     for (int i = 0; i < MAX_NETS; i++) if (nets[i].used) cap += 4600 + (size_t)nets[i].n * 12;
     for (int i = 0; i < MAX_PEERS; i++) if (peers[i].used) cap += 1024;
-    for (int i = 0; i < MAX_LISTS; i++) if (grants[i].used) cap += 600;
+    for (int i = 0; i < MAX_LISTS; i++) if (grants[i].used) cap += 700;
     for (int i = 0; i < MAX_PEERS; i++) if (peers[i].used && guest_of(&peers[i], &(struct guest){0})) cap += 1500;
     char *more = realloc(b, cap);
     if (!more) return "{}\n";
@@ -4157,6 +4157,8 @@ static int64_t tick(void)
     SOON(group_next);
     int64_t plug_next = plug_tick();
     SOON(plug_next);
+    int64_t grant_next = grants_tick();
+    SOON(grant_next);
     int64_t online_next = online_tick();
     SOON(online_next);
     if (dirty) push();
@@ -4328,7 +4330,8 @@ int main(int argc, char **argv)
                             "       elod status | on | off | name TEXT | open 0|1 | lan 0|1 | create NAME | paste CODE\n"
                             "            leave NET | pause NET 0|1 | mute NET 0|1 | rename NET NAME | invite NET CODE | confirm NET ID | finish NET CODE | reinvite NET | kick NET ID | admit NET ID | refuse NET ID\n"
                             "            allow 25565 | allow tcp/80,8000-8010 | deny udp/7777 | meet 0|1 | relay 0|1 | relay_max MBITS | router 0|1 | retry | watch | quit\n"
-                            "            access allow tcp/22 WHO | access deny tcp/22 WHO | access everybody 0|1 WHO      ports of a friend or a network\n"
+                            "            access allow tcp/22 WHO | access allow tcp/22@60 WHO | access deny tcp/22 WHO | access everybody 0|1 WHO\n"
+                            "                ports of a friend or a network, here for 60 minutes; everybody: the ports that are for all\n"
                             "            ping NAME, or an address or id | say WHO TEXT\n"
                             "            verify SHA256SUMS SHA256SUMS.sig\n");
             return 2;

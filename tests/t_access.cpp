@@ -82,6 +82,11 @@ int main(int argc, char **argv)
     ok("one is removed", until([&] { return ports(friend_()) == "tcp/22 udp/9000"; }) && d->del->isEnabled() == false);
     d->list->setCurrentRow(1), d->list->setFocus(), QTest::keyClick(d->list, Qt::Key_Delete);
     ok("and with the keyboard", until([&] { return ports(friend_()) == "tcp/22"; }));
+    d->time->setCurrentIndex(1), type(d, 1, "5900");
+    ok("a port for an hour", until([&] { return ports(friend_()) == "tcp/22 tcp/5900" && d->list->count() == 2; }) && d->list->item(1)->text().contains("5900") && d->list->item(1)->text().endsWith("1 h 0 min") && d->reach->text().contains("TCP 5900"));
+    shot(d, "time");
+    d->time->setCurrentIndex(0), type(d, 1, "5900"), ok("and then without an end", until([&] { return d->list->count() == 2 && d->list->item(1)->text().endsWith("5900"); }));
+    d->list->setCurrentRow(1), d->del->click(), until([&] { return ports(friend_()) == "tcp/22"; });
     d->all->click();
     ok("without the general list", until([&] { return !d->all->isChecked() && !friend_()["reach"].toObject()["everybody"].toBool(); }) && !d->reach->text().contains("25565") && d->reach->text().contains("TCP 22"));
     order(a.s, "open 1"), ok("also with the protection off", until([&] { return d->reach->text().contains("TCP 22"); }));

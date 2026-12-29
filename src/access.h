@@ -9,6 +9,8 @@
  * It is a sum because a friend has one address, whatever the network: who has
  * to be held back is held back as a person.
  *
+ * A port can have an end, after which it is as if it had been closed by hand.
+ *
  * When any of this changes the firewall asks again for each connection, so a
  * port that is closed also ends what came by it. Chat, calls, files and ping
  * belong to Elo and go on. Nothing of this is told to anybody, and older versions
@@ -17,6 +19,7 @@ struct grant {
     int used, net, shut;  /* net: of a network, not of a person; shut: without the ports for everybody */
     uint8_t who[32];      /* the key of the person, or the 8 bytes of the network */
     struct list l;
+    int64_t until[LIST_PORTS]; /* when each port ends, by the clock on the wall; 0 = it does not */
 };
 static struct grant grants[MAX_LISTS];
 
@@ -30,6 +33,24 @@ static struct grant *grant_new(const uint8_t *who, int net)
     struct grant *g = grant_of(who, net);
     for (int i = 0; i < MAX_LISTS && !g; i++) if (!grants[i].used) g = &grants[i], *g = (struct grant){.used = 1, .net = net}, memcpy(g->who, who, net ? 8 : 32);
     return g;
+}
+static void lease_drop(struct grant *g, int k)
+{
+    int left = --g->l.n - k;
+    memmove(g->l.r + k, g->l.r + k + 1, (size_t)left * sizeof *g->l.r), memmove(g->until + k, g->until + k + 1, (size_t)left * sizeof *g->until);
+}
+static void lease_del(struct grant *g, struct rule r)
+{
+    for (int k = g->l.n; k--;) if (g->l.r[k].lo == r.lo && g->l.r[k].hi == r.hi && !(g->l.r[k].proto &= (uint8_t)~r.proto)) lease_drop(g, k);
+}
+/* what was given last is what counts; -1 when there is no room */
+static int lease_add(struct grant *g, struct rule r, int64_t until)
+{
+    lease_del(g, r);
+    for (int k = 0; k < g->l.n; k++) if (g->l.r[k].lo == r.lo && g->l.r[k].hi == r.hi && g->until[k] == until) return g->l.r[k].proto |= r.proto, 0;
+    if (g->l.n == LIST_PORTS) return -1;
+    g->l.r[g->l.n] = r, g->until[g->l.n++] = until;
+    return 0;
 }
 /* a friend, now or when a network is turned on again */
 static int known_friend(const uint8_t k[32])
@@ -79,6 +100,24 @@ static void grants_sync(void)
     }
     if (any && is_on) firewall();
 }
+static int64_t grants_tick(void)
+{
+    int64_t t = wall(), next = INT64_MAX;
+    static int late; /* the firewall refused it: what ended may still be open */
+    int ended = 0;
+    for (int i = 0; i < MAX_LISTS; i++) if (grants[i].used) {
+        struct grant *g = &grants[i];
+        for (int k = g->l.n; k--;) if (g->until[k]) {
+            if (g->until[k] <= t) lease_drop(g, k), ended = 1;
+            else if (g->until[k] - t < next) next = g->until[k] - t;
+        }
+        if (!g->l.n && !g->shut) g->used = 0;
+    }
+    if (ended) dirty = 1, save_state();
+    if (ended || late) late = is_on && firewall();
+    if (late) return now + 5000;
+    return next == INT64_MAX ? next : now + (next < 60000 ? next : 60000); /* somebody may set the clock */
+}
 static void rule_text(char b[24], struct rule r)
 {
     int n = snprintf(b, 24, "%s/%d", r.proto == R_BOTH ? "both" : r.proto == R_TCP ? "tcp" : "udp", r.lo);
@@ -89,7 +128,7 @@ static void grants_save(FILE *f)
     for (int i = 0; i < MAX_LISTS; i++) if (grants[i].used) {
         const struct grant *g = &grants[i];
         fprintf(f, "access %c %d ", g->net ? 'n' : 'p', g->shut), hex(f, g->who, g->net ? 8 : 32), fputs("\n", f);
-        for (int k = 0; k < g->l.n; k++) fprintf(f, "lease %d %d %d\n", g->l.r[k].proto, g->l.r[k].lo, g->l.r[k].hi);
+        for (int k = 0; k < g->l.n; k++) fprintf(f, "lease %d %d %d %lld\n", g->l.r[k].proto, g->l.r[k].lo, g->l.r[k].hi, (long long)g->until[k]);
     }
 }
 static struct grant *grant_read;
@@ -104,8 +143,9 @@ static void grant_load(const char *l)
 static void lease_load(const char *l)
 {
     int p, lo, hi;
-    if (grant_read && sscanf(l, "%d %d %d", &p, &lo, &hi) == 3 && p >= R_TCP && p <= R_BOTH && lo > 0 && hi >= lo && hi < 65536)
-        rule_add(grant_read->l.r, &grant_read->l.n, LIST_PORTS, (struct rule){(uint8_t)p, (uint16_t)lo, (uint16_t)hi});
+    long long until;
+    if (grant_read && sscanf(l, "%d %d %d %lld", &p, &lo, &hi, &until) == 4 && p >= R_TCP && p <= R_BOTH && lo > 0 && hi >= lo && hi < 65536 && (!until || until > wall()))
+        lease_add(grant_read, (struct rule){(uint8_t)p, (uint16_t)lo, (uint16_t)hi}, until);
 }
 static const char *access_to(const char *s, uint8_t who[32], int *net) /* an id, an address or a name */
 {
@@ -117,45 +157,71 @@ static const char *access_to(const char *s, uint8_t who[32], int *net) /* an id,
     else if (p) memcpy(who, p->card.pub, 32), *net = 0;
     return t || p ? 0 : "unknown";
 }
-/* "allow PORTS WHO", "deny PORTS WHO", and "everybody 0|1 WHO": whether the ports for everybody are for this one too */
+/* everything or nothing: the change stays when the firewall takes it and it is saved */
+static struct grant grants_old[MAX_LISTS];
+static const char *grants_done(const char *err)
+{
+    if (!err && is_on && firewall()) err = "firewall";
+    if (!err) return save_state(), NULL;
+    memcpy(grants, grants_old, sizeof grants);
+    if (is_on) firewall();
+    return err;
+}
+static const char *grant_give(const uint8_t *who, int net, const struct rule *r, int n, long minutes)
+{
+    const char *err = 0;
+    memcpy(grants_old, grants, sizeof grants);
+    struct grant *g = grant_new(who, net);
+    if (!g) return "full";
+    for (int i = 0; i < n && !err; i++) if (lease_add(g, r[i], minutes ? wall() + minutes * 60000 : 0)) err = "full";
+    return grants_done(err);
+}
+/* "tcp/22@60": takes the minutes off */
+static int minutes_of(char *v, long *minutes)
+{
+    char *end = strchr(v, '@'), *rest;
+    if (!end || !isdigit((unsigned char)end[1])) return 0;
+    *minutes = strtol(end + 1, &rest, 10), *end = 0;
+    return *rest || *minutes < 1 || *minutes > 65535; /* 45 days */
+}
+/* "allow PORTS WHO", or PORTS@MINUTES for that long; "deny PORTS WHO", and "everybody 0|1 WHO": whether the ports for everybody are for this one too */
 static const char *access_order(char *what)
 {
-    static struct grant old[MAX_LISTS];
     char *v = strchr(what, ' '), *to = v ? strchr(v + 1, ' ') : 0;
     struct rule r[MAX_RULES];
     uint8_t who[32];
+    long minutes = 0;
     int net = 0, k = 0, gives = !strncmp(what, "allow ", 6);
     if (!to) return "command";
     *v++ = 0, *to++ = 0;
     if (strcmp(what, "everybody")) {
         if (!gives && strcmp(what, "deny")) return "command";
+        if (gives && minutes_of(v, &minutes)) return "command";
         if ((k = parse_rules(v, r)) < 0) return "port";
     } else if ((*v != '0' && *v != '1') || v[1]) return "command";
     const char *err = access_to(to, who, &net);
     if (err) return err;
-    memcpy(old, grants, sizeof old);
+    if (gives) return grant_give(who, net, r, k, minutes);
+    memcpy(grants_old, grants, sizeof grants);
     struct grant *g = grant_new(who, net);
     if (!g) return "full";
     if (*what == 'e') g->shut = *v == '0';
-    for (int i = 0; i < k && !err; i++) {
-        if (!gives) rule_del(g->l.r, &g->l.n, r[i]);
-        else if (rule_add(g->l.r, &g->l.n, LIST_PORTS, r[i])) err = "full";
-    }
+    for (int i = 0; i < k; i++) lease_del(g, r[i]);
     if (!g->l.n && !g->shut) g->used = 0;
-    if (!err && is_on && firewall()) err = "firewall";
-    if (!err) return save_state(), NULL;
-    memcpy(grants, old, sizeof old);
-    if (is_on) firewall();
-    return err;
+    return grants_done(0);
 }
-/* for the window: what is set for it, and what a friend has in all */
+/* for the window: what is set for it ("tcp/22@1767052800" with its end, in seconds since 1970), and what a friend has in all */
 static void access_json(const struct grant *g, char *b, size_t cap, size_t *at)
 {
     size_t n = *at;
     char t[24];
     if (!g) return;
     ADD(",\"access\":{\"everybody\":%s,\"ports\":[", g->shut ? "false" : "true");
-    for (int i = 0; i < g->l.n; i++) rule_text(t, g->l.r[i]), ADD("%s\"%s\"", i ? "," : "", t);
+    for (int i = 0; i < g->l.n; i++) {
+        rule_text(t, g->l.r[i]), ADD("%s\"%s", i ? "," : "", t);
+        if (g->until[i]) ADD("@%lld", (long long)g->until[i] / 1000);
+        ADD("\"");
+    }
     ADD("]}"), *at = n;
 }
 static void reach_json(const struct peer *p, char *b, size_t cap, size_t *at)

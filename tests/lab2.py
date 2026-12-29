@@ -1007,12 +1007,9 @@ while 1:
     except OSError: pass
     time.sleep(.05)
 """
-def part_access():
-    # Ana has two networks: Bob and Cid are in the first one, and only Cid is in the second
-    three(); join('b'); join('c'); elo('a', 'create', 'Trabalho'); one, two = (n['id'] for n in st('a')['nets']); meet('abc', 25)
-    elo('c', 'paste', elo('a', 'invite', two, st('c')['code']).strip()); until(lambda: st('a')['nets'][1]['asks'], 5); elo('a', 'admit', two, st('a')['nets'][1]['asks'][0]['id'])
-    until(lambda: len(st('c')['nets']) == 2 and net('c', 1)['state'] == 'member', 15); a = st('a')['ip']; ib, ic = pr('a', 'Bob')['id'], pr('a', 'Cid')['id']
-    open(f'{T}/echo2.py', 'w').write(ECHO); open(f'{T}/talk.py', 'w').write(TALK)
+def access_tools(a):
+    # servers on two ports of Ana, and who gets an answer from them
+    open(f'{T}/echo2.py', 'w').write(ECHO); open(f'{T}/talk.py', 'w').write(TALK); talks = []
     for p in (8000, 8001): bg('pa', f'python3 {T}/echo2.py {p}', f'echo{p}.log')
     time.sleep(.5)
     def to(who, port, kind='tcp'):
@@ -1020,10 +1017,15 @@ def part_access():
 s=socket.socket(type=socket.SOCK_{'STREAM' if kind == 'tcp' else 'DGRAM'}); s.settimeout(1)
 try: s.connect(('{a}',{port})); s.send(b'x'); s.recv(9); print(1)
 except Exception as e: print(0)\"""").strip() == '1'
-    see = lambda port=8000: ''.join(s for s in 'bc' if to(s, port)); acc = lambda *x, **k: elo('a', 'access', *x, **k)
-    talks = []
     def talk(who, kind='tcp', port=8000): f = f't{len(talks)}.log'; talks.append(f); bg('p' + who, f'python3 {T}/talk.py {kind} {a} {port}', f); return f
     def alive(f, t=1.2): n = os.path.getsize(f'{T}/{f}'); time.sleep(t); return os.path.getsize(f'{T}/{f}') > n + 2
+    return to, talk, alive
+def part_access():
+    # Ana has two networks: Bob and Cid are in the first one, and only Cid is in the second
+    three(); join('b'); join('c'); elo('a', 'create', 'Trabalho'); one, two = (n['id'] for n in st('a')['nets']); meet('abc', 25)
+    elo('c', 'paste', elo('a', 'invite', two, st('c')['code']).strip()); until(lambda: st('a')['nets'][1]['asks'], 5); elo('a', 'admit', two, st('a')['nets'][1]['asks'][0]['id'])
+    until(lambda: len(st('c')['nets']) == 2 and net('c', 1)['state'] == 'member', 15); a = st('a')['ip']; ib, ic = pr('a', 'Bob')['id'], pr('a', 'Cid')['id']
+    to, talk, alive = access_tools(a); see = lambda port=8000: ''.join(s for s in 'bc' if to(s, port)); acc = lambda *x, **k: elo('a', 'access', *x, **k)
     result('access: nothing at first', see() == '' and 'access' not in pr('a', 'Bob') and 'reach' not in pr('a', 'Bob'))
     acc('allow', 'tcp/8000', 'Bob'); result('access: a port only for Bob', see() == 'b' and not to('b', 8000, 'udp') and pr('a', 'Bob')['access'] == {'everybody': True, 'ports': ['tcp/8000']} and pr('a', 'Bob')['reach']['ports'] == ['tcp/8000'] and 'reach' not in pr('a', 'Cid'), str(pr('a', 'Bob').get('access')))
     t = talk('b'); time.sleep(.6); live = alive(t); acc('deny', 'tcp/8000', ib); time.sleep(.3); result('access: closing it ends the open session', live and not alive(t) and see() == '')
@@ -1048,6 +1050,14 @@ s=socket.create_connection(('{c}',8000),2); s.send(b'x'); print(s.recv(9))\"""",
     many = ','.join(str(p) for p in range(9101, 9117)); result('access: 16 ports each', acc('allow', many, two, ok=False).startswith('ok') and acc('allow', '9200', two, ok=False) == 'err full\n' and len(st('a')['nets'][1]['access']['ports']) == 16)
     bad = [acc(*x.split(), ok=False) for x in ('allow tcp/0 Bob', 'allow tcp/80 Zed', 'allow tcp/80', 'everybody 2 Bob', 'everybody 0', 'x 1 Bob', 'deny Bob', 'allow tcp/80;x Bob')]; result('access: wrong orders', bad == ['err port\n', 'err unknown\n', 'err command\n', 'err command\n', 'err command\n', 'err command\n', 'err command\n', 'err port\n'], str(bad))
     elo('a', 'leave', two); time.sleep(.5); elo('a', 'create', 'Outra'); result('access: a network that ended leaves nothing', 'access' not in st('a')['nets'][1])
+def part_access_time():
+    # a port for a minute
+    a, b = up(); to, talk, alive = access_tools(a); acc = lambda *x, **k: elo('a', 'access', *x, **k); have = lambda: pr('a', 'Bob')['access']['ports']
+    acc('allow', 'tcp/8001@1', 'Bob'); acc('allow', '8001@2', 'Bob'); acc('allow', 'udp/8001@1', 'Bob'); end = [int(x.split('@')[1]) - time.time() for x in have()]
+    result('access: one port, two ends', [x.split('@')[0] for x in have()] == ['tcp/8001', 'udp/8001'] and 110 < end[0] < 121 and 50 < end[1] < 61, str(have())); acc('allow', 'tcp/8000@1', 'Bob'); t0 = time.time(); elo('a', 'quit'); time.sleep(.6); start('a', keep=True); wait_up(25); t = talk('b')
+    time.sleep(1); live = alive(t); time.sleep(max(0, t0 + 57 - time.time())); still = alive(t, 1); time.sleep(3)
+    result('access: a minute ends by itself, with the session in it', live and still and not alive(t) and [x.split('@')[0] for x in have()] == ['tcp/8001'] and to('b', 8001) and not to('b', 8000), str((live, still, have())))
+    result('access: wrong times', [acc('allow', x, 'Bob', ok=False) for x in ('tcp/1@0', 'tcp/1@', 'tcp/1@x', 'tcp/1@99999999999', 'tcp/1@5@5')] == ['err command\n', 'err port\n', 'err port\n', 'err command\n', 'err command\n'])
 def part_access_window():
     up(); r = sp.run(['ip', 'netns', 'exec', 'pa', f'{os.path.dirname(ELOD)}/t_access', f'{T}/a.sock', f'{T}/b.sock'], env={**os.environ, 'QT_QPA_PLATFORM': SCREEN, 'LANG': 'en_US.UTF-8', 'ASAN_OPTIONS': 'detect_leaks=0'}, text=True, capture_output=True)
     print(r.stdout + r.stderr[-3000:], end=''); result('access: the windows end well', r.returncode == 0)
