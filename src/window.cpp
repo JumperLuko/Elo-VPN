@@ -2396,6 +2396,18 @@ public:
             shareBar->setText(text.replace("&", "&&") + shareBar->fontMetrics().elidedText(chats->named(chats->mine->peer), Qt::ElideRight, qMax(46, width() - 60 - shareBar->fontMetrics().horizontalAdvance(text))).replace("&", "&&"));
         });
         connect(shareBar, &QAbstractButton::clicked, this, [this] { if (chats->mine) chats->show(chats->mine->peer); });
+        auto *plugBar = button("", false, true); // what a plugin has to say about a friend
+        auto *plug_row = new QHBoxLayout;
+        plug_row->setContentsMargins(14, 0, 14, 6), plug_row->addWidget(plugBar), v->addLayout(plug_row), plugBar->hide();
+        plugBar->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+        Plugins::all().hear.push_back({QPointer<QObject>(plugBar), [plugBar] {
+            const auto &l = Plugins::all().notices;
+            plugBar->setVisible(!l.isEmpty());
+            if (!l.isEmpty()) plugBar->setText(plugBar->fontMetrics().elidedText(l[0].text, Qt::ElideRight, qMax(46, plugBar->window()->width() - 60)).replace("&", "&&")), plugBar->setToolTip(l[0].text.toHtmlEscaped());
+        }});
+        connect(plugBar, &QAbstractButton::clicked, this, [this] {
+            if (const auto l = Plugins::all().notices; !l.isEmpty()) show_dialog(new PluginPage(s, this, l[0].id, "friend", l[0].who.section(' ', 1)));
+        });
         tree->setHeaderHidden(true), tree->setRootIsDecorated(false), tree->setIndentation(0), tree->setFrameShape(QFrame::NoFrame);
         auto *look_of = new Lines(tree);
         look_of->service = s, look_of->tree = tree;
@@ -2526,6 +2538,10 @@ public:
                 act(mute ? T("Turn on notices", "Ligar avisos") : T("Turn off notices", "Desligar avisos"), [=, this] { order("mute " + id + (mute ? " 0" : " 1")); });
                 m.addSeparator();
             }
+            if (d["state"] == "member") {
+                for (const auto &[plugin, t] : Plugins::all().pages("net")) act(QString(t).replace("&", "&&") + "…", [=, this] { show_dialog(new PluginPage(s, this, plugin, "net", id)); });
+                if (!m.actions().constLast()->isSeparator()) m.addSeparator();
+            }
             if (d["mine"].toBool() && d["state"] == "paused")
                 act(T("Delete network…", "Apagar rede…"), [=, this] { sure(T("Delete network", "Apagar rede"), T("Delete ", "Apagar ") + nm + "?", T("It is turned off here, so the members will not hear of it. Turn it on first to end it for everybody.", "Ela está desligada aqui, então os membros não vão ficar sabendo. Ligue antes para acabar com ela para todos."), T("Delete", "Apagar"), "leave " + id); });
             else if (d["mine"].toBool()) {
@@ -2553,6 +2569,7 @@ public:
             if (d["up"].toBool()) act("Ping…", [=, this] { show_dialog(new PingDialog(s, this, id)); });
             if (!d["up"].toBool()) act(T("Try again now", "Tentar de novo agora"), [this] { order("retry"); });
             act(T("Properties…", "Propriedades…"), [=, this] { show_dialog(new FriendDialog(s, this, id)); });
+            for (const auto &[plugin, t] : Plugins::all().pages("friend")) act(QString(t).replace("&", "&&") + "…", [=, this] { show_dialog(new PluginPage(s, this, plugin, "friend", id)); });
             QJsonObject n = i->parent()->data(0, Data).toJsonObject();
             if (n["mine"].toBool()) {
                 m.addSeparator();
@@ -2745,7 +2762,8 @@ int main(int argc, char **argv)
         else w.hide(), w.show(), w.raise(), w.activateWindow(); // a new surface comes to the front
     });
 #endif
-    w.show();
+    if (argc < 2 || strcmp(argv[1], "--quiet")) w.show();
+    else if (!Plugins::all().waits()) return 0; // started only for the plugins
     if (Updater::automatic() && qEnvironmentVariableIsEmpty("ELO_SHOT")) w.u->check();
     // tests: accept the new version without a click (the system still asks for the password)
     if (qEnvironmentVariableIsSet("ELO_UPDATE_GO")) QObject::connect(w.u, &Updater::changed, &w, [&w, once = false]() mutable {

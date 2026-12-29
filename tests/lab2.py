@@ -1070,6 +1070,8 @@ except Exception as e: print(0)\"""").strip() == '1'
     result('lend: nor its end', to('b', 8000)); elo('a', 'off'); elo('a', 'on'); meet('abc', 30); result('lend: it stays after turning Elo off and on', to('b', 8000) and not to('c', 8000))
     elo('a', 'open', '1'); result('lend: without the protection all is open', to('c', 8000)); elo('a', 'open', '0'); result('lend: and with it only this again', to('b', 8000) and not to('c', 8000))
     t = talk('b'); A.k.close(); time.sleep(.5); result('lend: the window ends, and all of it with it', not to('b', 8000) and not alive(t))
+    A = Win('a'); I = socket.socket(socket.AF_UNIX); I.connect(f'{T}/a.sock'); I.sendall(b'tray\n'); I.settimeout(2); I.recv(4096); said = A.ask('notice Access\tBob asks for a port'); got = I.recv(4096).decode()
+    result('lend: the icon hears it, whole', said == 'ok' and 'notice Access\tBob asks for a port\n' in got and A.ask('notice ' + 'x' * 401) == 'err command', got)
 def part_plugin_windows():
     # three windows, each in its own PC, with one plugin that all of them have
     if not os.path.exists(os.path.dirname(ELOD) + '/plugin_talk'): return result('plugin windows: only from a checkout of the repository', True)

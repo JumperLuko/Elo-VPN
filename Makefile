@@ -34,7 +34,7 @@ MOC := $(firstword $(wildcard $(shell pkg-config --variable=libexecdir Qt6Core 2
 # The sound, and the screen: the parts of the window that are compiled apart.
 AUDIO = build/audio.o build/video.o build/capture.o build/video/libelovideo.a build/rnnoise/rnnoise.a
 SOUND_LIBS = -lopus $(PW_LIBS) -ldl -pthread -Wl,--gc-sections
-UI = src/window.cpp src/voice_ui.h src/audio.h src/capture.h src/video.h src/chat_ui.h src/spoken_ui.h src/screen_ui.h src/room_ui.h src/group_ui.h src/media_ui.h src/media.h src/photo_ui.h src/plugins_ui.h src/plugin_box.h src/plugin_link.h src/elo.h build/window.moc
+UI = src/window.cpp src/voice_ui.h src/audio.h src/capture.h src/video.h src/chat_ui.h src/spoken_ui.h src/screen_ui.h src/room_ui.h src/group_ui.h src/media_ui.h src/media.h src/photo_ui.h src/plugins_ui.h src/plugin_box.h src/plugin_link.h src/plugin_page.h src/elo.h build/window.moc
 PART = $(CXX) $(CPPFLAGS) -O2 $(CXXFLAGS) -std=c++17 -fPIC -ffunction-sections -fdata-sections -Ibuild -Ibuild/video/include
 build/video/libelovideo.a: packaging/video.sh
 	packaging/video.sh

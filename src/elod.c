@@ -3957,6 +3957,10 @@ static void command(struct client *c, char *l)
         err = plug_list(c, arg);
     } else if (!strcmp(l, "plugin")) {
         err = plug_door(c, arg);
+    } else if (!strcmp(l, "notice")) { /* a plugin has something to say: its name, a tab and the text, for the icon to show */
+        char b[420];
+        if (strlen(arg) > 400) err = "command";
+        else snprintf(b, sizeof b, "notice %s\n", arg), clients_event(b);
     } else if (!strcmp(l, "ping")) {
         err = echo_send(c, arg);
         if (!err) { /* nothing changed: no news for the others */

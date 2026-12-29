@@ -28,7 +28,7 @@ static long svc_next, quit_at;
 static char svc_in[512];
 static unsigned svc_len, menu_rev = 1;
 static const char *sock_file = "/run/elo/elo.sock", *window_path = "/usr/lib/elo/elo-window";
-static char p_auto[512], p_cfg_auto[512], self_exe[512];
+static char p_auto[512], p_cfg_auto[512], p_plugins[512], self_exe[512];
 #define T(en, por) (pt ? (por) : (en))
 
 /* -------------------------------------------------------- small helpers */
@@ -325,6 +325,10 @@ static void svc_line(const char *l)
         friends_online(l + 7);
     } else if (rt_startswith(l, "joined ")) {
         friend_joined(l + 7);
+    } else if (rt_startswith(l, "notice ")) { /* of a plugin: its name and what it says */
+        char b[420], *p[2];
+        path_join(b, sizeof b, l + 7, "");
+        if (parts(b, p, 2) == 2) notify(p[0], p[1]), play("message");
     } else if (rt_startswith(l, "ask ")) {
         notify(l + 4, T("Wants to join your network. Open Elo to accept.", "Quer entrar na sua rede. Abra o Elo para aceitar."));
     } else if (rt_startswith(l, "ring ") && rt_strlen(l) >= 14 && l[13] == '\t') {
@@ -365,7 +369,7 @@ static void svc_read(void)
 }
 
 /* ------------------------------------------------------------ the window */
-static void open_window(int has_token)
+static void open_window(int has_token, int quiet) /* quiet: only for the plugins that the person turned on, and nothing is shown */
 {
     static char tok[300];
     if (window_pid > 0) { /* already open: it shows itself again */
@@ -381,7 +385,7 @@ static void open_window(int has_token)
     int pid = rt_fork();
     if (pid == 0) {
         unsigned long none = 0;
-        char *args[] = {(char *)window_path, 0};
+        char *args[] = {(char *)window_path, quiet ? "--quiet" : 0, 0};
         rt_sigmask(RT_SIG_SETMASK, &none);
         rt_execve(args[0], args, envp);
         rt_exit(127);
@@ -405,7 +409,7 @@ static void reap(void)
 static void on_click(int id)
 {
     switch (id) {
-    case ID_OPEN: open_window(0); break;
+    case ID_OPEN: open_window(0, 0); break;
     case ID_ON: svc_send(net_on ? "off\n" : "on\n"); break;
     case ID_AUTO: set_autostart(!autostart_on), refresh_ui(); break;
     case ID_QUIT:
@@ -703,7 +707,7 @@ static void handle_call(struct db_msg *m)
     dw_init(&w, rep_buf, sizeof rep_buf);
     if (rt_streq(ifc, APP_BUS) && rt_streq(mb, "Show") && rt_streq(m->path, "/")) {
         reply(m, "", 0);
-        open_window(0);
+        open_window(0, 0);
     } else if (rt_streq(ifc, "org.freedesktop.DBus.Peer") || (!*ifc && (rt_streq(mb, "Ping") || rt_streq(mb, "GetMachineId")))) {
         if (rt_streq(mb, "Ping")) {
             reply(m, "", 0);
@@ -734,7 +738,7 @@ static void handle_call(struct db_msg *m)
             reply(m, "", 0);
         } else if (rt_streq(mb, "Activate") || rt_streq(mb, "SecondaryActivate")) {
             reply(m, "", 0);
-            open_window(1);
+            open_window(1, 0);
         } else if (rt_streq(mb, "ContextMenu") || rt_streq(mb, "Scroll"))
             reply(m, "", 0);
         else
@@ -760,7 +764,7 @@ static void on_notice(struct db_msg *m)
             sb_init(&s, l, sizeof l);
             sb_add(&s, "show "), sb_add(&s, notes[i].peer), sb_add(&s, "\n");
             svc_send(l);
-            if (window_pid <= 0) open_window(1); /* an open one hears it from the service */
+            if (window_pid <= 0) open_window(1, 0); /* an open one hears it from the service */
         }
     }
 }
@@ -793,7 +797,7 @@ static void init_paths(void)
     if (cfg && *cfg == '/') path_join(base, sizeof base, cfg, "");
     else if (home && *home == '/') path_join(base, sizeof base, home, "/.config");
     else base[0] = 0;
-    if (*base) path_join(p_cfg_auto, sizeof p_cfg_auto, base, "/autostart"), path_join(p_auto, sizeof p_auto, base, "/autostart/elo.desktop");
+    if (*base) path_join(p_plugins, sizeof p_plugins, base, "/elo/plugins.start"), path_join(p_cfg_auto, sizeof p_cfg_auto, base, "/autostart"), path_join(p_auto, sizeof p_auto, base, "/autostart/elo.desktop");
     rt_ssize n = rt_readlink("/proc/self/exe", self_exe, sizeof self_exe - 1);
     self_exe[n > 0 ? n : 0] = 0;
     if (n <= 0) path_join(self_exe, sizeof self_exe, "elo", "");
@@ -871,7 +875,8 @@ int main(int argc, char **argv)
     autostart_on = autostart_enabled();
     svc_open();
     register_sni();
-    if (!only_tray) open_window(0);
+    char c[2];
+    if (!only_tray || read_small(p_plugins, c, sizeof c) >= 0) open_window(0, only_tray); /* that file: a plugin has to be there from the start, see plugins_ui.h */
     for (;;) {
         long t = rt_clock_ms(RT_CLOCK_MONOTONIC);
         if (quit_wanted && (svc < 0 || t >= quit_at)) return 0;

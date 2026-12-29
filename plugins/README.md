@@ -37,6 +37,16 @@ Friends must have the same plugin ID from the same source. A catalog plugin does
 
 [tests/plugin_talk.c](../tests/plugin_talk.c) is a small example.
 
+## Pages and ports
+
+API 3 is API 2 with two additions. An older Elo says that it needs a newer one.
+
+**Pages.** `pages` in `plugin.json` names the windows of the plugin, in English and Portuguese: `friend` and `net` add a line to the right click of a friend and of a network, and `all` adds a button to the entry in the settings. The plugin sends what the window contains as lines of text, and Elo draws it with its own controls and sends back what was pressed. The name and picture of the friend, or the name of the plugin, come from Elo. A plugin can also tell the person that a connected friend wants something. [kit/elo_plugin.h](kit/elo_plugin.h) has the format.
+
+**Ports.** A plugin that declares `ports` tells Elo which ports of this PC are open for which friend or network. Elo opens them in the firewall for those friends only, and only for the ones who have the same plugin on. It shows them in the settings, and closes them when the plugin ends on either side. They only add to the ports in the settings of Elo. Elo starts such a plugin together with its icon, with the window hidden, so the ports are there before the window is opened for the first time.
+
+What a friend sends must never open a port by itself. Ask the person first. A plugin has nothing to do with people who do not have it: Elo opens no port, opens no connection and passes no request for them.
+
 ## Testing a local file
 
 For a local build of the example, start with an empty output directory.

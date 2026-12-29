@@ -12,12 +12,13 @@
 class PluginLink {
 public:
     enum { Data = PluginRun::Piece - 4, Full = 256 << 10, Room = 64 << 10, TooMuch = 4 << 20, Most = 64 };
-    using Said = std::function<void(const QString &)>;              // a line of the plugin, or "gone"
+    using Said = std::function<void(const QString &)>;              // a line of the plugin, "page" and "ports" when there is a new one, or "gone"
     using Met = std::function<void(const QString &friend_, bool)>;  // connected to that friend, or no longer
 #ifdef Q_OS_WIN
     bool start(const QString &, const QString &, bool, Said, Met) { return false; }
     bool over() const { return true; }
     void tell(const QString &) {}
+    QByteArray take(char) { return {}; }
     quint16 door(quint32) { return 0; }
     void expect(const QString &, const QString &, quint32, const QByteArray &) {}
     void call(const QString &, const QString &, quint32, quint16, const QByteArray &) {}
@@ -61,6 +62,7 @@ private:
         int fd = -1, wake = -1;
         std::atomic<int> door{-1};
         qint64 pid = 0;
+        std::map<char, std::pair<QByteArray, bool>> newest; // the page 'P' and the ports 'O': only the last one counts. true: nobody took it yet
         std::atomic<bool> over{false}, leaving{false};
         ~Shared() { for (int f : {fd, wake, door.load()}) if (f >= 0) ::close(f); }
     };
@@ -162,11 +164,17 @@ private:
                 const char *p = in.constData() + at + 4;
                 if (n > PluginRun::Piece) return false;
                 if (in.size() - at - 4 < qsizetype(n)) break;
-                if (h >> 24 == 'D' && n > 4) give(QString::fromLatin1(QByteArray(p, 4).toHex()), p + 4, n - 4);
+                if (const char kind = char(h >> 24); kind == 'P' || kind == 'O') {
+                    std::unique_lock<std::mutex> g(x->lock);
+                    auto &[body, waits] = x->newest[kind];
+                    const bool news = !std::exchange(waits, true);
+                    body = QByteArray(p, n), g.unlock();
+                    if (news) x->said(kind == 'P' ? "page" : "ports");
+                } else if (h >> 24 == 'D' && n > 4) give(QString::fromLatin1(QByteArray(p, 4).toHex()), p + 4, n - 4);
                 else if (h >> 24 == 'T') {
                     if (period.elapsed() >= 1000) period.restart(), lines = 0;
                     const QString l = QString::fromUtf8(p, qMin(int(n), 400)).simplified();
-                    if (l.startsWith("note ") || l.startsWith("trouble ")) { if (++lines <= 8) x->said(l), late.clear(); else late = l; }
+                    if (l.startsWith("note ") || l.startsWith("trouble ") || l.startsWith("notice ")) { if (++lines <= 8) x->said(l), late.clear(); else late = l; }
                 }
                 at += 4 + qsizetype(n);
             }
@@ -243,6 +251,11 @@ public:
     }
     bool over() const { return x->over; }
     void tell(const QString &l) { order({Order::Line, {}, l, 0, 0, {}}); }
+    QByteArray take(char kind)
+    {
+        std::lock_guard<std::mutex> g(x->lock);
+        return x->newest[kind].second = false, x->newest[kind].first;
+    }
     // The port where friends call this plugin, 0 when there is none
     quint16 door(quint32 ip)
     {

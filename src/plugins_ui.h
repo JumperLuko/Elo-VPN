@@ -21,7 +21,7 @@
 // that listens to it also sees that it ends.
 class PluginRun {
 public:
-    enum { Api = 2 /* 1: voice; 2: friends */, Samples = VoiceAudio::Samples, Piece = 65536, Patience = 8 /* ms, of the 20 of each piece of voice */, Late = 50 };
+    enum { Api = 3 /* 1: voice; 2: friends; 3: pages and ports */, Samples = VoiceAudio::Samples, Piece = 65536, Patience = 8 /* ms, of the 20 of each piece of voice */, Late = 50 };
 private:
     struct Shared {
         std::mutex pen, lock;
@@ -200,6 +200,9 @@ public:
     QStringList taken;                       // the catalog took them back
     QSet<QString> coming;                    // being downloaded
     QMap<QString, QString> notes, trouble;   // what each one says
+    struct Notice { QString id, who, text; };
+    QList<Notice> notices;                   // of plugins, about a friend; until the person looks
+    QString lent;                            // the ports that the service was asked to open
     std::vector<std::pair<QPointer<QObject>, std::function<void()>>> hear;
 
     static Plugins &all() { static auto *p = new Plugins; return *p; }
@@ -234,6 +237,35 @@ public:
         QStringList l;
         if (auto m = meetings.find(id); m != meetings.end()) for (const QString &who : m->second.with) l << called(friend_of(service, who));
         return l.sort(Qt::CaseInsensitive), l;
+    }
+    Service *from() const { return service; }
+    bool waits() const { return channel() && std::any_of(here.keyValueBegin(), here.keyValueEnd(), [this](const auto &x) { return on(x.first) && uses(x.second, "ports"); }); }
+    // ---- pages: what a plugin shows, drawn by plugin_page.h
+    // The ones that have a page of that kind: "all", "friend" or "net". By id, with its name
+    QList<std::pair<QString, QString>> pages(const char *kind) const
+    {
+        QList<std::pair<QString, QString>> l;
+        for (const auto &[id, m] : meetings) if (const QString t = text(here[id]["pages"].toObject(), kind); !t.isEmpty() && !m.run->over()) l.push_back({id, t});
+        return l;
+    }
+    void show(const QString &id, QObject *who, std::function<void(bool)> draw) { shown[id] = {who, std::move(draw)}, page(id); }
+    QByteArray page(const QString &id) { auto m = meetings.find(id); return m == meetings.end() ? QByteArray() : m->second.run->take('P'); }
+    bool say(const QString &id, const QString &l) // false: it does not run
+    {
+        auto m = meetings.find(id);
+        return m != meetings.end() && !m->second.run->over() && (m->second.run->tell(l), true);
+    }
+    void looked(const QString &id, const QString &who)
+    {
+        if (notices.removeIf([&](const Notice &n) { return n.id == id && (who.isEmpty() || n.who == who); })) changed();
+    }
+    // The ports that a plugin has open now, as people read them
+    QStringList opened(const QString &id) const
+    {
+        QStringList l;
+        auto m = meetings.find(id);
+        for (const auto &p : m == meetings.end() ? QList<Port>() : wanted(m->second)) l << p.rule.section('/', 0, 0).replace("both", "tcp + udp").toUpper() + " " + p.rule.section('/', 1).replace(",", ", ") + " (" + p.name + ")";
+        return l;
     }
     void join(Service *s)
     {
@@ -272,9 +304,9 @@ public:
     // The microphone, or friends, and not both: one lives as long as a call, the other as long as Elo
     static bool known(const QJsonObject &o)
     {
-        const QString main = o["api"].toInt() == 1 ? "voice" : "friends";
+        const int api = o["api"].toInt();
         const QJsonArray l = o["uses"].toArray();
-        return (o["api"].toInt() == 1 || o["api"].toInt() == 2) && l.contains(main) && l.size() == (l.contains(QString("network")) ? 2 : 1);
+        return api >= 1 && api <= 3 && l.contains(QString(api == 1 ? "voice" : "friends")) && l.size() == 1 + l.contains(QString("network")) + (api == 3 && l.contains(QString("ports")));
     }
     static bool newer(const QJsonObject &a, const QJsonObject &b) { return QVersionNumber::fromString(a["version"].toString()) > QVersionNumber::fromString(b["version"].toString()); }
     bool update(const QString &id) const { return here.contains(id) && listed.contains(id) && fits_here(listed[id]) && newer(listed[id], here[id]); }
@@ -395,6 +427,11 @@ private:
 
     Plugins()
     {
+        soon.setSingleShot(true);
+        connect(&soon, &QTimer::timeout, this, [this] {
+            for (auto &[id, m] : meetings) if (uses(here[id], "ports")) m.ports = m.run->take('O');
+            lend();
+        });
         taken = file().value("withdrawn").toStringList();
         if (!accepted() || !PluginRun::can()) return;
         for (const auto &f : QDir(root()).entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::NoSymLinks)) {
@@ -554,7 +591,9 @@ private:
                 if (!d.isString() || (!d.toString().isEmpty() && !plain(d, 300)) || (s.contains("secret") && !s["secret"].isBool())) return false;
             } else if (type != "switch" || !d.isBool()) return false;
         }
-        return true;
+        const QJsonObject pages = o["pages"].toObject();
+        for (const QString &k : pages.keys()) if ((k != "all" && k != "friend" && k != "net") || !both(pages[k], 40)) return false;
+        return o["api"].toInt() == 3 || !o.contains("pages");
     }
     static QJsonObject read(const QString &d)
     {
@@ -595,7 +634,10 @@ private:
         if (!on(id)) return;
         if (l.startsWith("note ")) notes[id] = l.mid(5).left(120);
         else if (l.startsWith("trouble ")) trouble[id] = l.mid(8).left(200);
-        else if (l == "gone" && meetings.count(id)) trouble[id] = T("It stopped by itself. Turn it off and on to try again.", "Ele parou sozinho. Desligue e ligue para tentar de novo."), meetings[id].there.clear(), tell();
+        else if (l.startsWith("notice ")) return remark(id, l);
+        else if (l == "page") { if (auto s = shown.value(id); s.first) s.second(true); return; }
+        else if (l == "ports") { if (!soon.isActive()) soon.start(50); return; }
+        else if (l == "gone" && meetings.count(id)) trouble[id] = T("It stopped by itself. Turn it off and on to try again.", "Ele parou sozinho. Desligue e ligue para tentar de novo."), meetings[id].there.clear(), tell(), lend(), done(id);
         else if (l == "gone") trouble[id] = T("It stopped by itself. It is tried again in the next call.", "Ele parou sozinho. O Elo tenta de novo na próxima chamada.");
         else return;
         changed();
@@ -610,12 +652,79 @@ private:
         QMap<QString, bool> there;            // friends with the same plugin on; true: this PC opens the door
         QSet<QString> with;                   // and connected
         QMap<QString, std::pair<int, qint64>> asked; // how often, and when to ask again
+        QByteArray ports;                     // that it wants open
     };
     std::map<QString, Meeting> meetings;
     QPointer<Service> service;
     QTimer again;
     QString told;                             // the last list that the service got
     bool alive = false;
+    QHash<QString, std::pair<QPointer<QObject>, std::function<void(bool)>>> shown; // the page that is open; true: there is something new, false: the plugin ended
+    // ---- ports for some friends (lend.h). The plugin says for whom, by the key
+    // of a friend or the id of a network, and who that is now is known here. It
+    // is only for those who have the same plugin on: with the others a plugin
+    // has nothing to do.
+    struct Port { QString rule, name; QStringList who; };
+    QTimer soon;
+    QString refusal; // why they did not open
+    qint64 bell = -60000;
+    QList<Port> wanted(const Meeting &m) const
+    {
+        static const QRegularExpression good("\\A(tcp|udp|both)/[0-9][0-9,-]{0,299}\\z");
+        QList<Port> all;
+        for (const QString &x : QString::fromLatin1(m.ports).split('\n')) {
+            const QStringList w = x.split(' ');
+            if (!service || w.size() != 3 || !good.match(w[2]).hasMatch() || all.size() == 256) continue;
+            Port port{w[2], {}, {}};
+            if (w[0] == "friend") {
+                for (const auto &y : service->now["peers"].toArray()) if (const auto p = y.toObject(); p["key"] == w[1]) port.name = called(p), port.who << p["id"].toString();
+            } else if (const QJsonObject n = net_of(service, w[1]); w[0] == "net" && n["state"] == "member") {
+                port.name = n["name"].toString();
+                for (const auto &y : n["members"].toArray()) port.who << y.toString();
+            }
+            port.who.removeIf([&](const QString &id) { return !m.there.contains(id); });
+            if (!port.who.isEmpty()) all.push_back(port);
+        }
+        return all;
+    }
+    void lend()
+    {
+        QStringList l;
+        for (const auto &[id, m] : meetings) if (uses(here[id], "ports") && !m.run->over())
+            for (const auto &p : wanted(m)) l << p.rule + " " + p.who.join(' ');
+        const QString all = l.join(' ');
+        if (!service || !service->alive || all == lent) return;
+        lent = all;
+        auto refused = [this](const QString &why) {
+            for (const auto &[id, m] : meetings) {
+                if (!refusal.isEmpty() && trouble.value(id) == refusal) trouble.remove(id);
+                if (!why.isEmpty() && !m.ports.isEmpty()) trouble[id] = why;
+            }
+            refusal = why, changed();
+        };
+        if (all.size() > 24000) return refused(T("Too many ports for too many friends. Nothing changed.", "Portas demais para amigos demais. Nada mudou."));
+        service->send(("lend " + all).trimmed(), [=](const QString &e) { refused(e.isEmpty() ? QString() : problem(e)); });
+    }
+    void remark(const QString &id, const QString &l) // "notice friend ID TEXT"; without a text it is over
+    {
+        const QString who = l.section(' ', 1, 2), nm = called(friend_of(service, l.section(' ', 2, 2))), t = l.section(' ', 3).left(100);
+        if (text(here[id]["pages"].toObject(), "friend").isEmpty() || !meetings[id].with.contains(l.section(' ', 2, 2))) return;
+        notices.removeIf([&](const Notice &n) { return n.id == id && n.who == who; });
+        if (!t.isEmpty()) notices.push_back({id, who, nm + ": " + t});
+        if (!t.isEmpty() && ticks() - bell > 5000) bell = ticks(), service->send("notice " + text(here[id], "name") + "\t" + nm.left(40) + ": " + t);
+        changed();
+    }
+    void done(const QString &id) // it does not run any more
+    {
+        notices.removeIf([&](const Notice &n) { return n.id == id; });
+        if (auto s = shown.take(id); s.first) s.second(false);
+    }
+    // A plugin that opens ports also has to be there before the window is opened: the icon starts this program for it
+    void mark()
+    {
+        QFile f(QFileInfo(file().fileName()).path() + "/plugins.start");
+        if (waits() != f.exists()) f.exists() ? void(f.remove()) : void(f.open(QIODevice::WriteOnly));
+    }
     static QString tag(const QString &id) { return QString::fromLatin1(QCryptographicHash::hash("elo plugin " + id.toUtf8(), QCryptographicHash::Sha256).left(8).toHex()); }
     static quint32 address(const QJsonObject &o) { return inet_addr(o["ip"].toString().toLatin1().constData()); }
     void meet()
@@ -624,7 +733,9 @@ private:
         for (auto it = meetings.begin(); it != meetings.end();) {
             const bool stays = channel() && on(it->first) && here[it->first]["version"].toString() == it->second.version;
             if (!stays) before[it->first] = it->second.there, notes.remove(it->first); // what it said was about now
+            const QString id = it->first;
             it = stays ? std::next(it) : meetings.erase(it);
+            if (!stays) done(id);
         }
         for (auto it = here.cbegin(); channel() && it != here.cend(); ++it) {
             const QString id = it.key(), dir = root() + "/" + id, path = dir + "/" + program(*it);
@@ -637,12 +748,12 @@ private:
             if (!same(*it, path)) { trouble[id] = altered(); continue; }
             if (!run->start(path, dir + "/data", uses(*it, "network"), [=, this](const QString &l) { post([=, this] { if (still()) heard(id, l); }); },
                             [=, this](const QString &who, bool yes) { post([=, this] { if (still()) linked(id, who, yes); }); })) { trouble[id] = T("It did not start.", "Ele não abriu."); continue; }
-            run->tell(QString("elo 2 %1 %2").arg(ELO_VERSION, pt ? "pt" : "en"));
+            run->tell(QString("elo %1 %2 %3").arg((*it)["api"].toInt()).arg(ELO_VERSION, pt ? "pt" : "en"));
             for (const auto &s : (*it)["settings"].toArray()) run->tell(line(id, s.toObject()));
-            run->tell("go"), meetings[id] = Meeting{(*it)["version"].toString(), run, before.value(id), {}, {}};
+            run->tell("go"), meetings[id] = Meeting{(*it)["version"].toString(), run, before.value(id), {}, {}, {}};
             for (const QString &who : before.value(id).keys()) if (before[id][who]) offer(id, who);
         }
-        tell();
+        tell(), lend(), mark();
     }
     // The service, and through it the friends, hear which ones are on
     void tell()
@@ -654,13 +765,13 @@ private:
     }
     void news()
     {
-        if (service->alive == alive) return;
-        alive = service->alive, told.clear(); // a service that started again knows nothing
+        if (service->alive == alive) return meetings.empty() ? void() : lend(); // somebody may have left
+        alive = service->alive, told.clear(), lent.clear(); // a service that started again knows nothing
         for (auto &[id, m] : meetings) {
             for (const QString &who : m.there.keys()) m.run->drop(who);
             m.there.clear(), m.asked.clear();
         }
-        tell();
+        tell(), lend();
     }
     std::map<QString, Meeting>::iterator tagged(const QString &t) { return std::find_if(meetings.begin(), meetings.end(), [&](const auto &m) { return tag(m.first) == t; }); }
     void met(const QString &t, const QString &who, bool has, bool first)
@@ -669,8 +780,8 @@ private:
         if (m == meetings.end()) return;
         Meeting &x = m->second;
         x.asked.remove(who);
-        if (!has) return x.there.remove(who), x.run->drop(who);
-        x.there[who] = first;
+        if (!has) return x.there.remove(who), x.run->drop(who), lend();
+        x.there[who] = first, lend();
         if (first) offer(m->first, who);
     }
     void offer(const QString &id, const QString &who)
@@ -706,8 +817,13 @@ private:
     void linked(const QString &id, const QString &who, bool yes)
     {
         Meeting &m = meetings[id];
-        if (yes) m.with << who, m.asked.remove(who);
-        else if (m.with.remove(who); m.there.value(who)) m.asked[who] = {0, ticks() + 3000}, again.isActive() ? void() : again.start(1000);
+        if (yes) {
+            QStringList nets;
+            for (const auto &x : service->now["nets"].toArray()) if (const auto n = x.toObject(); n["state"] == "member" && n["members"].toArray().contains(who)) nets << n["id"].toString();
+            m.with << who, m.asked.remove(who);
+            if (uses(here[id], "ports")) m.run->tell("nets " + who + " " + nets.join(' '));
+        }
+        else if (m.with.remove(who), notices.removeIf([&](const Notice &n) { return n.id == id && n.who == "friend " + who; }); m.there.value(who)) m.asked[who] = {0, ticks() + 3000}, again.isActive() ? void() : again.start(1000);
         changed();
     }
     // What should run, runs; the others end
@@ -800,6 +916,7 @@ public:
         resize(340, 10), fit_to(this), done->setFocus();
     }
 };
+#include "plugin_page.h"
 class PluginsPage : public QWidget {
 public:
     Updater *u;
@@ -881,6 +998,7 @@ public:
         QStringList l;
         if (Plugins::uses(o, "voice")) l << T("Hears your microphone in calls", "Ouve o seu microfone nas chamadas");
         if (Plugins::uses(o, "friends")) l << T("Talks to the same plugin on the PCs of your friends", "Conversa com o mesmo plugin no PC dos seus amigos");
+        if (Plugins::uses(o, "ports")) l << T("Opens ports of this PC to the friends that you choose in it, if they have it on too, and starts together with Elo", "Abre portas deste PC para os amigos que você escolher nele, se eles também tiverem ele ligado, e começa junto com o Elo");
         l << (Plugins::uses(o, "network") ? T("Uses the Internet by itself, without access to your files", "Usa a internet por conta própria, sem acesso aos seus arquivos") : T("No Internet and no access to your files", "Sem internet e sem acesso aos seus arquivos"));
         if (Plugins::uses(o, "network") && Plugins::uses(o, "voice"))
             l << T("It could send your audio to others", "Pode enviar seu áudio a terceiros");
@@ -915,6 +1033,7 @@ public:
             c->in->addWidget(label(!Plugins::channel() ? T("Waiting for the switch below: Let plugins talk to friends.", "Esperando a chave abaixo: Plugins podem falar com amigos.")
                                    : l.isEmpty() ? T("No friend with it on right now.", "Nenhum amigo com ele ligado agora.") : T("Connected to ", "Conectado a ") + l.join(", ") + ".", look::soft, .93));
         }
+        if (const QStringList l = p.opened(id); bad.isEmpty() && !l.isEmpty()) c->in->addWidget(label(T("Open now: ", "Aberto agora: ") + l.mid(0, 6).join(", ") + (l.size() > 6 ? QString(" +%1").arg(l.size() - 6) : QString()) + ".", look::soft, .93));
         if (!bad.isEmpty() || !says.isEmpty()) c->in->addWidget(label(bad.isEmpty() ? says : bad, bad.isEmpty() ? look::soft : look::trouble, .93));
         if (have) {
             auto *b = new QHBoxLayout;
@@ -928,6 +1047,11 @@ public:
                         QTimer::singleShot(0, this, [this, id] { Plugins::all().get(u, id); });
                     });
                 });
+            }
+            for (const auto &x : p.pages("all")) if (x.first == id) {
+                auto *open = button(QString(x.second).replace("&", "&&") + "…", false, true);
+                b->addWidget(open);
+                connect(open, &QPushButton::clicked, this, [this, id] { (new PluginPage(Plugins::all().from(), this, id, "all"))->open(); });
             }
             if (!p.on(id) && !wait) b->addWidget(del);
             else delete del, del = nullptr;

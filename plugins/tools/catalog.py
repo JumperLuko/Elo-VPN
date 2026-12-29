@@ -14,9 +14,10 @@ import hashlib, json, os, re, sys
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PLATFORMS = ('linux-x86_64', 'windows-x86_64', 'windows-i686')
-USES = ('voice', 'friends', 'network')
+USES = ('voice', 'friends', 'network', 'ports')
 TYPES = ('switch', 'choice', 'number', 'text')
-API = {'voice': 1, 'friends': 2}  # what each kind needs; an older Elo says that a newer one is needed
+PAGES = ('all', 'friend', 'net')
+API = {'voice': (1,), 'friends': (2, 3)}  # what each kind needs; an older Elo says that a newer one is needed
 
 
 class Wrong(Exception):
@@ -70,7 +71,7 @@ def read(i):
             p = json.load(f)
         need(isinstance(p, dict), 'not an object')
         fields = {'id', 'version', 'api', 'name', 'about', 'author', 'license', 'uses', 'settings', 'platforms'}
-        need(set(p) == fields, 'missing or unknown: ' + ', '.join(sorted(set(p) ^ fields)))
+        need(set(p) - {'pages'} == fields, 'missing or unknown: ' + ', '.join(sorted(set(p) - {'pages'} ^ fields)))
         need(p['id'] == i and re.fullmatch(r'[a-z][a-z0-9-]{1,31}', i) and not i.startswith('elo-vpn'), '"id" is the name of the folder: small letters, digits and -')
         need(re.fullmatch(r'\d{1,4}\.\d{1,4}\.\d{1,4}', str(p['version'])), '"version" is like 1.0.0')
         said(p['name'], 32, 'name'), said(p['about'], 200, 'about')
@@ -79,7 +80,11 @@ def read(i):
         need(isinstance(p['uses'], list) and len(set(p['uses'])) == len(p['uses']) and set(p['uses']) <= set(USES), f'"uses" has only {", ".join(USES)}')
         main = [u for u in p['uses'] if u in API]
         need(len(main) == 1, '"uses" has "voice" or "friends", and not both')
-        need(p['api'] == API[main[0]], f'"api" is {API[main[0]]} for {main[0]}')
+        need(p['api'] in API[main[0]], f'"api" is {" or ".join(map(str, API[main[0]]))} for {main[0]}')
+        need(p['api'] >= 3 or not ('pages' in p or 'ports' in p['uses']), '"pages" and "ports" need "api" 3')
+        need(isinstance(p.get('pages', {}), dict) and set(p.get('pages', {})) <= set(PAGES), f'"pages" has only {", ".join(PAGES)}')
+        for k, x in p.get('pages', {}).items():
+            said(x, 40, f'pages, {k}')
         need(isinstance(p['settings'], list) and len(p['settings']) <= 12, 'at most 12 settings')
         for s in p['settings']:
             setting(s)

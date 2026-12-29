@@ -50,9 +50,12 @@ r = say('joined 1 0a0b0c0d\tAna\tSexta\t3'); ok('somebody joined the call', r[-1
 for x in ('online', 'online 1', 'online 1 1 zz', 'online 1 1 a1b2c3d4\tBob', 'joined 1 0a0b0c0d\tAna', 'joined'): r = say(x)
 ok('half a line says nothing', len(r) == n + 1)
 r = say('screen a1b2c3d4\tBob\tscreen sound'); ok('a screen to watch', 'screen' in r[-1][4] or 'tela' in r[-1][4], r[-1][4])
+r = say('notice Access\tBob: asks for TCP 22'); ok('a plugin has something to say', r[-1][3:5] == ('Access', 'Bob: asks for TCP 22'), r[-1][3:5]); n = len(r); r = say('notice Access'); ok('and nothing without a text', len(r) == n)
 r = say('msg a1b2c3d4\tBob\tclica'); log.seek(0); ok('a click asks for that chat', 'show a1b2c3d4' in log.read()); note.terminate(); k.close()
 mem = {l.split(':')[0]: int(l.split()[1]) for l in open(f'/proc/{tray.pid}/smaps_rollup') if 'kB' in l}; print('INFO tray memory', mem['Rss'], 'kB')
 svc.terminate(); svc.wait(); time.sleep(.3); ok('service gone', prop('IconName') == 'elo-vpn-off-symbolic'); 
 svc = sp.Popen([sys.executable, f'{here}/fake_service.py', f'{D}/t.sock', 'full'], stdout=log); time.sleep(5.5); ok('service back', prop('IconName') == 'elo-vpn-online-symbolic')
 click(7); log.seek(0); ok('quit reaches the service', 'quit' in log.read()); svc.terminate(); time.sleep(1.5); ok('tray closed', tray.poll() == 0)
+for want in (0, 1): # the window program begins with the icon only for a plugin that opens ports
+    os.makedirs(f'{D}/cfg/elo', exist_ok=True); want and open(f'{D}/cfg/elo/plugins.start', 'w').close(); tray = sp.Popen([f'{here}/../build/elo', '--tray'], env=env); time.sleep(1); ok('hidden window for the plugins' if want else 'no window at the start', played().count('--quiet') == want); tray.terminate(); tray.wait()
 sys.exit(bad)
