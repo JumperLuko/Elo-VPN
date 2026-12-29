@@ -422,7 +422,7 @@ public:
         }
         if (want && !view && QFileInfo(path).isFile()) {
             view = new MediaView(i->media), view->setParent(holder), view->hide();
-            view->news = [this] { show_it(), fit(most_); };
+            view->news = [this] { FileBubble *b = this; b->show_it(), b->fit(b->most_); }; // one that cannot be shown goes away there, and this with it
             if (!i->media->known) view->look();
         }
         if (!want && view) delete view.data();
