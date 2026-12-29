@@ -1019,6 +1019,57 @@ def part_plugins():
     elo('c', 'on'); result('plugins: and comes back', B.until(lambda w: f'plug {x} {ic} 1 {first(ib, ic)}' in w.said, 30), str(heard(B)))
     elo('c', 'quit'); time.sleep(.6); start('c', keep=True); meet('bc', 20); B.said.clear(); result('plugins: after a restart it has none', not any(' 1 ' in l for l in heard(B.hear(2)))); C = Win('c'); C.ask(f'plugins {x}'); result('plugins: until its window says so', B.until(lambda w: f'plug {x} {ic} 1 {first(ib, ic)}' in w.said, 10), str(heard(B)))
     B.said.clear(); elo('c', 'leave', net('c')['id']); result('plugins: one that leaves the network has none', B.until(lambda w: f'plug {x} {ic} 0 {first(ib, ic)}' in w.said, 10), str(heard(B)))
+ECHO = """import socket, sys, threading
+p = int(sys.argv[1]); u = socket.socket(socket.AF_INET6, socket.SOCK_DGRAM); u.bind(('::', p)); t = socket.socket(socket.AF_INET6); t.setsockopt(1, 2, 1); t.bind(('::', p)); t.listen(9)
+def udp():
+    while 1: d, a = u.recvfrom(99); u.sendto(d, a)
+def one(c):
+    while d := c.recv(99): c.sendall(d)
+threading.Thread(target=udp, daemon=True).start()
+while 1: threading.Thread(target=one, args=(t.accept()[0],), daemon=True).start()
+"""
+TALK = """import socket, sys, time
+kind, ip, port = sys.argv[1], sys.argv[2], int(sys.argv[3]); s = socket.create_connection((ip, port)) if kind == 'tcp' else socket.socket(socket.AF_INET6 if ':' in ip else socket.AF_INET, socket.SOCK_DGRAM); s.connect((ip, port)) if kind == 'udp' else 0; s.settimeout(.15)
+while 1:
+    try: s.send(b'x'); s.recv(99); print('.', end='', flush=True)
+    except OSError: pass
+    time.sleep(.05)
+"""
+def part_lend():
+    # ports for some friends while a window asks: Bob and Cid try two ports of Ana
+    three()
+    if exe('a') != ELOD: return result('lend: only with nftables', Win('a').ask('lend tcp/80 00000000') == 'err system')
+    join('b'); meet('ab', 15); join('c'); meet('abc', 20); A = Win('a'); a, a6 = st('a')['ip'], st('a')['ip6']; ib, ic = pr('a', 'Bob')['id'], pr('a', 'Cid')['id']
+    open(f'{T}/echo2.py', 'w').write(ECHO); open(f'{T}/talk.py', 'w').write(TALK); talks = []
+    for p in (8000, 8001): bg('pa', f'python3 {T}/echo2.py {p}', f'echo{p}.log')
+    time.sleep(.6)
+    def to(who, port, kind='tcp', ip=None):
+        return ns('p' + who, f"""python3 -c "import socket
+try:
+    s=socket.socket(socket.AF_INET6 if ':' in '{ip or a}' else socket.AF_INET, socket.SOCK_{'STREAM' if kind == 'tcp' else 'DGRAM'}); s.settimeout(1); s.connect(('{ip or a}',{port})); s.send(b'x'); s.recv(9); print(1)
+except Exception as e: print(0)\"""").strip() == '1'
+    def talk(who, kind='tcp', ip=None): f = f't{len(talks)}.log'; talks.append(f); bg('p' + who, f'python3 {T}/talk.py {kind} {ip or a} 8000', f); time.sleep(.8); return f
+    def alive(f, t=1): n = os.path.getsize(f'{T}/{f}'); time.sleep(t); return os.path.getsize(f'{T}/{f}') > n + 2
+    rules = lambda: ns('pa', 'nft list table inet elo'); before = rules()
+    result('lend: shut at first, and nothing of it in the firewall', not to('b', 8000) and not to('c', 8000) and 'lent' not in before)
+    result('lend: taking back nothing changes nothing', A.ask('lend') == 'ok' and rules() == before)
+    result('lend: a port for one friend', A.ask(f'lend tcp/8000 {ib}') == 'ok' and to('b', 8000) and to('b', 8000, ip=a6) and not to('c', 8000) and not to('c', 8000, ip=a6))
+    result('lend: only that port and that protocol', not to('b', 8001) and not to('b', 8000, 'udp'))
+    result('lend: ranges that meet, and both protocols', A.ask(f'lend both/7990-8000,8000,8001 {ib} tcp/8001 {ic} {ib} udp/7000-7999,8000-9000 {ib}') == 'ok' and to('b', 8000) and to('b', 8001, 'udp') and to('b', 8000, 'udp', a6) and to('c', 8001) and not to('c', 8000), str(st('a')['error']))
+    t, u, s6 = talk('b'), talk('b', 'udp'), talk('b', ip=a6); result('lend: Bob is using it', alive(t) and alive(u) and alive(s6))
+    result('lend: another port more does not disturb it', A.ask(f'lend both/8000,8001,9000 {ib}') == 'ok' and alive(t) and alive(u) and alive(s6) and not to('c', 8001))
+    result('lend: taken back, what was open ends too', A.ask(f'lend udp/8000 {ib}') == 'ok' and not alive(t) and alive(u) and not alive(s6))
+    result('lend: everything', A.ask('lend') == 'ok' and not alive(u) and not to('b', 8000))
+    elo('a', 'allow', 'tcp/8000'); t = talk('c'); result('lend: a port for everybody is not touched', A.ask(f'lend tcp/8000 {ib}') == 'ok' and to('b', 8000) and A.ask('lend') == 'ok' and alive(t) and to('b', 8000)); elo('a', 'deny', 'tcp/8000')
+    mine = bg('pb', f'python3 {T}/echo2.py 8000', 'echob.log'); elo('b', 'allow', 'tcp/8000'); time.sleep(.5); bg('pa', f'python3 {T}/talk.py tcp {st("b")["ip"]} 8000', 'mine.log'); time.sleep(.8)
+    A.ask(f'lend tcp/8000 {ib}'); A.ask('lend'); result('lend: what this PC began goes on', alive('mine.log'))
+    bad = [A.ask(l) for l in (f'lend {ib}', f'lend tcp/0 {ib}', f'lend tcp/80;drop {ib}', 'lend tcp/80 zz', f'lend tcp/80 {ib}ff', 'lend tcp/80,')]
+    result('lend: bad orders', all(x.startswith('err') for x in bad) and not to('b', 8000), str(bad)); result('lend: somebody unknown is skipped', A.ask(f'lend tcp/8000 00000000 {ib}') == 'ok' and to('b', 8000) and A.ask('lend tcp/8000 00000000') == 'ok' and not to('b', 8000))
+    many = 'lend ' + ' '.join(f'tcp/{p} {ib}' for p in range(1000, 2400, 2)); result('lend: a line longer than the others', len(many) > 9000 and A.ask(many + f' tcp/8000 {ib}') == 'ok' and to('b', 8000)); A.ask('lend')
+    A.ask(f'lend tcp/8000 {ib}'); N = Win('a'); result('lend: another window with nothing changes nothing', N.ask('lend') == 'ok' and to('b', 8000)); N.k.close(); time.sleep(.3)
+    result('lend: nor its end', to('b', 8000)); elo('a', 'off'); elo('a', 'on'); meet('abc', 30); result('lend: it stays after turning Elo off and on', to('b', 8000) and not to('c', 8000))
+    elo('a', 'open', '1'); result('lend: without the protection all is open', to('c', 8000)); elo('a', 'open', '0'); result('lend: and with it only this again', to('b', 8000) and not to('c', 8000))
+    t = talk('b'); A.k.close(); time.sleep(.5); result('lend: the window ends, and all of it with it', not to('b', 8000) and not alive(t))
 def part_plugin_windows():
     # three windows, each in its own PC, with one plugin that all of them have
     if not os.path.exists(os.path.dirname(ELOD) + '/plugin_talk'): return result('plugin windows: only from a checkout of the repository', True)

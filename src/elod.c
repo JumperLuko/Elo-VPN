@@ -493,6 +493,10 @@ static void load_state(void)
 
 /* ------------------------------------------------------------ firewall */
 #define ADD(...) n += (size_t)snprintf(b + n, n < cap ? cap - n : 0, __VA_ARGS__)
+static struct peer *by_id(const uint8_t id[4]);
+static int parse_rules(const char *s, struct rule r[MAX_RULES]);
+static int firewall(void);
+#include "lend.h"
 #ifdef USER_NET
 /* The same protection as below: filter.c looks at every packet of a friend. */
 static int firewall(void)
@@ -553,7 +557,7 @@ static int door_open(const struct door *d) /* the kernel closes it again by itse
  * tunnel. */
 static int firewall(void)
 {
-    size_t cap = 8192 + MAX_PEERS * 300, n = 0;
+    size_t cap = 8192 + MAX_PEERS * 300 + (size_t)nlent * 120, n = 0;
     char *b = malloc(cap);
     if (!b) return -1;
     ADD("table inet elo\ndelete table inet elo\ntable inet elo {\n"
@@ -566,9 +570,12 @@ static int firewall(void)
         /* every address is fixed by key: nobody announces routers or neighbours here */
         "  iifname \"" IF_NET "\" icmpv6 type { nd-router-solicit, nd-router-advert, nd-neighbor-solicit, nd-neighbor-advert, nd-redirect } drop\n"
         "  iifname \"" IF_NET "\" jump friends\n }\n", open_doors(), VX_PORT, VX_PORT, CTL_PORT);
+    if (lent_seen && !fw_open) n = lent_sets(b, cap, n); /* lend.h */
     ADD(" chain friends {\n");
     if (fw_open) ADD("  accept\n");
     else {
+        if (lent_seen) ADD("  ct mark %d ct state established ct direction original ip saddr . meta l4proto . th dport != @lent4 drop\n"
+                           "  ct mark %d ct state established ct direction original ip6 saddr . meta l4proto . th dport != @lent6 drop\n", LENT_MARK, LENT_MARK);
         ADD("  ct state established,related accept\n"
             "  icmp type echo-request accept\n"
             "  icmpv6 type echo-request accept\n"
@@ -581,6 +588,8 @@ static int firewall(void)
                 if (rules[i].hi > rules[i].lo) ADD("-%d", rules[i].hi);
                 ADD(" accept\n");
             }
+        if (lent_seen) ADD("  ip saddr . meta l4proto . th dport @lent4 ct mark set %d accept\n"
+                           "  ip6 saddr . meta l4proto . th dport @lent6 ct mark set %d accept\n", LENT_MARK, LENT_MARK);
         ADD("  drop\n");
     }
     ADD(" }\n chain forward { type filter hook forward priority filter - 10; policy accept;\n"
@@ -3576,6 +3585,7 @@ static void client_close(struct client *c)
     if (voice.owner == c) voice_end("ended", 'H');
     group_client_gone(c);
     plug_client_gone(c);
+    lend_client_gone(c);
     chat_client_gone(at);
 }
 static void client_send(struct client *c, const char *s)
@@ -3941,6 +3951,8 @@ static void command(struct client *c, char *l)
         snprintf(show_id, sizeof show_id, "%.8s", arg), show_at = now, show_chat();
     } else if (*l == 'g') {
         err = group_command(c, l, arg);
+    } else if (!strcmp(l, "lend")) {
+        err = lend(c, arg);
     } else if (!strcmp(l, "plugins")) {
         err = plug_list(c, arg);
     } else if (!strcmp(l, "plugin")) {
@@ -3962,10 +3974,10 @@ static void command(struct client *c, char *l)
     if (err) snprintf(out, sizeof out, "err %s\n", err);
     client_send(c, err ? out : "ok\n");
 }
-/* Only local photos and signed membership lists need long lines. */
+/* Only local photos, signed membership lists and ports lent to many friends need long lines. */
 static int line_too_long(const char *line, size_t len)
 {
-    if (len < 4095 || !strncmp(line, "photo set ", 10)) return 0;
+    if (len < 4095 || !strncmp(line, "photo set ", 10) || !strncmp(line, "lend ", 5)) return 0;
     return len > CODE_MAX + 256 || (strncmp(line, "paste ", 6) && strncmp(line, "finish ", 7));
 }
 #define CLIENT_BUF (2 * PHOTO_BYTES + 16)
