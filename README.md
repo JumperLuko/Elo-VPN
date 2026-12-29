@@ -53,7 +53,7 @@ Checked in December 2026 against the pages of [Hamachi](https://vpn.net/), [Radm
 
 ### Windows 10 and 11
 
-**[Download Elo for Windows (.zip)](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.23.0/elo-vpn-0.23.0-windows.zip)** or [get the installer directly (.exe)](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.23.0/elo-vpn-0.23.0-windows-setup.exe). Both downloads contain the same installer. You can also get them from [GitLab](https://gitlab.com/kxinha/Elo-VPN/-/tree/updates/v0.23.0).
+**[Download Elo for Windows (.zip)](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.24.0/elo-vpn-0.24.0-windows.zip)** or [get the installer directly (.exe)](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.24.0/elo-vpn-0.24.0-windows-setup.exe). Both downloads contain the same installer. You can also get them from [GitLab](https://gitlab.com/kxinha/Elo-VPN/-/tree/updates/v0.24.0).
 
 | System | Version installed |
 |---|---|
@@ -61,13 +61,13 @@ Checked in December 2026 against the pages of [Hamachi](https://vpn.net/), [Radm
 | Windows 10, version 1809 or later, 64-bit | x64 |
 | Windows 11, 64-bit | x64 |
 
-1. If you downloaded the ZIP, extract it first. Open `elo-vpn-0.23.0-windows-setup.exe`.
+1. If you downloaded the ZIP, extract it first. Open `elo-vpn-0.24.0-windows-setup.exe`.
 2. Confirm the administrator prompt to install the service and virtual network adapter. The installer chooses the right version automatically.
 3. Open Elo from the Start menu or the icon next to the clock. You can use it as a regular user. Leave Windows Firewall on.
 
 The installer has no Authenticode signature, so Windows SmartScreen may warn you about an unknown publisher. Check the file against the project's [signed release checksums](#updates) before continuing.
 
-To install silently, run `elo-vpn-0.23.0-windows-setup.exe /S` as administrator. To remove Elo, open **Settings → Apps → Elo → Uninstall**. The uninstaller lets you choose whether to delete your networks, friends and keys.
+To install silently, run `elo-vpn-0.24.0-windows-setup.exe /S` as administrator. To remove Elo, open **Settings → Apps → Elo → Uninstall**. The uninstaller lets you choose whether to delete your networks, friends and keys.
 
 <p align="center"><img src="docs/images/windows.png" width="640" alt="Elo on Windows 11 with a Linux friend, a chat and the offer to watch a screen"></p>
 
@@ -79,11 +79,11 @@ We tested Windows 10 22H2 (32-bit and 64-bit) and Windows 11 x64 against Linux. 
 |---|---|
 | Install or update | `curl -fsSL https://raw.githubusercontent.com/Kxinha/Elo-VPN/main/install.sh \| sh` |
 | Download from GitLab | `curl -fsSL https://gitlab.com/kxinha/Elo-VPN/-/raw/main/install.sh \| ELO_MIRROR=gitlab sh` |
-| A certain version | `curl -fsSL https://raw.githubusercontent.com/Kxinha/Elo-VPN/main/install.sh \| ELO_VERSION=0.23.0 sh` |
+| A certain version | `curl -fsSL https://raw.githubusercontent.com/Kxinha/Elo-VPN/main/install.sh \| ELO_VERSION=0.24.0 sh` |
 | Remove, keep networks and keys | `curl -fsSL https://raw.githubusercontent.com/Kxinha/Elo-VPN/main/install.sh \| sh -s -- uninstall` |
 | Remove everything | `curl -fsSL https://raw.githubusercontent.com/Kxinha/Elo-VPN/main/install.sh \| sh -s -- uninstall --purge` |
 
-The installer picks the package of your system, checks its SHA256, checks the signature of the release when OpenSSL 3 is present, and hands the package to your package manager. The packages are also in the updates folders on [GitHub](https://github.com/Kxinha/Elo-VPN/tree/updates/v0.23.0) and [GitLab](https://gitlab.com/kxinha/Elo-VPN/-/tree/updates/v0.23.0).
+The installer picks the package of your system, checks its SHA256, checks the signature of the release when OpenSSL 3 is present, and hands the package to your package manager. The packages are also in the updates folders on [GitHub](https://github.com/Kxinha/Elo-VPN/tree/updates/v0.24.0) and [GitLab](https://gitlab.com/kxinha/Elo-VPN/-/tree/updates/v0.24.0).
 
 | Package | Tested on |
 |---|---|
@@ -178,7 +178,6 @@ Click the balloon next to a friend. The chat works only while both of you are on
 - **Messages** go through the encrypted tunnel, straight to the PC of your friend. They live in memory while Elo is open and are never written to the disk.
 - **Files** of any kind and size: use the clip, drop them on the chat, or copy them and press `Ctrl+V`. Your friend sees the name and the size, and **the transfer starts only after the friend accepts**. Both sides can cancel at any moment.
 - **Screenshots and copied pictures**: press `Ctrl+V` in the chat. They wait above the text, with an X to take one out, and go when you press `Enter`, with a message or without one. Copied files wait there too. Elo keeps a pasted picture in a folder of its own while the chat shows it, and deletes it later.
-- **Voice messages**: with nothing written, the microphone takes the place of the arrow. Click it, speak, and press `Enter` or the arrow. `Esc` throws it away, and the pause button lets you hear it before it goes. Up to 5 minutes, about 150 kB for each one. Your friend presses play, and only then it is downloaded, into a folder of Elo that it empties later. You see when it was heard, and can take it back before that. The one that plays can go 1.5 or 2 times as fast, with the same voice. When it ends, the next one plays too if it comes right after and was not heard. A friend with an older Elo gets an ordinary sound file. The microphone and the noise reduction are those of the [voice calls](#voice-calls).
 - **Pictures, GIFs, videos and sound** show up in the chat once they were accepted. Click a picture to see it on the whole screen. A video has a player with sound, a time line, volume and full screen, and waits for your click. Only the GIFs move by themselves, while you look at them.
 - **Where they go**: Elo asks for each file. In the settings you can choose a folder and turn off the question. A file that is already there is never replaced without asking.
 - **Speed**: Elo sets no limit. It depends on the upload of who sends and the download of who receives.
@@ -203,9 +202,9 @@ Open a friend's chat and click the phone beside their name. Both computers need 
 - Use the microphone and speaker buttons to mute either side. Under audio settings, choose input and output devices, adjust the volume or enable **Hold to talk**. Hold the button in the chat while speaking.
 - Closing the chat and main window keeps the call running. Click the tray icon, then **Return to call** to bring back the controls. Click **Hang up** or quit Elo to end it. Disconnecting the VPN or losing the connection for 15 seconds also ends the call.
 - **Reduce the noise around me**, also in the audio settings, takes the sound of a fan, of the street or of an air conditioner out of your microphone. It is off by default, and uses about 1% of one processor core during the call. Your friends do not need a new version.
-- Use headphones to prevent echo. Elo does no echo cancellation and does not record calls. One call at a time. For more people, see [Groups](#groups).
+- Use headphones to prevent echo. Elo does no echo cancellation or recording. One call at a time. For more people, see [Groups](#groups).
 
-Voice uses mono Opus at a target of 24 kbit/s in 20 ms frames. It uses the same direct WireGuard tunnel as chat, with no extra listening port. Audio devices run only during a call, and while you record or hear something in the chat. Windows uses WASAPI. On Linux use PipeWire with the PulseAudio service or PulseAudio itself.
+Voice uses mono Opus at a target of 24 kbit/s in 20 ms frames. It uses the same direct WireGuard tunnel as chat, with no extra listening port. Audio devices run only during a call, and while something plays in the chat. Windows uses WASAPI. On Linux use PipeWire with the PulseAudio service or PulseAudio itself.
 
 ## Screen sharing
 
@@ -242,7 +241,7 @@ Every network is also a group. The balloon beside its name opens a chat for all,
 <p align="center"><img src="docs/images/group.png" width="820" alt="A group with the screens of two friends, one large and one small, the call below them, the chat beside them and the arrow between"></p>
 
 - **Chat**: whoever is online gets the message straight from your PC. If somebody did not get it, the message says so. As in the other chats, no message is written to the disk.
-- **Files**: use the clip, drop them on the window, or paste them, screenshots too. Everybody who is online is asked, and **only who accepts downloads a copy**. You see how many already have it, and can take the offer back. It stays while your Elo is open, up to 30 minutes after you close its windows. Pictures and videos show up as in the other chats, and voice messages say how many heard them.
+- **Files**: use the clip, drop them on the window, or paste them, screenshots too. Everybody who is online is asked, and **only who accepts downloads a copy**. You see how many already have it, and can take the offer back. It stays while your Elo is open, up to 30 minutes after you close its windows. Pictures and videos show up as in the other chats.
 - **Call**: it rings for who is online, and each one joins or declines. Who declined, or came online later, can still join. Up to 8 people. A green ring shows who speaks. Nobody owns the call: it goes on when the one who started it leaves.
 - **Screens**: several people can show theirs at the same time, in a call or not. Each one goes only to those who click **Watch** on it, up to 8. They open in the window of the group, next to the chat. Click one to make it large and click it again to see all of them. Each has its own volume.
 - **One screen at a time**: the arrow at the edge of the chat leaves only the large one in the window, without the chat and the others. Click it again and everything comes back. The button **Only this screen**, on the picture, puts away just the other screens. One that is out of sight is silent, and uses no Internet when the friend who shows it also has Elo 0.16.0.
@@ -498,7 +497,7 @@ Every update has a list of its files signed with a key that is only on the maint
 
 Elo checks GitHub and GitLab in parallel when you open the window. Either site can provide the update. Versions through 0.8.0 look for updates on the releases pages. Starting with 0.9.0, Elo checks the `updates` branch on both sites. To check manually, turn off automatic checks and use **Check now**.
 
-For manual verification, download [SHA256SUMS](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.23.0/SHA256SUMS) and [SHA256SUMS.sig](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.23.0/SHA256SUMS.sig) beside the package and run these commands on Linux.
+For manual verification, download [SHA256SUMS](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.24.0/SHA256SUMS) and [SHA256SUMS.sig](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.24.0/SHA256SUMS.sig) beside the package and run these commands on Linux.
 
 ```sh
 printf -- '-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEACCNkvNoRlGDDMkC3THKO9n6DkgBsJ7RmFPY1xqDcV5M=\n-----END PUBLIC KEY-----\n' > elo.pem
@@ -592,7 +591,6 @@ From a clean commit run `packaging/build.sh` and `packaging/sign.sh` with the ma
 | `tests/media.sh` | The pictures, videos and songs of every kind, the player and its sound, and hundreds of damaged files. It needs `ffmpeg` and `bwrap` |
 | `tests/plugins.sh` | Consent, mirrors, signed downloads, local imports, isolation and voice calls. `make check` also connects the plugins of three PCs. Requires a repository checkout, `openssl` and `python3` |
 | `tests/t_capture.cpp` | What the screen capture of the system brings, picture and sound |
-| `build/t_spoken`, part `spoken` of the lab | Voice messages between three PCs, with files that only have their name |
 | `tests/fuzz.c`, `tests/fuzz_chat.c`, `tests/fuzz_group.c`, `tests/fuzz_join.c`, `tests/fuzz_plug.c` | Damaged and hostile codes and messages |
 | `tests/t_online.c` | When a friend who comes online is announced, and when not |
 | `tests/t_wg.c` | The WireGuard of the Windows version and its filter of packets |
@@ -616,7 +614,7 @@ for arch in i686 x86_64; do
     "$arch-w64-mingw32-gcc" -O2 -s -static -o "build/win/$arch/wintool.exe" tests/wintool.c -lws2_32
 done
 export WINVMS=/path/to/Windows
-export WINSETUP="$PWD/dist/elo-vpn-0.23.0-windows-setup.exe"
+export WINSETUP="$PWD/dist/elo-vpn-0.24.0-windows-setup.exe"
 tests/winlab.sh win11 build easy ipv6 chat photo voice games protect inside6 back
 ```
 

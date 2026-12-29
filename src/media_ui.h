@@ -506,7 +506,6 @@ public:
     bool playing = false, muted = false, alone = false, begun = false, twice = false, drag = false;
     static QSettings &file() { static QSettings f("elo", "elo"); return f; }
     static MediaView *&current() { static MediaView *v = nullptr; return v; } // the one with sound
-    static std::function<void()> &hush() { static std::function<void()> f; return f; } // pauses a voice message
     static constexpr int Wide = 410, Tall = 320;
     explicit MediaView(std::shared_ptr<Media> media) : m(std::move(media))
     {
@@ -621,7 +620,6 @@ public:
         if (m->bad || !m->known) return;
         if (!animates()) {
             if (current() && current() != this) current()->pause();
-            if (hush()) hush()();
             current() = this;
             if (!is_sound() && !awake) awake = std::make_unique<Awake>(T("Playing a video", "Tocando um vídeo"));
         }

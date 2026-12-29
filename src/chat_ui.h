@@ -231,8 +231,6 @@ struct Item {
     int reach = 0, got = 0;  // a file of mine in a group: who was told of it, and who has it
     std::vector<std::shared_ptr<Job>> sends; // the copies on their way
     std::shared_ptr<Media> media;
-    QByteArray wave;         // of a voice message: how loud each part is
-    bool heard = false;      // and whether it was played here
     QString who;             // in a group: who wrote it, when it was not me
     bool mine = false, note = false; // note: something that happened, not a message
     qint64 at = 0, size = 0;
@@ -473,8 +471,6 @@ public:
 };
 
 // The usual ones, in the font of the system.
-#include "spoken_ui.h"
-
 class Faces : public QFrame {
 public:
     std::function<void(QString)> pick;
@@ -693,16 +689,14 @@ public:
     void show(const QString &peer);
     void look_again(); // which chat is in front of the person
     void offer(const QString &peer, const QStringList &files, std::function<void(QString)> bad);
-    // Pictures that were pasted, and voice messages, are files in a folder of Elo
-    // and stay there while a chat shows them.
+    // Pictures that were pasted become files in a folder of Elo, and stay there
+    // while a chat shows them.
     static QString pasted() { return QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + "/pasted"; }
-    static QString own_folder() { return QDir().mkpath(pasted()), QFile::setPermissions(pasted(), QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner), pasted(); }
     void send_pasted(const QString &peer, Basket::Thing t, std::function<void(QString)> bad);
     void sweep();
     QSet<QString> writing;          // the ones on their way to the disk
     void accept(const QString &peer, const ItemP &i, QWidget *over, std::function<void(QString)> bad);
     void start(const QString &peer, const ItemP &i, const QString &path, bool replace, std::function<void(QString)> bad);
-    void hear(const QString &peer, const ItemP &i, std::function<void(QString)> bad) { start(peer, i, own_folder() + "/" + QFileInfo(i->file).fileName(), false, bad); } // a voice message
     void drop(const QString &peer, const ItemP &i) { i->net.isEmpty() || !i->mine ? s->send(order("drop", peer, i)) : s->send("gunoffer " + i->net + " " + i->key.mid(8)); }
     // "take" and the others of a friend; of a group they say whose file it is
     static QString order(const QString &what, const QString &peer, const ItemP &i) { return i->net.isEmpty() ? what + " " + peer + " " + i->key : (what == "take" ? QString("gfetch") : "g" + what) + " " + i->net + " " + i->from() + " " + i->key.mid(8); }
@@ -776,6 +770,7 @@ public:
     QLabel *live_text = label("", look::text, .96, true);
     QTimer live_clock;
     QLabel *title = label("", look::text, 1.12, true), *sub = label("", look::soft, .92), *none = label("", look::faint, .95);
+    Glyph *face = new Glyph(Glyph::Face, "Emoji"), *clip = new Glyph(Glyph::Clip, T("Send a file", "Mandar um arquivo")), *go = new Glyph(Glyph::Send, T("Send", "Enviar"));
     Faces *faces = nullptr;
     ChatWindow(Service *sv, Chats *cs, const QString &who) : Room(sv, cs, who)
     {
@@ -807,13 +802,13 @@ public:
         none->setAlignment(Qt::AlignCenter), lines->addWidget(none), lines->addStretch(), column->addWidget(area, 1);
         auto *b = new QHBoxLayout;
         b->setContentsMargins(10, 0, 10, 0), b->setSpacing(4);
-        b->addWidget(face, 0, Qt::AlignBottom), b->addWidget(clip, 0, Qt::AlignBottom), b->addWidget(pen, 1), b->addWidget(go, 0, Qt::AlignBottom), speaks(b), column->addWidget(waits), column->addLayout(b);
+        b->addWidget(face, 0, Qt::AlignBottom), b->addWidget(clip, 0, Qt::AlignBottom), b->addWidget(pen, 1), b->addWidget(go, 0, Qt::AlignBottom), column->addWidget(waits), column->addLayout(b);
         for (Glyph *g : {face, clip, go}) g->setFixedSize(34, 38), g->setFocusPolicy(Qt::TabFocus); // a click leaves the cursor in the text
         toast = new Toast(this);
         pen->enter = [this] { send(); };
         connect(go, &QAbstractButton::clicked, this, [this] { send(); });
-        connect(pen, &QPlainTextEdit::textChanged, this, [this] { tools(); });
-        basket->news = [this] { waits->setVisible(!basket->all.empty()), tools(); };
+        connect(pen, &QPlainTextEdit::textChanged, this, [this] { go->setEnabled(ready()); });
+        basket->news = [this] { waits->setVisible(!basket->all.empty()), go->setEnabled(ready()); };
         connect(face, &QAbstractButton::clicked, this, [this] {
             if (!faces) faces = new Faces(this), faces->pick = [this](const QString &e) { pen->insertPlainText(e); };
             faces->move(side->mapToGlobal(QPoint(10, pen->y() - faces->height() - 6))), faces->show();
@@ -913,7 +908,7 @@ public:
             pen->setEnabled(can);
             if (can && isActiveWindow()) pen->setFocus();
         }
-        face->setEnabled(can), clip->setEnabled(can), tools();
+        face->setEnabled(can), clip->setEnabled(can), go->setEnabled(ready());
         sync();
     }
     void fill_live()
@@ -1104,7 +1099,8 @@ inline void Chats::offer(const QString &peer, const QStringList &files, std::fun
 inline void Chats::send_pasted(const QString &peer, Basket::Thing t, std::function<void(QString)> bad)
 {
     if (!t.path.isEmpty()) return offer(peer, QStringList(t.path), bad);
-    QString to = own_folder() + "/" + t.name, name = to;
+    QDir().mkpath(pasted()), QFile::setPermissions(pasted(), QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+    QString to = pasted() + "/" + t.name, name = to;
     for (int n = 2; QFileInfo::exists(to) || writing.contains(to); n++) to = other_name(name, n);
     writing << to; // a large one takes a moment
     std::thread([this, peer, to, bad, t = std::move(t)] {
@@ -1114,7 +1110,7 @@ inline void Chats::send_pasted(const QString &peer, Basket::Thing t, std::functi
         QMetaObject::invokeMethod(qApp, [this, peer, to, bad, ok] {
             writing.remove(to);
             if (ok) offer(peer, QStringList(to), bad);
-            else bad(T("Could not write the file. Is the disk full?", "Não deu para gravar o arquivo. O disco está cheio?"));
+            else bad(T("Could not write the picture. Is the disk full?", "Não deu para gravar a imagem. O disco está cheio?"));
             leave();
         }, Qt::QueuedConnection);
     }).detach();

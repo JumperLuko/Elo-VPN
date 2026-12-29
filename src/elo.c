@@ -12,7 +12,7 @@
 #include "rt.h"
 #include "dbus.h"
 
-#define ELO_VERSION "0.23.0"
+#define ELO_VERSION "0.24.0"
 #define SNI_PATH "/StatusNotifierItem"
 #define MENU_PATH "/MenuBar"
 #define APP_BUS "com.kxinha.Elo"
@@ -171,12 +171,6 @@ static void notify(const char *summary, const char *text)
 /* Messages of friends: one notice for each friend, which changes instead of
  * piling up. A click on it opens that chat. */
 static struct { unsigned id, serial; char peer[9]; } notes[4];
-/* "voice-0m12s.opus": see spoken_ui.h */
-static int is_spoken(const char *s)
-{
-    for (const char *p = "voice-0m00s"; *p; p++, s++) if (*p == '0' ? *s < '0' || *s > '9' : *s != *p) return 0;
-    return *s == '.' || *s == ' ';
-}
 static void notify_chat(const char *peer, const char *name, const char *text, char kind)
 {
     static unsigned next;
@@ -187,8 +181,7 @@ static void notify_chat(const char *peer, const char *name, const char *text, ch
     for (unsigned i = 0; i < 4; i++) if (rt_streq(notes[i].peer, peer)) at = i;
     if (at == 4) at = next++ & 3, notes[at].id = 0, path_join(notes[at].peer, sizeof notes[at].peer, peer, "");
     sb_init(&s, b, sizeof b);
-    if (kind == 'f' && is_spoken(text)) text = T("Sent you a voice message", "Mandou uma mensagem de voz");
-    else if (kind == 'f') sb_add(&s, T("Wants to send you a file: ", "Quer mandar um arquivo: "));
+    if (kind == 'f') sb_add(&s, T("Wants to send you a file: ", "Quer mandar um arquivo: "));
     if (kind == 's') text = T("Wants to show you their screen. Click to watch.", "Quer mostrar a tela para você. Clique para assistir.");
     add_plain(&s, text);
     dw_init(&w, sig_buf, sizeof sig_buf);

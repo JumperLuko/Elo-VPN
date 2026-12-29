@@ -74,6 +74,7 @@ public:
     QLabel *ring_text = label("", look::text, .96, true), *live_text = label("", look::text, .96, true), *shown_text = label("", look::text, .96, true);
     QPushButton *yes = button(T("Join", "Entrar"), true, true), *no = button(T("Decline", "Recusar"), false, true), *tune = MyScreen::tune_button(), *halt = MyScreen::halt_button(), *see = button(T("Watch", "Assistir"), true, true);
     QTimer clock;
+    Glyph *face = new Glyph(Glyph::Face, "Emoji"), *clip = new Glyph(Glyph::Clip, T("Send a file", "Mandar um arquivo")), *go = new Glyph(Glyph::Send, T("Send", "Enviar"));
     Faces *faces = nullptr;
     bool opened = false;     // the person wants to see the screens
     GroupWindow(Service *sv, Chats *cs, const QString &net) : Room(sv, cs, net), there(new Faces_(sv, cs->voice, net))
@@ -115,14 +116,14 @@ public:
         none->setAlignment(Qt::AlignCenter), lines->addWidget(none), lines->addStretch(), column->addWidget(area, 1);
         auto *b = new QHBoxLayout;
         b->setContentsMargins(10, 0, 10, 0), b->setSpacing(4);
-        b->addWidget(face, 0, Qt::AlignBottom), b->addWidget(clip, 0, Qt::AlignBottom), b->addWidget(pen, 1), b->addWidget(go, 0, Qt::AlignBottom), speaks(b), column->addWidget(waits), column->addLayout(b);
+        b->addWidget(face, 0, Qt::AlignBottom), b->addWidget(clip, 0, Qt::AlignBottom), b->addWidget(pen, 1), b->addWidget(go, 0, Qt::AlignBottom), column->addWidget(waits), column->addLayout(b);
         for (Glyph *g : {face, clip, go}) g->setFixedSize(34, 38), g->setFocusPolicy(Qt::TabFocus);
         toast = new Toast(this);
         pen->enter = [this] { send(); };
         connect(clip, &QAbstractButton::clicked, this, &Room::browse);
         connect(go, &QAbstractButton::clicked, this, [this] { send(); });
-        connect(pen, &QPlainTextEdit::textChanged, this, [this] { tools(); });
-        basket->news = [this] { waits->setVisible(!basket->all.empty()), tools(); };
+        connect(pen, &QPlainTextEdit::textChanged, this, [this] { go->setEnabled(ready()); });
+        basket->news = [this] { waits->setVisible(!basket->all.empty()), go->setEnabled(ready()); };
         connect(face, &QAbstractButton::clicked, this, [this] {
             if (!faces) faces = new Faces(this), faces->pick = [this](const QString &e) { pen->insertPlainText(e); };
             faces->move(side->mapToGlobal(QPoint(10, pen->y() - faces->height() - 6))), faces->show();
@@ -242,8 +243,7 @@ public:
             if (can && isActiveWindow()) pen->setFocus();
         }
         for (Bubble *b : shown) if (auto *f = dynamic_cast<FileBubble *>(b)) if (!f->i->mine && !f->yes->isHidden() && f->i->state != "done" && f->yes->isEnabled() != f->there()) f->fill(); // who offers it came or went
-        for (Bubble *b : shown) if (auto *f = dynamic_cast<SpokenBubble *>(b)) if (f->view->path.isEmpty() && f->view->play_->isEnabled() != f->can()) f->fill();
-        face->setEnabled(can), clip->setEnabled(can), tools();
+        face->setEnabled(can), clip->setEnabled(can), go->setEnabled(ready());
         sync();
     }
     void fill_live()

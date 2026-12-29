@@ -135,12 +135,6 @@ static void tell(const char *line)
     }
     GetOverlappedResult(svc, &out, &n, TRUE);
 }
-/* "voice-0m12s.opus": see spoken_ui.h */
-static int is_spoken(const char *s)
-{
-    for (const char *p = "voice-0m00s"; *p; p++, s++) if (*p == '0' ? *s < '0' || *s > '9' : *s != *p) return 0;
-    return *s == '.' || *s == ' ';
-}
 /* "PEER, name and text with tabs between them": a click on it opens that chat */
 static void notify_chat(char *l, char kind)
 {
@@ -149,11 +143,9 @@ static void notify_chat(char *l, char kind)
     int n = 1;
     for (char *c = l; *c && n < 3; c++) if (*c == '\t') *c = 0, p[n++] = c + 1;
     if (n < 3 || strlen(l) != 8) return;
-    int voice = kind == 'f' && is_spoken(p[2]);
     lstrcpyW(w, kind == 'f' ? T(L"Wants to send you a file: ", L"Quer mandar um arquivo: ") : L"");
     int at = lstrlenW(w);
     if (kind == 's') lstrcpyW(w, T(L"Wants to show you their screen. Click to watch.", L"Quer mostrar a tela para você. Clique para assistir."));
-    else if (voice) lstrcpyW(w, T(L"Sent you a voice message", L"Mandou uma mensagem de voz"));
     else if (!MultiByteToWideChar(CP_UTF8, 0, p[2], -1, w + at, 1024 - at)) return;
     notify(p[1], w, l, 1);
     HANDLE h = play(L"message");
