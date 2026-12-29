@@ -67,7 +67,9 @@ try: socket.create_connection(('{ip}',8000),1.5); print('open')
 except Exception as e: print('shut')\"""").strip()
     result('protected: IPv6 port closed', tcp6(to) == 'shut')
     elo('b', 'allow', 'tcp/8000'); result('allowed port opens on both', tcp6(to) == 'open' == tcp_try(b['ip'], 8000))
+    elo('b', 'access', 'everybody', '0', 'Ana'); result('not for who was held back', tcp6(to) == 'shut'); elo('b', 'access', 'everybody', '1', 'Ana')
     elo('b', 'deny', 'tcp/8000'); result('denied again', tcp6(to) == 'shut')
+    elo('b', 'access', 'allow', 'tcp/8000', 'Ana'); result('a port of one friend', tcp6(to) == 'open'); elo('b', 'access', 'deny', 'tcp/8000', 'Ana')
     # a hacked friend says "I am your router": nothing changes, not even with the protection off
     elo('b', 'open', '1'); result('protection off: open', tcp6(to) == 'open')
     ns('pb', 'sysctl -qw net.ipv6.conf.elo0.accept_ra=2')
@@ -989,6 +991,76 @@ def part_muted():
     i = st('b')['peers'][0]['id']; a = pr('b', 'Ana')['id']; elo('a', 'say', next(p['id'] for p in st('a')['peers'] if p['name'] == 'Bob'), 'só para você'); result('what a friend writes only to me still comes', f'msg {a}' in heard('b'))
     elo('b', 'quit'); time.sleep(.6); start('b', keep=True); meet('ab', 15); result('also after a restart', net('b')['mute'])
     result('and on again', elo('b', 'mute', n, '0') == 'ok\n' and not net('b')['mute']); result('bad orders', elo('b', 'mute', n, ok=False) == 'err unknown\n' == elo('b', 'mute', 'ffffffff', '1', ok=False))
+ECHO = """import socket, sys, threading
+p = int(sys.argv[1]); u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); u.bind(('', p)); t = socket.socket(); t.setsockopt(1, 2, 1); t.bind(('', p)); t.listen(9)
+def udp():
+    while 1: d, a = u.recvfrom(99); u.sendto(d, a)
+def one(c):
+    while d := c.recv(99): c.sendall(d)
+threading.Thread(target=udp, daemon=True).start()
+while 1: threading.Thread(target=one, args=(t.accept()[0],), daemon=True).start()
+"""
+TALK = """import socket, sys, time
+kind, ip, port = sys.argv[1], sys.argv[2], int(sys.argv[3]); s = socket.socket(type=socket.SOCK_STREAM if kind == 'tcp' else socket.SOCK_DGRAM); s.settimeout(2); s.connect((ip, port)); s.settimeout(.15)
+while 1:
+    try: s.send(b'x'); d = s.recv(99); print('.', end='', flush=True)
+    except OSError: pass
+    time.sleep(.05)
+"""
+def part_access():
+    # Ana has two networks: Bob and Cid are in the first one, and only Cid is in the second
+    three(); join('b'); join('c'); elo('a', 'create', 'Trabalho'); one, two = (n['id'] for n in st('a')['nets']); meet('abc', 25)
+    elo('c', 'paste', elo('a', 'invite', two, st('c')['code']).strip()); until(lambda: st('a')['nets'][1]['asks'], 5); elo('a', 'admit', two, st('a')['nets'][1]['asks'][0]['id'])
+    until(lambda: len(st('c')['nets']) == 2 and net('c', 1)['state'] == 'member', 15); a = st('a')['ip']; ib, ic = pr('a', 'Bob')['id'], pr('a', 'Cid')['id']
+    open(f'{T}/echo2.py', 'w').write(ECHO); open(f'{T}/talk.py', 'w').write(TALK)
+    for p in (8000, 8001): bg('pa', f'python3 {T}/echo2.py {p}', f'echo{p}.log')
+    time.sleep(.5)
+    def to(who, port, kind='tcp'):
+        return ns('p' + who, f"""python3 -c "import socket
+s=socket.socket(type=socket.SOCK_{'STREAM' if kind == 'tcp' else 'DGRAM'}); s.settimeout(1)
+try: s.connect(('{a}',{port})); s.send(b'x'); s.recv(9); print(1)
+except Exception as e: print(0)\"""").strip() == '1'
+    see = lambda port=8000: ''.join(s for s in 'bc' if to(s, port)); acc = lambda *x, **k: elo('a', 'access', *x, **k)
+    talks = []
+    def talk(who, kind='tcp', port=8000): f = f't{len(talks)}.log'; talks.append(f); bg('p' + who, f'python3 {T}/talk.py {kind} {a} {port}', f); return f
+    def alive(f, t=1.2): n = os.path.getsize(f'{T}/{f}'); time.sleep(t); return os.path.getsize(f'{T}/{f}') > n + 2
+    result('access: nothing at first', see() == '' and 'access' not in pr('a', 'Bob') and 'reach' not in pr('a', 'Bob'))
+    acc('allow', 'tcp/8000', 'Bob'); result('access: a port only for Bob', see() == 'b' and not to('b', 8000, 'udp') and pr('a', 'Bob')['access'] == {'everybody': True, 'ports': ['tcp/8000']} and pr('a', 'Bob')['reach']['ports'] == ['tcp/8000'] and 'reach' not in pr('a', 'Cid'), str(pr('a', 'Bob').get('access')))
+    t = talk('b'); time.sleep(.6); live = alive(t); acc('deny', 'tcp/8000', ib); time.sleep(.3); result('access: closing it ends the open session', live and not alive(t) and see() == '')
+    acc('allow', '8000', two); result('access: a port for one network', see() == 'c' and to('c', 8000, 'udp') and st('a')['nets'][1]['access']['ports'] == ['both/8000'] and 'access' not in st('a')['nets'][0])
+    t, u = talk('c'), talk('c', 'udp'); time.sleep(.6); live = alive(t) and alive(u, .1 + 1); acc('deny', 'udp/8000', two); time.sleep(.3); result('access: only UDP is closed, and ends', live and alive(t) and not alive(u))
+    acc('allow', 'tcp/8001', one); result('access: the lists of both networks are added', see(8001) == 'bc' and see() == 'c' and sorted(pr('a', 'Cid')['reach']['ports']) == ['tcp/8000', 'tcp/8001'], str(pr('a', 'Cid')['reach']))
+    acc('everybody', '0', 'Cid'); result('access: Cid is held back: only his own, and he has none', see(8001) == 'b' and see() == '' and ping_to('c', 'a') == 2 and not alive(t, .8))
+    elo('a', 'allow', '8000'); result('access: what is for everybody is not for him', see() == 'b'); acc('allow', 'tcp/8001', 'Cid'); result('access: a port of his own is', to('c', 8001) and not to('c', 8000))
+    elo('a', 'open', '1'); result('access: protection off: he stays held back', see() == 'b' and see(8001) == 'bc'); acc('everybody', '1', 'Cid'); result('access: and gets everything back', see() == 'bc' and to('c', 8000, 'udp'))
+    t = talk('b'); m = talk('b', 'udp'); time.sleep(.6); live = alive(t); elo('a', 'deny', '8000'); elo('a', 'open', '0'); time.sleep(.3); result('access: protection on again ends what came without it', live and not alive(t) and not alive(m) and see() == 'c' * to('c', 8000))
+    acc('deny', 'tcp/8001', 'Cid'); acc('everybody', '0', one); elo('a', 'allow', 'tcp/8000')
+    result('access: a network without the general list', see() == 'c', see()); result('access: who is in another one keeps it', pr('a', 'Cid')['reach']['everybody'] and not pr('a', 'Bob')['reach']['everybody'])
+    acc('everybody', '0', two); acc('deny', 'tcp/8000', two); result('access: until no network has it', see() == '' and see(8001) == 'bc')
+    bg('pc', f'python3 {T}/echo2.py 8000', 'echoc.log'); elo('c', 'allow', 'tcp/8000'); time.sleep(.5); c = st('c')['ip']
+    result('access: Ana still goes to him', ns('pa', f"""python3 -c "import socket
+s=socket.create_connection(('{c}',8000),2); s.send(b'x'); print(s.recv(9))\"""", ok=False).strip() == "b'x'" and ping_to('a', 'c') == 2)
+    had = [st('a')['nets'][i]['access'] for i in (0, 1)]; acc('allow', '9000-9005', 'Bob'); elo('a', 'quit'); time.sleep(.6); start('a', keep=True); meet('abc', 25)
+    result('access: all of it survives a restart', [st('a')['nets'][i]['access'] for i in (0, 1)] == had and pr('a', 'Bob')['access'] == {'everybody': True, 'ports': ['both/9000-9005']} and see() == '' and see(8001) == 'bc', str(had))
+    elo('a', 'pause', one, '1'); time.sleep(.5); elo('a', 'pause', one, '0'); until(lambda: pr('a', 'Bob') and pr('a', 'Bob')['up'], 25); result('access: and a network turned off for a while', pr('a', 'Bob').get('access', {}).get('ports') == ['both/9000-9005'] and see(8001) == 'bc')
+    acc('everybody', '0', 'Bob'); elo('a', 'kick', one, ib); time.sleep(.5); join('b'); until(lambda: pr('a', 'Bob') and pr('a', 'Bob')['up'], 25)
+    result('access: who left and came back has no ports, and is still held back', pr('a', 'Bob')['access'] == {'everybody': False, 'ports': []} and see(8001) == 'c', str(pr('a', 'Bob').get('access')))
+    many = ','.join(str(p) for p in range(9101, 9117)); result('access: 16 ports each', acc('allow', many, two, ok=False).startswith('ok') and acc('allow', '9200', two, ok=False) == 'err full\n' and len(st('a')['nets'][1]['access']['ports']) == 16)
+    bad = [acc(*x.split(), ok=False) for x in ('allow tcp/0 Bob', 'allow tcp/80 Zed', 'allow tcp/80', 'everybody 2 Bob', 'everybody 0', 'x 1 Bob', 'deny Bob', 'allow tcp/80;x Bob')]; result('access: wrong orders', bad == ['err port\n', 'err unknown\n', 'err command\n', 'err command\n', 'err command\n', 'err command\n', 'err command\n', 'err port\n'], str(bad))
+    elo('a', 'leave', two); time.sleep(.5); elo('a', 'create', 'Outra'); result('access: a network that ended leaves nothing', 'access' not in st('a')['nets'][1])
+def part_access_window():
+    up(); r = sp.run(['ip', 'netns', 'exec', 'pa', f'{os.path.dirname(ELOD)}/t_access', f'{T}/a.sock', f'{T}/b.sock'], env={**os.environ, 'QT_QPA_PLATFORM': SCREEN, 'LANG': 'en_US.UTF-8', 'ASAN_OPTIONS': 'detect_leaks=0'}, text=True, capture_output=True)
+    print(r.stdout + r.stderr[-3000:], end=''); result('access: the windows end well', r.returncode == 0)
+def part_access_file():
+    # a file takes longer than its door is open, and a game longer than the search
+    a, b = up(); open(f'{T}/echo2.py', 'w').write(ECHO); open(f'{T}/talk.py', 'w').write(TALK); bg('pb', f'python3 {T}/echo2.py 7001', 'e.log'); time.sleep(.5); A, B = Win('a'), Win('b')
+    ia, ib = st('b')['peers'][0]['id'], st('a')['peers'][0]['id']; until(lambda: st('a')['peers'][0]['chat'] and st('b')['peers'][0]['chat'], 8); A.ask(f'offer {ib} 00000000000000a1 9 x.zip'); B.until(lambda w: '00000000000000a1' in w.chat)
+    result('access: a file is accepted, and its door opens', tcp_try(b, 7001) == 'shut' and B.ask(f'take {ia} 00000000000000a1 7001 ' + 'cd' * 16) == 'ok')
+    bg('pa', f'python3 {T}/talk.py tcp {b} 7001', 'f.log'); size = lambda f: os.path.getsize(f'{T}/{f}')
+    ns('pb', f"""python3 -c "import socket
+s=socket.socket(type=socket.SOCK_DGRAM); s.setsockopt(1,6,1); s.bind(('',27015)); s.sendto(b'?',('10.66.255.255',27016))\""""); bg('pb', f'python3 {T}/echo2.py 27015', 'g.log'); time.sleep(.5); bg('pa', f'python3 {T}/talk.py udp {b} 27015', 'h.log')
+    time.sleep(3); elo('b', 'access', 'everybody', '0', 'Ana'); time.sleep(20); n = size('h.log'); time.sleep(1); result('access: the game goes on after the search', size('h.log') > n + 2)
+    elo('b', 'allow', 'tcp/1'); time.sleep(75); n = size('f.log'); time.sleep(1); result('access: the file after its door closed, and after new rules', size('f.log') > n + 2 and tcp_try(b, 7001) == 'shut')
 def part_plugins():
     # the same plugin on two PCs finds itself: only the service, the window is a script
     three(); join('b'); meet('ab', 15); join('c'); meet('abc', 20); A, B, C = Win('a'), Win('b'), Win('c')

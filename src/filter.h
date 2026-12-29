@@ -6,6 +6,7 @@
 #include "elo.h"
 /* the caller holds a lock; all: sent to everybody; now in milliseconds */
 void filter_rules(int open, int lan, const struct rule *r, int n);
+void filter_guests(const struct guest *g, int n, const struct list lists[MAX_LISTS]);
 void filter_door(uint32_t from, uint16_t port, int64_t until); /* a TCP port for one friend, IPv4 */
 void filter_out(const uint8_t *ip, int n, int all, int64_t now);
 int filter_in(const uint8_t *ip, int n, int all, int64_t now);

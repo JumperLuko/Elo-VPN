@@ -476,6 +476,17 @@ The rules are the same for IPv4 and IPv6. Messages that announce IPv6 routers or
 
 Allow the port of a game only on the PC that hosts it. For example, `25565` for Minecraft Java.
 
+### Access for one friend or one network
+
+That list is for everybody. To give something to one friend, such as remote desktop, right click the friend and choose **Access to this PC…**. The same line on a network is for all who are in it.
+
+- **Only for** this friend: ports that nobody else gets. Write them as in the settings. The program that uses the port has to be on in your PC.
+- **Use the general list**: turn it off and only the ports above get in, or none. That holds also with **Protect this PC** off, and games on the network do not see your PC either.
+
+A friend is one PC with one address, so who is in two of your networks has what both allow. What you choose for the friend is stronger than the network: use it to hold somebody back.
+
+When you close a port, who is using it at that moment is cut off. Files, calls and screens that were accepted go on. Chat, calls, files and `ping` do not depend on any of this. Nobody is told, and who has ports of their own shows up in **Settings → Network**.
+
 A picture or a video can be made to attack the program that opens it. So the window never opens one. `elo-media` does, with the file already open and nothing else: before it reads the first byte it gives up everything but memory and time. On Linux a seccomp filter refuses every other call to the system, so it cannot open a file, use the network or start a program. On Windows it runs in an AppContainer without any permission, at low integrity, and cannot start other programs. When it falls or does not answer, the window goes on and the file stays a file.
 
 Each [plugin](#plugins) runs in a separate process. Elo verifies the signed catalog and checks every download against it. Developer mode also accepts unsigned local files. Their checksums detect corruption but do not establish trust. The Linux client requires Landlock ABI 3 or later and seccomp to restrict file access and network use. A plugin that talks to friends has no connection of its own. The window carries its data through the tunnel, over a port that only that friend can call and a one-time token. The tab is hidden on other systems.
@@ -538,6 +549,8 @@ On Windows, `Get-FileHash` in PowerShell shows the SHA256 of the installer, to c
 | `elod allow 25565` | Allow a port, TCP and UDP |
 | `elod allow tcp/80,8000-8010` | Several ports, only TCP |
 | `elod deny 25565` | Close it again |
+| `elod access allow tcp/22 WHO`, `elod access deny tcp/22 WHO` | [Ports of one friend or network](#access-for-one-friend-or-one-network), by name or id |
+| `elod access everybody 0 WHO` | Without the ports that are for everybody. `1` gives them back |
 | `elod pause NET 1`, `elod pause NET 0` | Turn off one network on this PC, and on again |
 | `elod mute NET 1`, `elod mute NET 0` | No notices of one network, or again |
 | `elod router 0`, `elod router 1` | Do not ask the router for an open port, or ask again |
@@ -594,6 +607,7 @@ From a clean commit run `packaging/build.sh` and `packaging/sign.sh` with the ma
 | `tests/t_capture.cpp` | What the screen capture of the system brings, picture and sound |
 | `build/t_spoken`, part `spoken` of the lab | Voice messages between three PCs, with files that only have their name |
 | `tests/fuzz.c`, `tests/fuzz_chat.c`, `tests/fuzz_group.c`, `tests/fuzz_join.c`, `tests/fuzz_plug.c` | Damaged and hostile codes and messages |
+| `build/t_access`, parts `access` of the lab | Who reaches which port, for a friend, a network and everybody, and that closing one ends the session |
 | `tests/t_online.c` | When a friend who comes online is announced, and when not |
 | `tests/t_wg.c` | The WireGuard of the Windows version and its filter of packets |
 

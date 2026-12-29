@@ -1992,6 +1992,7 @@ public:
     }
 };
 
+#include "access_ui.h"
 class Settings : public QDialog {
 public:
     enum { General, Alerts, Network, Direct, Extra, About, Pages };
@@ -2008,6 +2009,9 @@ public:
     QLabel *msg = label("", look::trouble), *net = label("", look::faint, .92);
     QPushButton *add = button(T("Allow", "Liberar")), *del = button(T("Remove", "Remover"));
     QWidget *ports = new QWidget;
+    Card *apart = new Card; // only there when somebody has ports of their own
+    QLabel *apart_who = nullptr;
+    QPushButton *apart_see = button(T("See…", "Ver…"));
     Updater *u;
     QPushButton *picture = button(T("Profile photo", "Foto do perfil"), false, true);
     Switch *autoup = new Switch;
@@ -2022,12 +2026,6 @@ public:
     QPushButton *github = button("GitHub"), *gitlab = button("GitLab");
     QTabWidget *tabs = new QTabWidget;
     QWidget *pages[Pages] = {new QWidget, new QWidget, new QWidget, new QWidget, new QWidget, new QWidget};
-    // "25565 7777 - 7780; 80" as the service wants it: "25565,7777-7780,80"
-    static QString ports_of(QString t)
-    {
-        static const QRegularExpression dash("\\s*[-\u2013]\\s*"), gap("[\\s,;]+");
-        return t.replace(dash, "-").split(gap, Qt::SkipEmptyParts).join(',');
-    }
     static QString lends(int n)
     {
         return n ? T("Friends using your Internet now: ", "Amigos usando sua internet agora: ") + QString::number(n)
@@ -2123,6 +2121,17 @@ public:
         pv->addWidget(proto), pv->addLayout(ph), pv->addWidget(msg), msg->hide(), pv->addLayout(pl);
         b->in->addWidget(ports);
         c->in->addLayout(option(T("Games on the network", "Jogos na rede"), T("Games find matches of friends by themselves.", "Os jogos acham sozinhos as partidas dos amigos."), lan));
+        auto *ax = option(T("Own access", "Acesso próprio"), "-", apart_see);
+        apart_who = qobject_cast<QLabel *>(ax->itemAt(0)->layout()->itemAt(1)->widget()), apart->in->addLayout(ax), apart->hide();
+        connect(apart_see, &QPushButton::clicked, this, [this] {
+            const auto all = AccessDialog::special(s);
+            auto open = [this](const QString &id) { auto *q = new AccessDialog(s, this, id); q->setAttribute(Qt::WA_DeleteOnClose), q->setModal(true), q->open(); };
+            if (all.size() == 1) return open(all[0].first);
+            QMenu m;
+            m.setWindowFlag(Qt::FramelessWindowHint), m.setAttribute(Qt::WA_TranslucentBackground);
+            for (const auto &x : all) connect(m.addAction(QString(x.second).replace("&", "&&") + "…"), &QAction::triggered, this, [open, id = x.first] { open(id); });
+            m.exec(apart_see->mapToGlobal(QPoint(0, apart_see->height() + 4)));
+        });
         auto *k = new Card;
         auto asked = [](QVBoxLayout *to, const QString &t, const QString &sub, Hint *why, Switch *w) { // with a question mark beside the name
             auto *h = option(t, sub, w);
@@ -2200,7 +2209,7 @@ public:
         for (QWidget *w : {a, e}) v[General]->addWidget(w);
         for (QWidget *w : std::initializer_list<QWidget *>{r, k, net}) v[Direct]->addWidget(w);
         for (QWidget *w : {f, f2, f3}) v[Alerts]->addWidget(w);
-        for (QWidget *w : std::initializer_list<QWidget *>{b, c}) v[Network]->addWidget(w);
+        for (QWidget *w : std::initializer_list<QWidget *>{b, apart, c}) v[Network]->addWidget(w);
         for (QWidget *w : std::initializer_list<QWidget *>{g, h, d, more}) v[About]->addWidget(w);
         if (PluginRun::can()) v[Extra]->addWidget(new PluginsPage(u, s->findChild<VoiceCall *>()), 1);
         else tabs->setTabVisible(Extra, false);
@@ -2303,9 +2312,12 @@ public:
         for (const auto &a : o["allow"].toArray()) l << a.toString();
         if (l != list->property("have").toStringList() || !list->property("have").isValid()) {
             list->setProperty("have", l), list->clear();
-            for (const QString &a : l) (new QListWidgetItem((a.startsWith("both") ? QString("TCP + UDP") : a.section('/', 0, 0).toUpper()) + "   " + a.section('/', 1), list))->setData(Qt::UserRole, a);
+            for (const QString &a : l) (new QListWidgetItem(port_text(a), list))->setData(Qt::UserRole, a);
             del->setEnabled(false);
         }
+        QStringList who;
+        for (const auto &x : AccessDialog::special(s)) who << x.second;
+        if (QString t = who.join(", "); t != apart_who->text() || who.isEmpty() != apart->isHidden()) apart_who->setText(t), apart->setHidden(who.isEmpty()), isVisible() ? fit() : void();
         QStringList n;
         if (o["ready"].toBool()) {
             n << (o["v6"].toBool() ? "IPv6" : T("no IPv6", "sem IPv6"));
@@ -2524,6 +2536,7 @@ public:
             if (d["state"] == "member") {
                 bool mute = d["mute"].toBool();
                 act(mute ? T("Turn on notices", "Ligar avisos") : T("Turn off notices", "Desligar avisos"), [=, this] { order("mute " + id + (mute ? " 0" : " 1")); });
+                act(T("Access to this PC…", "Acesso a este PC…"), [=, this] { show_dialog(new AccessDialog(s, this, id)); });
                 m.addSeparator();
             }
             if (d["mine"].toBool() && d["state"] == "paused")
@@ -2552,6 +2565,7 @@ public:
             if (QString six = d["ip6"].toString(); !six.isEmpty()) act(T("Copy address ", "Copiar endereço ") + six, [=, this] { copied(six); });
             if (d["up"].toBool()) act("Ping…", [=, this] { show_dialog(new PingDialog(s, this, id)); });
             if (!d["up"].toBool()) act(T("Try again now", "Tentar de novo agora"), [this] { order("retry"); });
+            act(T("Access to this PC…", "Acesso a este PC…"), [=, this] { show_dialog(new AccessDialog(s, this, id)); });
             act(T("Properties…", "Propriedades…"), [=, this] { show_dialog(new FriendDialog(s, this, id)); });
             QJsonObject n = i->parent()->data(0, Data).toJsonObject();
             if (n["mine"].toBool()) {
