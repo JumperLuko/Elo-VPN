@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.23.0
+
+- Voice messages, for a friend and for a group. With nothing written, click the microphone, speak and press Enter. Esc throws it away, and you can listen to it before it goes. Up to 5 minutes, about 150 kB for each one. Your friend presses play, and you see when it was heard. Until then you can take it back.
+- It can play 1.5 or 2 times as fast with the same voice, and the next one plays by itself. A friend with an older Elo gets an ordinary sound file.
+- Plugins can talk to the same plugin on the PCs of your friends, inside the encrypted tunnel. This is off from the start: Elo explains it and asks before turning on Let plugins talk to friends. No plugin in the catalog uses it yet, and it works only on Linux for now.
+- Fixed: a damaged sound or video in the chat could close the window.
+- JumperLuko wrote these changes. Thank you!
+
 ## 0.22.3
 
 - An accepted friend can now finish joining with just two PCs. If the automatic connection stalls, copy a confirmation code and send it to your friend. Elo checks the owner's public UDP port again and both PCs retry. This option needs the update on both PCs. Existing bridge codes still work.

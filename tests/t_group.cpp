@@ -211,6 +211,7 @@ int main(int argc, char **argv)
             QTest::mouseClick(b_, Qt::LeftButton), QTest::qWait(400);
             DO("a click there changes nothing", k->stage->only && !a_->isVisible()); shot(k, "only");
             say("only Bob"), until([&] { return said("Ana", "one left"); }, 10000);
+            for (qint64 was = -1, n = 0; was != a_->j->done && n < 10; n++) was = a_->j->done, QTest::qWait(300); // what was on its way still comes, over 4 Mbit/s
             qint64 had = a_->j->done;
             QTest::qWait(2000);
             DO("the hidden one uses no Internet", a_->j->done - had < 600, QString("%1 bytes in 2 s").arg(a_->j->done - had));
