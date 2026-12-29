@@ -138,7 +138,7 @@ class Service : public QObject {
 public:
     QJsonObject now;
     bool alive = false;
-    QString made; // the last invitation: read it in the answer to "invite"
+    QString made; // the last invitation or confirmation
     QImage photo(const QJsonObject &o) const { return images.value(o["photo"].toString()); }
     explicit Service(QObject *p) : QObject(p)
     {
@@ -340,7 +340,7 @@ private:
             else if (l.startsWith("open ")) emit wanted(QString::fromUtf8(l.mid(5)));
             else if (l.startsWith("pong ")) emit pong(l.split(' ').value(1).toInt(), l.split(' ').value(2).toDouble() / 1000);
             else if (!waiting.empty()) {
-                if (l.startsWith("elo-")) made = QString::fromLatin1(l), l = "ok"; // an invitation
+                if (l.startsWith("elo-")) made = QString::fromLatin1(l), l = "ok"; // an invitation or confirmation
                 auto f = waiting.front();
                 waiting.pop_front();
                 if (f) f(l == "ok" ? QString() : QString::fromUtf8(l.mid(4)));
@@ -929,13 +929,13 @@ public:
     }
 };
 
-static QString confirm_title() { return T("Copy bridge code", "Copiar código de ponte"); }
-static void copy_bridge(Service *s, const QString &net, const QString &who, std::function<void(QString, bool)> notify)
+static QString confirm_title() { return T("Copy confirmation code", "Copiar código de confirmação"); }
+static void copy_confirmation(Service *s, const QString &net, const QString &who, std::function<void(QString, bool)> notify)
 {
     s->send("confirm " + net + " " + who, [s, notify](const QString &e) {
         if (!e.isEmpty()) return notify(problem(e), true);
         copy_text(s->made);
-        notify(T("Code copied. Send it to the new member within 15 minutes.", "Código copiado. Envie ao novo membro em até 15 minutos."), false);
+        notify(T("Code copied. Your friend has 15 minutes to paste it.", "Código copiado. Seu amigo tem 15 minutos para colar."), false);
     });
 }
 
@@ -948,8 +948,8 @@ public:
     enum Step { Code, Send, Who, Done };
     QString id, who, acceptedPeer, acceptedName;
     bool entered = false; // the accepted friend connected, at least once
-    QTimer slow;          // runs while it is too soon to offer the bridge code
-    QPushButton *bridgeCode = button(confirm_title());
+    QTimer slow;          // runs while it is too soon to offer the confirmation code
+    QPushButton *confirmCode = button(confirm_title());
     int step = -1;
     Card *one = new Card, *two = new Card, *three = new Card, *four = new Card, *five = new Card;
     QLineEdit *code = field(false), *mine = field(true), *his = field(false);
@@ -957,7 +957,7 @@ public:
         *yes = button(T("Accept", "Aceitar"), true), *no = button(T("Refuse", "Recusar")), *more = button(T("Invite somebody else", "Convidar outra pessoa"), true);
     Avatar *face = new Avatar(56);
     QLabel *name = label("", look::text, 1.2, true), *wants = label("", look::soft, .95), *in = label("", look::text, 1.08, true),
-        *still = label(T("If your friend is still waiting, send a bridge code to paste in Follow the request.", "Se seu amigo ainda estiver esperando, mande um código de ponte para ele colar em Acompanhar o pedido."), look::soft, .95);
+        *still = label(T("If your friend is still waiting, send this code to paste in Follow the request. Keep Elo open on both PCs to try again.", "Se seu amigo ainda estiver esperando, mande este código para ele colar em Acompanhar o pedido. Deixem o Elo aberto nos dois PCs para tentar de novo."), look::soft, .95);
     InviteDialog(Service *sv, QWidget *p, const QString &n) : CodeDialog(sv, p, T("Invite friends", "Convidar amigos")), id(n)
     {
         head(one, T("1. Paste the code of your friend", "1. Cole o código do seu amigo"), T("Your friend presses Join in Elo and sends you the code that appears.", "Seu amigo clica em Entrar no Elo e manda para você o código que aparece."));
@@ -972,9 +972,9 @@ public:
         h->setSpacing(14), h->addWidget(face), h->addLayout(t, 1), four->in->addLayout(h), four->in->addSpacing(6);
         auto *q = new QHBoxLayout;
         q->setSpacing(8), q->addWidget(no, 1), q->addWidget(yes, 1), four->in->addLayout(q);
-        for (QWidget *x : QList<QWidget *>{in, still, bridgeCode, more}) five->in->addWidget(x);
-        connect(bridgeCode, &QPushButton::clicked, this, [this] {
-            copy_bridge(s, id, acceptedPeer, [w = QPointer<InviteDialog>(this)](QString text, bool error) {
+        for (QWidget *x : QList<QWidget *>{in, still, confirmCode, more}) five->in->addWidget(x);
+        connect(confirmCode, &QPushButton::clicked, this, [this] {
+            copy_confirmation(s, id, acceptedPeer, [w = QPointer<InviteDialog>(this)](QString text, bool error) {
                 if (w && w->step == Done) w->say(text, error);
             });
         });
@@ -1033,7 +1033,7 @@ public:
         bool ask = !entered && !(trying && slow.isActive());
         if (in->text() == text && still->isHidden() == !ask) return;
         if (entered) msg->hide(); // about a code that nobody needs now
-        in->setText(text), still->setVisible(ask), bridgeCode->setVisible(ask), fit();
+        in->setText(text), still->setVisible(ask), confirmCode->setVisible(ask), fit();
     }
     void back() { go(mine->text().isEmpty() ? Code : Send); }
     void go(int to)
@@ -1071,9 +1071,9 @@ public:
 // and wait. The reply code only appears when the request did not get there.
 class JoinDialog : public CodeDialog {
 public:
-    Card *bridge = new Card;
+    Card *approval = new Card;
     QLineEdit *confirmation = field(false);
-    QPushButton *finish = button(T("Join through a friend", "Entrar pela ponte"), true);
+    QPushButton *finish = button(T("Confirm membership", "Confirmar entrada"), true);
     QString id;
     Card *one = new Card, *two = new Card, *three = new Card, *four = new Card;
     QLineEdit *mine = field(true), *inv = field(false), *rep = field(true);
@@ -1093,17 +1093,17 @@ public:
         three->in->addWidget(asking), three->in->addWidget(how);
         head(four, T("Send this reply", "Mande esta resposta"), T("The request did not get there by itself. Send this code to whoever invited you, and keep Elo open.", "O pedido não chegou sozinho. Mande este código para quem convidou você e deixe o Elo aberto."));
         copy = copier(four, rep, T("Copy reply", "Copiar resposta"));
-        head(bridge, T("Already accepted?", "Já foi aceito?"),
-             T("If you still cannot connect, paste the bridge code from the owner here.", "Se ainda não conectou, cole aqui o código de ponte que o dono da rede enviou."));
+        head(approval, T("Already accepted?", "Já foi aceito?"),
+             T("Paste the confirmation code from the owner. You can join even while Elo is still trying to connect the two PCs.", "Cole o código de confirmação do dono da rede. Você pode entrar enquanto o Elo ainda tenta conectar os dois PCs."));
         confirmation->setMaxLength(CODE_MAX + 100);
-        paster(bridge, confirmation, finish);
+        paster(approval, confirmation, finish);
         connect(finish, &QPushButton::clicked, this, [this] {
             s->send("finish " + id + " " + confirmation->text().simplified(), [w = QPointer<JoinDialog>(this)](const QString &e) {
                 if (w && !e.isEmpty()) w->say(problem(e), true);
             });
         });
-        bridge->hide();
-        for (auto *c : {one, two, three, four, bridge}) v->addWidget(c);
+        approval->hide();
+        for (auto *c : {one, two, three, four, approval}) v->addWidget(c);
         v->addStretch(), three->hide(), four->hide();
         connect(join, &QPushButton::clicked, this, [this] {
             QSet<QString> had;
@@ -1123,7 +1123,7 @@ public:
     void wait()
     {
         asked = net(id)["asked"].toInteger(), since.start(), beat.start();
-        one->hide(), two->hide(), three->show(), explain(bridge, finish), fit();
+        one->hide(), two->hide(), three->show(), explain(approval, finish), fit();
     }
     void fill()
     {
@@ -1141,7 +1141,7 @@ public:
         if (n["state"] == "member") return accept();
         if (n.isEmpty()) return;
         bool heard = n["heard"].toBool(), delayed = asked + since.elapsed() / 1000 >= HelpAfter, late = !heard && delayed;
-        if (bridge->isHidden() == delayed) bridge->setVisible(delayed), fit();
+        if (approval->isHidden() == delayed) approval->setVisible(delayed), fit();
         QString t = T("Asking to join ", "Pedindo para entrar em ") + n["name"].toString(),
                 h = heard ? T("Your request arrived. Now the owner of the network has to accept it.", "Seu pedido chegou. Agora o dono da rede precisa aceitar.")
                   : late ? T("Still trying.", "Ainda tentando.") : T("Looking for the PC of the owner of the network…", "Procurando o PC do dono da rede…");
@@ -2549,7 +2549,7 @@ public:
                 m.addSeparator();
                 if (!d["up"].toBool() && n["state"] == "member")
                     act(confirm_title(), [this, netId = n["id"].toString(), id] {
-                        copy_bridge(s, netId, id, [w = QPointer<Window>(this)](QString text, bool error) {
+                        copy_confirmation(s, netId, id, [w = QPointer<Window>(this)](QString text, bool error) {
                             if (w) w->toast->say(text, error);
                         });
                     });

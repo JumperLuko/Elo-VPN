@@ -94,6 +94,15 @@ int main(void)
     for (int i = 1; i < 3; i++) peers[i].admitted = 1, peers[i].card.flags = 0, memset(peers[i].kp, i + 9, 32);
     p->state = S_UP, p->moving = 0, f->state = S_UP, ready = 1, hard = udp_dead = 0, *said = 0;
     gone(q), ok("nobody heard of the friend: offline after 30 s", says(q, 29900, "connecting") && says(q, 30000, "waiting") && says(q, 3600000, "waiting"));
+    confirm_retry(q, TRIED_UDP | GOT_ANSWER);
+    ok("a confirmation resumes probes without claiming the friend is online", !there(q) && !online(q) && q->next_ping == now && q->burst == now + 120000);
+    ok("a UDP reply gives the direct path its normal turn", !q->retry_until);
+    confirm_retry(q, TRIED_UDP);
+    ok("unanswered UDP schedules a synchronized retry", q->retry_until == now + 120000 && !q->next_tcp);
+    q->retry_until = 0, q->state = S_TRY, confirm_retry(q, TRIED_TCP);
+    ok("a confirmation leaves a handshake in progress alone", q->state == S_TRY && !q->retry_until);
+    q->state = S_UP, confirm_retry(q, TRIED_TCP);
+    ok("a confirmation leaves a working tunnel alone", q->state == S_UP && !q->retry_until);
     gone(q), now += 8000, word(q, f);
     ok("a friend of both brought its word: could not connect, after 45 s", says(q, 30000, "connecting") && says(q, 44900, "connecting") && says(q, 45000, "no_way"));
     ok("no word for 90 s: offline", says(q, 97900, "no_way") && says(q, 98000, "waiting"));

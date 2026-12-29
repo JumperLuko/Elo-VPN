@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.22.3
+
+- An accepted friend can now finish joining with just two PCs. If the automatic connection stalls, copy a confirmation code and send it to your friend. Elo checks the owner's public UDP port again and both PCs retry. This option needs the update on both PCs. Existing bridge codes still work.
+
 ## 0.22.2
 
 - Properties explains the line Internet. Click the question mark to compare your PC with the one of your friend, see what it changes between you two, and read what IPv6, no IPv6, easy NAT, hard NAT and UDP blocked mean.

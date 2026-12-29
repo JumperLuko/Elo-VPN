@@ -362,6 +362,73 @@ def far(carry=True, hard=False, **homes):
     join('b'); join('c'); t = until(lambda: all(pr('a', n)['up'] for n in ('Bob', 'Cid')), 70); result('the owner reaches both', t is not None, f'{t}s')
     if carry: t = until(lambda: both('bridge'), 45); result('the bridge opens', t is not None, f'{t}s')
     return st('c')['ip']
+def part_direct_join():
+    # Two PCs only. The owner's router moves from port 45000 to 52000 after
+    # the invitation. A fresh conntrack zone leaves the old mappings behind.
+    topo({'pcfw': 1}, {'pcfw': 1})
+    def mapping(port):
+        nft('ra', f'''flush chain inet r sn
+add rule inet r sn oifname wan meta nfproto ipv4 meta l4proto udp snat ip to {WAN['a']}:{port}
+add rule inet r sn oifname wan meta nfproto ipv4 snat ip to {WAN['a']}
+''')
+    mapping(45000)
+    nft('inet', f'''table inet wall {{
+ chain f {{ type filter hook forward priority -5; policy drop;
+  ip daddr {WAN['a']} udp dport 45000 counter
+  ip daddr {WAN['a']} udp dport 52000 counter
+ }}
+}}''')
+    def called(port):
+        return re.search(f'dport {port} counter packets [1-9]', ns('inet', 'nft list chain inet wall f'))
+    start('a', name='Ana'); start('b', name='Bob'); ready('a'); ready('b')
+    elo('a', 'create', 'Casa'); n = net('a')['id']
+    elo('b', 'paste', invite('b'))
+    result('the invitation points to the old port', until(lambda: called(45000), 5) is not None)
+    mapping(52000)
+    nft('ra', 'table inet fresh { chain z { type filter hook prerouting priority -300; meta l4proto udp ct zone set 2\n}\n}')
+    # Only the first STUN server answers this time. The second still has
+    # port 45000 in the cache and must not override the new measurement.
+    nft('inet', 'table inet quiet { chain i { type filter hook input priority -5; ip daddr 9.9.9.2 udp dport 3478 drop\n}\n}')
+    elo('a', 'paste', net('b')['code'])
+    bob = net('a')['asks'][0]['id']
+    def confirm(): return elo('a', 'confirm', n, bob, ok=False).strip()
+    result('no direct confirmation before approval', confirm().startswith('err '))
+    elo('a', 'admit', n, bob)
+    result('automatic UDP tried, guest still waiting', until(lambda: 'punch' in pr('a', 'Bob').get('tried', []), 4) is not None and net('b')['state'] == 'joining')
+    code = confirm()
+    result('two PCs suffice', code.startswith('elo-') and b'Ana' not in raw(code))
+    if not code.startswith('elo-'): return
+    result('a wrong network leaves the request pending', elo('b', 'finish', 'wrong', code, ok=False).startswith('err ') and net('b')['state'] == 'joining')
+    elo('b', 'finish', n, code)
+    result('approved while still disconnected', net('b')['state'] == 'member' and not pr('b', 'Ana')['up'])
+    result('the guest uses the newly measured port', until(lambda: called(52000), 3) is not None)
+    result('one stale observation does not turn easy NAT into hard NAT', pr('b', 'Ana')['nat'] == 'easy')
+    result('approval can be applied only once', elo('b', 'paste', code, ok=False).startswith('err '))
+    result('both sides retry TCP on the next beat after unanswered UDP',
+           until(lambda: all('tcp' in st(s)['peers'][0].get('tried', []) for s in 'ab'), 5) is not None)
+    ns('inet', 'nft delete table inet wall')
+    up = wait_up(10)
+    result('direct after the path opens', up and up[1]['via'] == up[2]['via'] == 'IPv4')
+    result('traffic in both directions', up and ping_to('a', 'b') == ping_to('b', 'a') == 2)
+def part_confirm_timeout():
+    topo({}, {})
+    nft('inet', 'table inet wall { chain f { type filter hook forward priority -5; policy drop; }\n}')
+    start('a', name='Ana'); start('b', name='Bob'); pair()
+    n, bob = net('a')['id'], pr('a', 'Bob')['id']
+    nft('inet', 'table inet quiet { chain i { type filter hook input priority -5; udp dport 3478 counter drop\n}\n}')
+    with socket.socket(socket.AF_UNIX) as s:
+        s.settimeout(3); s.connect(f'{T}/a.sock')
+        f = s.makefile('rb')
+        request = f'confirm {n} {bob}\n'.encode()
+        s.sendall(request + b'status\n')
+        code = f.readline().decode().strip()
+        result('no STUN response still yields a code before the next reply', code.startswith('elo-') and json.loads(f.readline())['ready'])
+        elo('b', 'paste', code)
+        result('paste confirms the pending network', net('b')['state'] == 'member' and not pr('b', 'Ana')['up'])
+        s.sendall(request)
+        time.sleep(.05)
+        elo('a', 'kick', n, bob)
+        result('membership checked again after waiting for STUN', f.readline().startswith(b'err '))
 def part_bridge_join():
     # Ana owns the network. Cid cannot reach Ana at all, even on the first day.
     three()
@@ -381,12 +448,15 @@ def part_bridge_join():
     time.sleep(2)
     result('still waiting without a direct path', net('c')['state'] == 'joining' and not pr('a', 'Cid')['up'])
     elo('b', 'meet', '0')
-    result('no contact shared after opting out', until(lambda: pr('a', 'Bob').get('meets') is False) is not None and confirm().startswith('err '))
+    result('helper opts out', until(lambda: pr('a', 'Bob').get('meets') is False) is not None)
+    direct = confirm()
     elo('b', 'meet', '1')
     until(lambda: pr('a', 'Bob').get('meets'))
     code = confirm()
     result('owner can deliver approval offline', code.startswith('elo-'))
     if not code.startswith('elo-'): return
+    # Ana and Bob have equal length names and the same address families.
+    result('opt-out selects the direct form instead of a helper', direct.startswith('elo-') and len(raw(direct)) == len(raw(code)) + 1)
     result('only the owner issues it', elo('b', 'confirm', n, cid, ok=False).startswith('err '))
     result('private to Cid', elo('b', 'paste', code, ok=False).startswith('err ') and b'Bob' not in raw(code))
     import hashlib, base64
@@ -945,11 +1015,15 @@ def part_files():
         print(said, end='', flush=True); result('files window ends well', p.returncode == 0)
     sh(f'rm -rf {d}')
 
-def part_window():
-    topo({'pcfw': 1}, {'pcfw': 1}); start('a', name='Ana'); start('b', name='Bob')
+def part_window(blocked=False):
+    topo({'pcfw': 1}, {'pcfw': 1})
+    if blocked:
+        nft('inet', 'table inet wall { chain f { type filter hook forward priority -5; policy drop; }\n}')
+    start('a', name='Ana'); start('b', name='Bob')
     run = sp.run(['env', '-u', 'DISPLAY', '-u', 'WAYLAND_DISPLAY', 'LANG=en_US.UTF-8', 'QT_QPA_PLATFORM=' + SCREEN,
-                  f'{os.path.dirname(ELOD)}/t_window', f'{T}/a.sock', f'{T}/b.sock'])
+                  f'{os.path.dirname(ELOD)}/t_window', f'{T}/a.sock', f'{T}/b.sock'] + (['blocked'] if blocked else []))
     result('windows end well', run.returncode == 0)
+def part_window_confirm(): part_window(True)
 def part_talk():
     # two windows, each in its own PC: they write to each other and send files
     up(); d = os.environ.get('TMPDIR', '/tmp') + f'/elo-talk.{os.getpid()}'; q = []

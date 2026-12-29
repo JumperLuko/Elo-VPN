@@ -144,13 +144,21 @@ struct peer {
     int64_t turn, heard; /* when the ways began to have their turns, the best first; the last probe of the friend */
     int64_t begun;       /* since when the list says that it is trying: like since, but a way that answered and did not work does not begin it again */
     unsigned tried;      /* 1 << kind of each direct way tried since one worked, and K_ANSWER when a port did answer */
+    int64_t retry_until; /* synchronize the next UDP and TCP attempts after a failed search */
     uint32_t gate;       /* its address in the network at home, while the packets for it go to the router */
     uint16_t seq;
     struct half *halves;
 };
 struct tconn { int fd, peer, up, dialed; int64_t born; int inlen, outlen, outat; uint8_t *in, *out; };
 struct echo { uint64_t token; int64_t at; long seq; };
-struct client { int fd, watch, tray, len, necho; unsigned told; char *in; struct echo echo[4]; };
+struct client {
+    int fd, watch, tray, len, necho;
+    unsigned told;
+    char *in;
+    struct echo echo[4];
+    int confirming;
+    uint8_t net[32], guest[32]; /* identities to check again when the STUN replies arrive */
+};
 struct door { uint32_t ip; uint16_t port; int64_t until; };
 struct stun { struct ep srv, seen; uint8_t txid[12]; int ok; };
 
@@ -208,6 +216,8 @@ static pid_t helper_pid;
 #endif
 static int if_net, if_wg, dirty, card_dirty, stay, no_auth, verbose, quitting;
 static struct stun stuns[4];
+static int64_t confirm_until;
+static unsigned confirm_wait, confirm_got;
 static int nstun, stun_tries, resolved, ready, udp_dead, have4, have6, hard, pin_ok;
 static struct ep tcp_srv, local4, local6, was4, was6, mapped; /* was: the ones before the last change */
 static char map_how[16], pin_how[16], map_no[10]; /* how the router opened the port, or why it did not */
@@ -1306,6 +1316,21 @@ static void stun_send(struct stun *s)
     memcpy(q + 8, s->txid, 12);
     raw_send(&s->srv, q, 20);
 }
+/* All pending confirmations share one short measurement on the usual socket.
+ * Keep the last working addresses if no server answers. */
+static int confirm_stun(void)
+{
+    if (confirm_until) return 1;
+    confirm_wait = confirm_got = 0;
+    for (int i = 0; have4 && i < nstun; i++) if (!stuns[i].srv.v6) {
+        confirm_wait |= 1u << i;
+        rnd(stuns[i].txid, 12);
+        stun_send(&stuns[i]);
+    }
+    if (!confirm_wait) return 0;
+    confirm_until = now + 500;
+    return 1;
+}
 static void on_stun(const uint8_t *b, int n)
 {
     struct stun *s = 0;
@@ -1325,6 +1350,7 @@ static void on_stun(const uint8_t *b, int n)
             }
             int changed = !s->ok || !ep_eq(&e, &s->seen);
             s->ok = 1, s->seen = e;
+            if (confirm_until) confirm_got |= confirm_wait & (1u << (s - stuns));
             if (udp_dead) udp_dead = 0, changed = 1;
             if (changed && ready) card_dirty = 1;
             return;
@@ -1410,6 +1436,7 @@ static void refresh(void)
     /* the network changed: everything known about it is old */
     dbg("network: looking again");
     ready = 0, resolved = 0, nstun = 0, stun_tries = 0, udp_dead = 0;
+    confirm_wait = confirm_got = 0;
     memset(&tcp_seen, 0, sizeof tcp_seen);
     memset(&tcp_srv, 0, sizeof tcp_srv);
     door_forget();
@@ -1424,7 +1451,7 @@ static void refresh(void)
     for (int i = 0; i < MAX_PEERS; i++) if (peers[i].used) {
         struct peer *p = &peers[i];
         int inside = p->over_tcp || p->bridge; /* its address is a socket of this PC */
-        p->tried = 0;
+        p->tried = 0, p->retry_until = 0;
         if (p->state == S_UP && (inside || way_stays(p))) p->doubt = now + PROOF, p->asked = 0;
         else search(p, 120000);
     }
@@ -2132,7 +2159,7 @@ static void expel(struct net *t, int at)
  *   C_CODE    of the new member: a public key that lives until Elo closes
  *   C_INVITE  of the owner: the network and where this PC is, sealed to that key
  *   C_REPLY   of the new member, when the request does not arrive by itself
- *   C_CONFIRM after acceptance: the signed list and available bridges for the guest
+ *   C_CONFIRM after acceptance: the signed list and helpers or a fresh owner card
  * C_OPEN and C_OLD are the invitation and the reply of before 0.13.0. The
  * first could be read by anybody. It still works to join somebody that did
  * not update; nobody gets into a network of this PC with it. */
@@ -2232,9 +2259,12 @@ static void reply_code(const struct net *t, char out[CODE_MAX])
  * list cannot travel inside their tunnel. Deliver it to the accepted PC by
  * the same copy/paste route as the reply. No change to the bridge protocol.
  * Header: type, random nonce (24), tag (16). Inside: timestamp, list length,
- * signed list and up to three length-prefixed cards of willing bridges. */
+ * signed list, then up to three length-prefixed cards of willing bridges.
+ * A zero first length instead means one byte of previous results and the
+ * owner's card to the end of the message. Older readers reject that length. */
 #define CONFIRM_HEAD 41
 #define CONTACTS 3
+enum { TRIED_UDP = 1, TRIED_TCP = 2, GOT_ANSWER = 4 };
 _Static_assert(CONFIRM_HEAD + 6 + ROSTER_MAX + CONTACTS * (2 + CARD_MAX) <= BLOB_MAX, "confirmation fits");
 static void confirm_key(uint8_t k[32], const struct net *t, const struct peer *other)
 {
@@ -2242,9 +2272,21 @@ static void confirm_key(uint8_t k[32], const struct net *t, const struct peer *o
     memcpy(context + 16, t->npub, 32), memcpy(context + 48, t->owner, 32);
     crypto_blake2b_keyed(k, 32, other->kp, 32, context, sizeof context);
 }
-static const char *confirm_code(const struct net *t, const struct peer *guest, char out[CODE_MAX])
+/* Copy and paste each start a burst. Keep candidates that already answered,
+ * and leave a handshake in progress alone. This is no proof of presence. */
+static void confirm_retry(struct peer *p, unsigned results)
 {
-    if (!t->mine || t->state != N_MEMBER || !t->rn || !guest || member(t, guest->card.pub) <= 0) return "unknown";
+    if (!is_on || p->state != S_SEARCH) return;
+    p->bye = 0, p->begun = p->next_ping = now, p->next_tcp = 0;
+    if (p->burst < now + 120000) p->burst = now + 120000;
+    /* If UDP went unanswered or TCP had its turn already, both PCs can
+     * start TCP on the next common four-second beat while UDP continues. */
+    if ((results & TRIED_TCP) || ((results & TRIED_UDP) && !(results & GOT_ANSWER))) p->retry_until = now + 120000;
+    dirty = 1;
+}
+static const char *confirm_code(struct client *defer, const struct net *t, struct peer *guest, char out[CODE_MAX])
+{
+    if (!t || !t->mine || t->state != N_MEMBER || !t->rn || !guest || member(t, guest->card.pub) <= 0) return "unknown";
     uint8_t b[BLOB_MAX] = {C_CONFIRM}, plain[BLOB_MAX], k[32];
     put32(plain, (uint32_t)(wall() / 1000));
     plain[4] = (uint8_t)(t->rn >> 8), plain[5] = (uint8_t)t->rn;
@@ -2258,7 +2300,21 @@ static const char *confirm_code(const struct net *t, const struct peer *guest, c
         n += 2 + len, count++;
         send_card(p, guest), ask_soon(p);
     }
-    if (!count) return "no_bridge";
+    if (!count) {
+        if (!ready || !have_card) return "starting";
+        if (defer && confirm_stun()) {
+            memcpy(defer->net, t->npub, 32), memcpy(defer->guest, guest->card.pub, 32);
+            defer->confirming = 1;
+            return 0;
+        }
+        unsigned results = 0;
+        if (guest->tried & ((1u << K_V4) | (1u << K_MAPPED))) results |= TRIED_UDP;
+        if (guest->tried & (1u << K_TCP)) results |= TRIED_TCP;
+        if (guest->tried & (1u << K_ANSWER)) results |= GOT_ANSWER;
+        plain[n] = plain[n + 1] = 0, plain[n + 2] = (uint8_t)results;
+        n += 3 + card_pack(&me, plain + n + 3);
+        confirm_retry(guest, results);
+    }
     rnd(b + 1, 24), confirm_key(k, t, guest);
     crypto_aead_lock(b + CONFIRM_HEAD, b + 25, k, b + 1, b, 1, plain, (size_t)n);
     crypto_wipe(k, sizeof k);
@@ -2282,13 +2338,23 @@ static const char *confirm_join(const uint8_t *b, int len, struct net *only)
         int64_t age = wall() / 1000 - get32(plain);
         if (age < -300 || age > 900) return "expired";
         int rn = (plain[4] << 8) | plain[5], at = 6 + rn, count = 0;
-        if (at >= n) return "code";
+        if (n - at < 2) return "code";
         /* Validate everything before changing the pending request. */
         struct net list = {0};
         memcpy(list.npub, t->npub, 32);
         if (roster_read(&list, plain + 6, rn) || list.ver <= t->ver ||
             memcmp(list.owner, t->owner, 32) || member(&list, pub) <= 0) return "code";
         struct card contacts[CONTACTS];
+        int direct = !plain[at] && !plain[at + 1];
+        unsigned results = 0;
+        if (direct) {
+            if (n - at <= 3 || n - at > 3 + CARD_MAX) return "code";
+            results = plain[at + 2];
+            if ((results & ~(TRIED_UDP | TRIED_TCP | GOT_ANSWER)) ||
+                card_unpack(&contacts[0], plain + at + 3, n - at - 3) ||
+                memcmp(contacts[0].pub, t->owner, 32)) return "code";
+            count = !!contacts[0].n, at = n; /* no current address: keep those from the invitation */
+        }
         while (at < n) {
             if (n - at < 2 || count == CONTACTS) return "code";
             int size = (plain[at] << 8) | plain[at + 1];
@@ -2305,6 +2371,7 @@ static const char *confirm_join(const uint8_t *b, int len, struct net *only)
             if (p) card_news(p, &contacts[j], owner);
         }
         owner->bye = 0, owner->next_bridge = 0;
+        if (direct) confirm_retry(owner, results);
         save_state();
         return 0;
     }
@@ -2874,6 +2941,7 @@ static void wg_news(struct peer *p)
             if (!moved) p->up_at = now;
             if (!p->gate) p->straight = 0; /* it works */
             p->state = S_UP, p->hello_at = now + 2000, dirty = 1, p->bye = p->moving = 0, p->had = !!p->bridge;
+            p->retry_until = 0;
             if (!p->bridge) p->tried = 0;
             alts_close(p, -1);
             if (p->kick) p->kick = 0, nl_wg_peer(if_wg, p->card.pub, 0, p->under, KEEPALIVE);
@@ -3013,7 +3081,10 @@ look:
     }
     if (now >= p->next_ping) {
         int one = same_home(p);
+        /* Two manual retries can start seconds apart. Align their following
+         * probes to the same half-second boundaries without waiting to start. */
         p->next_ping = now + (burst ? 500 : 15000);
+        if (now < p->retry_until) p->next_ping -= wall() % 500;
         for (int i = 0; i < p->nc; i++) {
             if (p->cand[i].kind == K_LAN && !one) continue;
             int64_t at = turn_of(p, p->cand[i].kind, &p->cand[i].e);
@@ -3058,12 +3129,13 @@ look:
     }
     if (now < rest) SOON(rest);
     /* with one hard NAT the many ports get more time: they are the better way */
-    int64_t tcp_at = p->since + (!udp ? 0 : hard != his ? 20000 : 10000);
+    int64_t tcp_at = p->since + (!udp || now < p->retry_until ? 0 : hard != his ? 20000 : 10000);
     if (tcp_at < rest) tcp_at = rest;
     if (now < tcp_at) SOON(tcp_at);
     if (ready && now >= tcp_at) {
         /* both call at the same moment; seldom while a relay works, so that UDP is the one that takes over */
-        int64_t step = long_try && !(p->bridge && udp) ? 4000 : 60000, beat = p->met && now - p->met < 90000 ? now - p->met : wall();
+        int64_t step = long_try && !(p->bridge && udp) ? 4000 : 60000;
+        int64_t beat = now >= p->retry_until && p->met && now - p->met < 90000 ? now - p->met : wall();
         if (!p->next_tcp) p->next_tcp = now + step - beat % step;
         if (now >= p->next_tcp) {
             tcp_listen(1);
@@ -3767,7 +3839,8 @@ static void command(struct client *c, char *l)
             else {
                 struct peer *guest = 0;
                 for (int i = 1; i < t->n; i++) if (id_is(t->m[i], rest)) guest = by_pub(t->m[i]);
-                err = confirm_code(t, guest, code);
+                err = confirm_code(c, t, guest, code);
+                if (c->confirming) return;
             }
             if (!err) { /* return the code */
                 client_send(c, strcat(code, "\n"));
@@ -3886,17 +3959,10 @@ static int line_too_long(const char *line, size_t len)
     return len > CODE_MAX + 256 || (strncmp(line, "paste ", 6) && strncmp(line, "finish ", 7));
 }
 #define CLIENT_BUF (2 * PHOTO_BYTES + 16)
-static void on_client(struct client *c)
+static void client_lines(struct client *c)
 {
-    ssize_t n = fd_recv(c->fd, c->in + c->len, (size_t)(CLIENT_BUF - 1 - c->len));
-    if (n < 0 && (errno == EAGAIN || errno == EINTR)) return;
-    if (n <= 0) {
-        client_close(c);
-        return;
-    }
-    c->len += (int)n, c->in[c->len] = 0;
     char *e;
-    while (c->fd >= 0 && (e = strchr(c->in, '\n'))) {
+    while (!c->confirming && (e = strchr(c->in, '\n'))) {
         size_t k = (size_t)(e - c->in);
         if (line_too_long(c->in, k)) return client_close(c);
         static char line[CLIENT_BUF];
@@ -3906,7 +3972,36 @@ static void on_client(struct client *c)
         command(c, line);
         if (c->fd < 0) return;
     }
-    if (c->len >= CLIENT_BUF - 1 || line_too_long(c->in, (size_t)c->len)) client_close(c); /* one line that never ends */
+    if (c->len >= CLIENT_BUF - 1 || (!c->confirming && line_too_long(c->in, (size_t)c->len))) client_close(c);
+}
+static void on_client(struct client *c)
+{
+    ssize_t n = fd_recv(c->fd, c->in + c->len, (size_t)(CLIENT_BUF - 1 - c->len));
+    if (n < 0 && (errno == EAGAIN || errno == EINTR)) return;
+    if (n <= 0) return client_close(c);
+    c->len += (int)n, c->in[c->len] = 0;
+    client_lines(c);
+}
+static void confirm_tick(void)
+{
+    if (ready && now < confirm_until && confirm_wait != confirm_got) return;
+    confirm_until = 0;
+    if (ready && confirm_got) {
+        /* Do not infer a hard NAT from one new port and one stale one. */
+        for (int i = 0; i < nstun; i++) if ((confirm_wait & ~confirm_got) & (1u << i)) stuns[i].ok = 0;
+        card_dirty = 1;
+    }
+    if (ready && card_dirty) card_dirty = 0, make_card();
+    for (int i = 0; i < MAX_CLIENTS; i++) {
+        struct client *c = &clients[i];
+        if (c->fd < 0 || !c->confirming) continue;
+        c->confirming = 0;
+        char code[CODE_MAX + 1];
+        const char *err = confirm_code(0, net_by_key(c->net), by_pub(c->guest), code);
+        if (err) snprintf(code, sizeof code, "err %s", err);
+        client_send(c, strcat(code, "\n"));
+        if (c->fd >= 0) client_lines(c); /* keep replies in request order */
+    }
 }
 #ifdef _WIN32
 static void on_connect(void)
@@ -3941,6 +4036,8 @@ static int64_t tick(void)
     int64_t next = now + 3600000;
     int has_client = 0;
     for (int i = 0; i < MAX_CLIENTS; i++) if (clients[i].fd >= 0) has_client = 1;
+    if (confirm_until) confirm_tick();
+    if (confirm_until) SOON(confirm_until);
     if (is_on) {
         if (net_check && now >= net_check) {
             net_check = 0;
@@ -3952,7 +4049,7 @@ static int64_t tick(void)
         SOON(next_helper);
         stun_tick();
         SOON(next_stun);
-        if (card_dirty && ready) card_dirty = 0, make_card();
+        if (card_dirty && ready && !confirm_until) card_dirty = 0, make_card();
         int trying = 0, up = 0, searching = 0, bridged = 0;
         for (int i = 0; i < MAX_PEERS; i++) if (peers[i].used) {
             int64_t t = peer_tick(&peers[i]);
@@ -4160,7 +4257,7 @@ int main(int argc, char **argv)
         else {
             fprintf(stderr, "usage: elod [--stay] [-v]           run the service\n"
                             "       elod status | on | off | name TEXT | open 0|1 | lan 0|1 | create NAME | paste CODE\n"
-                            "            leave NET | pause NET 0|1 | mute NET 0|1 | rename NET NAME | invite NET CODE | confirm NET ID | reinvite NET | kick NET ID | admit NET ID | refuse NET ID\n"
+                            "            leave NET | pause NET 0|1 | mute NET 0|1 | rename NET NAME | invite NET CODE | confirm NET ID | finish NET CODE | reinvite NET | kick NET ID | admit NET ID | refuse NET ID\n"
                             "            allow 25565 | allow tcp/80,8000-8010 | deny udp/7777 | meet 0|1 | relay 0|1 | relay_max MBITS | router 0|1 | retry | watch | quit\n"
                             "            ping NAME, or an address or id | say WHO TEXT\n"
                             "            verify SHA256SUMS SHA256SUMS.sig\n");
