@@ -171,6 +171,8 @@ signals:
     void group_want(const QString &peer, const QString &net, const QString &key, quint16 port, const QByteArray &token); // a file that I offered
     void group_end(const QString &what, const QString &why);
     void group_joined(const QString &net, const QString &peer); // came into the call that I am in
+    void plug(const QString &tag, const QString &peer, bool has, bool first); // plug.h: the same plugin is on there too, or no longer
+    void door(const QString &tag, const QString &peer, quint16 port, const QByteArray &token);
 private:
     QByteArray in;
     QTimer retry;
@@ -337,6 +339,8 @@ private:
             else if (l.startsWith("gwant ")) { auto w = l.split(' '); if (w.size() == 6) emit group_want(QString::fromLatin1(w[1]), QString::fromLatin1(w[2]), QString::fromLatin1(w[3]), quint16(w[4].toInt()), QByteArray::fromHex(w[5])); }
             else if (l.startsWith("gend ")) { auto w = l.split(' '); if (w.size() == 3) emit group_end(QString::fromLatin1(w[1]), QString::fromLatin1(w[2])); }
             else if (l.startsWith("joined ")) { auto w = l.split(' '); if (w.size() == 3) emit group_joined(QString::fromLatin1(w[1]), QString::fromLatin1(w[2])); }
+            else if (l.startsWith("plug ")) { auto w = l.split(' '); if (w.size() == 5) emit plug(QString::fromLatin1(w[1]), QString::fromLatin1(w[2]), w[3] == "1", w[4] == "1"); }
+            else if (l.startsWith("door ")) { auto w = l.split(' '); if (w.size() == 5) emit door(QString::fromLatin1(w[1]), QString::fromLatin1(w[2]), quint16(w[3].toInt()), QByteArray::fromHex(w[4])); }
             else if (l.startsWith("open ")) emit wanted(QString::fromUtf8(l.mid(5)));
             else if (l.startsWith("pong ")) emit pong(l.split(' ').value(1).toInt(), l.split(' ').value(2).toDouble() / 1000);
             else if (!waiting.empty()) {
@@ -2329,7 +2333,7 @@ public:
     QSet<QString> closed;
     Window()
     {
-        s = new Service(this), chats = new Chats(s);
+        s = new Service(this), chats = new Chats(s), Plugins::all().join(s);
         setWindowTitle("Elo");
 #ifndef Q_OS_WIN // there it comes with the program
         setWindowIcon(QIcon::fromTheme("elo-vpn"));

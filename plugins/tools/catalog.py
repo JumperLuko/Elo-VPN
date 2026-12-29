@@ -14,9 +14,9 @@ import hashlib, json, os, re, sys
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PLATFORMS = ('linux-x86_64', 'windows-x86_64', 'windows-i686')
-USES = ('voice', 'network')
+USES = ('voice', 'friends', 'network')
 TYPES = ('switch', 'choice', 'number', 'text')
-API = 1
+API = {'voice': 1, 'friends': 2}  # what each kind needs; an older Elo says that a newer one is needed
 
 
 class Wrong(Exception):
@@ -73,12 +73,13 @@ def read(i):
         need(set(p) == fields, 'missing or unknown: ' + ', '.join(sorted(set(p) ^ fields)))
         need(p['id'] == i and re.fullmatch(r'[a-z][a-z0-9-]{1,31}', i) and not i.startswith('elo-vpn'), '"id" is the name of the folder: small letters, digits and -')
         need(re.fullmatch(r'\d{1,4}\.\d{1,4}\.\d{1,4}', str(p['version'])), '"version" is like 1.0.0')
-        need(p['api'] == API, f'"api" is {API}')
         said(p['name'], 32, 'name'), said(p['about'], 200, 'about')
         for k in ('author', 'license'):
             need(isinstance(p[k], str) and 0 < len(p[k]) <= 80 and p[k].isprintable(), k)
         need(isinstance(p['uses'], list) and len(set(p['uses'])) == len(p['uses']) and set(p['uses']) <= set(USES), f'"uses" has only {", ".join(USES)}')
-        need('voice' in p['uses'], 'API 1 supports voice plugins only')
+        main = [u for u in p['uses'] if u in API]
+        need(len(main) == 1, '"uses" has "voice" or "friends", and not both')
+        need(p['api'] == API[main[0]], f'"api" is {API[main[0]]} for {main[0]}')
         need(isinstance(p['settings'], list) and len(p['settings']) <= 12, 'at most 12 settings')
         for s in p['settings']:
             setting(s)

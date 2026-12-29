@@ -274,6 +274,8 @@ On supported Linux systems, open **Settings → Plugins** to read the warning. *
 
 No plugins come with Elo. Only turning one on downloads it. Each entry tells you what the plugin can access. A plugin that requests network access needs a second confirmation. Be careful with microphone access combined with network access, as the plugin could send your audio elsewhere.
 
+**Let plugins talk to friends** is off by default. Plugins made for this can then exchange data with the same plugin on your friends' PCs, inside the tunnel. Both of you need the same plugin and this option on. While it is on, Elo tells your connected friends which of these plugins you have on. Turning it off ends the plugins and their connections. After you start the PC, these plugins begin when the Elo window opens for the first time.
+
 **Developer mode** is off by default. After accepting the warning, enable this mode and choose **Add file…** to import a local `.eloplugin`. These files can run code. Elo cannot verify who made them. Only import files from a trusted source. Each import starts disabled, including replacements. Turning developer mode off stops local plugins during a call and leaves catalog plugins alone.
 
 **Remove all** deletes the plugins and their settings and restores the warning. If nothing is installed, choose **Opt out**. Both work offline. You can use all of Elo's built-in connection methods without opening this tab.
@@ -330,7 +332,7 @@ In a local test with Windows 10 x64 in a virtual machine and a Linux peer, the t
 
 - **STUN**: your PC asks Google (`stun.l.google.com`) and Cloudflare (`stun.cloudflare.com`, `turn.cloudflare.com`) "from which address do you see me?". They see your IP address and port, which any website also sees. They learn nothing about your networks, codes or friends. Without this question a PC behind a router cannot know its own public port.
 - **Updates**: the window asks GitHub and GitLab for the newest version when it opens. You can turn this off.
-- **Plugins** contact GitHub or GitLab only with your permission. The site sees your IP address. Plugins with network permission can make their own connections.
+- **Plugins** contact GitHub or GitLab only with your permission. The site sees your IP address. Plugins with network permission can make their own connections. If you let plugins talk to friends, those friends learn which of these plugins you have on.
 - **Your router** is asked to open a port for Elo, and to close it when Elo disconnects. That request does not leave your home. You can turn it off in **Settings → P2P → Open a port in the router**, where you also see what the router answered.
 - **Everything else goes only to your friends.** It goes straight to each one, or, encrypted, through a friend who accepted to be a relay.
 
@@ -475,7 +477,7 @@ Allow the port of a game only on the PC that hosts it. For example, `25565` for 
 
 A picture or a video can be made to attack the program that opens it. So the window never opens one. `elo-media` does, with the file already open and nothing else: before it reads the first byte it gives up everything but memory and time. On Linux a seccomp filter refuses every other call to the system, so it cannot open a file, use the network or start a program. On Windows it runs in an AppContainer without any permission, at low integrity, and cannot start other programs. When it falls or does not answer, the window goes on and the file stays a file.
 
-Each [plugin](#plugins) runs in a separate process. Elo verifies the signed catalog and checks every download against it. Developer mode also accepts unsigned local files. Their checksums detect corruption but do not establish trust. The Linux client requires Landlock ABI 3 or later and seccomp to restrict file access and network use. The tab is hidden on other systems.
+Each [plugin](#plugins) runs in a separate process. Elo verifies the signed catalog and checks every download against it. Developer mode also accepts unsigned local files. Their checksums detect corruption but do not establish trust. The Linux client requires Landlock ABI 3 or later and seccomp to restrict file access and network use. A plugin that talks to friends has no connection of its own. The window carries its data through the tunnel, over a port that only that friend can call and a one-time token. The tab is hidden on other systems.
 
 If the system uses firewalld or ufw, Elo opens only what it needs while it is open, and undoes it when you quit.
 
@@ -587,9 +589,9 @@ From a clean commit run `packaging/build.sh` and `packaging/sign.sh` with the ma
 | `tests/podman.sh` | Two PCs with systemd and firewalld, the window used with a mouse |
 | `pkexec sh tests/root.sh build/elod` | The cases that need real root |
 | `tests/media.sh` | The pictures, videos and songs of every kind, the player and its sound, and hundreds of damaged files. It needs `ffmpeg` and `bwrap` |
-| `tests/plugins.sh` | Consent, mirrors, signed downloads, local imports, isolation and voice calls. Requires a repository checkout, `openssl` and `python3` |
+| `tests/plugins.sh` | Consent, mirrors, signed downloads, local imports, isolation and voice calls. `make check` also connects the plugins of three PCs. Requires a repository checkout, `openssl` and `python3` |
 | `tests/t_capture.cpp` | What the screen capture of the system brings, picture and sound |
-| `tests/fuzz.c`, `tests/fuzz_chat.c`, `tests/fuzz_group.c`, `tests/fuzz_join.c` | Damaged and hostile codes and messages |
+| `tests/fuzz.c`, `tests/fuzz_chat.c`, `tests/fuzz_group.c`, `tests/fuzz_join.c`, `tests/fuzz_plug.c` | Damaged and hostile codes and messages |
 | `tests/t_online.c` | When a friend who comes online is announced, and when not |
 | `tests/t_wg.c` | The WireGuard of the Windows version and its filter of packets |
 

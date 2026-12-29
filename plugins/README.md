@@ -25,6 +25,18 @@ The client launches each enabled program separately for a call. [kit/elo_plugin.
 
 Build a static executable for Linux x86-64. [The sandbox](../src/plugin_box.h) requires Landlock ABI 3 or later and seccomp. It limits file access to the executable, the plugin's data directory and selected system files. The current client hides the tab on Windows and on Linux systems without the required isolation.
 
+## Friends API
+
+API 2 is for plugins that talk to the same plugin on other PCs. A plugin must declare `friends` and may request `network`. It cannot declare `voice` as well. Enabling one requires an additional confirmation, and it runs only while **Let plugins talk to friends** is on.
+
+The client starts the program when it is enabled and keeps it running with the window closed. Elo finds the friends, connects to them and reconnects. The plugin receives `friend ID NAME` and `gone ID`, and exchanges data in pieces of up to 65532 bytes. Pieces arrive whole and in order. Nothing is stored for a friend who is away.
+
+Stop sending to a friend after `full ID` and continue after `room ID`. A connection with more than 4 MB waiting is closed. Treat everything a friend sends as untrusted input, since their plugin may be modified. Start the first message with a version of your own format, because friends may have another version of the plugin.
+
+Friends must have the same plugin ID from the same source. A catalog plugin does not connect to a local file. Up to 16 of these plugins can run at a time. Clients older than this API show that a newer Elo is needed.
+
+[tests/plugin_talk.c](../tests/plugin_talk.c) is a small example.
+
 ## Testing a local file
 
 For a local build of the example, start with an empty output directory.

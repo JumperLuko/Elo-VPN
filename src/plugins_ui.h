@@ -13,6 +13,7 @@
 #ifndef Q_OS_WIN
 #include "plugin_box.h"
 #include <poll.h>
+#include <sys/eventfd.h>
 #include <sys/wait.h>
 #endif
 
@@ -20,7 +21,7 @@
 // that listens to it also sees that it ends.
 class PluginRun {
 public:
-    enum { Api = 1, Samples = VoiceAudio::Samples, Piece = 65536, Patience = 8 /* ms, of the 20 of each piece of voice */, Late = 50 };
+    enum { Api = 2 /* 1: voice; 2: friends */, Samples = VoiceAudio::Samples, Piece = 65536, Patience = 8 /* ms, of the 20 of each piece of voice */, Late = 50 };
 private:
     struct Shared {
         std::mutex pen, lock;
@@ -111,13 +112,9 @@ public:
         return enabled;
 #endif
     }
-    // said hears each line, from another thread
-    bool start(const QString &program, const QString &data, bool network, std::function<void(const QString &)> said)
+#ifndef Q_OS_WIN
+    static bool launch(const QString &program, const QString &data, bool network, int &fd, qint64 &child)
     {
-#ifdef Q_OS_WIN
-        Q_UNUSED(program) Q_UNUSED(data) Q_UNUSED(network) Q_UNUSED(said)
-        return false;
-#else
         int s[2];
         if (!can() || ::socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, s)) return false;
         const int theirs = ::fcntl(s[1], F_DUPFD_CLOEXEC, 3);
@@ -132,7 +129,18 @@ public:
         if (theirs >= 0) ::close(theirs);
         ::close(s[1]);
         if (pid < 0) return ::close(s[0]), false;
-        x->fd = s[0], x->pid = pid, x->said = std::move(said);
+        return fd = s[0], child = pid, true;
+    }
+#endif
+    // said hears each line, from another thread
+    bool start(const QString &program, const QString &data, bool network, std::function<void(const QString &)> said)
+    {
+#ifdef Q_OS_WIN
+        Q_UNUSED(program) Q_UNUSED(data) Q_UNUSED(network) Q_UNUSED(said)
+        return false;
+#else
+        if (!launch(program, data, network, x->fd, x->pid)) return false;
+        x->said = std::move(said);
         std::thread(listen, x).detach();
         return true;
 #endif
@@ -166,6 +174,8 @@ public:
 #endif
     }
 };
+
+#include "plugin_link.h"
 
 // Those that hear the microphone, during a call.
 struct Voices {
@@ -211,6 +221,28 @@ public:
         }
         changed();
     }
+    // Whether plugins may talk to friends. Off, none of that kind runs, and
+    // nobody is told anything.
+    static bool channel() { return accepted() && file().value("channel", false).toBool(); }
+    void setChannel(bool yes)
+    {
+        if (accepted()) file().setValue("channel", yes), start(), changed();
+    }
+    // The friends that a plugin is connected to now
+    QStringList with(const QString &id) const
+    {
+        QStringList l;
+        if (auto m = meetings.find(id); m != meetings.end()) for (const QString &who : m->second.with) l << called(friend_of(service, who));
+        return l.sort(Qt::CaseInsensitive), l;
+    }
+    void join(Service *s)
+    {
+        service = s;
+        connect(s, &Service::changed, this, &Plugins::news);
+        connect(s, &Service::plug, this, &Plugins::met);
+        connect(s, &Service::door, this, &Plugins::invited);
+        start();
+    }
     bool allowed(const QJsonObject &o) const
     {
         return accepted() && (!added(o) || developer()) && !taken.contains(o["id"].toString());
@@ -234,9 +266,15 @@ public:
     static bool fits_here(const QJsonObject &o)
     {
         const auto f = o["files"].toObject()[platform()].toObject();
-        if (!PluginRun::can() || o["api"].toInt() != PluginRun::Api || !uses(o, "voice")) return false;
-        for (const auto &x : o["uses"].toArray()) if (x != "voice" && x != "network") return false;
+        if (!PluginRun::can() || !known(o)) return false;
         return f["name"] == program(o) && f["size"].toInt() > 0 && f["size"].toInt() <= 50000000 && f["sha256"].toString().size() == 64;
+    }
+    // The microphone, or friends, and not both: one lives as long as a call, the other as long as Elo
+    static bool known(const QJsonObject &o)
+    {
+        const QString main = o["api"].toInt() == 1 ? "voice" : "friends";
+        const QJsonArray l = o["uses"].toArray();
+        return (o["api"].toInt() == 1 || o["api"].toInt() == 2) && l.contains(main) && l.size() == (l.contains(QString("network")) ? 2 : 1);
     }
     static bool newer(const QJsonObject &a, const QJsonObject &b) { return QVersionNumber::fromString(a["version"].toString()) > QVersionNumber::fromString(b["version"].toString()); }
     bool update(const QString &id) const { return here.contains(id) && listed.contains(id) && fits_here(listed[id]) && newer(listed[id], here[id]); }
@@ -246,6 +284,7 @@ public:
     {
         file().setValue(id + "/set/" + s["key"].toString(), v);
         for (auto &[who, run] : calls) if (auto p = run.lock(); p && who.startsWith(id + "@")) p->tell(line(id, s));
+        if (auto m = meetings.find(id); m != meetings.end()) m->second.run->tell(line(id, s));
         changed();
     }
     // A signed, declarative page. Only plain text and known controls are rendered.
@@ -485,11 +524,11 @@ private:
     // What tools/catalog.py asks of a plugin.json
     static bool sound(const QJsonObject &o)
     {
-        const QJsonArray l = o["settings"].toArray(), uses = o["uses"].toArray();
+        const QJsonArray l = o["settings"].toArray();
         QSet<QString> keys;
         if (o["id"].toString().startsWith("elo-vpn") || !plain(o["license"], 80)) return false;
         if (!both(o["name"], 32) || !both(o["about"], 200) || !plain(o["author"], 80) || l.size() > 12) return false;
-        if (!uses.contains("voice") || uses.size() != (uses.contains("network") ? 2 : 1)) return false;
+        if (!known(o)) return false;
         for (const auto &x : l) {
             const QJsonObject s = x.toObject();
             const QJsonValue type = s["type"], d = s["default"];
@@ -556,13 +595,125 @@ private:
         if (!on(id)) return;
         if (l.startsWith("note ")) notes[id] = l.mid(5).left(120);
         else if (l.startsWith("trouble ")) trouble[id] = l.mid(8).left(200);
+        else if (l == "gone" && meetings.count(id)) trouble[id] = T("It stopped by itself. Turn it off and on to try again.", "Ele parou sozinho. Desligue e ligue para tentar de novo."), meetings[id].there.clear(), tell();
         else if (l == "gone") trouble[id] = T("It stopped by itself. It is tried again in the next call.", "Ele parou sozinho. O Elo tenta de novo na próxima chamada.");
         else return;
+        changed();
+    }
+    static bool same(const QJsonObject &o, const QString &path) { return sum(path) == o["files"].toObject()[platform()].toObject()["sha256"].toString().toLatin1(); }
+    static QString altered() { return T("Its file changed on this PC, so it was not started. Remove it and turn it on again.", "O arquivo dele mudou neste PC, então ele não foi aberto. Remova e ligue de novo."); }
+
+    // ---- those that talk to friends
+    struct Meeting {
+        QString version;
+        std::shared_ptr<PluginLink> run;
+        QMap<QString, bool> there;            // friends with the same plugin on; true: this PC opens the door
+        QSet<QString> with;                   // and connected
+        QMap<QString, std::pair<int, qint64>> asked; // how often, and when to ask again
+    };
+    std::map<QString, Meeting> meetings;
+    QPointer<Service> service;
+    QTimer again;
+    QString told;                             // the last list that the service got
+    bool alive = false;
+    static QString tag(const QString &id) { return QString::fromLatin1(QCryptographicHash::hash("elo plugin " + id.toUtf8(), QCryptographicHash::Sha256).left(8).toHex()); }
+    static quint32 address(const QJsonObject &o) { return inet_addr(o["ip"].toString().toLatin1().constData()); }
+    void meet()
+    {
+        QMap<QString, QMap<QString, bool>> before; // a new version of a plugin has the same friends
+        for (auto it = meetings.begin(); it != meetings.end();) {
+            const bool stays = channel() && on(it->first) && here[it->first]["version"].toString() == it->second.version;
+            if (!stays) before[it->first] = it->second.there, notes.remove(it->first); // what it said was about now
+            it = stays ? std::next(it) : meetings.erase(it);
+        }
+        for (auto it = here.cbegin(); channel() && it != here.cend(); ++it) {
+            const QString id = it.key(), dir = root() + "/" + id, path = dir + "/" + program(*it);
+            if (!on(id) || !uses(*it, "friends") || meetings.count(id)) continue;
+            auto run = std::make_shared<PluginLink>();
+            auto post = [this](std::function<void()> f) { QMetaObject::invokeMethod(this, std::move(f), Qt::QueuedConnection); };
+            std::weak_ptr<PluginLink> me = run; // a word of the one before is not of this one
+            auto still = [this, id, me] { auto m = meetings.find(id); return m != meetings.end() && m->second.run == me.lock(); };
+            notes.remove(id), trouble.remove(id);
+            if (!same(*it, path)) { trouble[id] = altered(); continue; }
+            if (!run->start(path, dir + "/data", uses(*it, "network"), [=, this](const QString &l) { post([=, this] { if (still()) heard(id, l); }); },
+                            [=, this](const QString &who, bool yes) { post([=, this] { if (still()) linked(id, who, yes); }); })) { trouble[id] = T("It did not start.", "Ele não abriu."); continue; }
+            run->tell(QString("elo 2 %1 %2").arg(ELO_VERSION, pt ? "pt" : "en"));
+            for (const auto &s : (*it)["settings"].toArray()) run->tell(line(id, s.toObject()));
+            run->tell("go"), meetings[id] = Meeting{(*it)["version"].toString(), run, before.value(id), {}, {}};
+            for (const QString &who : before.value(id).keys()) if (before[id][who]) offer(id, who);
+        }
+        tell();
+    }
+    // The service, and through it the friends, hear which ones are on
+    void tell()
+    {
+        QStringList l;
+        for (auto &[id, m] : meetings) if (!m.run->over() && l.size() < 16) l << tag(id);
+        if (!service || !service->alive || l.join(' ') == told) return;
+        told = l.join(' '), service->send("plugins " + told);
+    }
+    void news()
+    {
+        if (service->alive == alive) return;
+        alive = service->alive, told.clear(); // a service that started again knows nothing
+        for (auto &[id, m] : meetings) {
+            for (const QString &who : m.there.keys()) m.run->drop(who);
+            m.there.clear(), m.asked.clear();
+        }
+        tell();
+    }
+    std::map<QString, Meeting>::iterator tagged(const QString &t) { return std::find_if(meetings.begin(), meetings.end(), [&](const auto &m) { return tag(m.first) == t; }); }
+    void met(const QString &t, const QString &who, bool has, bool first)
+    {
+        auto m = tagged(t);
+        if (m == meetings.end()) return;
+        Meeting &x = m->second;
+        x.asked.remove(who);
+        if (!has) return x.there.remove(who), x.run->drop(who);
+        x.there[who] = first;
+        if (first) offer(m->first, who);
+    }
+    void offer(const QString &id, const QString &who)
+    {
+        Meeting &m = meetings[id];
+        const QJsonObject f = friend_of(service, who);
+        const quint16 port = m.run->door(address(service->now));
+        auto &[times, next] = m.asked[who];
+        next = ticks() + 1000 * qMin(60, 3 << qMin(times, 5)), times++;
+        if (!again.isActive()) connect(&again, &QTimer::timeout, this, &Plugins::remind, Qt::UniqueConnection), again.start(1000);
+        if (!port || f.isEmpty()) return;
+        QByteArray token(16, 0);
+        QRandomGenerator::system()->generate(reinterpret_cast<quint32 *>(token.data()), reinterpret_cast<quint32 *>(token.data() + 16));
+        m.run->expect(who, called(f), address(f), token);
+        service->send(QString("plugin %1 %2 %3 ").arg(tag(id), who).arg(port) + token.toHex());
+    }
+    // Who did not call yet is asked again, less and less often
+    void remind()
+    {
+        bool some = false;
+        for (auto &[id, m] : meetings) for (const QString &who : m.there.keys()) if (m.there[who] && !m.with.contains(who)) {
+            some = true;
+            if (service && service->alive && ticks() >= m.asked.value(who).second) offer(id, who);
+        }
+        if (!some) again.stop();
+    }
+    void invited(const QString &t, const QString &who, quint16 port, const QByteArray &token)
+    {
+        auto m = tagged(t);
+        const QJsonObject f = friend_of(service, who);
+        if (m != meetings.end() && !f.isEmpty() && token.size() == 16) m->second.run->call(who, called(f), address(f), port, token);
+    }
+    void linked(const QString &id, const QString &who, bool yes)
+    {
+        Meeting &m = meetings[id];
+        if (yes) m.with << who, m.asked.remove(who);
+        else if (m.with.remove(who); m.there.value(who)) m.asked[who] = {0, ticks() + 3000}, again.isActive() ? void() : again.start(1000);
         changed();
     }
     // What should run, runs; the others end
     void start()
     {
+        meet();
         auto v = voices.lock();
         if (!v) return calls.clear();
         decltype(calls) now;
@@ -574,10 +725,10 @@ private:
             auto run = was == calls.end() ? nullptr : was->second.lock();
             if (!run) {
                 notes.remove(id), trouble.remove(id), run = std::make_shared<PluginRun>();
-                if (sum(path) != (*it)["files"].toObject()[platform()].toObject()["sha256"].toString().toLatin1()) trouble[id] = T("Its file changed on this PC, so it was not started. Remove it and turn it on again.", "O arquivo dele mudou neste PC, então ele não foi aberto. Remova e ligue de novo.");
+                if (!same(*it, path)) trouble[id] = altered();
                 else if (!run->start(path, dir + "/data", uses(*it, "network"), [id](const QString &l) { QMetaObject::invokeMethod(&all(), [id, l] { all().heard(id, l); }, Qt::QueuedConnection); })) trouble[id] = T("It did not start.", "Ele não abriu.");
                 if (trouble.contains(id)) continue;
-                run->tell(QString("elo %1 %2 %3").arg(PluginRun::Api).arg(ELO_VERSION, pt ? "pt" : "en"));
+                run->tell(QString("elo 1 %1 %2").arg(ELO_VERSION, pt ? "pt" : "en"));
                 for (const auto &s : (*it)["settings"].toArray()) run->tell(line(id, s.toObject()));
                 run->tell("go");
             }
@@ -655,7 +806,7 @@ public:
     QWidget *first = new QWidget, *shop = new QWidget;
     QPushButton *deny = button(T("Decline", "Recusar")), *accept = button(T("Accept", "Aceitar"), true), *again = button(T("Try again", "Tentar de novo"), false, true), *forget = button(T("Remove all", "Remover todos"), false, true);
     QLabel *line = label("", look::faint, .92);
-    Switch *developer = new Switch;
+    Switch *channel = new Switch, *developer = new Switch;
     QPushButton *addFile = button(T("Add file…", "Adicionar arquivo…"), false, true);
     QScrollArea *roll = new QScrollArea;
     QWidget *list = nullptr;
@@ -681,7 +832,20 @@ public:
         auto *dev = new QHBoxLayout;
         developer->setAccessibleName(T("Developer mode", "Modo desenvolvedor"));
         dev->setSpacing(8), dev->addWidget(label(developer->accessibleName(), look::soft, .94), 1), dev->addWidget(addFile), dev->addWidget(developer);
-        s->addWidget(roll, 1), s->addLayout(dev), s->addLayout(foot);
+        auto *meet = new QHBoxLayout;
+        channel->setAccessibleName(T("Let plugins talk to friends", "Plugins podem falar com amigos"));
+        const QString what = T("A plugin made for this can then talk to the same plugin on the PCs of your friends, inside the encrypted tunnel. Your friends have to allow it too. They can tell which of these plugins you have on.",
+                               "Um plugin feito para isso poderá conversar com o mesmo plugin no PC dos seus amigos, por dentro do túnel criptografado. Seus amigos também precisam permitir. Eles conseguem saber quais desses plugins estão ligados aqui.");
+        auto *name = label(channel->accessibleName(), look::soft, .94);
+        name->setWordWrap(false);
+        meet->setSpacing(8), meet->addWidget(name), meet->addWidget(new Hint(channel->accessibleName(), what)), meet->addStretch(), meet->addWidget(channel);
+        connect(channel, &QAbstractButton::clicked, this, [this, what] {
+            if (Plugins::channel()) return Plugins::all().setChannel(false);
+            auto *d = new SureDialog(this, "Plugins", T("Let plugins talk to friends?", "Deixar os plugins falarem com amigos?"), what + "\n\n" + T("Turning this off ends all of these connections.", "Desligar encerra todas essas conexões."),
+                                     T("Allow", "Permitir"), [] { Plugins::all().setChannel(true); });
+            d->setAttribute(Qt::WA_DeleteOnClose), d->open();
+        });
+        s->addWidget(roll, 1), s->addLayout(meet), s->addLayout(dev), s->addLayout(foot);
         connect(addFile, &QPushButton::clicked, this, &PluginsPage::choose);
         connect(developer, &QAbstractButton::clicked, this, [this] {
             if (Plugins::developer()) return Plugins::all().setDeveloper(false);
@@ -716,6 +880,7 @@ public:
     {
         QStringList l;
         if (Plugins::uses(o, "voice")) l << T("Hears your microphone in calls", "Ouve o seu microfone nas chamadas");
+        if (Plugins::uses(o, "friends")) l << T("Talks to the same plugin on the PCs of your friends", "Conversa com o mesmo plugin no PC dos seus amigos");
         l << (Plugins::uses(o, "network") ? T("Uses the Internet by itself, without access to your files", "Usa a internet por conta própria, sem acesso aos seus arquivos") : T("No Internet and no access to your files", "Sem internet e sem acesso aos seus arquivos"));
         if (Plugins::uses(o, "network") && Plugins::uses(o, "voice"))
             l << T("It could send your audio to others", "Pode enviar seu áudio a terceiros");
@@ -745,6 +910,11 @@ public:
         const QString bad = gone ? T("The project took this plugin back, so it was turned off. Remove it.", "O projeto retirou este plugin, então ele foi desligado. Remova.") : p.trouble.value(id);
         const QString says = wait ? T("Downloading…", "Baixando…") : !have && o["api"].toInt() > PluginRun::Api ? T("Needs a newer Elo.", "Precisa de um Elo mais novo.")
                              : !have && !can ? T("Not made for this system yet.", "Ainda não existe para este sistema.") : p.notes.value(id);
+        if (have && can && p.on(id) && Plugins::uses(o, "friends")) {
+            const QStringList l = p.with(id);
+            c->in->addWidget(label(!Plugins::channel() ? T("Waiting for the switch below: Let plugins talk to friends.", "Esperando a chave abaixo: Plugins podem falar com amigos.")
+                                   : l.isEmpty() ? T("No friend with it on right now.", "Nenhum amigo com ele ligado agora.") : T("Connected to ", "Conectado a ") + l.join(", ") + ".", look::soft, .93));
+        }
         if (!bad.isEmpty() || !says.isEmpty()) c->in->addWidget(label(bad.isEmpty() ? says : bad, bad.isEmpty() ? look::soft : look::trouble, .93));
         if (have) {
             auto *b = new QHBoxLayout;
@@ -772,10 +942,10 @@ public:
         });
         return c;
     }
-    // Internet access always needs an extra click, including on updates.
+    // Internet access and friends always need an extra click, including on updates.
     void sure(const QJsonObject &o, bool update, std::function<void()> go)
     {
-        if (!Plugins::uses(o, "network")) return go();
+        if (!Plugins::uses(o, "network") && !Plugins::uses(o, "friends")) return go();
         const QString action = update ? T("Update", "Atualizar") : T("Turn on", "Ligar");
         auto *dialog = new SureDialog(this, "Plugins", action + " " + Plugins::text(o, "name") + "?", Plugins::text(o, "about") + "\n\n" + uses(o), action, go);
         dialog->setAttribute(Qt::WA_DeleteOnClose);
@@ -812,7 +982,7 @@ public:
         auto &p = Plugins::all();
         const bool yes = Plugins::accepted(), stay = yes && list;
         first->setVisible(!yes), shop->setVisible(yes);
-        developer->set(Plugins::developer()), addFile->setVisible(Plugins::developer());
+        channel->set(Plugins::channel()), developer->set(Plugins::developer()), addFile->setVisible(Plugins::developer());
         if (!yes) {
             delete roll->takeWidget();
             list = nullptr;

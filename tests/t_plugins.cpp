@@ -58,7 +58,7 @@ static int run(QApplication &app, char **argv)
     st->tabs->setCurrentIndex(Settings::Extra);
     check("the next time it is there again", page->accept->isVisible());
     page->accept->click();
-    if (!check("a yes gets the list", until([&] { return p.state == Plugins::Listed; }) && p.listed.size() == 6 && page->shop->isVisible())) return 1;
+    if (!check("a yes gets the list", until([&] { return p.state == Plugins::Listed; }) && p.listed.size() == 7 && page->shop->isVisible())) return 1;
     check("the signed page sets the headings and order", p.tab.size() == 2 && p.tab[0].title == T("Voice calls", "Chamadas de voz") && p.tab[0].ids == QStringList{"louder-voice"});
     check("only the list, and no program", asked() == QStringList{"/good/SHA256SUMS", "/good/SHA256SUMS.sig", "/good/catalog.json"} && p.here.isEmpty());
     auto card = [&](const QString &id) { return page->findChild<QWidget *>(id); };
@@ -172,6 +172,37 @@ static int run(QApplication &app, char **argv)
     { auto f = plugins_voice(); until([&] { return !children().isEmpty(); }); }
     check("one that does not want to end is ended", until([&] { return children().isEmpty(); }));
     flip("deaf");
+    { // the kind that talks to friends; between PCs: part plugin_windows of lab2.py
+        auto question = [&](bool yes) { // and its text
+            auto *d = in<SureDialog>(page);
+            if (!d) return QString();
+            QString s;
+            for (auto *l : d->findChildren<QLabel *>()) s += l->text() + "\n";
+            if (yes) shot(d, "plugins-friends-1");
+            auto b = d->findChildren<QPushButton *>();
+            (yes ? b.last() : b.first())->click(), QTest::qWait(50);
+            return s;
+        };
+        auto says = [&](const QString &t) { for (auto *l : card("talk")->findChildren<QLabel *>()) if (l->text().contains(t)) return true; return false; };
+        check("talking to friends is off by default", !Plugins::channel() && !page->channel->isChecked());
+        flip("talk");
+        check("a plugin that talks to friends asks once more", question(true).contains(PluginsPage::uses(p.listed["talk"])));
+        check("on, it waits for the switch of all of them", until([&] { return p.on("talk"); }) && children().isEmpty() && says(pt ? "Esperando a chave" : "Waiting for the switch"));
+        page->channel->click();
+        check("a no leaves the switch off", !question(false).isEmpty() && !Plugins::channel() && !page->channel->isChecked() && children().isEmpty());
+        page->channel->click(), question(true);
+        check("a yes starts it, without a call", Plugins::channel() && page->channel->isChecked() && until([&] { return children().size() == 1 && p.notes["talk"] == "alone"; }));
+        check("it is no part of a call", [&] { auto f = plugins_voice(); return children().size() == 1; }());
+        check("nobody is there", p.with("talk").isEmpty() && says(pt ? "Nenhum amigo" : "No friend"));
+        page->roll->ensureWidgetVisible(card("talk")), shot(st, "plugins-friends-2");
+        page->channel->click();
+        check("off again at once, and the plugin ends", !in<SureDialog>(page) && !Plugins::channel() && until([&] { return children().isEmpty(); }) && p.on("talk") && !p.notes.contains("talk"));
+        page->channel->click(), question(true);
+        check("and on", until([&] { return children().size() == 1; }));
+        flip("talk");
+        check("turned off, it ends", until([&] { return children().isEmpty(); }));
+        p.remove("talk");
+    }
 
     auto mirrors = [&](const QString &first, const QString &second) {
         qputenv("ELO_PLUGINS_URL", (web + "/" + first + "/|" + web + "/" + second + "/").toUtf8());
@@ -225,7 +256,7 @@ static int run(QApplication &app, char **argv)
         QStringList took;
         for (const QString &n : files.entryList({"bad-*"})) if (auto x = p.open(files.filePath(n)); x.wrong.isEmpty() || p.add(x)) took << n;
         if (!took.isEmpty()) printf("     took %s\n", qPrintable(took.join(' ')));
-        check("damaged and dishonest files are refused", files.entryList({"bad-*"}).size() == 26 && took.isEmpty() && !p.here.contains("local.nosy"));
+        check("damaged and dishonest files are refused", files.entryList({"bad-*"}).size() == 28 && took.isEmpty() && !p.here.contains("local.nosy"));
         page->add(from("bad-changed"));
         check("and it says so", answer(false).contains(pt ? "Não foi adicionado" : "It was not added"));
         page->add(from("old"));
@@ -265,7 +296,7 @@ static int run(QApplication &app, char **argv)
     }
     const int before = int(asked().size());
     p.forget(), st->tabs->setCurrentIndex(0), st->tabs->setCurrentIndex(Settings::Extra), QTest::qWait(200);
-    check("Remove all leaves nothing, and asks again", QDir(dir).entryList(QDir::AllEntries | QDir::NoDotAndDotDot).isEmpty() && !Plugins::accepted() && !Plugins::file().contains("developer") && page->accept->isVisible() && asked().size() == before);
+    check("Remove all leaves nothing, and asks again", QDir(dir).entryList(QDir::AllEntries | QDir::NoDotAndDotDot).isEmpty() && !Plugins::accepted() && !Plugins::file().contains("developer") && !Plugins::file().contains("channel") && page->accept->isVisible() && asked().size() == before);
     site("next"), page->accept->click(), page->forget->click(), QTest::qWait(300);
     check("opt out cancels pending page", p.state == Plugins::Idle && p.tab.isEmpty() && !Plugins::accepted());
     page->accept->click();

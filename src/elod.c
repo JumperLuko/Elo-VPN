@@ -2021,6 +2021,9 @@ static int group_doing(int flag);
 static int group_busy(void);
 #include "voice.h"
 static void group_in(struct peer *p, const uint8_t *b, int n);
+static void plug_in(struct peer *p, const uint8_t *b, int n);
+static void plug_up(struct peer *p);
+static void plug_client_gone(struct client *c);
 static void group_end(int flags, const char *why);
 static void group_peer_gone(struct peer *p);
 static void group_client_gone(struct client *c);
@@ -2779,6 +2782,7 @@ static void ctl_in(uint32_t under, uint8_t *b, int n)
     if (!p || n < 1) return;
     if (b[0] == 'T') voice_receive(p, b, n);
     else if (b[0] == 'G') group_in(p, b, n);
+    else if (b[0] == 'Q' || b[0] == 'q') plug_in(p, b, n);
     else if (b[0] == 'E' && n == 9) {
         b[0] = 'R', ctl_send(p, b, 9);
     } else if (b[0] == 'C' || b[0] == 'c') {
@@ -2947,7 +2951,7 @@ static void wg_news(struct peer *p)
             if (p->kick) p->kick = 0, nl_wg_peer(if_wg, p->card.pub, 0, p->under, KEEPALIVE);
             say("%s: connected, %s%s", p->card.name, p->bridge ? "bridge " : p->over_tcp ? "TCP " : "", p->bridge ? peers[p->bridge - 1].card.name : eps(&p->cur));
             if (moved) return;
-            sync_with(p), ask_soon(p), friend_up(p);
+            sync_with(p), ask_soon(p), friend_up(p), plug_up(p);
         } else if (now - p->set_at > 12000) {
             for (int i = 0; i < p->nc; i++) if (ep_eq(&p->cand[i].e, &p->cur)) p->cand[i].bad = now + 30000;
             int64_t bad[MAX_CAND];
@@ -3571,6 +3575,7 @@ static void client_close(struct client *c)
     idle_since = now;
     if (voice.owner == c) voice_end("ended", 'H');
     group_client_gone(c);
+    plug_client_gone(c);
     chat_client_gone(at);
 }
 static void client_send(struct client *c, const char *s)
@@ -3657,6 +3662,7 @@ int chat_send(const uint8_t id[4], const void *b, size_t n)
 }
 static struct net *net_by_id(const char *h);
 #include "group.h"
+#include "plug.h"
 /* "WHO TEXT", for say, offer, share, take, drop, filed and path */
 static const char *chat_order(struct client *c, const char *what, char *arg)
 {
@@ -3935,6 +3941,10 @@ static void command(struct client *c, char *l)
         snprintf(show_id, sizeof show_id, "%.8s", arg), show_at = now, show_chat();
     } else if (*l == 'g') {
         err = group_command(c, l, arg);
+    } else if (!strcmp(l, "plugins")) {
+        err = plug_list(c, arg);
+    } else if (!strcmp(l, "plugin")) {
+        err = plug_door(c, arg);
     } else if (!strcmp(l, "ping")) {
         err = echo_send(c, arg);
         if (!err) { /* nothing changed: no news for the others */
@@ -4088,6 +4098,8 @@ static int64_t tick(void)
     SOON(chat_next);
     int64_t group_next = group_tick();
     SOON(group_next);
+    int64_t plug_next = plug_tick();
+    SOON(plug_next);
     int64_t online_next = online_tick();
     SOON(online_next);
     if (dirty) push();
