@@ -412,6 +412,9 @@ public:
     Pen *pen = new Pen;
     Basket *basket = new Basket;
     QWidget *waits = new QWidget; // around it
+    Glyph *face = new Glyph(Glyph::Face, "Emoji"), *clip = new Glyph(Glyph::Clip, T("Send a file", "Mandar um arquivo")), *go = new Glyph(Glyph::Send, T("Send", "Enviar"));
+    Glyph *mic = new Glyph(Glyph::Mic, {}); // in the place of Send while there is nothing to send
+    Recorder *rec;
     Toast *toast = nullptr;
     Edge *edge = new Edge(this);
     QTimer beat;             // who speaks, and whether a picture changed its shape
@@ -419,7 +422,7 @@ public:
     bool talk = true;        // the chat is in sight, beside the screens
     bool maxed = false;
     QSize before;            // how large the window was without the screens
-    Room(Service *sv, Chats *cs, const QString &who) : s(sv), c(cs), id(who)
+    Room(Service *sv, Chats *cs, const QString &who) : s(sv), c(cs), id(who), rec(new Recorder(cs->voice))
     {
         setAttribute(Qt::WA_DeleteOnClose), setAcceptDrops(true);
 #ifndef Q_OS_WIN
@@ -464,6 +467,33 @@ public:
     {
         if (!pen->isEnabled()) return;
         down = true, c->offer(id, l, [w = QPointer<Room>(this)](const QString &e) { if (w) w->toast->say(e, true); });
+    }
+    // the microphone, beside the text or in its place
+    void speaks(QHBoxLayout *b)
+    {
+        b->addWidget(mic, 0, Qt::AlignBottom), b->addWidget(rec, 1), mic->setFixedSize(34, 38), mic->setFocusPolicy(Qt::TabFocus);
+        connect(mic, &QAbstractButton::clicked, this, [this] {
+            if (!rec->begin()) toast->say(T("Microphone unavailable. Check audio settings.", "Microfone indisponível. Confira o áudio."), true);
+            tools();
+        });
+        rec->keep = [this](const QByteArray &file) {
+            QFile f(Chats::own_folder() + QString("/draft-%1.opus").arg(quintptr(this)));
+            return f.open(QIODevice::WriteOnly) && f.setPermissions(QFile::ReadOwner | QFile::WriteOwner) && f.write(file) == file.size() ? f.fileName() : QString();
+        };
+        rec->done = [this](const QByteArray &file, int seconds) {
+            tools(), pen->setFocus();
+            if (file.isEmpty()) return;
+            Basket::Thing t;
+            t.bytes = file, t.name = Spoken::name(seconds), down = true;
+            c->send_pasted(id, std::move(t), [w = QPointer<Room>(this)](const QString &e) { if (w) w->toast->say(e, true); });
+        };
+    }
+    void tools() // which of them are there now
+    {
+        const bool on = rec->active(), empty = basket->all.empty() && pen->toPlainText().trimmed().isEmpty(), call = c->voice->busy();
+        for (QWidget *w : {static_cast<QWidget *>(face), static_cast<QWidget *>(clip), static_cast<QWidget *>(pen)}) w->setVisible(!on);
+        mic->setVisible(!on && empty), go->setVisible(!on && !empty), go->setEnabled(ready()), rec->go->setEnabled(pen->isEnabled());
+        mic->setEnabled(pen->isEnabled() && !call), mic->setToolTip(call ? T("Not during a call", "Não durante uma chamada") : T("Voice message", "Mensagem de voz")), mic->setAccessibleName(mic->toolTip());
     }
     // something to send: text, or what was pasted
     bool ready() const { return pen->isEnabled() && (!basket->all.empty() || !pen->toPlainText().trimmed().isEmpty()); }
@@ -517,10 +547,17 @@ public:
         if (QStringList l = Pen::local(e->mimeData()); !l.isEmpty()) offer(l);
         else take_in(e->mimeData());
     }
-    FileBubble *file_bubble(const ItemP &i)
+    Bubble *file_bubble(const ItemP &i)
     {
         std::function<bool()> up;
         if (!i->net.isEmpty() && !i->mine) up = [this, i] { return friend_of(s, i->from())["up"].toBool(); };
+        if (Spoken::seconds(i->file, i->size) >= 0) {
+            auto *b = new SpokenBubble(i, [this, i](bool yes) {
+                if (!yes) return c->drop(id, i);
+                c->hear(id, i, [w = QPointer<Room>(this)](const QString &e) { if (w) w->toast->say(e, true); });
+            }, up);
+            return b->view->over = [this, i] { if (!i->mine) follow(i); }, b;
+        }
         return new FileBubble(i, [this, i](bool yes) {
             auto bad = [w = QPointer<Room>(this)](const QString &e) { if (w) w->toast->say(e, true); };
             pen->setFocus(); // the button that was pressed goes away
@@ -529,6 +566,20 @@ public:
             if (i->state == "done") return void(QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(i->place()).path()))); // never the file itself
             c->accept(id, i, this, bad);
         }, up);
+    }
+    // after a voice message, the next one, when it comes right after and was not heard
+    void follow(const ItemP &i)
+    {
+        bool after = false;
+        for (int k = 0; k < lines->count(); k++) {
+            auto *b = dynamic_cast<Bubble *>(lines->itemAt(k)->widget());
+            if (!b || b->i->note) continue;
+            if (b->i == i) { after = true; continue; }
+            if (!after) continue;
+            auto *v = dynamic_cast<SpokenBubble *>(b);
+            if (v && !i->mine && !v->i->mine && !v->i->heard && v->view->play_->isEnabled()) v->view->start();
+            return;
+        }
     }
     virtual void sync() = 0;          // the tiles that belong there now, then arrange()
     virtual void close_screens() = 0; // the person had enough

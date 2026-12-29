@@ -496,7 +496,7 @@ static QString net_help(const QJsonObject &me, const QJsonObject &p)
 // Small drawn buttons, the same on every desktop.
 class Glyph : public QAbstractButton {
 public:
-    enum What { Copy, Tune, Plus, Close, Done, Face, Clip, Send, Phone, Mic, Speaker, Screen, Full, Grid, One, Chat, Why, Play, Pause } what;
+    enum What { Copy, Tune, Plus, Close, Done, Face, Clip, Send, Phone, Mic, Speaker, Screen, Full, Grid, One, Chat, Why, Play, Pause, Bin } what;
     int news = 0; // of the chat, while it is out of sight
     Glyph(What w, const QString &tip, QWidget *p = nullptr) : QAbstractButton(p), what(w)
     {
@@ -578,6 +578,10 @@ public:
         case Pause:
             g.setPen(QPen(g.pen().color(), 3.2, Qt::SolidLine, Qt::RoundCap));
             for (double x : {-3.2, 3.2}) g.drawLine(QPointF(x, -4.4), QPointF(x, 4.4));
+            break;
+        case Bin:
+            g.drawLine(QPointF(-6, -5), QPointF(6, -5)), g.drawPolyline(QPolygonF{{-2, -5}, {-2, -7.2}, {2, -7.2}, {2, -5}});
+            g.drawPolyline(QPolygonF{{-4.6, -5}, {-3.8, 7}, {3.8, 7}, {4.6, -5}});
             break;
         case Plus: g.drawLine(QPointF(-5, 0), QPointF(5, 0)), g.drawLine(QPointF(0, -5), QPointF(0, 5)); break;
         case Close: g.drawLine(QPointF(-4, -4), QPointF(4, 4)), g.drawLine(QPointF(4, -4), QPointF(-4, 4)); break;
@@ -1640,6 +1644,7 @@ public:
         settings().setValue("voice/volume", volume);
         levels();
     }
+    static bool reduces() { return settings().value("voice/quiet", false).toBool(); } // the noise around the microphone
     QByteArray device(bool mic) const { return settings().value(mic ? "voice/input" : "voice/output").toByteArray(); }
     void select(bool mic, const QByteArray &id)
     {
@@ -1708,7 +1713,7 @@ private:
         calling.reset(), since.start();
         muted = deaf = held = false;
         push = settings().value("voice/hold", false).toBool();
-        quiet = settings().value("voice/quiet", false).toBool();
+        quiet = reduces();
         volume = qBound(0, settings().value("voice/volume", 100).toInt(), 100);
         audio.reset(new VoiceAudio), audio->through(plugins_voice());
 #ifndef ELO_TEST
