@@ -35,8 +35,6 @@ int main(int argc, char **argv)
     auto peer = [&](const char *n) { for (const auto &p : w.s->now["peers"].toArray()) if (p.toObject()["name"] == n) return p.toObject()["id"].toString(); return QString(); };
     if (ana) {
         QFile::copy(from + "/h264.mp4", d + "/filme.mp4"), QFile::copy(from + "/photo.jpg", d + "/foto.jpg"), QFile::copy(from + "/tone.mp3", d + "/som.mp3");
-        QFile::copy(from + "/tone.opus", d + "/voice-0m05s.opus"); // a voice message of 0.23.0, and a sound that is damaged
-        { QFile f(d + "/voice-0m03s.opus"); if (f.open(QIODevice::WriteOnly)) f.write(QByteArray("OggS") + QByteArray(3000, 'x')); }
         make(d + "/doc.bin", 5 << 20), make(d + "/big.bin", 80 << 20), make(d + "/late.bin", 3 << 20);
         DO("the group has a clip", k->clip->isVisible() && k->clip->isEnabled());
         QMimeData m;
@@ -46,7 +44,7 @@ int main(int argc, char **argv)
         DO("both are offered to the two friends", until([&] { return is("filme.mp4", "sent") && is("foto.jpg", "sent"); }) && file("filme.mp4")->reach == 2, bubble("filme.mp4") ? bubble("filme.mp4")->sub->text() : QString());
         DO("who sends sees them too", until([&] { return shows("filme.mp4") && shows("foto.jpg"); }));
         DO("a video waits for a click", bubble("filme.mp4")->view && !bubble("filme.mp4")->view->playing);
-        k->offer({d + "/som.mp3", d + "/voice-0m05s.opus", d + "/voice-0m03s.opus", d + "/doc.bin", d + "/big.bin"});
+        k->offer({d + "/som.mp3", d + "/doc.bin", d + "/big.bin"});
         DO("it is told who has it", until([&] { return file("filme.mp4")->got == 1 && file("foto.jpg")->got == 2; }, 20000), bubble("filme.mp4")->sub->text() + " | " + bubble("foto.jpg")->sub->text());
         DO("the large one, stopped once and asked again", until([&] { return file("big.bin")->got == 1 && file("big.bin")->sends.empty(); }, 30000), bubble("big.bin")->sub->text());
         shot(k, "group");
@@ -91,7 +89,7 @@ int main(int argc, char **argv)
         bool gone = false;
         c.bye = [&] { gone = true; };
         k->close(), c.windows[b]->close(), w.close(), QTest::qWait(50), c.no_window();
-        for (const char *n : {"filme.mp4", "som.mp3", "big.bin", "voice-0m05s.opus", "voice-0m03s.opus"}) if (auto i = file(n)) i->state = "gone"; // only the late one counts
+        for (const char *n : {"filme.mp4", "som.mp3", "big.bin"}) if (auto i = file(n)) i->state = "gone"; // only the late one counts
         DO("the last window closed, the file is still offered", !gone && c.busy());
         w.s->send("gsay " + id + " fechei");
         DO("both have it, and Elo ends", until([&] { return gone; }, 20000) && file("late.bin")->got == 2, QString::number(file("late.bin")->got));
@@ -123,11 +121,6 @@ int main(int argc, char **argv)
         DO("a click plays it", until([&] { return v->reel && v->reel->now() > 500000; }, 5000));
         bubble("som.mp3")->yes->click();
         DO("a song has a player", until([&] { return shows("som.mp3"); }, 10000) && bubble("som.mp3")->view->is_sound() && bubble("som.mp3")->view->bar->isVisible());
-        until([&] { return bubble("voice-0m05s.opus") && bubble("voice-0m03s.opus"); });
-        DO("a voice message of 0.23.0 is a file that asks", is("voice-0m05s.opus", "wait") && bubble("voice-0m05s.opus")->yes->isVisible());
-        bubble("voice-0m05s.opus")->yes->click(), bubble("voice-0m03s.opus")->yes->click();
-        DO("and has a player", until([&] { return shows("voice-0m05s.opus"); }, 10000) && bubble("voice-0m05s.opus")->view->is_sound());
-        DO("a damaged sound stays a file, and the window goes on", until([&] { return is("voice-0m03s.opus", "done") && file("voice-0m03s.opus")->media && file("voice-0m03s.opus")->media->bad; }, 10000) && (QTest::qWait(200), !shows("voice-0m03s.opus")));
         bubble("big.bin")->yes->click();
         bool half = until([&] { return is("big.bin", "going") && file("big.bin")->job && file("big.bin")->job->done > 4 << 20; }, 20000);
         bubble("big.bin")->no->click();

@@ -1,10 +1,5 @@
 # Changelog
 
-## 0.24.0
-
-- Voice messages are gone from the chat. Elo is for talking live, and the calls do that. If a friend still on 0.23.0 sends one, it arrives as an ordinary sound file that you accept and play.
-- The correction from 0.23.0 stays: a damaged sound or video in the chat does not close the window.
-
 ## 0.23.0
 
 - Voice messages, for a friend and for a group. With nothing written, click the microphone, speak and press Enter. Esc throws it away, and you can listen to it before it goes. Up to 5 minutes, about 150 kB for each one. Your friend presses play, and you see when it was heard. Until then you can take it back.
