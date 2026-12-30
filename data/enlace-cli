@@ -393,9 +393,9 @@ shut_one() { sure "$(t "Close it? Who is using it at this moment is cut off." "F
 # the other side: what is open for me there
 theirs() {
   local id=$1 name every no asked p
-  IFS=$US read -r name every no asked < <(rows '.peers[] | select(.id == $i and .opens) | [.name, .lets.every, .asked.no, ((.asked.ports // []) | join(", "))]' --arg i "$id"); [ -n "$name" ] || return 1
+  IFS=$US read -r name every no asked < <(rows '.peers[] | select(.id == $i and .opens) | [.name, .given.every, .asked.no, ((.asked.ports // []) | join(", "))]' --arg i "$id"); [ -n "$name" ] || return 1
   TITLE="$(t "Open for you on the PC of" "Liberado para você no PC de") $name"
-  while IFS= read -r p; do head_ "$(rule "$p")"; done < <(q --arg i "$id" '.peers[] | select(.id == $i) | .lets.ports[]?')
+  while IFS= read -r p; do head_ "$(rule "$p")"; done < <(q --arg i "$id" '.peers[] | select(.id == $i) | .given.ports[]?')
   [ ${#HEAD[@]} -gt 0 ] || head_ "$D$(t "No port yet." "Nenhuma porta ainda.")$N"
   if [ -n "$asked" ]; then
     if [ "$no" = true ]; then head_ "$RED$(t "Refused:" "Recusado:") $asked$N"; else head_ "$YEL$(t "Waiting for the answer about" "Esperando resposta sobre") $asked$N"; add "$(t "Take the request back" "Cancelar o pedido")" flag access unask - "$id"; fi

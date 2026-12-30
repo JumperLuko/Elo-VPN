@@ -467,10 +467,16 @@ int nl_wg_dump(int i, wg_cb cb)
     }
     return 0;
 }
-void tun_rules(int open, int lan, const struct rule *r, int n, const struct guest *g, int ng, const struct list lists[MAX_LISTS])
+void tun_guests(const struct guest *g, int n, const struct list lists[MAX_LISTS])
 {
     mutex_lock(&small);
-    filter_rules(open, lan, r, n), filter_guests(g, ng, lists);
+    filter_guests(g, n, lists);
+    mutex_unlock(&small);
+}
+void tun_rules(int open, int lan, const struct rule *r, int n)
+{
+    mutex_lock(&small);
+    filter_rules(open, lan, r, n);
     mutex_unlock(&small);
     card_games(lan);
 }

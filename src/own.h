@@ -1,0 +1,31 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Included by elod.c. The service of Enlace is the one of Elo, with these
+ * places where it asks for more. Each is one line there, away from the ends of
+ * the lists where Elo adds its own, so that a new Elo comes in without a
+ * conflict. A new function of Enlace goes in a file of its own, and is called
+ * from own_svc.h: not from one more place in elod.c.
+ *
+ * The ports of each friend (access.h) also touch the firewall and who is a
+ * friend, and there it is not one line: look for "blocked" and "guest". */
+#ifndef OWN_H
+#define OWN_H
+#include <stdio.h>
+#include "enlace.h"
+#include "rust.h"
+struct peer; struct net;
+
+static void own_save(FILE *f);                       /* the state is written: lines that Elo skips */
+static int own_load(const char *l);                  /* one of these lines */
+static int own_order(const char *what, char *arg, const char **err); /* an order of the window; err = 0 when it went well */
+static int64_t own_tick(void);                       /* when to be called again */
+static size_t own_room(void);                        /* how much status the next two write, at most */
+static void own_net_json(const struct net *t, char *b, size_t cap, size_t *at);
+static void own_peer_json(const struct peer *p, char *b, size_t cap, size_t *at);
+static int own_option(const char *o);                /* of the command line */
+static void kin_in(struct peer *p, const uint8_t *b, int n), kin_up(struct peer *p); /* compat.h: a message that Elo does not know; the friend connected */
+#define OWN_USAGE \
+    "            access allow tcp/22 WHO | access allow tcp/22@60 WHO | access deny tcp/22 WHO | access everybody 0|1 WHO\n" \
+    "                ports of a friend or a network, here for 60 minutes; everybody: the ports that are for all\n" \
+    "            access block 0|1 WHO\n" \
+    "            access ask tcp/22@60 WHO | access unask - WHO | access yes SEQ WHO | access no SEQ WHO      may I? and the answer\n"
+#endif

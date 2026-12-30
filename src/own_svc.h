@@ -1,0 +1,60 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Included by elod.c, after the files that it calls. What own.h promises. */
+static void own_save(FILE *f) { grants_save(f); }
+static int own_load(const char *l)
+{
+    if (!strncmp(l, "access ", 7)) return grant_load(l + 7), 1;
+    if (!strncmp(l, "lease ", 6)) return lease_load(l + 6), 1;
+    return 0;
+}
+static int own_order(const char *what, char *arg, const char **err)
+{
+    if (strcmp(what, "access")) return 0;
+    return *err = access_order(arg), 1;
+}
+static int64_t own_tick(void)
+{
+    int64_t next = grants_tick(), t;
+    if ((t = kins_tick()) < next) next = t;
+    if ((t = talks_tick()) < next) next = t;
+    return next;
+}
+static size_t own_room(void)
+{
+    size_t n = 0;
+    for (int i = 0; i < MAX_NETS; i++) if (nets[i].used) n += 40 + MAX_LISTS * 110;
+    for (int i = 0; i < MAX_LISTS; i++) if (grants[i].used) n += 700;
+    for (int i = 0; i < MAX_PEERS; i++) if (peers[i].used) n += (guest_of(&peers[i], &(struct guest){0}) ? 1500 : 0) + (talks_to(&peers[i]) ? 3000 : 0);
+    return n;
+}
+static void own_net_json(const struct net *t, char *b, size_t cap, size_t *at)
+{
+    size_t n = *at;
+    const struct peer *o = t->mine ? 0 : by_pub(t->owner); /* empty: this PC, or a network that I am no longer in */
+    ADD(",\"owner\":\"");
+    if (o) ADD("%02x%02x%02x%02x", o->id[0], o->id[1], o->id[2], o->id[3]);
+    ADD("\",\"blocked\":[");
+    for (int k = 0, f = 1; k < t->n && t->state == N_MEMBER; k++) if (blocked(t->m[k])) {
+        uint8_t h[32];
+        crypto_blake2b(h, 32, t->m[k], 32);
+        ADD("%s{\"id\":\"%02x%02x%02x%02x\",\"name\":\"", f ? "" : ",", h[0], h[1], h[2], h[3]), f = 0;
+        jstr(b, cap, &n, spare_name(t->m[k])), ADD("\"}");
+    }
+    ADD("]");
+    access_json(grant_of(t->id, 1), b, cap, &n), *at = n;
+}
+static void own_peer_json(const struct peer *p, char *b, size_t cap, size_t *at)
+{
+    access_json(grant_of(p->card.pub, 0), b, cap, at), reach_json(p, b, cap, at), talk_json(p, b, cap, at);
+}
+static int own_option(const char *o)
+{
+    if (!strcmp(o, "--version")) return puts("enlace " ENLACE_VERSION), 1;
+#ifndef _WIN32 /* no Rust there */
+    if (!strcmp(o, "--check")) {
+        if (!rust_check()) puts("the part in Rust does not work"), exit(1);
+        return puts("ok"), 1;
+    }
+#endif
+    return 0;
+}

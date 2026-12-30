@@ -21,7 +21,8 @@ int tun_send(const struct ep *to, const void *b, int n);       /* from the port 
 void tun_ctl_send(uint32_t under, const void *b, int n);
 int tun_alt(int fd, struct ep *to);                            /* this friend is reached from this other socket */
 void tun_alts(uint64_t in_use);                                /* which of those are still needed */
-void tun_rules(int open, int lan, const struct rule *r, int n, const struct guest *g, int ng, const struct list lists[MAX_LISTS]);
+void tun_rules(int open, int lan, const struct rule *r, int n);
+void tun_guests(const struct guest *g, int n, const struct list lists[MAX_LISTS]); /* before tun_rules */
 void tun_door(uint32_t from, uint16_t port, int64_t until);    /* this friend may call this TCP port until then */
 void tun_shout(const uint8_t *ip, int n);                      /* a packet of this PC for all friends; any thread */
 

@@ -27,11 +27,17 @@ struct grant {
 static struct grant grants[MAX_LISTS];
 static int talks_stale;   /* the rules changed: maybe there is something to tell, see access_ask.h */
 
-static int id_is(const uint8_t k[32], const char *h);
+static int firewall(void), member(const struct net *t, const uint8_t k[32]), parse_rules(const char *s, struct rule r[MAX_RULES]), id_is(const uint8_t k[32], const char *h);
+static struct peer *by_pub(const uint8_t k[32]), *peer_find(const char *who);
+static struct net *net_by_id(const char *h);
 static void peers_sync(void);
-static const char *spare_name(const uint8_t k[32]); /* of somebody that is not a friend at the moment */
 static const char *talk_order(const char *what, char *v, const char *who); /* access_ask.h */
 
+static const char *spare_name(const uint8_t k[32]) /* of somebody that is not a friend at the moment */
+{
+    for (int i = 0; i < nspare; i++) if (!memcmp(spare[i].pub, k, 32)) return spare[i].name;
+    return "";
+}
 static struct grant *grant_of(const uint8_t *who, int net)
 {
     for (int i = 0; i < MAX_LISTS; i++) if (grants[i].used && grants[i].net == net && !memcmp(grants[i].who, who, net ? 8 : 32)) return &grants[i];
@@ -253,6 +259,11 @@ static void access_json(const struct grant *g, char *b, size_t cap, size_t *at)
     }
     ADD("]}"), *at = n;
 }
+static void list_add(struct rule *l, int *n, int most, struct rule r) /* as rule_add(), to any list */
+{
+    for (int i = 0; i < *n; i++) if (l[i].lo == r.lo && l[i].hi == r.hi) { l[i].proto |= r.proto; return; }
+    if (*n < most) l[(*n)++] = r;
+}
 static void reach_json(const struct peer *p, char *b, size_t cap, size_t *at)
 {
     struct guest g;
@@ -261,8 +272,39 @@ static void reach_json(const struct peer *p, char *b, size_t cap, size_t *at)
     int k = 0;
     char t[24];
     if (!guest_of(p, &g)) return;
-    for (int i = 0; i < MAX_LISTS; i++) if (g.lists >> i & 1) for (int m = 0; m < grants[i].l.n; m++) rule_add(r, &k, 64, grants[i].l.r[m]);
+    for (int i = 0; i < MAX_LISTS; i++) if (g.lists >> i & 1) for (int m = 0; m < grants[i].l.n; m++) list_add(r, &k, 64, grants[i].l.r[m]);
     ADD(",\"reach\":{\"everybody\":%s,\"ports\":[", g.shut ? "false" : "true");
     for (int i = 0; i < k; i++) rule_text(t, r[i]), ADD("%s\"%s\"", i ? "," : "", t);
     ADD("]}"), *at = n;
 }
+
+/* ---- the lists in the firewall, for firewall() in elod.c */
+#ifdef USER_NET
+static void guests_tell(void) /* filter.c looks at every packet of a friend */
+{
+    static struct guest g[MAX_GUESTS];
+    static struct list l[MAX_LISTS];
+    int n = guests_all(g, l);
+    talks_stale = 1, tun_guests(g, n, l);
+}
+#else
+#define PORTS(r) for (int p = R_TCP; p <= R_UDP; p++) if ((r).proto & p) { /* older nft refuses a range of one port */ \
+        ADD("  %s dport %d", p == R_TCP ? "tcp" : "udp", (r).lo); \
+        if ((r).hi > (r).lo) ADD("-%d", (r).hi); \
+        ADD(" ct mark set %u accept\n", mark); \
+    }
+/* those of the guests that are wanted, as "ip saddr { ... } WHAT" and the same for IPv6 */
+static size_t guests_in(char *b, size_t cap, size_t n, const struct guest *g, int ng, int list, const char *what)
+{
+    for (int six = 0; six < 2; six++) {
+        int some = 0;
+        for (int i = 0; i < ng; i++) if (list < 0 ? g[i].shut : (int)(g[i].lists >> list & 1)) {
+            uint8_t id[4];
+            put32(id, g[i].id);
+            ADD("%s%s", some++ ? ", " : six ? "  ip6 saddr { " : "  ip saddr { ", six ? ip6s(id) : ip4s(g[i].ip));
+        }
+        if (some) ADD(" } %s\n", what);
+    }
+    return n;
+}
+#endif

@@ -230,7 +230,7 @@ static void talk_json(const struct peer *p, char *b, size_t cap, size_t *at)
     if (online(p) && *kin_of(p)->ver) ADD(",\"enlace\":\"%s\"", kin_of(p)->ver), *at = n;
     if (!talks_to(p) || memcmp(a->id, p->id, 4)) return;
     ADD(",\"opens\":true");
-    if (a->known) ADD(",\"lets\":{\"every\":%s,", a->every ? "true" : "false"), rules_json(b, cap, &n, a->r, a->until, a->n), ADD("}");
+    if (a->known) ADD(",\"given\":{\"every\":%s,", a->every ? "true" : "false"), rules_json(b, cap, &n, a->r, a->until, a->n), ADD("}");
     if (a->mine.n) ADD(",\"asked\":{\"no\":%s,\"minutes\":%d,", a->mine_is == A_NO ? "true" : "false", a->mine.minutes), rules_json(b, cap, &n, a->mine.r, 0, a->mine.n), ADD("}");
     if (a->his.n && a->his_is == A_WAIT) ADD(",\"wants\":{\"seq\":%d,\"minutes\":%d,", a->seq, a->his.minutes), rules_json(b, cap, &n, a->his.r, 0, a->his.n), ADD("}");
     *at = n;

@@ -32,8 +32,7 @@
  */
 #include "os.h"
 #include "elo.h"
-#include "enlace.h"
-#include "rust.h"
+#include "own.h" /* what Enlace adds: one line for it in each place below */
 #include "chat.h"
 #include "update_key.h"
 #include "../vendor/monocypher-ed25519.h"
@@ -357,24 +356,23 @@ static const char *photo_line(const struct photo *a)
     return line;
 }
 /* The same ports for TCP and UDP are one rule. Returns -1 when there is no room. */
-static int rule_add(struct rule *l, int *n, int most, struct rule r)
+static int rule_add(struct rule r)
 {
-    for (int i = 0; i < *n; i++) if (l[i].lo == r.lo && l[i].hi == r.hi) return l[i].proto |= r.proto, 0;
-    if (*n == most) return -1;
-    l[(*n)++] = r;
+    for (int i = 0; i < nrules; i++) if (rules[i].lo == r.lo && rules[i].hi == r.hi) return rules[i].proto |= r.proto, 0;
+    if (nrules == MAX_RULES) return -1;
+    rules[nrules++] = r;
     return 0;
 }
-static void rule_del(struct rule *l, int *n, struct rule r)
+static void rule_del(struct rule r)
 {
-    for (int i = 0; i < *n; i++) if (l[i].lo == r.lo && l[i].hi == r.hi) {
-        l[i].proto &= (uint8_t)~r.proto;
-        if (!l[i].proto) memmove(l + i, l + i + 1, (size_t)(--*n - i) * sizeof *l);
+    for (int i = 0; i < nrules; i++) if (rules[i].lo == r.lo && rules[i].hi == r.hi) {
+        rules[i].proto &= (uint8_t)~r.proto;
+        if (!rules[i].proto) memmove(rules + i, rules + i + 1, (size_t)(--nrules - i) * sizeof *rules);
         return;
     }
 }
 /* for news that come from friends, often many at once: one write for all */
 static void save_soon(void) { if (!save_at) save_at = now + 1000; }
-static void grants_save(FILE *f), grant_load(const char *l), lease_load(const char *l);
 static int save_state(void)
 {
     char tmp[520];
@@ -396,6 +394,7 @@ static int save_state(void)
     for (int i = 0; i < 32; i++) fprintf(f, "%02x", key[i]);
     fprintf(f, "\nport %d\non %d\nopen %d\nlan %d\nrouter %d\nmeet %d\nrelay %d\nrelay_max %d\ntell_online %d\ntell_joined %d\nname %s\n", port, want_on, fw_open, lan_on, door_on, meet_on, carry_on, carry_max, tell_online, tell_joined, my_name);
     if (mine_photo) fputs(photo_line(mine_photo), f);
+    own_save(f);
     for (int i = 0; i < nrules; i++)
         for (int p = R_TCP; p <= R_UDP; p++) if (rules[i].proto & p) fprintf(f, "allow %s %d %d\n", p == R_TCP ? "tcp" : "udp", rules[i].lo, rules[i].hi);
     for (int i = 0; i < MAX_NETS; i++) if (nets[i].used) {
@@ -411,7 +410,6 @@ static int save_state(void)
     for (int i = 0; i < MAX_PEERS; i++)
         if (peers[i].used && peers[i].card.n) fputs("card ", f), hex(f, b, card_pack(&peers[i].card, b)), fputs("\n", f);
     for (int i = 0; i < nspare; i++) fputs("card ", f), hex(f, b, card_pack(&spare[i], b)), fputs("\n", f);
-    grants_save(f);
     int bad = fflush(f) || fsync(fileno(f));
     if (fclose(f) || bad || rename(tmp, state_path)) {
         say("cannot save the settings: %s", strerror(errno));
@@ -454,15 +452,14 @@ static void load_state(void)
         else if (!strncmp(l, "allow ", 6) && strlen(l) > 10) {
             int lo, hi;
             if (sscanf(l + 10, "%d %d", &lo, &hi) == 2 && lo > 0 && hi >= lo && hi < 65536)
-                rule_add(rules, &nrules, MAX_RULES, (struct rule){l[6] == 't' ? R_TCP : R_UDP, (uint16_t)lo, (uint16_t)hi});
+                rule_add((struct rule){l[6] == 't' ? R_TCP : R_UDP, (uint16_t)lo, (uint16_t)hi});
         } else if (!strncmp(l, "net ", 4) && have) load_net(l + 4);
         else if (!strcmp(l, "paused")) load_paused();
         else if (!strcmp(l, "mute")) load_mute();
+        else if (own_load(l)) {}
         else if (!strncmp(l, "guest ", 6)) load_guest(l + 6);
         else if (!strncmp(l, "roster ", 7)) load_roster(l + 7);
         else if (!strncmp(l, "card ", 5)) load_card(l + 5);
-        else if (!strncmp(l, "access ", 7)) grant_load(l + 7);
-        else if (!strncmp(l, "lease ", 6)) lease_load(l + 6);
     }
     int why = errno;
     if (l) explicit_bzero(l, lcap), free(l);
@@ -499,21 +496,15 @@ static void load_state(void)
 
 /* ------------------------------------------------------------ firewall */
 #define ADD(...) n += (size_t)snprintf(b + n, n < cap ? cap - n : 0, __VA_ARGS__)
-static int firewall(void), member(const struct net *t, const uint8_t k[32]), parse_rules(const char *s, struct rule r[MAX_RULES]);
-static struct peer *by_pub(const uint8_t k[32]), *peer_find(const char *who);
-static struct net *net_by_id(const char *h);
 #include "access.h"
 #ifdef USER_NET
 /* The same protection as below: filter.c looks at every packet of a friend. */
 static int firewall(void)
 {
-    talks_stale = 1;
     uint64_t alts = 0;
     for (int i = 0; i < MAX_PEERS; i++) if (peers[i].used && peers[i].alt) alts |= (uint64_t)1 << peers[i].alt_at;
-    static struct guest g[MAX_GUESTS];
-    static struct list l[MAX_LISTS];
-    int n = guests_all(g, l);
-    tun_alts(alts), tun_rules(fw_open, lan_on, rules, nrules, g, n, l);
+    guests_tell();
+    tun_alts(alts), tun_rules(fw_open, lan_on, rules, nrules);
     return 0;
 }
 static int door_open(const struct door *d) { return tun_door(d->ip, d->port, d->until), 0; }
@@ -565,25 +556,6 @@ static int door_open(const struct door *d) /* the kernel closes it again by itse
  * reach only the ports chosen here. Nothing passes through this PC to other
  * networks, and tunnel packets are only believed when they come out of the
  * tunnel. */
-#define PORTS(r) for (int p = R_TCP; p <= R_UDP; p++) if ((r).proto & p) { /* older nft refuses a range of one port */ \
-        ADD("  %s dport %d", p == R_TCP ? "tcp" : "udp", (r).lo); \
-        if ((r).hi > (r).lo) ADD("-%d", (r).hi); \
-        ADD(" ct mark set %u accept\n", mark); \
-    }
-/* those of the guests that are wanted, as "ip saddr { ... } WHAT" and the same for IPv6 */
-static size_t guests_in(char *b, size_t cap, size_t n, const struct guest *g, int ng, int list, const char *what)
-{
-    for (int six = 0; six < 2; six++) {
-        int some = 0;
-        for (int i = 0; i < ng; i++) if (list < 0 ? g[i].shut : (int)(g[i].lists >> list & 1)) {
-            uint8_t id[4];
-            put32(id, g[i].id);
-            ADD("%s%s", some++ ? ", " : six ? "  ip6 saddr { " : "  ip saddr { ", six ? ip6s(id) : ip4s(g[i].ip));
-        }
-        if (some) ADD(" } %s\n", what);
-    }
-    return n;
-}
 static int firewall(void)
 {
     talks_stale = 1;
@@ -1659,11 +1631,6 @@ static int spare_take(const uint8_t k[32], struct card *c)
     for (int i = 0; i < nspare; i++) if (!memcmp(spare[i].pub, k, 32)) return *c = spare[i], spare[i] = spare[--nspare], 1;
     return 0;
 }
-static const char *spare_name(const uint8_t k[32])
-{
-    for (int i = 0; i < nspare; i++) if (!memcmp(spare[i].pub, k, 32)) return spare[i].name;
-    return "";
-}
 static void net_ids(struct net *t) { crypto_blake2b(t->id, 8, t->npub, 32); }
 
 /* list: 1, key of the network, version, name, members (the owner first), signature */
@@ -1963,7 +1930,7 @@ static void meet_in(struct peer *f, const uint8_t *b)
  * is nothing left to tell.
  *   'F' features how nets (id[8] version[4])... (member[4] stamp[4])... */
 enum { CHAT = 1, PHOTOS = 2, PHOTO_ID = 4, VOICE = 8, SCREEN = 16, GATHER = 32, CARRY = 64, BRIDGED = 128 };
-enum { ASK = 1, MORE = 2, MEET = 4, LEND = 8, KNOWS = 16 }; /* answer me; I just sent you something, ask again; since 0.21.0, whether this PC is a meeting point, lends its Internet, and understands the first */
+enum { ASK = 1, MORE = 2, MEET = 4, LEND = 8, KNOWS = 16 }; /* answer me; I just sent you something, ask again; and since 0.21.0, whether this PC is a meeting point, lends its Internet, and understands the first */
 static void about(struct peer *p, int how)
 {
     char v[] = "V?" ELO_VERSION;
@@ -2082,10 +2049,6 @@ static int group_busy(void);
 static void group_in(struct peer *p, const uint8_t *b, int n);
 static void plug_in(struct peer *p, const uint8_t *b, int n);
 static void plug_up(struct peer *p);
-static void kin_in(struct peer *p, const uint8_t *b, int n);
-static void kin_up(struct peer *p);
-static void talk_json(const struct peer *p, char *b, size_t cap, size_t *at);
-static int talks_to(const struct peer *p);
 static void plug_client_gone(struct client *c);
 static void group_end(int flags, const char *why);
 static void group_peer_gone(struct peer *p);
@@ -3014,10 +2977,11 @@ static void wg_news(struct peer *p)
             p->retry_until = 0;
             if (!p->bridge) p->tried = 0;
             alts_close(p, -1);
+            if (!moved) kin_up(p);
             if (p->kick) p->kick = 0, nl_wg_peer(if_wg, p->card.pub, 0, p->under, KEEPALIVE);
             say("%s: connected, %s%s", p->card.name, p->bridge ? "bridge " : p->over_tcp ? "TCP " : "", p->bridge ? peers[p->bridge - 1].card.name : eps(&p->cur));
             if (moved) return;
-            sync_with(p), ask_soon(p), friend_up(p), plug_up(p), kin_up(p);
+            sync_with(p), ask_soon(p), friend_up(p), plug_up(p);
         } else if (now - p->set_at > 12000) {
             for (int i = 0; i < p->nc; i++) if (ep_eq(&p->cand[i].e, &p->cur)) p->cand[i].bad = now + 30000;
             int64_t bad[MAX_CAND];
@@ -3516,11 +3480,9 @@ static char *status(void)
 {
     static char *b;
     size_t cap = 8192, n = 0;
-    for (int i = 0; i < MAX_NETS; i++) if (nets[i].used) cap += 4600 + (size_t)nets[i].n * 12 + MAX_LISTS * 110;
+    for (int i = 0; i < MAX_NETS; i++) if (nets[i].used) cap += 4600 + (size_t)nets[i].n * 12;
     for (int i = 0; i < MAX_PEERS; i++) if (peers[i].used) cap += 1024;
-    for (int i = 0; i < MAX_LISTS; i++) if (grants[i].used) cap += 700;
-    for (int i = 0; i < MAX_PEERS; i++) if (peers[i].used && guest_of(&peers[i], &(struct guest){0})) cap += 1500;
-    for (int i = 0; i < MAX_PEERS; i++) if (talks_to(&peers[i])) cap += 3000;
+    cap += own_room();
     char *more = realloc(b, cap);
     if (!more) return "{}\n";
     b = more;
@@ -3540,8 +3502,9 @@ static char *status(void)
         !ready ? "" : have4 && ep_public(&local4) ? "none" : hard ? "hard" : "easy", map_how, pin_ok ? "true" : "false",
         door_on ? "true" : "false", !door_on ? "off" : *map_how ? ep_public(&mapped) ? "open" : "inside" : have4 && ep_public(&local4) ? "public" : map_no, port,
         fw_open ? "true" : "false", lan_on ? "true" : "false", meet_on ? "true" : "false", carry_on ? "true" : "false", carry_max, carrying, tell_online ? "true" : "false", tell_joined ? "true" : "false");
-    char rule[24];
-    for (int i = 0; i < nrules; i++) rule_text(rule, rules[i]), ADD("%s\"%s\"", i ? "," : "", rule);
+    for (int i = 0; i < nrules; i++)
+        ADD("%s\"%s/%d%s%.0d\"", i ? "," : "", rules[i].proto == R_BOTH ? "both" : rules[i].proto == R_TCP ? "tcp" : "udp", rules[i].lo, rules[i].hi > rules[i].lo ? "-" : "",
+            rules[i].hi > rules[i].lo ? rules[i].hi : 0);
     ADD("],\"nets\":[");
     int first = 1;
     for (int i = 0; i < MAX_NETS; i++) if (nets[i].used) {
@@ -3556,21 +3519,10 @@ static char *status(void)
         ADD("\",\"mine\":%s,\"mute\":%s,\"state\":\"%s\",\"code\":\"%s\"", t->mine ? "true" : "false", t->mute ? "true" : "false",
             t->state == N_JOIN ? "joining" : t->state == N_OUT ? "out" : t->state == N_PAUSED ? "paused" : "member", code);
         if (t->state == N_PAUSED) ADD(",\"others\":%d", t->n - 1);
-        const struct peer *o = t->mine ? 0 : by_pub(t->owner); /* empty: this PC, or a network that I am no longer in */
-        ADD(",\"owner\":\"");
-        if (o) ADD("%02x%02x%02x%02x", o->id[0], o->id[1], o->id[2], o->id[3]);
-        ADD("\"");
         ADD(",\"heard\":%s,\"asked\":%lld,\"members\":[", t->heard ? "true" : "false", t->state == N_JOIN ? (long long)(now - t->since) / 1000 : 0LL);
         for (int k = 0, f = 1; k < (t->state == N_JOIN ? 1 : t->n); k++) {
             struct peer *p = by_pub(t->state == N_JOIN ? t->owner : t->m[k]);
             if (p) ADD("%s\"%02x%02x%02x%02x\"", f ? "" : ",", p->id[0], p->id[1], p->id[2], p->id[3]), f = 0;
-        }
-        ADD("],\"blocked\":[");
-        for (int k = 0, f = 1; k < t->n && t->state == N_MEMBER; k++) if (blocked(t->m[k])) {
-            uint8_t h[32];
-            crypto_blake2b(h, 32, t->m[k], 32);
-            ADD("%s{\"id\":\"%02x%02x%02x%02x\",\"name\":\"", f ? "" : ",", h[0], h[1], h[2], h[3]), f = 0;
-            jstr(b, cap, &n, spare_name(t->m[k])), ADD("\"}");
         }
         ADD("],\"asks\":[");
         for (int k = 0, f = 1; k < MAX_ASK && t->state != N_PAUSED; k++) if (t->ask[k].used && !t->ask[k].refused) {
@@ -3587,7 +3539,7 @@ static char *status(void)
             group_status(t, g, sizeof g);
             ADD("%s", g);
         }
-        access_json(grant_of(t->id, 1), b, cap, &n);
+        own_net_json(t, b, cap, &n);
         ADD("}");
     }
     ADD("],\"peers\":[");
@@ -3608,6 +3560,7 @@ static char *status(void)
         ADD(",\"addr\":\"%s\",\"bridge\":\"", up && !p->over_tcp && !p->bridge && !ep_public(&p->cur) ? eps(&p->cur) : "");
         if (up && p->bridge) jstr(b, cap, &n, peers[p->bridge - 1].card.name);
         ADD("\"");
+        own_peer_json(p, b, cap, &n);
         /* for the properties of the friend */
         struct path_info path = path_info(p);
         if (*path.method) {
@@ -3632,9 +3585,7 @@ static char *status(void)
         ADD(",\"chat\":%s,\"unread\":%d", p->chat ? "true" : "false", chat_unread(p->id));
         ADD(",\"mac\":\"%02x:%02x:%02x:%02x:%02x:%02x\",\"key\":\"", p->mac[0], p->mac[1], p->mac[2], p->mac[3], p->mac[4], p->mac[5]);
         for (int k = 0; k < 32; k++) ADD("%02x", p->card.pub[k]);
-        ADD("\"");
-        access_json(grant_of(p->card.pub, 0), b, cap, &n), reach_json(p, b, cap, &n), talk_json(p, b, cap, &n);
-        ADD("}");
+        ADD("\"}");
     }
     ADD("]}\n");
     return b;
@@ -3743,10 +3694,11 @@ int chat_send(const uint8_t id[4], const void *b, size_t n)
     return -1;
 }
 static struct net *net_by_id(const char *h);
-#include "group.h"
-#include "plug.h"
 #include "compat.h"
 #include "access_ask.h"
+#include "own_svc.h"
+#include "group.h"
+#include "plug.h"
 /* "WHO TEXT", for say, offer, share, take, drop, filed and path */
 static const char *chat_order(struct client *c, const char *what, char *arg)
 {
@@ -3898,6 +3850,7 @@ static void command(struct client *c, char *l)
         uint8_t b[BLOB_MAX];
         int n = text ? code_read(b, text + 1) : -1;
         err = t && n > 0 && b[0] == C_CONFIRM ? confirm_join(b, n, t) : "code";
+    } else if (own_order(l, arg, &err)) {
     } else if (!strcmp(l, "pause")) { /* NET 1, or NET 0 to go on */
         struct net *t = net_by_id(arg);
         char *on = strchr(arg, ' ');
@@ -4003,16 +3956,14 @@ static void command(struct client *c, char *l)
         memcpy(old, rules, sizeof old);
         if (k < 0) err = "port";
         for (int i = 0; i < k && !err; i++) {
-            if (*l == 'd') rule_del(rules, &nrules, r[i]);
-            else if (rule_add(rules, &nrules, MAX_RULES, r[i])) err = "full", memcpy(rules, old, sizeof old), nrules = n;
+            if (*l == 'd') rule_del(r[i]);
+            else if (rule_add(r[i])) err = "full", memcpy(rules, old, sizeof old), nrules = n;
         }
         if (!err && is_on && firewall()) { /* back to what worked: a refused rule must not stay */
             err = "firewall", memcpy(rules, old, sizeof old), nrules = n;
             firewall();
         }
         if (!err) save_state();
-    } else if (!strcmp(l, "access")) {
-        err = access_order(arg);
     } else if (!strcmp(l, "say") || !strcmp(l, "offer") || !strcmp(l, "share") || !strcmp(l, "take") || !strcmp(l, "drop") || !strcmp(l, "filed") || !strcmp(l, "path")) {
         err = chat_order(c, l, arg);
         if (!err) {
@@ -4186,12 +4137,8 @@ static int64_t tick(void)
     SOON(group_next);
     int64_t plug_next = plug_tick();
     SOON(plug_next);
-    int64_t grant_next = grants_tick();
-    SOON(grant_next);
-    int64_t kin_next = kins_tick();
-    SOON(kin_next);
-    int64_t talk_next = talks_tick();
-    SOON(talk_next);
+    int64_t own_next = own_tick();
+    SOON(own_next);
     int64_t online_next = online_tick();
     SOON(online_next);
     if (dirty) push();
@@ -4354,10 +4301,8 @@ int main(int argc, char **argv)
         if (!strcmp(argv[i], "--stay")) stay = 1;
         else if (!strcmp(argv[i], "--any-user")) no_auth = 1;
         else if (!strcmp(argv[i], "-v")) verbose = 1;
-        else if (!strcmp(argv[i], "--version")) return puts("enlace " ENLACE_VERSION), 0;
-#ifndef _WIN32 /* no Rust there */
-        else if (!strcmp(argv[i], "--check")) return puts(rust_check() ? "ok" : "the part in Rust does not work"), !rust_check();
-#endif
+        else if (own_option(argv[i])) return 0;
+        else if (!strcmp(argv[i], "--version")) return puts("elo " ELO_VERSION), 0;
         else if (!strcmp(argv[i], "--sock") && i + 1 < argc) snprintf(sock_path, sizeof sock_path, "%s", argv[++i]);
         else if (!strcmp(argv[i], "--state") && i + 1 < argc) snprintf(state_path, sizeof state_path, "%s", argv[++i]);
         else if (!strcmp(argv[i], "--stun") && i + 1 < argc) stun_arg = argv[++i];
@@ -4366,10 +4311,7 @@ int main(int argc, char **argv)
                             "       elod status | on | off | name TEXT | open 0|1 | lan 0|1 | create NAME | paste CODE\n"
                             "            leave NET | pause NET 0|1 | mute NET 0|1 | rename NET NAME | invite NET CODE | confirm NET ID | finish NET CODE | reinvite NET | kick NET ID | admit NET ID | refuse NET ID\n"
                             "            allow 25565 | allow tcp/80,8000-8010 | deny udp/7777 | meet 0|1 | relay 0|1 | relay_max MBITS | router 0|1 | retry | watch | quit\n"
-                            "            access allow tcp/22 WHO | access allow tcp/22@60 WHO | access deny tcp/22 WHO | access everybody 0|1 WHO\n"
-                            "                ports of a friend or a network, here for 60 minutes; everybody: the ports that are for all\n"
-                            "            access block 0|1 WHO\n"
-                            "            access ask tcp/22@60 WHO | access unask - WHO | access yes SEQ WHO | access no SEQ WHO      may I? and the answer\n"
+                            OWN_USAGE
                             "            ping NAME, or an address or id | say WHO TEXT\n"
                             "            verify SHA256SUMS SHA256SUMS.sig\n");
             return 2;
