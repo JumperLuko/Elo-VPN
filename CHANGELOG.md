@@ -2,7 +2,7 @@
 
 What Enlace changes. It has everything of Elo up to the version that each entry says, and [the changes of Elo](docs/elo-changelog.md) are in another list.
 
-## Next
+## 1.3.0
 
 - A network can have [several administrators](README.md#several-administrators). Right click a friend and choose Make administrator: that friend invites, accepts and removes people like you, also while your PC is off. Friends with Elo stay in the same network.
 - Who made a network can leave it, and it goes on. The last administrator can hand it over, or delete it for everybody.

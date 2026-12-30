@@ -139,7 +139,7 @@ A crown marks the owner of each network, or all of its administrators. The sign 
 `enlace-cli` opens menus. Move with the arrows or press the number, `Enter` chooses and `q` goes back. The list of friends is alive while you look at it.
 
 ```
- Enlace 1.2.0  ·  server  ·  10.66.241.214
+ Enlace 1.3.0  ·  server  ·  10.66.241.214
 
  Connected, 2 of 3 friends online
 
