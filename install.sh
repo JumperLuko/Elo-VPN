@@ -18,7 +18,7 @@
 #   ENLACE_NO_START=1      do not open Enlace at the end
 #   ENLACE_URL=...         another folder with the files of a release
 set -eu
-KEY='MCowBQYDK2VwAyEACCNkvNoRlGDDMkC3THKO9n6DkgBsJ7RmFPY1xqDcV5M='
+KEY='MCowBQYDK2VwAyEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA='
 main() {
   has() { command -v "$1" >/dev/null 2>&1; }
   say() { printf '%s\n' "enlace: $*"; }
