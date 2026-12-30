@@ -5,6 +5,7 @@
 // when all windows are closed. Quitting the tray ends both.
 #include "elo.h"
 #include "enlace.h"
+#include "voice_note.h"
 #include "audio.h"
 #include "capture.h"
 #include <QtEndian>
@@ -510,7 +511,7 @@ static QString net_help(const QJsonObject &me, const QJsonObject &p)
 // Small drawn buttons, the same on every desktop.
 class Glyph : public QAbstractButton {
 public:
-    enum What { Copy, Tune, Plus, Close, Done, Face, Clip, Send, Phone, Mic, Speaker, Screen, Full, Grid, One, Chat, Why, Play, Pause, Bin } what;
+    enum What { Copy, Tune, Plus, Close, Done, Face, Clip, Send, Phone, Mic, Speaker, Screen, Full, Grid, One, Chat, Why, Play, Pause } what;
     int news = 0; // of the chat, while it is out of sight
     Glyph(What w, const QString &tip, QWidget *p = nullptr) : QAbstractButton(p), what(w)
     {
@@ -592,10 +593,6 @@ public:
         case Pause:
             g.setPen(QPen(g.pen().color(), 3.2, Qt::SolidLine, Qt::RoundCap));
             for (double x : {-3.2, 3.2}) g.drawLine(QPointF(x, -4.4), QPointF(x, 4.4));
-            break;
-        case Bin:
-            g.drawLine(QPointF(-6, -5), QPointF(6, -5)), g.drawPolyline(QPolygonF{{-2, -5}, {-2, -7.2}, {2, -7.2}, {2, -5}});
-            g.drawPolyline(QPolygonF{{-4.6, -5}, {-3.8, 7}, {3.8, 7}, {4.6, -5}});
             break;
         case Plus: g.drawLine(QPointF(-5, 0), QPointF(5, 0)), g.drawLine(QPointF(0, -5), QPointF(0, 5)); break;
         case Close: g.drawLine(QPointF(-4, -4), QPointF(4, 4)), g.drawLine(QPointF(4, -4), QPointF(-4, 4)); break;
@@ -2018,7 +2015,7 @@ public:
         tone.setColorAt(0, QColor(0x3f, 0x8f, 0x86)), tone.setColorAt(1, QColor(0x1d, 0x3f, 0x58));
         g.setPen(QPen(QColor(255, 255, 255, 36), 1)), g.setBrush(tone), g.drawRoundedRect(QRectF(.5, .5, 55, 55), 13.5, 13.5);
         g.setPen(QPen(QColor(0xf4, 0xf4, 0xf6), 5, Qt::SolidLine, Qt::FlatCap)), g.setBrush(Qt::NoBrush);
-        for (double from : {.394, 2.489, 4.583}) { // a knot of one line, which stops where it goes under: assets/icons/enlace-vpn.svg
+        for (double from : {.394, 2.489, 4.583}) { // a knot of one line, which stops where it goes under: assets/icons/elo-vpn.svg
             QPolygonF line;
             for (int i = 0; i <= 40; i++) { const double t = from + i * 1.855 / 40; line << QPointF(28 - 7.3 * (sin(t) + 2 * sin(2 * t)), 31.4 + 7.3 * (cos(t) - 2 * cos(2 * t))); }
             g.drawPolyline(line);
@@ -2043,9 +2040,7 @@ public:
     QLabel *msg = label("", look::trouble), *net = label("", look::faint, .92);
     QPushButton *add = button(T("Allow", "Liberar")), *del = button(T("Remove", "Remover"));
     QWidget *ports = new QWidget;
-    Card *apart = new Card; // only there when somebody has ports of their own
-    QLabel *apart_who = nullptr;
-    QPushButton *apart_see = button(T("See…", "Ver…"));
+    ApartCard *apart = new ApartCard; // access_ui.h
     Updater *u;
     QPushButton *picture = button(T("Profile photo", "Foto do perfil"), false, true);
     Switch *autoup = new Switch;
@@ -2060,6 +2055,12 @@ public:
     QPushButton *ours = button(ENLACE_NAME), *elo = button("Elo");
     QTabWidget *tabs = new QTabWidget;
     QWidget *pages[Pages] = {new QWidget, new QWidget, new QWidget, new QWidget, new QWidget, new QWidget};
+    // "25565 7777 - 7780; 80" as the service wants it: "25565,7777-7780,80"
+    static QString ports_of(QString t)
+    {
+        static const QRegularExpression dash("\\s*[-\u2013]\\s*"), gap("[\\s,;]+");
+        return t.replace(dash, "-").split(gap, Qt::SkipEmptyParts).join(',');
+    }
     static QString lends(int n)
     {
         return n ? T("Friends using your Internet now: ", "Amigos usando sua internet agora: ") + QString::number(n)
@@ -2155,17 +2156,6 @@ public:
         pv->addWidget(proto), pv->addLayout(ph), pv->addWidget(msg), msg->hide(), pv->addLayout(pl);
         b->in->addWidget(ports);
         c->in->addLayout(option(T("Games on the network", "Jogos na rede"), T("Games find matches of friends by themselves.", "Os jogos acham sozinhos as partidas dos amigos."), lan));
-        auto *ax = option(T("Own access", "Acesso próprio"), "-", apart_see);
-        apart_who = qobject_cast<QLabel *>(ax->itemAt(0)->layout()->itemAt(1)->widget()), apart->in->addLayout(ax), apart->hide();
-        connect(apart_see, &QPushButton::clicked, this, [this] {
-            const auto own = AccessDialog::special(s);
-            auto open = [this](const QString &id) { auto *q = new AccessDialog(s, this, id); q->setAttribute(Qt::WA_DeleteOnClose), q->setModal(true), q->open(); };
-            if (own.size() == 1) return open(own[0].first);
-            QMenu m;
-            m.setWindowFlag(Qt::FramelessWindowHint), m.setAttribute(Qt::WA_TranslucentBackground);
-            for (const auto &x : own) connect(m.addAction(QString(x.second).replace("&", "&&") + "…"), &QAction::triggered, this, [open, id = x.first] { open(id); });
-            m.exec(apart_see->mapToGlobal(QPoint(0, apart_see->height() + 4)));
-        });
         auto *k = new Card;
         auto asked = [](QVBoxLayout *to, const QString &t, const QString &sub, Hint *why, Switch *w) { // with a question mark beside the name
             auto *h = option(t, sub, w);
@@ -2245,7 +2235,8 @@ public:
         for (QWidget *w : {a, e}) v[General]->addWidget(w);
         for (QWidget *w : std::initializer_list<QWidget *>{r, k, net}) v[Direct]->addWidget(w);
         for (QWidget *w : {f, f2, f3}) v[Alerts]->addWidget(w);
-        for (QWidget *w : std::initializer_list<QWidget *>{b, apart, c}) v[Network]->addWidget(w);
+        for (QWidget *w : std::initializer_list<QWidget *>{b, c}) v[Network]->addWidget(w);
+        v[Network]->insertWidget(1, apart);
         for (QWidget *w : std::initializer_list<QWidget *>{g, h, d, more}) v[About]->addWidget(w);
         if (PluginRun::can()) v[Extra]->addWidget(new PluginsPage(u, s->findChild<VoiceCall *>()), 1);
         else tabs->setTabVisible(Extra, false);
@@ -2348,12 +2339,10 @@ public:
         for (const auto &a : o["allow"].toArray()) l << a.toString();
         if (l != list->property("have").toStringList() || !list->property("have").isValid()) {
             list->setProperty("have", l), list->clear();
-            for (const QString &a : l) (new QListWidgetItem(port_text(a), list))->setData(Qt::UserRole, a);
+            for (const QString &a : l) (new QListWidgetItem((a.startsWith("both") ? QString("TCP + UDP") : a.section('/', 0, 0).toUpper()) + "   " + a.section('/', 1), list))->setData(Qt::UserRole, a);
             del->setEnabled(false);
         }
-        QStringList who;
-        for (const auto &x : AccessDialog::special(s)) who << x.second;
-        if (QString t = who.join(", "); t != apart_who->text() || who.isEmpty() != apart->isHidden()) apart_who->setText(t), apart->setHidden(who.isEmpty()), isVisible() ? fit() : void();
+        if (apart->fill(s) && isVisible()) fit();
         QStringList n;
         if (o["ready"].toBool()) {
             n << (o["v6"].toBool() ? "IPv6" : T("no IPv6", "sem IPv6"));
@@ -2389,7 +2378,7 @@ public:
         s = new Service(this), chats = new Chats(s), Plugins::all().join(s);
         setWindowTitle(ENLACE_NAME);
 #ifndef Q_OS_WIN // there it comes with the program
-        setWindowIcon(QIcon::fromTheme("enlace-vpn"));
+        setWindowIcon(QIcon::fromTheme("elo-vpn"));
 #endif
         setMinimumSize(310, 400);
         resize(360, fits(this, 580));
@@ -2572,7 +2561,6 @@ public:
             if (d["state"] == "member") {
                 bool mute = d["mute"].toBool();
                 act(mute ? T("Turn on notices", "Ligar avisos") : T("Turn off notices", "Desligar avisos"), [=, this] { order("mute " + id + (mute ? " 0" : " 1")); });
-                act(T("Access to this PC…", "Acesso a este PC…"), [=, this] { show_dialog(new AccessDialog(s, this, id)); });
                 m.addSeparator();
             }
             if (d["mine"].toBool() && d["state"] == "paused")
@@ -2588,8 +2576,6 @@ public:
                 act(T("Give up joining", "Desistir de entrar"), [=, this] { order("leave " + id); });
             } else if (d["state"] == "out") act(T("Remove from the list", "Tirar da lista"), [=, this] { order("leave " + id); });
             else act(T("Leave network…", "Sair da rede…"), [=, this] { sure(T("Leave network", "Sair da rede"), T("Leave ", "Sair de ") + nm + "?", T("To come back you will need a new invitation.", "Para voltar, você vai precisar de um novo convite."), T("Leave", "Sair"), "leave " + id); });
-        } else if (i->data(0, Kind) == KPeer && d["hint"] == "barred") {
-            act(T("Unblock", "Desbloquear"), [=, this] { order("access block 0 " + id); });
         } else if (i->data(0, Kind) == KPeer) {
             QString addr = d["ip"].toString();
             if (d["up"].toBool() && !d["chat"].toBool() && !Lines::news(d)) m.addAction(T("Chat (needs Elo 0.6.0 there)", "Conversar (precisa do Elo 0.6.0 lá)"))->setEnabled(false), m.addSeparator();
@@ -2603,12 +2589,7 @@ public:
             if (QString six = d["ip6"].toString(); !six.isEmpty()) act(T("Copy address ", "Copiar endereço ") + six, [=, this] { copied(six); });
             if (d["up"].toBool()) act("Ping…", [=, this] { show_dialog(new PingDialog(s, this, id)); });
             if (!d["up"].toBool()) act(T("Try again now", "Tentar de novo agora"), [this] { order("retry"); });
-            act(T("Access to this PC…", "Acesso a este PC…"), [=, this] { show_dialog(new AccessDialog(s, this, id)); });
             act(T("Properties…", "Propriedades…"), [=, this] { show_dialog(new FriendDialog(s, this, id)); });
-            act(T("Block…", "Bloquear…"), [=, this] {
-                sure(T("Block", "Bloquear"), T("Block ", "Bloquear ") + called(d) + "?", T("On this PC only: no messages, calls, files, ping or ports, and this friend sees you as offline. The others in the network notice nothing. To undo it, right click the name in the list.",
-                     "Só neste PC: sem mensagens, chamadas, arquivos, ping ou portas, e esse amigo vê você offline. Os outros da rede não percebem nada. Para desfazer, clique com o botão direito no nome na lista."), T("Block", "Bloquear"), "access block 1 " + id);
-            });
             QJsonObject n = i->parent()->data(0, Data).toJsonObject();
             if (n["mine"].toBool()) {
                 m.addSeparator();
@@ -2624,6 +2605,7 @@ public:
                 });
             }
         }
+        access_menu(this, m, i); // access_ui.h
         if (!m.isEmpty()) m.exec(tree->viewport()->mapToGlobal(at));
     }
     // The members of this network that ask for access. Who is in two shows up in the first one only.

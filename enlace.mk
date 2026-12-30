@@ -1,0 +1,70 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# What Enlace adds to the Makefile, which is the one of Elo and only includes
+# this and calls INSTALL_OWN. New programs, tests and files go here.
+
+# ---- the service: what it has in Rust, see rust/README.md
+CARGO ?= cargo
+RUST = env -u MAKEFLAGS -u MFLAGS CARGO_TARGET_DIR=$(CURDIR)/build/rust CARGO_NET_OFFLINE=true $(CARGO)
+SVC += build/librust.a
+build/librust.a: rust/Cargo.toml rust/Cargo.lock $(wildcard rust/src/*.rs)
+	@mkdir -p build
+	cd rust && $(RUST) build -q --release --locked
+	cp build/rust/release/libenlace.a $@
+build/elod: LDFLAGS += -Wl,-z,shstk # its functions return as they should, but the compiler does not write it
+build/elod-user: USER += build/librust.a
+OWN_SVC = src/own.h src/own_svc.h src/enlace.h src/rust.h src/guest.h src/access.h src/access_ask.h src/compat.h
+build/elod build/elod-user build/fuzz_group build/fuzz_join build/fuzz_plug build/fuzz_access build/t_online: $(OWN_SVC) build/librust.a
+build/elo: src/own_tray.h src/enlace.h
+
+# ---- the window
+UI += src/enlace.h src/front.h src/signs.h src/spoken_ui.h src/access_ui.h src/voice_note.h
+AUDIO += build/voice_note.o
+build/voice_note.o: src/voice_note.cpp src/voice_note.h src/audio.h
+	@mkdir -p build
+	$(PART) $(WARN) -c $< -o $@
+
+# ---- the tests. "make check" runs these too
+QT_TEST = $(CXX) -O1 -g -fsanitize=address,undefined -std=c++17 -fPIC -Ibuild $(QT_CFLAGS) -o $@ $< $(QT_LIBS) $(AUDIO) $(SOUND_LIBS) $(shell pkg-config --cflags --libs Qt6Test)
+build/t_spoken: tests/t_spoken.cpp $(AUDIO) $(UI) build/elo-media
+	$(QT_TEST)
+build/t_access: tests/t_access.cpp $(AUDIO) $(UI)
+	$(QT_TEST)
+build/fuzz_access: tests/fuzz_access.c $(SVC) src/group.h src/plug.h src/voice.h src/elo.h
+	@mkdir -p build
+	$(CC) -g -O1 -D_GNU_SOURCE -std=gnu11 -fsanitize=address,undefined -fno-sanitize-recover=all -o $@ $< $(filter-out src/elod.c,$(SVC))
+build/fuzz_book: tests/fuzz_book.c src/rust.h build/librust.a
+	$(CC) -g -O1 $(WARN) -fsanitize=address,undefined -fno-sanitize-recover=all -o $@ $< build/librust.a
+# the rules of rust/README.md: the lints, the tests, and no code left that can panic
+check-rust: build/fuzz_book
+	if $(CARGO) clippy --version >/dev/null 2>&1; then cd rust && $(RUST) clippy -q --release -- -D warnings; else echo "no clippy here: the lints were left out"; fi
+	ar p build/librust.a $$(ar t build/librust.a | grep '^enlace-') > build/rust/own.o
+	! nm build/rust/own.o | grep -i panic
+	build/fuzz_book
+check: check-own
+check-own: check-rust build/elod build/elod-user build/fuzz_access build/t_access build/t_spoken | build/t_window build/t_chat build/t_voice build/t_screen build/t_group
+	build/fuzz_access
+	LAB=lab2.py tests/run.sh $(CURDIR)/build/elod spoken access access_time access_ask access_block access_window access_file
+# only what this change can break, in a minute or two: see tests/quick.sh
+quick:
+	tests/quick.sh
+.PHONY: check-own check-rust quick install-server
+
+# ---- the files that Elo does not have. An icon with the old name: who let 1.1.0 start with the PC has it written there
+define INSTALL_OWN
+install -Dm755 data/enlace-cli $(DESTDIR)$(PREFIX)/bin/enlace-cli
+	install -Dm644 assets/icons/elo-vpn.svg $(SHARE)/icons/hicolor/scalable/apps/enlace-vpn.svg
+	install -Dm644 rust/LICENSE.core $(SHARE)/licenses/elo/LICENSE.rust
+endef
+# without the window and the tray icon: only the service and its menus in the terminal
+install-server: build/elod
+	install -Dm755 build/elod $(DESTDIR)$(PREFIX)/bin/elod
+	install -Dm755 data/enlace-cli $(DESTDIR)$(PREFIX)/bin/enlace-cli
+	install -Dm755 data/elo-firewall $(LIBDIR)/elo/elo-firewall
+	install -Dm755 data/elo-update $(LIBDIR)/elo/elo-update
+	install -Dm644 data/elo.socket $(LIBDIR)/systemd/system/elo.socket
+	install -Dm644 data/elo.service $(LIBDIR)/systemd/system/elo.service
+	install -Dm644 data/elo-networkmanager.conf $(LIBDIR)/NetworkManager/conf.d/elo.conf
+	install -Dm644 LICENSE $(SHARE)/licenses/elo/LICENSE
+	install -Dm644 vendor/LICENCE.md $(SHARE)/licenses/elo/MONOCYPHER
+	install -Dm644 rust/LICENSE.core $(SHARE)/licenses/elo/LICENSE.rust

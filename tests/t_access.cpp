@@ -60,6 +60,12 @@ int main(int argc, char **argv)
     auto friend_ = [&] { return friend_of(a.s, bob); };
     auto ports = [&](const QJsonObject &o) { QStringList l; for (const auto &x : o["access"].toObject()["ports"].toArray()) l << x.toString().section('@', 0, 0); return l.join(' '); };
     auto *t = a.tree->topLevelItem(0);
+    { // they are put in the menu of Elo by their neighbours: if a text of these changes there, they go to the end
+        const QStringList one = click(a, t->child(0), "-"), all = click(a, t, "-");
+        const auto at = one.indexOf(MENU), of = all.indexOf(MENU);
+        ok("the menus have access and block where they belong", at > 0 && one.mid(at, 3) == QStringList{MENU, T("Properties…", "Propriedades…"), T("Block…", "Bloquear…")}
+           && of > 0 && all[of - 1] == T("Turn off notices", "Desligar avisos") && of + 1 < all.size());
+    }
     {
         Settings st(a.s, a.u, &a);
         st.show(), st.tabs->setCurrentIndex(Settings::Network), QCoreApplication::processEvents();
@@ -142,14 +148,14 @@ int main(int argc, char **argv)
     {
         Settings st(a.s, a.u, &a);
         st.show(), st.tabs->setCurrentIndex(Settings::Network), QCoreApplication::processEvents();
-        ok("the settings say who has their own", st.apart->isVisible() && st.apart_who->text().contains("Bob") && st.height() <= 560);
+        ok("the settings say who has their own", st.apart->isVisible() && st.apart->apart_who->text().contains("Bob") && st.height() <= 560);
         shot(&st, "settings");
         QTimer::singleShot(0, [&] {
             auto *m = qobject_cast<QMenu *>(QApplication::activePopupWidget());
             if (m && m->actions().size() == 2) m->actions()[1]->trigger();
             if (m) m->close();
         });
-        st.apart_see->click();
+        st.apart->apart_see->click();
         auto *q = top<AccessDialog>(&st);
         ok("and open the window of each", q && q->id == bob);
     }

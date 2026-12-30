@@ -3,8 +3,8 @@
 <policyconfig>
   <vendor>Enlace</vendor>
   <vendor_url>https://github.com/JumperLuko/Enlace</vendor_url>
-  <icon_name>enlace-vpn</icon_name>
-  <action id="io.github.jumperluko.enlace.update">
+  <icon_name>elo-vpn</icon_name>
+  <action id="com.kxinha.elo.update">
     <description>Install a new version of Enlace</description>
     <description xml:lang="pt_BR">Instalar uma nova versão do Enlace</description>
     <message>Enlace needs your permission to install the new version</message>

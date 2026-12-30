@@ -19,7 +19,7 @@ def font(size, bold=False):
 
 def icon(size):
     with tempfile.NamedTemporaryFile(suffix=".png") as t:
-        subprocess.run(["rsvg-convert", "-w", str(size), "-h", str(size), "-o", t.name, ROOT / "assets/icons/enlace-vpn.svg"], check=True)
+        subprocess.run(["rsvg-convert", "-w", str(size), "-h", str(size), "-o", t.name, ROOT / "assets/icons/elo-vpn.svg"], check=True)
         return Image.open(t.name).convert("RGBA").copy()
 
 

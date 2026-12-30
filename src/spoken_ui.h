@@ -311,6 +311,22 @@ private:
     bool fresh = false;
 };
 
+// A bin, drawn as the others.
+class BinGlyph : public Glyph {
+public:
+    explicit BinGlyph(const QString &tip) : Glyph(Close, tip) {}
+    void paintEvent(QPaintEvent *) override
+    {
+        QPainter g(this);
+        g.setRenderHint(QPainter::Antialiasing);
+        if (underMouse() || hasFocus()) g.setPen(Qt::NoPen), g.setBrush(isDown() ? look::over : look::raised), g.drawRoundedRect(rect(), 8, 8);
+        g.translate(width() / 2., height() / 2.);
+        g.setBrush(Qt::NoBrush), g.setPen(QPen(!isEnabled() ? look::faint : underMouse() ? look::text : look::soft, 1.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        g.drawLine(QPointF(-6, -5), QPointF(6, -5)), g.drawPolyline(QPolygonF{{-2, -5}, {-2, -7.2}, {2, -7.2}, {2, -5}});
+        g.drawPolyline(QPolygonF{{-4.6, -5}, {-3.8, 7}, {3.8, 7}, {4.6, -5}});
+    }
+};
+
 // In the place of the text while the person speaks. Enter sends it, Esc does not.
 class Recorder : public QWidget {
 public:
@@ -319,7 +335,7 @@ public:
     std::shared_ptr<VoiceNote> note;
     std::function<QString(const QByteArray &)> keep; // puts it in a file, to hear it before it goes
     QPointer<SpokenView> draft;
-    Glyph *bin = new Glyph(Glyph::Bin, T("Throw away", "Descartar")), *hear = new Glyph(Glyph::Pause, T("Stop and listen", "Parar e ouvir")), *go = new Glyph(Glyph::Send, T("Send", "Enviar"));
+    Glyph *bin = new BinGlyph(T("Throw away", "Descartar")), *hear = new Glyph(Glyph::Pause, T("Stop and listen", "Parar e ouvir")), *go = new Glyph(Glyph::Send, T("Send", "Enviar"));
     explicit Recorder(VoiceCall *v) : voice(v)
     {
         auto *h = new QHBoxLayout(this);

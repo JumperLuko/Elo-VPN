@@ -3,8 +3,7 @@
 // window.cpp. The ports for everybody are in Settings; here are the ones that
 // somebody has apart from them: see access.h.
 
-// "25565 7777 - 7780; 80" as the service wants it: "25565,7777-7780,80"
-static QString ports_of(QString t)
+static QString ports_of(QString t) // as Settings::ports_of()
 {
     static const QRegularExpression dash("\\s*[-\u2013]\\s*"), gap("[\\s,;]+");
     return t.replace(dash, "-").split(gap, Qt::SkipEmptyParts).join(',');
@@ -195,7 +194,7 @@ public:
     void fill_there(const QJsonObject &o, const QString &nm)
     {
         bool up = o["up"].toBool(), knows = up && o["opens"].toBool();
-        QJsonObject l = o["lets"].toObject(), q = o["asked"].toObject();
+        QJsonObject l = o["given"].toObject(), q = o["asked"].toObject();
         QStringList has;
         for (const auto &x : l["ports"].toArray()) has << shown(x.toString(), " ");
         QString lines = has.size() > 6 ? port_names(l["ports"].toArray()) : has.join("\n");
@@ -226,3 +225,70 @@ public:
         return l;
     }
 };
+
+// In Settings, Network: who has something of their own. Only there when somebody has.
+class ApartCard : public Card {
+public:
+    QLabel *apart_who = label("", look::soft, .93);
+    QPushButton *apart_see = button(T("See…", "Ver…"));
+    ApartCard()
+    {
+        auto *h = new QHBoxLayout;
+        auto *l = new QVBoxLayout;
+        l->setSpacing(2), l->addWidget(label(T("Own access", "Acesso próprio"), look::text, 1, true)), l->addWidget(apart_who);
+        h->setSpacing(14), h->addLayout(l, 1), h->addWidget(apart_see, 0, Qt::AlignVCenter), in->addLayout(h), hide();
+        connect(apart_see, &QPushButton::clicked, this, [this] {
+            const auto own = AccessDialog::special(s);
+            auto open = [this](const QString &id) { auto *q = new AccessDialog(s, window(), id); q->setAttribute(Qt::WA_DeleteOnClose), q->setModal(true), q->open(); };
+            if (own.size() == 1) return open(own[0].first);
+            QMenu m;
+            m.setWindowFlag(Qt::FramelessWindowHint), m.setAttribute(Qt::WA_TranslucentBackground);
+            for (const auto &x : own) connect(m.addAction(QString(x.second).replace("&", "&&") + "…"), &QAction::triggered, this, [open, id = x.first] { open(id); });
+            m.exec(apart_see->mapToGlobal(QPoint(0, apart_see->height() + 4)));
+        });
+    }
+    bool fill(Service *sv) // whether it changed
+    {
+        s = sv;
+        QStringList who;
+        for (const auto &x : AccessDialog::special(s)) who << x.second;
+        QString t = who.join(", ");
+        if (t == apart_who->text() && who.isEmpty() == isHidden()) return false;
+        return apart_who->setText(t), setHidden(who.isEmpty()), true;
+    }
+private:
+    Service *s = nullptr;
+};
+
+// The menu of a line of the list, made by Window::menu() as in Elo: here come
+// the access and the block, beside what they belong to.
+template <class W> static void access_menu(W *w, QMenu &m, QTreeWidgetItem *i)
+{
+    const QJsonObject d = i->data(0, Data).toJsonObject();
+    const QString id = d["id"].toString();
+    auto after = [&m](const QStringList &texts) -> QAction * { // what comes after the first of these; nothing = the end
+        const auto l = m.actions();
+        for (int k = 0; k + 1 < l.size(); k++) if (texts.contains(l[k]->text())) return l[k + 1];
+        return nullptr;
+    };
+    auto put = [&](QAction *before, const QString &t, std::function<void()> f) {
+        auto *a = new QAction(t, &m);
+        QObject::connect(a, &QAction::triggered, w, f), m.insertAction(before, a);
+        return a;
+    };
+    const QString access = T("Access to this PC…", "Acesso a este PC…");
+    auto open = [=] { w->show_dialog(new AccessDialog(w->s, w, id)); };
+    if (i->data(0, Kind) == KNet && d["state"] == "member")
+        put(after({T("Turn on notices", "Ligar avisos"), T("Turn off notices", "Desligar avisos")}), access, open);
+    else if (i->data(0, Kind) == KPeer && d["hint"] == "barred")
+        m.clear(), put(nullptr, T("Unblock", "Desbloquear"), [=] { w->order("access block 0 " + id); });
+    else if (i->data(0, Kind) == KPeer) {
+        auto *block = put(after({T("Properties…", "Propriedades…")}), T("Block…", "Bloquear…"), [=] {
+            w->sure(T("Block", "Bloquear"), T("Block ", "Bloquear ") + called(d) + "?", T("On this PC only: no messages, calls, files, ping or ports, and this friend sees you as offline. The others in the network notice nothing. To undo it, right click the name in the list.",
+                    "Só neste PC: sem mensagens, chamadas, arquivos, ping ou portas, e esse amigo vê você offline. Os outros da rede não percebem nada. Para desfazer, clique com o botão direito no nome na lista."), T("Block", "Bloquear"), "access block 1 " + id);
+        });
+        const auto l = m.actions();
+        const auto at = l.indexOf(block);
+        put(at > 0 && l[at - 1]->text() == T("Properties…", "Propriedades…") ? l[at - 1] : block, access, open);
+    }
+}

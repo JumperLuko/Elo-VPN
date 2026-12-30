@@ -57,5 +57,6 @@ if [ "$1" -eq 0 ]; then elo_gone; fi
 /usr/lib/systemd/system/elo.socket
 /usr/lib/NetworkManager/conf.d/elo.conf
 /usr/share/applications/elo.desktop
-/usr/share/polkit-1/actions/io.github.jumperluko.enlace.policy
-/usr/share/icons/hicolor/scalable/apps/enlace-vpn*.svg
+/usr/share/polkit-1/actions/com.kxinha.elo.policy
+/usr/share/icons/hicolor/scalable/apps/elo-vpn*.svg
+/usr/share/icons/hicolor/scalable/apps/enlace-vpn.svg

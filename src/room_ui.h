@@ -426,7 +426,7 @@ public:
     {
         setAttribute(Qt::WA_DeleteOnClose), setAcceptDrops(true);
 #ifndef Q_OS_WIN
-        setWindowIcon(QIcon::fromTheme("enlace-vpn"));
+        setWindowIcon(QIcon::fromTheme("elo-vpn"));
 #endif
         all = new QVBoxLayout(this);
         all->setContentsMargins(0, 14, 0, 12), all->setSpacing(10), all->addWidget(top), all->addLayout(body, 1);
