@@ -9,7 +9,14 @@
 // and back one 'a' for every picture that was shown. Those answers tell how
 // far behind the friend is: the picture gets simpler, or some are left out,
 // before it gets late. From 0.16.0 on also 'p', out of sight there, so that a
-// group sends nothing until 'r'; older ones go on. Included by chat_ui.h.
+// group sends nothing until 'r'; older ones go on.
+//
+// When a friend uses the whole PC (0.25.0) it is the same connection, only that
+// the one who uses it does the calling. Then there is also
+//                              c the pointer, which is not in the picture
+//                              C what may be used, and which screens there are
+//                              B a game shakes the controller: which, how strong
+// and what comes back is in control.h. Included by chat_ui.h.
 #ifdef Q_OS_WIN
 #include <ws2tcpip.h>
 #else
@@ -41,6 +48,55 @@ struct Budget {
     int each(int height, int fps, int people) const { int a = all(height, fps), m = most(height, fps); return a ? qMin(m, a / qMax(1, people)) : m; }
 };
 
+// What goes back to the PC that is being used. Movements that still wait become
+// one, and there are at most 250 of them a second; a key or a click never waits.
+class Wire {
+public:
+    void say(const uint8_t *b, int n)
+    {
+        std::lock_guard<std::mutex> g(lock);
+        const bool moves = *b == 'm' || *b == 'd';
+        if (!open || waits.size() > 200000) return;
+        if (moves && last >= 0 && uint8_t(waits[last]) == *b) {
+            auto *o = reinterpret_cast<uint8_t *>(waits.data()) + last;
+            if (*b == 'm') memcpy(o, b, size_t(n));
+            else for (int k = 1; k < 5; k += 2) control::put16(o + k, qBound(-32768, control::gets16(o + k) + control::gets16(b + k), 32767));
+            return;
+        }
+        last = moves ? int(waits.size()) : -1, urgent |= !moves;
+        waits.append(reinterpret_cast<const char *>(b), n), news.notify_one();
+    }
+    template <class... V> void say(char kind, V... v) { const uint8_t b[] = {uint8_t(kind), uint8_t(v)...}; say(b, int(sizeof b)); }
+    void say16(char kind, int x, int y) { uint8_t b[5] = {uint8_t(kind)}; control::put16(b + 1, x), control::put16(b + 3, y), say(b, 5); }
+    void key(int code, int how) { uint8_t b[4] = {'k'}; control::put16(b + 1, code), b[3] = uint8_t(how), say(b, 4); }
+    void pad(int n, const control::PadState &p) { uint8_t b[15] = {'g', uint8_t(n)}; p.write(b + 2), say(b, 15); }
+    void begin() { std::lock_guard<std::mutex> g(lock); open = true; }
+    void run(int fd, const Job &j)
+    {
+        using namespace std::chrono;
+        auto next = steady_clock::now();
+        while (!j.stop) {
+            QByteArray out;
+            {
+                std::unique_lock<std::mutex> g(lock);
+                news.wait_for(g, milliseconds(100), [this] { return !waits.isEmpty() || !open; });
+                if (!open) return;
+                if (waits.isEmpty()) continue;
+                if (!urgent && steady_clock::now() < next) news.wait_until(g, next, [this] { return urgent || !open; });
+                out.swap(waits), last = -1, urgent = false;
+            }
+            next = steady_clock::now() + milliseconds(4);
+            if (!move_all(fd, out.data(), out.size(), true, j, 15000)) return end();
+        }
+    }
+    void end() { std::lock_guard<std::mutex> g(lock); open = false, waits.clear(), last = -1, news.notify_all(); }
+private:
+    std::mutex lock;
+    std::condition_variable news;
+    QByteArray waits;
+    int last = -1; // where the movement at the end begins
+    bool open = false, urgent = false;
+};
 struct ScreenJob : Job {
     // who shares. All of it can change while it goes on
     std::atomic<int> height{1080}, fps{30}; // the most that goes out
@@ -55,7 +111,7 @@ struct ScreenJob : Job {
     std::atomic<bool> away{false};     // who watches: it is out of sight there
     std::atomic<bool> heard{false};    // some sound came
     std::function<void()> first_sound; // and what to do then, in the thread of the interface
-    std::atomic<int> kbit{0}, w{0}, h{0}, rate{0}; // what is going on, for the person
+    std::atomic<int> kbit{0}, w{0}, h{0}, rate{0}, w_native{0}; // what is going on, for the person
     // who watches: the newest picture, as large as its window
     std::mutex lock;
     QImage image;
@@ -63,6 +119,27 @@ struct ScreenJob : Job {
     std::atomic<bool> told{false};
     QPointer<QWidget> view;            // only touched by the thread of the interface
     std::atomic<bool> shown{false};    // who shares sees it too, in the window of the chat
+    // a PC that is used from far away
+    std::shared_ptr<control::Puppet> puppet; // there: what the friend does to it
+    std::unique_ptr<Wire> wire;              // here: what I do
+    QByteArray facts;                        // what may be used, and more; with the lock
+    std::atomic<int> facts_n{0};
+    Capture::Pointer pointer;                // with the lock
+    int pointer_wide = 0;                    // how many points that screen has across, for the size of the pointer
+    std::function<void()> facts_came, pointer_came; // in the thread of the interface
+    std::function<void(int, int, int)> shakes;      // from any thread
+    void state(const QByteArray &f) { { std::lock_guard<std::mutex> g(lock); if (f == facts) return; facts = f; } facts_n++; }
+    // One of each waits for the interface at a time: it looks at the newest, however many come.
+    std::atomic<bool> coming[2] = {};
+    static void later(const std::shared_ptr<ScreenJob> &me, bool what) // true: the pointer, false: the facts
+    {
+        if (!me->coming[what].exchange(true)) QMetaObject::invokeMethod(qApp, [w = std::weak_ptr<ScreenJob>(me), what] {
+            auto k = w.lock();
+            if (!k) return;
+            k->coming[what] = false;
+            if (auto &f = what ? k->pointer_came : k->facts_came; k->view && f) f();
+        }, Qt::QueuedConnection);
+    }
     void tell(const std::shared_ptr<ScreenJob> &me)
     {
         if (!told.exchange(true)) QMetaObject::invokeMethod(qApp, [w = std::weak_ptr<ScreenJob>(me)] {
@@ -110,7 +187,7 @@ public:
         j->tell(j);
     }
 };
-static constexpr int Slice = 16384, Silence = 15000, PictureMost = 8 << 20;
+static constexpr int Slice = 16384, Silence = 15000, PictureMost = 8 << 20, PointerMost = 128;
 
 // What goes out: sound first, then the picture in slices, so that a large one
 // never holds the sound back.
@@ -124,6 +201,9 @@ public:
         small.push_back(pack('A', reinterpret_cast<const char *>(b), n)), news.notify_one();
     }
     void beat() { std::lock_guard<std::mutex> g(lock); small.push_back(pack('H', nullptr, 0)), news.notify_one(); }
+    void tell(char kind, const QByteArray &b) { std::lock_guard<std::mutex> g(lock); if (small.size() < 200) small.push_back(pack(kind, b.constData(), int(b.size()))), news.notify_one(); }
+    // only where it is now: what waits is replaced
+    void point(const Capture::Pointer &p, int wide) { std::lock_guard<std::mutex> g(lock); pointer = p, across = wide, moved = true, news.notify_one(); }
     void picture(std::vector<uint8_t> &b) { std::lock_guard<std::mutex> g(lock); large.swap(b), at = 0, news.notify_one(); }
     bool idle() { std::lock_guard<std::mutex> g(lock); return at >= large.size(); }
     void run(int fd, ScreenJob &j)
@@ -135,8 +215,9 @@ public:
             QByteArray out;
             {
                 std::unique_lock<std::mutex> l(lock);
-                if (!news.wait_for(l, std::chrono::milliseconds(100), [this] { return !small.empty() || at < large.size(); })) continue;
+                if (!news.wait_for(l, std::chrono::milliseconds(100), [this] { return !small.empty() || moved || at < large.size(); })) continue;
                 if (!small.empty()) out = std::move(small.front()), small.pop_front();
+                else if (moved) out = where(), moved = false;
                 else {
                     size_t n = qMin<size_t>(Slice, large.size() - at);
                     out = pack(at + n == large.size() ? 'V' : 'v', reinterpret_cast<const char *>(large.data() + at), int(n)), at += n;
@@ -153,16 +234,62 @@ private:
         qToBigEndian<quint32>(quint32(n), o.data() + 1);
         return n ? o.append(b, n) : o;
     }
+    // flags x y, and when it looks different: how large, its point, how wide the screen is, and the image
+    QByteArray where()
+    {
+        const Capture::Pointer &p = pointer;
+        QByteArray b(5, char((p.apart ? 1 : 0) | (p.seen ? 2 : 0)));
+        auto *o = reinterpret_cast<uint8_t *>(b.data());
+        control::put16(o + 1, int(qBound(0., p.x, 1.) * 65535)), control::put16(o + 3, int(qBound(0., p.y, 1.) * 65535));
+        if (p.shape != looks && !p.image.isNull()) {
+            QImage i = p.image.convertToFormat(QImage::Format_RGBA8888);
+            double k = 1;
+            if (i.width() > PointerMost || i.height() > PointerMost) k = double(PointerMost) / qMax(i.width(), i.height()), i = i.scaled(PointerMost, PointerMost, Qt::KeepAspectRatio, Qt::SmoothTransformation).convertToFormat(QImage::Format_RGBA8888);
+            uint8_t h[10];
+            const int v[5] = {i.width(), i.height(), qRound(p.hot.x() * k), qRound(p.hot.y() * k), int(across * k)};
+            for (int n = 0; n < 5; n++) control::put16(h + 2 * n, qBound(0, v[n], 65535));
+            QByteArray raw;
+            for (int y = 0; y < i.height(); y++) raw.append(reinterpret_cast<const char *>(i.constScanLine(y)), i.width() * 4);
+            const auto z = control::pack_points(reinterpret_cast<const uint8_t *>(raw.constData()), i.width() * i.height());
+            b[0] = char(b[0] | 4), b.append(reinterpret_cast<const char *>(h), 10).append(reinterpret_cast<const char *>(z.data()), int(z.size()));
+        }
+        looks = p.shape;
+        return pack('c', b.constData(), int(b.size()));
+    }
     std::mutex lock;
     std::condition_variable news;
     std::deque<QByteArray> small;
     std::vector<uint8_t> large;
     size_t at = 0;
+    Capture::Pointer pointer;
+    int looks = 0, across = 0;
+    bool moved = false;
 };
+// the other end of it. False: this did not come from an Elo
+static bool read_pointer(ScreenJob &j, const QByteArray &b)
+{
+    const auto *o = reinterpret_cast<const uint8_t *>(b.constData());
+    if (b.size() < 5) return false;
+    QImage i;
+    if (o[0] & 4) {
+        if (b.size() < 15) return false;
+        const int w = control::get16(o + 5), h = control::get16(o + 7);
+        if (w < 1 || h < 1 || w > PointerMost || h > PointerMost) return false;
+        QByteArray raw(w * h * 4, 0);
+        if (!control::unpack_points(o + 15, size_t(b.size() - 15), reinterpret_cast<uint8_t *>(raw.data()), w * h)) return false;
+        i = QImage(reinterpret_cast<const uchar *>(raw.constData()), w, h, w * 4, QImage::Format_RGBA8888).convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    }
+    std::lock_guard<std::mutex> g(j.lock);
+    Capture::Pointer &p = j.pointer;
+    p.apart = o[0] & 1, p.seen = o[0] & 2, p.x = control::get16(o + 1) / 65535., p.y = control::get16(o + 3) / 65535.;
+    if (!i.isNull()) p.image = i, p.hot = QPoint(qMin(control::get16(o + 9), i.width() - 1), qMin(control::get16(o + 11), i.height() - 1)), j.pointer_wide = control::get16(o + 13), p.shape++;
+    return true;
+}
 // How much fits through the connection, learned from the answers.
 class Pace {
 public:
     int kbit, most;
+    int patience = 220; // ms that a picture may be behind; less when the friend moves something in it
     Pace(int top, bool calm_) : most(top), calm(calm_) { kbit = calm ? qMin(most, qMax(1000, most / 2)) : qMin(qMax(4000, most / 4), most); }
     void hold_to(int top) { std::lock_guard<std::mutex> g(lock); most = top, kbit = qMin(kbit, most); } // more people share the same upload now, or fewer
     void other(int k, int top) { std::lock_guard<std::mutex> g(lock); kbit = k, most = top, started = hold = 0, skipped = heard = waited = 0, worst = 0; } // a lighter picture from now on
@@ -186,7 +313,7 @@ public:
     }
     qint64 oldest() { std::lock_guard<std::mutex> g(lock); return flying.empty() ? 0 : ticks() - flying.front(); }
     // the friend is behind: leave this picture out
-    bool late() { std::lock_guard<std::mutex> g(lock); return !flying.empty() && double(ticks() - flying.front()) > qMax(0., best) + 220 && ++skipped; }
+    bool late() { std::lock_guard<std::mutex> g(lock); return !flying.empty() && double(ticks() - flying.front()) > qMax(0., best) + patience && ++skipped; }
     // twice a second: true when the rate changed. used: kbit/s that went out
     bool judge(double used)
     {
@@ -213,29 +340,40 @@ private:
     qint64 started = 0, hold = 0;
 };
 
-static Job::End send_screen(const std::shared_ptr<ScreenJob> &job, quint32 to, quint16 port)
+static Job::End screen_out(const std::shared_ptr<ScreenJob> &job, int fd) // until one of the two ends it
 {
     ScreenJob &j = *job;
     Mirror mirror;
-    int fd = reach(j, to, port);
-    if (fd < 0) return Job::Broken;
-    quick(fd);
-    if (!move_all(fd, j.token.data(), j.token.size(), true, j)) return hang_up(fd), Job::Broken;
     Outlet out;
     int height = j.height, fps = j.fps;
     Budget budget = j.budget();
     Pace pace(budget.most(height, fps), budget.take != Full);
+    if (j.puppet) pace.patience = 90;
     bool left = false; // the friend closed the window
+    std::atomic<bool> away{false};
     j.sound.send_to([&out](const uint8_t *b, int n) { out.sound(b, n); });
+    if (j.puppet) j.puppet->shakes([&out](int n, uint8_t a, uint8_t b) { const char s[3] = {char(n), char(a), char(b)}; out.tell('B', QByteArray(s, 3)); });
     std::thread writer([&] { out.run(fd, j); }), reader([&] {
-        char b[64];
+        char b[512];
         while (!j.stop && !out.dead) {
             qint64 n = take(fd, b, sizeof b);
             if (n < 0 && later()) continue;
             if (n <= 0) left = true, out.dead = true;
-            for (qint64 i = 0; i < n; i++) if (b[i] == 'a') pace.answered();
+            else if (!j.puppet) { for (qint64 i = 0; i < n; i++) if (b[i] == 'a') pace.answered(); }
+            else if (!j.puppet->feed(reinterpret_cast<const uint8_t *>(b), size_t(n), [&](char k) { if (k == 'a') pace.answered(); else away = k == 'p'; })) out.dead = true;
         }
+        if (j.puppet) j.puppet->release(); // nothing stays pressed here
     });
+    std::shared_ptr<Capture> used;
+    int told = 0;
+    auto follow = [&] { // which screen it is can change meanwhile, with its mouse and its pointer
+        if (auto c = j.source(); c != used) {
+            if (used) used->pointer_to({});
+            used = c, j.puppet->use(c ? c->hands() : nullptr);
+            if (c) c->pointer_to([&out, w = &j.w_native](const Capture::Pointer &p) { out.point(p, *w); });
+        }
+        if (int n = j.facts_n; n != told) { std::lock_guard<std::mutex> g(j.lock); told = n, out.tell('C', j.facts); }
+    };
     VideoEncoder enc;
     Capture::Frame frame;
     std::vector<uint8_t> bytes;
@@ -245,6 +383,7 @@ static Job::End send_screen(const std::shared_ptr<ScreenJob> &job, quint32 to, q
     bool have = false, fresh = false, ok = true;
     enc.goal(height, fps, pace.kbit);
     while (!j.stop && !out.dead && ok) {
+        if (j.puppet) follow();
         if (bool same = height == j.height && fps == j.fps; !same || !(budget == j.budget())) { // chosen meanwhile
             height = j.height, fps = j.fps, budget = j.budget();
             pace.change(budget.most(height, fps), budget.take != Full);
@@ -253,7 +392,7 @@ static Job::End send_screen(const std::shared_ptr<ScreenJob> &job, quint32 to, q
         }
         qint64 now = ticks() - start;
         if (double(now) < due) { QThread::usleep(ulong(qMin(due - double(now), 8.) * 1000)); continue; }
-        if (j.next(frame, have && !fresh ? 40 : fresh ? 0 : 100)) have = fresh = true, polish = 0, moved = ticks(), mirror.show(job, frame.p);
+        if (j.next(frame, have && !fresh ? 40 : fresh ? 0 : 100)) have = fresh = true, polish = 0, moved = ticks(), j.w_native = frame.p.w, mirror.show(job, frame.p);
         now = ticks();
         if (now - judged >= 500) {
             j.kbit = int(sum * 8 / (now - judged)), j.rate = int(count * 1000 / (now - judged));
@@ -265,7 +404,7 @@ static Job::End send_screen(const std::shared_ptr<ScreenJob> &job, quint32 to, q
         // still for a moment: the same picture again, better each time
         bool again = !fresh && have && polish < 10 && now - moved > 120;
         if (!fresh && !again) continue;
-        if (!out.idle() || pace.late()) { QThread::msleep(3); continue; }
+        if (away || !out.idle() || pace.late()) { QThread::msleep(3); continue; }
         bool full;
         ok = fresh ? enc.encode(frame.p, now - start, bytes, full) : enc.again(now - start, bytes, full);
         if (again) polish++;
@@ -276,9 +415,27 @@ static Job::End send_screen(const std::shared_ptr<ScreenJob> &job, quint32 to, q
     }
     out.dead = true;
     j.sound.send_to({});
+    if (used) used->pointer_to({});
     writer.join(), reader.join();
+    if (j.puppet) j.puppet->use({}), j.puppet->allow(0), j.puppet->shakes({});
     hang_up(fd);
     return left ? Job::Fine : Job::Broken;
+}
+static Job::End send_screen(const std::shared_ptr<ScreenJob> &job, quint32 to, quint16 port)
+{
+    int fd = reach(*job, to, port);
+    if (fd < 0) return Job::Broken;
+    quick(fd);
+    if (!move_all(fd, job->token.data(), job->token.size(), true, *job)) return hang_up(fd), Job::Broken;
+    return screen_out(job, fd);
+}
+// this PC, for the friend who asked: who asked is the one who calls
+static Job::End serve_screen(const std::shared_ptr<ScreenJob> &job, int door, quint32 from)
+{
+    int fd = let_in(*job, door, from);
+    if (fd < 0) return Job::Broken;
+    quick(fd);
+    return screen_out(job, fd);
 }
 
 // The same for a group. The picture is compressed once and goes straight to
@@ -479,13 +636,13 @@ static Job::End send_crowd(const std::shared_ptr<ScreenJob> &job, Crowd &crowd)
     return Job::Fine;
 }
 
-static Job::End watch_screen(const std::shared_ptr<ScreenJob> &job, int door, quint32 from)
+static Job::End screen_in(const std::shared_ptr<ScreenJob> &job, int fd)
 {
     ScreenJob &j = *job;
-    int fd = let_in(j, door, from);
-    if (fd < 0) return Job::Broken;
-    quick(fd);
     VideoDecoder dec;
+    std::thread wire;
+    if (j.wire) j.wire->begin(), wire = std::thread([&j, fd] { j.wire->run(fd, j); });
+    auto say = [&](char c) { return j.wire ? (j.wire->say(c), true) : move_all(fd, &c, 1, true, j, Silence); };
     QByteArray body;
     std::vector<uint8_t> picture;
     QElapsedTimer second;
@@ -509,7 +666,7 @@ static Job::End watch_screen(const std::shared_ptr<ScreenJob> &job, int door, qu
         char head[5];
         if (!move_all(fd, head, 5, false, j, Silence, &r)) break;
         quint32 n = qFromBigEndian<quint32>(head + 1);
-        if (n > 65536 || (*head != 'v' && *head != 'V' && n > 4096)) break;
+        if (n > (*head == 'v' || *head == 'V' ? 65536u : *head == 'c' ? 15u + PointerMost * PointerMost * 5 : 4096u)) break;
         body.resize(int(n));
         if (n && !move_all(fd, body.data(), n, false, j, Silence)) break;
         j.done += n + 5, sum += n + 5;
@@ -527,18 +684,38 @@ static Job::End watch_screen(const std::shared_ptr<ScreenJob> &job, int door, qu
                 if (away) drawn = {};
                 else draw();
                 shown++;
-                char a = 'a';
-                if (!move_all(fd, &a, 1, true, j, Silence)) break;
+                if (!say('a')) break;
             }
+        } else if (*head == 'c') {
+            if (!read_pointer(j, body)) break;
+            ScreenJob::later(job, true);
+        } else if (*head == 'C') {
+            j.state(body), ScreenJob::later(job, false);
+        } else if (*head == 'B' && n >= 3) {
+            if (j.shakes) j.shakes(uint8_t(body[0]), uint8_t(body[1]), uint8_t(body[2]));
         } else if (*head == 'H' && !away && drawn != QSize(j.view_w, j.view_h)) draw(); // nothing moves there, but the window here changed
-        if (away != j.away) {
-            char c = (away = !away) ? 'p' : 'r';
-            if (!move_all(fd, &c, 1, true, j, Silence)) break;
-        }
+        if (away != j.away && (away = !away, !say(away ? 'p' : 'r'))) break;
         if (qint64 t = second.elapsed(); t >= 1000) j.rate = int(shown * 1000 / t), j.kbit = int(sum * 8 / t), shown = 0, sum = 0, second.restart();
     }
+    if (j.wire) j.wire->end(), wire.join();
     hang_up(fd);
     return r;
+}
+static Job::End watch_screen(const std::shared_ptr<ScreenJob> &job, int door, quint32 from)
+{
+    int fd = let_in(*job, door, from);
+    if (fd < 0) return Job::Broken;
+    quick(fd);
+    return screen_in(job, fd);
+}
+// the PC of a friend, who said yes and waits for the call
+static Job::End use_screen(const std::shared_ptr<ScreenJob> &job, quint32 to, quint16 port)
+{
+    int fd = reach(*job, to, port);
+    if (fd < 0) return Job::Broken;
+    quick(fd);
+    if (!move_all(fd, job->token.data(), job->token.size(), true, *job)) return hang_up(fd), Job::Broken;
+    return screen_in(job, fd);
 }
 
 // The PC does not go to sleep, nor lock itself, while somebody watches.

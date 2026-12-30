@@ -17,8 +17,9 @@ static const char *const state_name[] = {"sending", "sent", "lost", "wait", "goi
 
 struct item {
     struct item *next;
-    uint8_t key[8], token[16], mine, file, state; /* file: 1 a file, 2 the screen */
+    uint8_t key[8], token[16], mine, file, state; /* file: 1 a file, 2 the screen, 3 the use of the PC */
     int client;              /* the window that has the file */
+    int64_t asked;           /* when it was asked, for what does not wait for ever */
     uint16_t port;
     int64_t at;
     uint64_t size;
@@ -95,7 +96,7 @@ static void show(int client, const struct talk *t, const struct item *i)
         char tk[33];
         hex_of(tk, i->token, 16), n += snprintf(l + n, sizeof l - (size_t)n, "\"port\":%d,\"token\":\"%s\",", i->port, tk);
     }
-    n += snprintf(l + n, sizeof l - (size_t)n, "\"%s\":\"", i->file == 2 ? "screen" : i->file ? "file" : "text");
+    n += snprintf(l + n, sizeof l - (size_t)n, "\"%s\":\"", i->file == 3 ? "remote" : i->file == 2 ? "screen" : i->file ? "file" : "text");
     chat_quote(l, sizeof l, &n, i->text);
     if (i->path) n += snprintf(l + n, sizeof l - (size_t)n, "\",\"path\":\""), chat_quote(l, sizeof l, &n, i->path);
     strcpy(l + n, "\"}\n");
@@ -106,7 +107,7 @@ static void set(struct talk *t, struct item *i, int state)
     if (i->state == state) return;
     i->state = (uint8_t)state;
     show(-1, t, i);
-    if (i->file == 2) chat_changed(); /* the tray icon shows it */
+    if (i->file > 1) chat_changed(); /* the tray icon shows it */
     i->port = 0; /* said once */
 }
 static struct item *item_of(struct talk *t, const uint8_t key[8])
@@ -162,7 +163,7 @@ static int post(struct talk *t, const uint8_t *key, char type, const void *a, si
 }
 static void close_file(struct talk *t, struct item *i, int state)
 {
-    char why = state == REFUSED ? 'r' : 'c';
+    char why = state == REFUSED ? 'r' : state == LOST ? 'n' : 'c';
     set(t, i, state);
     post(t, 0, 'X', i->key, 8, &why, 1);
 }
@@ -225,6 +226,15 @@ const char *chat_command(int client, const char *what, const uint8_t id[4], cons
         show(-1, t, i);
         return 0;
     }
+    if (!strcmp(what, "control")) { /* the friend answers with a port, as for a file */
+        if (i || *s) return "command";
+        for (struct item *k = t->first; k; k = k->next) if (k->file == 3 && k->mine && OPEN_FILE(k)) return "busy";
+        if (!(i = add(t, key, 1, WAIT, "0"))) return "memory";
+        i->file = 3, i->client = client, i->asked = now;
+        if (post(t, key, 'R', "", 1, 0, 0)) return "memory";
+        show(-1, t, i);
+        return 0;
+    }
     if (!i || !i->file) return "gone";
     if (!strcmp(what, "take")) {
         uint8_t m[26];
@@ -264,7 +274,8 @@ static void tell(struct talk *t)
     hex_of(id, t->id, 4);
     snprintf(s, sizeof s, "%s", t->last->text), text_clean(s, sizeof s - 1, 1); /* never half a letter */
     for (char *c = s; *c; c++) if (*c == '\n') *c = ' ';
-    snprintf(l, sizeof l, "%s %s\t%s\t%s\n", t->last->file == 2 ? "screen" : t->last->file ? "file" : "msg", id, t->name, s);
+    /* "serve" is not for the person to answer: with no window open, the tray icon starts one for it */
+    snprintf(l, sizeof l, "%s %s\t%s\t%s\n", t->last->file == 3 ? *s == '0' ? "remote" : "serve" : t->last->file == 2 ? "screen" : t->last->file ? "file" : "msg", id, t->name, s);
     chat_notice(l);
     t->untold = 0, t->told = now + 1000;
 }
@@ -272,6 +283,11 @@ static void arrived(struct talk *t, struct item *i)
 {
     if (!i) return;
     show(-1, t, i);
+    if (i->file == 3 && *i->text != '0') { /* the person said yes to it long ago */
+        t->told = 0, t->untold = 1;
+        tell(t);
+        return;
+    }
     for (int k = 0; k < CHAT_CLIENTS; k++) if (reading[k].on && !memcmp(reading[k].id, t->id, 4)) return;
     t->unread++, t->untold = 1;
     chat_changed();
@@ -323,6 +339,15 @@ void chat_in(const uint8_t id[4], const char *name, const uint8_t *b, int n)
         struct item *i = add(t, b + 1, 0, WAIT, share_name(d[0]));
         if (i) i->file = 2;
         arrived(t, i);
+    } else if (b[9] == 'R') {
+        if (item_of(t, b + 1)) return;
+        for (struct item *i = t->first; i; i = i->next) if (i->file == 3 && !i->mine && i->state == WAIT) set(t, i, CANCELLED);
+        char may[2] = {(char)('0' + (chat_trust(id) & CAN_ALL)), 0};
+        struct item *i = add(t, b + 1, 0, WAIT, may);
+        if (!i) return;
+        i->file = 3, i->asked = now;
+        if (*may != '0' && !chat_people()) close_file(t, i, LOST);
+        else arrived(t, i);
     } else if (b[9] == 'A' && dn == 26) {
         struct item *i = item_of(t, d);
         if (!i || !i->mine || i->state != WAIT) return;
@@ -330,7 +355,7 @@ void chat_in(const uint8_t id[4], const char *name, const uint8_t *b, int n)
         set(t, i, GOING);
     } else if (b[9] == 'X' && dn == 9) {
         struct item *i = item_of(t, d);
-        if (i && OPEN_FILE(i)) set(t, i, d[8] == 'r' && i->mine ? REFUSED : CANCELLED);
+        if (i && OPEN_FILE(i)) set(t, i, d[8] == 'r' && i->mine ? REFUSED : d[8] == 'n' && i->mine ? LOST : CANCELLED);
     }
 }
 
@@ -384,6 +409,18 @@ int chat_showing(void)
         for (struct item *i = t->first; i; i = i->next) if (i->file == 2 && i->mine && i->state == GOING) return 1;
     return 0;
 }
+int chat_controlled(void)
+{
+    for (struct talk *t = talks; t; t = t->next)
+        for (struct item *i = t->first; i; i = i->next) if (i->file == 3 && !i->mine && i->state == GOING) return 1;
+    return 0;
+}
+void chat_let_go(void)
+{
+    now = chat_mono();
+    for (struct talk *t = talks; t; t = t->next)
+        for (struct item *i = t->first; i; i = i->next) if (i->file == 3 && !i->mine && i->state == GOING) close_file(t, i, CANCELLED);
+}
 int64_t chat_tick(int64_t t0)
 {
     int64_t next = t0 + 3600000;
@@ -404,6 +441,11 @@ int64_t chat_tick(int64_t t0)
         else if (now - t->down > 60000) {
             chat_left(t->id), t->down = 0;
             continue;
+        }
+        /* the person of the other side is not there: nobody comes in an hour later because of an old question */
+        for (struct item *i = t->first; i; i = i->next) if (i->file == 3 && i->state == WAIT && now - i->asked >= ASK_CONTROL + (i->mine ? 0 : 5000)) {
+            if (i->mine) close_file(t, i, CANCELLED);
+            else set(t, i, CANCELLED);
         }
         if (t->q && now >= t->q->again) {
             if (t->q->tries >= TRIES) delivered(t, 0);

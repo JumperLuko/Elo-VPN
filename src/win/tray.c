@@ -16,7 +16,7 @@
 #include "link.h"
 #include "names.h"
 
-enum { ID_STATE = 100, ID_OPEN, ID_ON, ID_AUTO, ID_QUIT };
+enum { ID_STATE = 100, ID_STOP, ID_OPEN, ID_ON, ID_AUTO, ID_QUIT };
 #define WM_ICON (WM_APP + 1)
 #define RUN_KEY L"Software\\Microsoft\\Windows\\CurrentVersion\\Run"
 #define APPROVED_KEY L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run"
@@ -25,7 +25,7 @@ static HWND me;
 static HANDLE svc = INVALID_HANDLE_VALUE, window, ring, show_event, quit_event, one;
 static OVERLAPPED in, out;
 static char buf[1024], text[4096], note_peer[9]; /* whose message is in the notice */
-static int text_len, net_on, n_up, n_all, busy /* 1 in a call, 2 the screen is shown */, pt, quitting, light, tries, met, gone;
+static int text_len, net_on, n_up, n_all, busy /* 1 in a call, 2 the screen is shown, 4 a friend uses this PC */, pt, quitting, light, tries, met, gone;
 static ULONGLONG next_try, quit_at;
 static UINT taskbar_again;
 static wchar_t dir[MAX_PATH], exe[MAX_PATH];
@@ -63,6 +63,7 @@ static const wchar_t *state_text(void)
     if (svc == INVALID_HANDLE_VALUE) return tries < 20 ? T(L"Starting…", L"Iniciando…") : T(L"Service not running", L"Serviço parado");
     if (!net_on) return T(L"Disconnected", L"Desconectado");
     if (!n_all) return T(L"Connected, no friends yet", L"Conectado, nenhum amigo ainda");
+    if (busy & 4) n += _snwprintf(b + n, 119 - n, L"%ls · ", T(L"A friend is using this PC", L"Um amigo está usando este PC"));
     if (busy & 2) n += _snwprintf(b + n, 119 - n, L"%ls · ", T(L"Sharing your screen", L"Compartilhando sua tela"));
     if (busy & 1) n += _snwprintf(b + n, 119 - n, L"%ls · ", T(L"In a call", L"Em chamada"));
     _snwprintf(b + n, 119 - n, n_all == 1 ? T(L"%d of %d friend online", L"%d de %d amigo online") : T(L"%d of %d friends online", L"%d de %d amigos online"), n_up, n_all);
@@ -70,7 +71,7 @@ static const wchar_t *state_text(void)
 }
 static void draw(DWORD how)
 {
-    int st = svc == INVALID_HANDLE_VALUE || !net_on ? 0 : 1 + (busy & 3), size = GetSystemMetricsForDpi(SM_CXSMICON, GetDpiForWindow(me));
+    int st = svc == INVALID_HANDLE_VALUE || !net_on ? 0 : 1 + ((busy & 3) | (busy & 4) >> 1) /* who uses the PC also sees it */, size = GetSystemMetricsForDpi(SM_CXSMICON, GetDpiForWindow(me));
     HICON old = icon.hIcon;
     icon.hWnd = me, icon.uID = 1, icon.uCallbackMessage = WM_ICON, icon.uVersion = NOTIFYICON_VERSION_4;
     icon.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP | NIF_SHOWTIP;
@@ -146,6 +147,8 @@ static void notify_chat(char *l, char kind)
     lstrcpyW(w, kind == 'f' ? T(L"Wants to send you a file: ", L"Quer mandar um arquivo: ") : L"");
     int at = lstrlenW(w);
     if (kind == 's') lstrcpyW(w, T(L"Wants to show you their screen. Click to watch.", L"Quer mostrar a tela para você. Clique para assistir."));
+    else if (kind == 'r') lstrcpyW(w, T(L"Wants to use this PC. Click to answer.", L"Quer usar este PC. Clique para responder."));
+    else if (kind == 'v') lstrcpyW(w, T(L"Is using this PC now, as you allowed.", L"Está usando este PC agora, como você permitiu."));
     else if (!MultiByteToWideChar(CP_UTF8, 0, p[2], -1, w + at, 1024 - at)) return;
     notify(p[1], w, l, 1);
     HANDLE h = play(L"message");
@@ -198,6 +201,7 @@ static void friend_joined(char *l)
     }
     sound(L"joined");
 }
+static void start_window(const wchar_t *how);
 static void line(char *l)
 {
     if (!strncmp(l, "state ", 6)) {
@@ -220,6 +224,10 @@ static void line(char *l)
         notify_chat(l + 5, 'f');
     } else if (!strncmp(l, "screen ", 7)) {
         notify_chat(l + 7, 's');
+    } else if (!strncmp(l, "remote ", 7)) {
+        notify_chat(l + 7, 'r');
+    } else if (!strncmp(l, "serve ", 6)) {
+        notify_chat(l + 6, 'v'), start_window(L"--serve"); /* no question for the person: a window that nobody sees lets the friend in */
     }
 }
 static void heard(void)
@@ -255,21 +263,23 @@ static void dial(void)
 }
 
 /* ------------------------------------------------------------- the window */
-static void open_window(void)
+static void start_window(const wchar_t *how) /* how: "--serve", out of sight */
 {
-    wchar_t p[MAX_PATH + 20];
+    wchar_t p[MAX_PATH + 20], c[MAX_PATH + 60];
     STARTUPINFOW si = {.cb = sizeof si};
     PROCESS_INFORMATION pi;
     if (window) { /* already open: it shows itself again */
-        AllowSetForegroundWindow(GetProcessId(window)), SetEvent(show_event);
+        if (!how) AllowSetForegroundWindow(GetProcessId(window)), SetEvent(show_event);
         return;
     }
     _snwprintf(p, MAX_PATH + 19, L"%lselo-window.exe", dir), p[MAX_PATH + 19] = 0;
+    _snwprintf(c, MAX_PATH + 59, L"\"%ls\" %ls", p, how ? how : L""), c[MAX_PATH + 59] = 0;
     ResetEvent(show_event), ResetEvent(quit_event);
-    if (!CreateProcessW(p, 0, 0, 0, FALSE, 0, 0, dir, &si, &pi)) return;
+    if (!CreateProcessW(p, c, 0, 0, FALSE, 0, 0, dir, &si, &pi)) return;
     AllowSetForegroundWindow(pi.dwProcessId);
     CloseHandle(pi.hThread), window = pi.hProcess;
 }
+static void open_window(void) { start_window(0); }
 static void open_notice(void)
 {
     char l[32];
@@ -305,6 +315,7 @@ static void menu(int x, int y)
     HMENU m = CreatePopupMenu();
     int on = svc != INVALID_HANDLE_VALUE;
     AppendMenuW(m, MF_STRING | MF_GRAYED, ID_STATE, state_text());
+    if (busy & 4) AppendMenuW(m, MF_STRING, ID_STOP, T(L"End the Remote Access", L"Encerrar o acesso remoto"));
     AppendMenuW(m, MF_SEPARATOR, 0, 0);
     AppendMenuW(m, MF_STRING, ID_OPEN, T(L"Open Elo", L"Abrir o Elo"));
     AppendMenuW(m, MF_STRING | (on ? 0 : MF_GRAYED), ID_ON, net_on ? T(L"Disconnect", L"Desconectar") : T(L"Connect", L"Conectar"));
@@ -325,6 +336,7 @@ static LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b)
         if (LOWORD(b) == WM_CONTEXTMENU) menu((short)LOWORD(a), (short)HIWORD(a));
         return 0;
     case WM_COMMAND:
+        if (LOWORD(a) == ID_STOP) tell("let_go\n");
         if (LOWORD(a) == ID_OPEN) open_window();
         if (LOWORD(a) == ID_ON) tell(net_on ? "off\n" : "on\n");
         if (LOWORD(a) == ID_AUTO) set_autostart(!autostart());

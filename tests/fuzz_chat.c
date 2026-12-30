@@ -22,18 +22,73 @@ static void line(const char *l)
 }
 int chat_send(const uint8_t id[4], const void *b, size_t n) { (void)id; if (!up) return -1; if (n) memcpy(last, b, n), last_n = (int)n, sent++; return 0; }
 int chat_door(const uint8_t id[4], uint16_t port) { (void)id; return !port; }
-void chat_tell(int client, const char *l) { (void)client; line(l); }
-void chat_notice(const char *l) { if (strchr(l, '\n') != l + strlen(l) - 1 || strlen(l) > 400) bad++, printf("FAIL notice: %s\n", l); }
+static void keep(char *to, size_t n, const char *l) { snprintf(to, n, "%s", l); }
+static char said[1200], told[500];
+void chat_tell(int client, const char *l) { (void)client; line(l), keep(said, sizeof said, l); }
+void chat_notice(const char *l) { keep(told, sizeof told, l); if (strchr(l, '\n') != l + strlen(l) - 1 || strlen(l) > 400) bad++, printf("FAIL notice: %s\n", l); }
 void chat_random(void *p, size_t n) { for (uint8_t *b = p; n--;) *b++ = (uint8_t)rand(); }
 int64_t chat_mono(void) { return t; }
 int64_t chat_clock(void) { return t; }
 void chat_changed(void) {}
+static int trust, people = 1;
+int chat_trust(const uint8_t id[4]) { return id[0] == 1 ? trust : 0; }
+int chat_people(void) { return people; }
+/* a request to use this PC, by hand: who waits, who comes in, and when it is too late */
+static void one(uint8_t who, char type, const uint8_t key[8], const void *d, int n)
+{
+    uint8_t b[64] = {'C', who, 9, (uint8_t)type};
+    static uint8_t serial;
+    chat_random(b + 1, 8);
+    if (key) memcpy(b + 1, key, 8);
+    b[8] = key ? b[8] : ++serial, b[9] = (uint8_t)type;
+    memcpy(b + 10, d, (size_t)n);
+    chat_in((uint8_t[4]){who}, "Ana", b, 10 + n);
+}
+static int expect(const char *what, int ok) { if (!ok) bad++, printf("FAIL %s: %s", what, said); return ok; }
+static void by_hand(void)
+{
+    static const uint8_t k[6][8] = {{1}, {2}, {3}, {4}, {5}, {6}};
+    char arg[80];
+    one(0, 'R', k[0], "", 1);
+    expect("a request waits", strstr(said, "\"state\":\"wait\"") && strstr(said, "\"remote\":\"0\"") && !chat_controlled() && !strncmp(told, "remote ", 7));
+    one(0, 'R', k[1], "\7\7\7", 3); /* what a friend writes does not say what it may */
+    expect("nor by its own word", !!strstr(said, "\"remote\":\"0\""));
+    strcpy(arg, "0200000000000000 7001 abababababababababababababababab");
+    expect("a yes", !chat_command(0, "take", (uint8_t[4]){0}, "Ana", arg) && strstr(said, "going") && chat_controlled());
+    chat_let_go();
+    expect("and enough", strstr(said, "cancelled") && !chat_controlled());
+    trust = 5, *told = 0;
+    one(1, 'R', k[2], "", 1);
+    expect("trusted: served without a question", strstr(said, "\"remote\":\"5\"") && !strncmp(told, "serve ", 6) && !chat_unread((uint8_t[4]){1}));
+    one(2, 'R', k[3], "", 1);
+    expect("another one is not", !!strstr(said, "\"remote\":\"0\""));
+    people = 0;
+    one(1, 'R', k[4], "", 1);
+    expect("nobody is there: said at once", strstr(said, "\"state\":\"lost\"") && sent && last_n == 19 && last[18] == 'n');
+    people = 1;
+    strcpy(arg, "0600000000000000");
+    expect("mine", !chat_command(0, "control", (uint8_t[4]){2}, "Ana", arg) && strstr(said, "\"mine\":true") && strstr(said, "wait"));
+    strcpy(arg, "0700000000000000");
+    const char *e = chat_command(0, "control", (uint8_t[4]){2}, "Ana", arg);
+    expect("one at a time", e && !strcmp(e, "busy"));
+    for (int i = 0; i < 90; i++) if (last_n > 8 && last[0] == 'C') last[0] = 'c', chat_in((uint8_t[4]){2}, "Ana", last, 9);
+    t += ASK_CONTROL - 10, chat_tick(t);
+    expect("still waits", !strstr(said, "cancelled"));
+    t += 10, chat_tick(t);
+    expect("not for ever", !!strstr(said, "cancelled"));
+    uint8_t no[9] = {8};
+    strcpy(arg, "0800000000000000"), chat_command(0, "control", (uint8_t[4]){2}, "Ana", arg);
+    no[8] = 'n', one(2, 'X', 0, no, 9);
+    expect("nobody at the other side", !!strstr(said, "\"state\":\"lost\""));
+    for (uint8_t i = 0; i < 3; i++) chat_forget((uint8_t[4]){i});
+}
 int main(int argc, char **argv)
 {
     long rounds = argc > 1 ? atol(argv[1]) : 400000;
-    static const char *const what[] = {"say", "offer", "share", "take", "drop", "filed", "path", "x"};
-    static const char kinds[] = "TOSAXZ";
+    static const char *const what[] = {"say", "offer", "share", "take", "drop", "filed", "path", "x", "control"};
+    static const char kinds[] = "TOSAXZR";
     srand(7);
+    by_hand();
     for (long k = 0; k < rounds; k++) {
         uint8_t id[4] = {(uint8_t)(rand() % 3)}, b[1300];
         int n = rand() % 8 ? rand() % 60 : rand() % 1300;
@@ -41,7 +96,7 @@ int main(int argc, char **argv)
         chat_random(b, (size_t)n);
         if (rand() % 3) for (int i = 10; i < n; i++) b[i] = (uint8_t)"aé\n\"\\/.: 😄"[rand() % 15];
         if (rand() % 20) b[0] = rand() % 4 ? 'C' : 'c';
-        if (n > 9) b[9] = (uint8_t)kinds[rand() % 6], memset(b + 1, rand() % 40, 8);
+        if (n > 9) b[9] = (uint8_t)kinds[rand() % 7], memset(b + 1, rand() % 40, 8);
         if (n > 18 && rand() % 2) memset(b + 10, rand() % 40, 8);
         if (n > 26 && b[9] == 'A') n = 36;
         if (n > 19 && b[9] == 'X') n = 19;
@@ -60,7 +115,10 @@ int main(int argc, char **argv)
         case 4: for (int i = 0; i < 40; i++) arg[i] = (char)(rand() % 255 + 1); arg[40] = 0; break;
         default: *arg = 0;
         }
-        chat_command(rand() % 8, what[rand() % 8], id, "Zé", arg);
+        chat_command(rand() % 8, what[rand() % 9], id, "Zé", arg);
+        if (!(rand() % 50)) trust = rand() % 9, people = rand() % 5 > 0;
+        if (!(rand() % 200)) chat_let_go();
+        if (chat_controlled() > 1) bad++;
         if (!(rand() % 9)) chat_tick(t);
         if (!(rand() % 60)) chat_reading(rand() % 9, rand() % 2 ? id : 0);
         if (!(rand() % 400)) chat_all(rand() % 8);

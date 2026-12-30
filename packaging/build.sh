@@ -74,8 +74,10 @@ make -s -o all -C "$work/$name" DESTDIR="$stage" install
 find "$stage" -exec touch -h -d "@$SOURCE_DATE_EPOCH" {} +
 libc=$(objdump -T "$stage"/usr/bin/elod "$stage"/usr/lib/elo/elo-window "$stage"/usr/lib/elo/elo-media | grep -o 'GLIBC_[0-9.]*' | sed 's/GLIBC_//' | sort -V | tail -1)
 qt=$(objdump -T "$stage"/usr/lib/elo/elo-window | grep -o 'Qt_6[0-9.]*' | sort -Vu | tail -1)
-echo "needs glibc $libc, Qt $qt"
+cxx=$(objdump -T "$stage"/usr/lib/elo/elo-window | grep -o 'GLIBCXX_[0-9.]*' | sed 's/GLIBCXX_//' | sort -V | tail -1)
+echo "needs glibc $libc, libstdc++ $cxx, Qt $qt"
 [ "$(printf '%s\n' 2.34 "$libc" | sort -V | tail -1)" = 2.34 ] || { echo "build.sh: Alma 9 and Leap 15.6 have an older glibc than $libc" >&2; exit 1; }
+[ "$(printf '%s\n' 3.4.29 "$cxx" | sort -V | tail -1)" = 3.4.29 ] || { echo "build.sh: Alma 9 has an older libstdc++ than $cxx" >&2; exit 1; }
 size=$(du -sk "$stage" | cut -f1)
 functions=$(sed '/^#/d' packaging/scripts.sh)
 summary='Direct virtual network between friends, with no servers in the middle'

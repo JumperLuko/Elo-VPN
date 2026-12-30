@@ -32,9 +32,9 @@ PW_LIBS := $(shell pkg-config --libs libpipewire-0.3 2>/dev/null)
 MOC := $(firstword $(wildcard $(shell pkg-config --variable=libexecdir Qt6Core 2>/dev/null)/moc /usr/lib/qt6/moc /usr/lib/qt6/libexec/moc /usr/lib64/qt6/libexec/moc))
 
 # The sound, and the screen: the parts of the window that are compiled apart.
-AUDIO = build/audio.o build/video.o build/capture.o build/video/libelovideo.a build/rnnoise/rnnoise.a
+AUDIO = build/audio.o build/video.o build/capture.o build/hands.o build/video/libelovideo.a build/rnnoise/rnnoise.a
 SOUND_LIBS = -lopus $(PW_LIBS) -ldl -pthread -Wl,--gc-sections
-UI = src/window.cpp src/voice_ui.h src/audio.h src/capture.h src/video.h src/chat_ui.h src/screen_ui.h src/room_ui.h src/group_ui.h src/media_ui.h src/media.h src/photo_ui.h src/plugins_ui.h src/plugin_box.h src/plugin_link.h src/elo.h build/window.moc
+UI = src/window.cpp src/voice_ui.h src/audio.h src/capture.h src/video.h src/chat_ui.h src/screen_ui.h src/remote_ui.h src/control.h src/room_ui.h src/group_ui.h src/media_ui.h src/media.h src/photo_ui.h src/plugins_ui.h src/plugin_box.h src/plugin_link.h src/elo.h build/window.moc
 PART = $(CXX) $(CPPFLAGS) -O2 $(CXXFLAGS) -std=c++17 -fPIC -ffunction-sections -fdata-sections -Ibuild -Ibuild/video/include
 build/video/libelovideo.a: packaging/video.sh
 	packaging/video.sh
@@ -44,8 +44,10 @@ build/video.o: src/video.cpp src/video.h src/capture.h build/video/libelovideo.a
 build/capture_linux.moc: src/capture_linux.cpp
 	@mkdir -p build
 	$(MOC) $< -o $@
-build/capture.o: src/capture_linux.cpp src/talk_apps.h src/capture.h src/audio.h src/video.h build/capture_linux.moc
+build/capture.o: src/capture_linux.cpp src/talk_apps.h src/capture.h src/control.h src/audio.h src/video.h build/capture_linux.moc
 	$(PART) $(WARN) $(QT_CFLAGS) $(PW_CFLAGS) -c $< -o $@
+build/hands.o: src/hands_linux.cpp src/control.h src/wayland.h
+	$(PART) $(WARN) $(QT_CFLAGS) -c $< -o $@
 build/miniaudio.h build/rnnoise.tar.gz: packaging/audio.sh
 	packaging/audio.sh
 	@touch $@
@@ -102,6 +104,8 @@ build/t_files: tests/t_files.cpp tests/t_chat.cpp $(AUDIO) $(UI) build/elo-media
 	$(CXX) -O1 -g -fsanitize=address,undefined -std=c++17 -fPIC -Ibuild $(QT_CFLAGS) -o $@ $< $(QT_LIBS) $(AUDIO) $(SOUND_LIBS) $(shell pkg-config --cflags --libs Qt6Test)
 build/t_screen: tests/t_screen.cpp $(AUDIO) $(UI)
 	$(CXX) -O1 -g -fsanitize=address,undefined -std=c++17 -fPIC -Ibuild $(QT_CFLAGS) -o $@ $< $(QT_LIBS) $(filter-out build/capture.o,$(AUDIO)) $(SOUND_LIBS) $(shell pkg-config --cflags --libs Qt6Test)
+build/t_remote: tests/t_remote.cpp tests/t_screen.cpp $(AUDIO) $(UI)
+	$(CXX) -O1 -g -fsanitize=address,undefined -std=c++17 -fPIC -Ibuild $(QT_CFLAGS) -o $@ $< $(QT_LIBS) $(filter-out build/capture.o build/hands.o,$(AUDIO)) $(SOUND_LIBS) $(shell pkg-config --cflags --libs Qt6Test)
 build/t_group: tests/t_group.cpp tests/t_screen.cpp $(AUDIO) $(UI)
 	$(CXX) -O1 -g -fsanitize=address,undefined -std=c++17 -fPIC -Ibuild $(QT_CFLAGS) -o $@ $< $(QT_LIBS) $(filter-out build/capture.o,$(AUDIO)) $(SOUND_LIBS) $(shell pkg-config --cflags --libs Qt6Test)
 build/t_pace: tests/t_pace.cpp tests/t_screen.cpp $(AUDIO) $(UI)
@@ -112,11 +116,18 @@ build/samples.ok: tests/media_samples.sh
 	mkdir -p build/samples && tests/media_samples.sh build/samples && touch $@
 build/t_capture: tests/t_capture.cpp $(AUDIO)
 	$(CXX) -O1 -g -std=c++17 -fPIC -Ibuild $(QT_CFLAGS) -o $@ $< $(AUDIO) $(QT_LIBS) $(SOUND_LIBS)
+build/t_hands: tests/t_hands.cpp $(AUDIO)
+	$(CXX) -O1 -g -std=c++17 -fPIC -Ibuild $(QT_CFLAGS) -o $@ $< $(AUDIO) $(QT_LIBS) $(SOUND_LIBS)
+build/t_pads: tests/t_pads.cpp src/hands_linux.cpp src/control.h src/wayland.h $(AUDIO)
+	$(CXX) -O1 -g -std=c++17 -fPIC -Ibuild $(QT_CFLAGS) -o $@ $< $(filter-out build/hands.o,$(AUDIO)) $(QT_LIBS) $(SOUND_LIBS)
 build/t_talk: tests/t_talk.cpp src/talk_apps.h
 	@mkdir -p build
 	$(CXX) -std=c++17 $(WARN) -o $@ $<
 build/fuzz_chat: tests/fuzz_chat.c src/chat.c src/chat.h src/code.c
 	$(CC) -g -O1 -D_GNU_SOURCE $(WARN) -fsanitize=address,undefined -fno-sanitize-recover=all -o $@ tests/fuzz_chat.c src/chat.c src/code.c vendor/monocypher.c
+build/fuzz_remote: tests/fuzz_remote.cpp src/control.h
+	@mkdir -p build
+	$(CXX) -std=c++17 -g -O1 $(WARN) -fsanitize=address,undefined -fno-sanitize-recover=all -o $@ $<
 build/fuzz_group: tests/fuzz_group.c $(SVC) src/group.h src/plug.h src/voice.h src/elo.h
 	@mkdir -p build
 	$(CC) -g -O1 -D_GNU_SOURCE -std=gnu11 -fsanitize=address,undefined -fno-sanitize-recover=all -o $@ $< $(filter-out src/elod.c,$(SVC))
@@ -132,7 +143,7 @@ build/t_online: tests/t_online.c $(SVC) src/group.h src/plug.h src/voice.h src/e
 build/t_wg: tests/t_wg.c src/wg.c src/filter.c src/code.c src/wg.h src/filter.h
 	@mkdir -p build
 	$(CC) -g -O1 $(WARN) -fsanitize=address,undefined -o $@ tests/t_wg.c src/wg.c src/filter.c src/code.c vendor/monocypher.c
-check: build/samples.ok build/t_media build/t_files build/elod build/elod-user build/t_window build/t_chat build/t_voice build/t_screen build/t_group build/t_pace build/fuzz_chat build/fuzz_group build/fuzz_join build/fuzz_plug build/t_online build/t_wg build/t_talk build/t_plugins build/t_link
+check: build/samples.ok build/t_media build/t_files build/elod build/elod-user build/t_window build/t_chat build/t_voice build/t_screen build/t_remote build/t_group build/t_pace build/fuzz_chat build/fuzz_group build/fuzz_join build/fuzz_plug build/fuzz_remote build/t_online build/t_wg build/t_talk build/t_plugins build/t_link
 	build/t_talk
 	if [ -f tests/plugins.sh ]; then tests/plugins.sh; fi
 	QT_QPA_PLATFORM=offscreen build/t_pace
@@ -140,6 +151,7 @@ check: build/samples.ok build/t_media build/t_files build/elod build/elod-user b
 	build/fuzz_group
 	build/fuzz_join
 	build/fuzz_plug
+	build/fuzz_remote
 	build/t_online
 	build/t_wg
 	tests/media.sh
@@ -148,7 +160,7 @@ check: build/samples.ok build/t_media build/t_files build/elod build/elod-user b
 	USER_NET=ab tests/run.sh $(CURDIR)/build/elod "hard nat A" "hard nat B"
 	USER_NET=ab LAB=lab2.py tests/run.sh $(CURDIR)/build/elod renewed4 renewed_user behind behind_first relay_last meet no_way off_on direct_join
 	LAB=lab2.py tests/run.sh $(CURDIR)/build/elod direct_join confirm_timeout window_confirm
-	LAB=lab2.py tests/run.sh $(CURDIR)/build/elod voice voices group muted groups gfiles files plugins plugin_windows online photo screen slow fast chat crowd lossy inside6 firewall return again rejoin net two_nets paused reach knock bridge_join bridge_stuck bridge_ends bridge_direct relay_default relay_last meet meet_off no_way off_on wg_blocked behind behind_first behind_no order secret fraud window talk router router_no pcp renewed renewed4 shifted
+	LAB=lab2.py tests/run.sh $(CURDIR)/build/elod voice voices group muted groups gfiles files plugins plugin_windows online photo screen control remote alone slow fast chat crowd lossy inside6 firewall return again rejoin net two_nets paused reach knock bridge_join bridge_stuck bridge_ends bridge_direct relay_default relay_last meet meet_off no_way off_on wg_blocked behind behind_first behind_no order secret fraud window talk router router_no pcp renewed renewed4 shifted
 clean:
 	rm -rf build
 .PHONY: all check clean
@@ -162,6 +174,7 @@ install: all
 	if [ -f build/elo-media ]; then install -Dm755 build/elo-media $(LIBDIR)/elo/elo-media; fi
 	install -Dm755 data/elo-firewall $(LIBDIR)/elo/elo-firewall
 	install -Dm755 data/elo-update $(LIBDIR)/elo/elo-update
+	install -Dm755 data/elo-pads $(LIBDIR)/elo/elo-pads
 	install -Dm644 data/com.kxinha.elo.policy $(SHARE)/polkit-1/actions/com.kxinha.elo.policy
 	install -Dm644 data/elo.socket $(LIBDIR)/systemd/system/elo.socket
 	install -Dm644 data/elo.service $(LIBDIR)/systemd/system/elo.service

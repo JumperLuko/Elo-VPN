@@ -22,6 +22,8 @@ elo_renew() { # a new version: the tray icon and the window call the service aga
   fi
 }
 elo_stop() {
+  # the permission for controllers, when somebody gave it
+  if [ -e /etc/udev/rules.d/70-elo-pads.rules ]; then /usr/lib/elo/elo-pads off >/dev/null 2>&1 || rm -f /etc/udev/rules.d/70-elo-pads.rules; fi
   if [ -d /run/systemd/system ]; then systemctl stop elo.socket elo.service || :; fi
   systemctl disable elo.socket >/dev/null 2>&1 || :
 }

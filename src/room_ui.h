@@ -19,6 +19,7 @@ public:
     bool small() const { return height() < 130; }
     virtual QSize shape() const { return {16, 9}; }
     virtual void look() {}   // once a second, and when something changed
+    virtual bool types() const { return false; } // the keyboard belongs to it, not to the text
     QJsonObject person() const { return peer == "me" ? s->now : friend_of(s, peer); }
     void speaks(bool on) { if (on != loud) loud = on, update(); }
 protected:
@@ -54,17 +55,23 @@ protected:
         draw_photo(g, QRectF(r.x() + 4, r.y() + 4, d, d), s->photo(p), called(p), sized(font(), .7, true));
         g.setPen(look::text), g.setFont(f), g.drawText(r.adjusted(d + 10, 0, 0, 0), Qt::AlignVCenter | Qt::TextSingleLine, t), g.restore();
     }
-    // the newest picture of a job, with the whole of it in sight
+    // where a picture of this size goes, with the whole of it in sight
+    QRectF place_of(QSize i) const
+    {
+        qreal k = devicePixelRatioF();
+        int w, h, vw = int(std::lround(width() * k)), vh = int(std::lround(height() * k));
+        fit_picture(i.width(), i.height(), vw, vh, w, h);
+        if (std::abs(w - i.width()) < 4) w = i.width(), h = i.height(); // point by point
+        return QRectF(std::floor((vw - w) / 2.) / k, std::floor((vh - h) / 2.) / k, w / k, h / k);
+    }
+    // the newest picture of a job
     bool picture(QPainter &g, ScreenJob &j) const
     {
         std::lock_guard<std::mutex> l(j.lock);
         if (j.image.isNull()) return false;
-        qreal k = devicePixelRatioF();
-        int w, h, vw = int(std::lround(width() * k)), vh = int(std::lround(height() * k));
-        fit_picture(j.image.width(), j.image.height(), vw, vh, w, h);
-        if (std::abs(w - j.image.width()) < 4) w = j.image.width(), h = j.image.height(); // point by point
-        else g.setRenderHint(QPainter::SmoothPixmapTransform);                             // until the next one comes in the new size
-        g.drawImage(QRectF(std::floor((vw - w) / 2.) / k, std::floor((vh - h) / 2.) / k, w / k, h / k), j.image);
+        const QRectF r = place_of(j.image.size());
+        if (std::abs(r.width() * devicePixelRatioF() - j.image.width()) > .5) g.setRenderHint(QPainter::SmoothPixmapTransform); // until the next one comes in the new size
+        g.drawImage(r, j.image);
         return true;
     }
     void room_for(ScreenJob &j) const
@@ -108,7 +115,7 @@ public:
         connect(full, &QAbstractButton::clicked, this, &ScreenView::flip);
         connect(leave, &QAbstractButton::clicked, this, [this] { if (alone) flip(); close(); });
         hide_bar.setSingleShot(true), hide_bar.setInterval(2600);
-        connect(&hide_bar, &QTimer::timeout, this, [this] { if (bar->underMouse() && isActiveWindow()) return hide_bar.start(); bar->hide(), update(); if (alone) setCursor(Qt::BlankCursor); });
+        connect(&hide_bar, &QTimer::timeout, this, [this] { if (bar->underMouse() && isActiveWindow()) return hide_bar.start(); bar->hide(), update(), rest(); });
         connect(&clock, &QTimer::timeout, this, &ScreenView::look);
         clock.start(1000), j->view = this, sounds(), names(), bar->hide(), look();
         j->first_sound = [this] { // it began without one, and now there is
@@ -139,13 +146,15 @@ public:
     void over() // it ended on the other side
     {
         if (ended) return;
-        ended = true, note = T("The sharing ended", "O compartilhamento terminou"), clock.stop(), bar->hide(), loud = false;
+        ended = true, note = farewell(), clock.stop(), bar->hide(), loud = false;
         { std::lock_guard<std::mutex> g(j->lock); j->image = QImage(); }
-        update(), QTimer::singleShot(1500, this, [this] { if (alone) flip(); close(); });
+        rest(), update(), QTimer::singleShot(1500, this, [this] { if (alone) flip(); close(); });
     }
     void flip() { if (fills) fills(!alone); }
-    void wake() { if (!ended) setCursor(alone ? Qt::ArrowCursor : Qt::PointingHandCursor), bar->show(), place(), hide_bar.start(), update(); }
-    void place() // what does not fit goes, the least useful first
+    virtual QString farewell() const { return T("The sharing ended", "O compartilhamento terminou"); }
+    virtual void rest() { if (alone) setCursor(ended ? Qt::ArrowCursor : Qt::BlankCursor); } // the bar went away
+    virtual void wake() { if (!ended) setCursor(alone ? Qt::ArrowCursor : Qt::PointingHandCursor), bar->show(), place(), hide_bar.start(), update(); }
+    virtual void place() // what does not fit goes, the least useful first
     {
         info->setVisible(!info->text().isEmpty() && width() >= (sound ? 550 : 410)), speaker->setVisible(sound), level->setVisible(sound && width() >= 360);
         bar->layout()->invalidate();
@@ -525,6 +534,7 @@ public:
             auto bad = [w = QPointer<Room>(this)](const QString &e) { if (w) w->toast->say(e, true); };
             pen->setFocus(); // the button that was pressed goes away
             if (!yes) return c->drop(id, i);
+            if (!i->remote.isEmpty()) return c->ask_serve(id, i, this);
             if (!i->screen.isEmpty()) return c->watch(id, i, bad);
             if (i->state == "done") return void(QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(i->place()).path()))); // never the file itself
             c->accept(id, i, this, bad);
@@ -615,12 +625,12 @@ public:
     // one of them on the whole screen, or back
     void fills(ScreenView *v)
     {
-        bool was = !!stage->alone;
-        if (v == stage->alone) return;
+        Tile *was = stage->alone;
+        if (v == was) return;
         if (!was) maxed = isMaximized();
         stage->alone = v, arrange();
         if (v && !was) showFullScreen(), v->setFocus();
-        else if (!v) maxed ? showMaximized() : showNormal(), pen->setFocus();
+        else if (!v) maxed ? showMaximized() : showNormal(), was->types() ? was->setFocus() : pen->setFocus();
         stage->place();
         if (v) v->wake();
     }
