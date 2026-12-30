@@ -5,12 +5,14 @@
 #   make install DESTDIR=... PREFIX=/usr
 PREFIX ?= /usr
 CC ?= cc
+CARGO ?= cargo
 WARN = -Wall -Wextra -Wshadow -Wformat=2
 SVC_CFLAGS = -D_GNU_SOURCE -Os -std=gnu11 $(WARN) -fstack-protector-strong -fPIE -ffunction-sections -fdata-sections
 ifeq ($(findstring FORTIFY,$(CPPFLAGS) $(CFLAGS)),)
 SVC_CFLAGS += -D_FORTIFY_SOURCE=2
 endif
 SVC = src/elod.c src/chat.c src/nl.c src/code.c src/helper.c vendor/monocypher.c vendor/monocypher-ed25519.c
+SVC += build/librust.a
 
 TRAY_BASE = -Os -std=gnu11 $(WARN) -Wno-unused-function -fno-asynchronous-unwind-tables -fno-unwind-tables \
             -fno-ident -ffunction-sections -fdata-sections
@@ -72,11 +74,20 @@ build/elo-media: src/media.c src/media.h build/media/lib/libavcodec.a
 build/elo: src/elo.c src/enlace.h src/rt.h src/dbus.h
 	@mkdir -p build
 	$(CC) $(TRAY_CFLAGS) -o $@ src/elo.c $(TRAY_LDFLAGS)
+# what the service has in Rust: see rust/README.md
+RUST = CARGO_TARGET_DIR=$(CURDIR)/build/rust CARGO_NET_OFFLINE=true $(CARGO)
+build/librust.a: rust/Cargo.toml rust/Cargo.lock $(wildcard rust/src/*.rs)
+	@mkdir -p build
+	cd rust && $(RUST) build -q --release --locked
+	cp build/rust/release/libenlace.a $@
+build/elod: src/rust.h
+build/elod: LDFLAGS += -Wl,-z,shstk # its functions return as they should, but the compiler does not write it
 build/elod: $(SVC) src/elo.h src/voice.h src/group.h src/plug.h src/access.h src/access_ask.h src/compat.h src/enlace.h src/chat.h src/update_key.h vendor/monocypher.h
 	@mkdir -p build
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(SVC_CFLAGS) -o $@ $(SVC) $(LDFLAGS) -pie -Wl,--gc-sections -Wl,-z,relro,-z,now -s
 # the service as on Windows, with the traffic in tunnel.c, to test it here against the kernel
 USER = src/elod.c src/chat.c src/nl.c src/tunnel.c src/wg.c src/filter.c src/code.c src/helper.c vendor/monocypher.c vendor/monocypher-ed25519.c
+USER += build/librust.a
 USER_FLAGS ?= -O2
 build/elod-user: $(USER) src/elo.h src/voice.h src/group.h src/plug.h src/access.h src/access_ask.h src/compat.h src/enlace.h src/chat.h src/os.h src/wg.h src/filter.h src/tunnel.h src/thread.h
 	@mkdir -p build
@@ -139,6 +150,15 @@ build/t_online: tests/t_online.c $(SVC) src/group.h src/plug.h src/access.h src/
 build/t_wg: tests/t_wg.c src/wg.c src/filter.c src/code.c src/wg.h src/filter.h
 	@mkdir -p build
 	$(CC) -g -O1 $(WARN) -fsanitize=address,undefined -o $@ tests/t_wg.c src/wg.c src/filter.c src/code.c vendor/monocypher.c
+build/fuzz_book: tests/fuzz_book.c src/rust.h build/librust.a
+	$(CC) -g -O1 $(WARN) -fsanitize=address,undefined -fno-sanitize-recover=all -o $@ $< build/librust.a
+# the rules of rust/README.md: the lints, the tests, and no code left that can panic
+check-rust: build/fuzz_book
+	if $(CARGO) clippy --version >/dev/null 2>&1; then cd rust && $(RUST) clippy -q --release -- -D warnings; else echo "no clippy here: the lints were left out"; fi
+	ar p build/librust.a $$(ar t build/librust.a | grep '^enlace-') > build/rust/own.o
+	! nm build/rust/own.o | grep -i panic
+	build/fuzz_book
+check: check-rust
 check: build/samples.ok build/t_media build/t_files build/t_spoken build/elod build/elod-user build/t_window build/t_access build/t_chat build/t_voice build/t_screen build/t_group build/t_pace build/fuzz_chat build/fuzz_group build/fuzz_join build/fuzz_plug build/fuzz_access build/t_online build/t_wg build/t_talk build/t_plugins build/t_link
 	build/t_talk
 	if [ -f tests/plugins.sh ]; then tests/plugins.sh; fi
@@ -162,7 +182,7 @@ quick:
 	tests/quick.sh
 clean:
 	rm -rf build
-.PHONY: all check quick clean
+.PHONY: all check check-rust quick clean
 
 LIBDIR = $(DESTDIR)$(PREFIX)/lib
 SHARE = $(DESTDIR)$(PREFIX)/share
@@ -182,6 +202,7 @@ install: all
 	for i in enlace-vpn enlace-vpn-off-symbolic enlace-vpn-online-symbolic enlace-vpn-call-symbolic enlace-vpn-sharing-symbolic enlace-vpn-call-sharing-symbolic; do install -Dm644 assets/icons/$$i.svg $(SHARE)/icons/hicolor/scalable/apps/$$i.svg; done
 	install -Dm644 LICENSE $(SHARE)/licenses/elo/LICENSE
 	install -Dm644 vendor/LICENCE.md $(SHARE)/licenses/elo/MONOCYPHER
+	install -Dm644 rust/LICENSE.core $(SHARE)/licenses/elo/LICENSE.rust
 	if [ -f build/video/LICENSE.libvpx ]; then install -m644 build/video/LICENSE.libvpx build/video/LICENSE.libyuv $(SHARE)/licenses/elo/; fi
 	if [ -f build/rnnoise/COPYING ]; then install -Dm644 build/rnnoise/COPYING $(SHARE)/licenses/elo/LICENSE.rnnoise; fi
 	if [ -f build/media/LICENSE.ffmpeg ]; then install -m644 build/media/LICENSE.ffmpeg build/media/LICENSE.dav1d $(SHARE)/licenses/elo/; fi
@@ -196,4 +217,5 @@ install-server: build/elod
 	install -Dm644 data/elo-networkmanager.conf $(LIBDIR)/NetworkManager/conf.d/elo.conf
 	install -Dm644 LICENSE $(SHARE)/licenses/elo/LICENSE
 	install -Dm644 vendor/LICENCE.md $(SHARE)/licenses/elo/MONOCYPHER
+	install -Dm644 rust/LICENSE.core $(SHARE)/licenses/elo/LICENSE.rust
 .PHONY: install install-server

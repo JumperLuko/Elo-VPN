@@ -1,0 +1,35 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Where C and Rust meet, and the only file with `unsafe`. The other side is
+//! src/rust.h. The memory is always of C: it lends it for the time of a call,
+//! nothing here keeps a pointer, and there is nothing for C to free.
+#![allow(unsafe_code)]
+use crate::book::{Book, MAX};
+use core::{ffi::c_int, slice};
+
+/// See src/rust.h. The length of the joined book, or -1.
+///
+/// # Safety
+/// `a` and `b` can be read for `an` and `bn` bytes, `out` can be written for
+/// `cap`, and `out` is apart from both.
+#[no_mangle]
+pub unsafe extern "C" fn rust_book_join(a: *const u8, an: usize, b: *const u8, bn: usize, out: *mut u8, cap: usize) -> c_int {
+    if a.is_null() || b.is_null() || out.is_null() || an > MAX || bn > MAX {
+        return -1;
+    }
+    // SAFETY: not null and not longer than MAX, looked at above; the rest is what C promises
+    let (a, b, out) = unsafe { (slice::from_raw_parts(a, an), slice::from_raw_parts(b, bn), slice::from_raw_parts_mut(out, cap.min(MAX))) };
+    let joined = Book::read(a).zip(Book::read(b)).and_then(|(a, b)| a.join(b, out));
+    joined.and_then(|n| c_int::try_from(n).ok()).unwrap_or(-1)
+}
+
+/// The compiler wants one. Nothing gets here: tests/rust.sh looks that no code
+/// that can panic is left in the library.
+#[cfg(not(test))]
+#[panic_handler]
+fn panic(_: &core::panic::PanicInfo) -> ! {
+    extern "C" {
+        fn abort() -> !;
+    }
+    // SAFETY: abort() of the C library takes nothing and does not come back
+    unsafe { abort() }
+}

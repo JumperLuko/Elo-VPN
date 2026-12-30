@@ -24,6 +24,7 @@ tests_of() { case $1 in
   src/screen_ui.h|src/room_ui.h|src/capture*|src/video.*) echo screen ;;
   src/media*) echo files ;;
   src/window.cpp|src/front.h|src/signs.h|src/photo_ui.h) echo window ;;
+  rust/*|src/rust.h|tests/fuzz_book.c) echo rust ;;
   src/talk_apps.h) echo t_talk ;;
   src/elo.c|src/rt.h|src/dbus.h) echo icon ;;
   data/enlace-cli|tests/term.py) echo cli ;;
@@ -49,7 +50,7 @@ cmp -s $make.new $make && rm $make.new || mv $make.new $make
 need=$q/elod; ln -sfn ../elo-media $q/elo-media; ln -sfn ../samples $q/samples
 unshare -Urn ip link add w type wireguard 2>/dev/null || { export USER_NET=abc; need+=" $q/elod-user" note=' (no WireGuard in this kernel: its firewall was left out)'; }
 for t; do case $t in
-  plugins.sh) need+=" $q/t_plugins" ;; compat) ;; t_*|fuzz_*) need+=" $q/$t" ;;
+  plugins.sh) need+=" $q/t_plugins" ;; compat|rust) ;; t_*|fuzz_*) need+=" $q/$t" ;;
   *) grep -q "^def part_$t(" tests/lab2.py || { echo "quick: there is no test called $t"; exit 2; }
      [ -z "${window[$t]}" ] || need+=" $q/${window[$t]}"; [ $t != files ] || need+=" build/samples.ok" ;;
 esac; done
@@ -57,6 +58,7 @@ make -s -j"$(nproc)" -f $make $need >"$out/make" 2>&1 || { grep -iE 'error|undef
 built=$SECONDS
 
 run() { case $1 in # its text goes to a file
+  rust) make -s check-rust ;;
   compat) PARTS='chat return two_nets' tests/compat.sh ;;
   plugins.sh) T_PLUGINS=$q/t_plugins tests/plugins.sh ;;
   t_*|fuzz_*) $q/"$1" && echo "PASS $1" || echo "FAIL $1 ended with $?" ;;

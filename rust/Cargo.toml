@@ -1,0 +1,33 @@
+# The part of the service of Enlace that is written in Rust: see rust/README.md
+[package]
+name = "enlace"
+version = "0.0.0"
+edition = "2021"
+rust-version = "1.75"
+license = "GPL-3.0-or-later"
+publish = false
+
+[lib]
+crate-type = ["staticlib"]
+
+[profile.release]
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+
+[profile.dev]
+panic = "abort"
+
+# What a friend sends may be anything, and a panic ends the service for everybody
+[lints.rust]
+unsafe_code = "deny"            # only border.rs allows it
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+unreachable = "deny"
+todo = "deny"
+indexing_slicing = "deny"
+arithmetic_side_effects = "deny"
+undocumented_unsafe_blocks = "deny"
