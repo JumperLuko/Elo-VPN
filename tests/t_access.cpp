@@ -172,6 +172,7 @@ int main(int argc, char **argv)
     shot(q, "admin"), q->findChildren<QPushButton *>().last()->click();
     auto crown = [](Window &w) { auto *i = w.tree->topLevelItem(0)->child(0); return i && i->data(0, Data).toJsonObject()["owner"].toBool(); };
     ok("now both are, and have the crown", until([&] { return net_of(b.s, net)["mine"].toBool() && net_of(a.s, net)["heirs"].toInt() == 1 && crown(a) && crown(b); }, 10000));
+    ok("and the button to invite is there at once", b.tree->itemWidget(b.tree->topLevelItem(0), 0));
     shot(&a, "admins");
     const QStringList now_ = click(a, a.tree->topLevelItem(0)->child(0), "-"), his = click(b, b.tree->topLevelItem(0)->child(0), "-");
     ok("none can take out the other", !now_.contains(OUT) && !now_.contains(MAKE) && !his.contains(OUT) && his.contains(T("Administrator: only leaves alone", "Administrador: só sai por conta própria")));

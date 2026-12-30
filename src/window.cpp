@@ -2736,7 +2736,7 @@ public:
         const QJsonArray nets = ordered(o["nets"].toArray());
         for (const auto &x : nets) {
             QJsonObject n = x.toObject();
-            sh << n["id"].toString() + n["state"].toString();
+            sh << n["id"].toString() + n["state"].toString() + (n["mine"].toBool() ? "+" : ""); // the plus too: somebody may have made me an administrator
             for (const auto &m : n["members"].toArray()) sh << m.toString();
             for (const auto &a : n["asks"].toArray()) sh << "?" + a.toObject()["id"].toString();
             for (const auto &b : n["blocked"].toArray()) sh << "-" + b.toObject()["id"].toString();
@@ -2754,7 +2754,7 @@ public:
             for (const auto &m : n["members"].toArray()) up += peers[m.toString()]["up"].toBool();
             n.remove("code");
             n["count"] = st == "member" ? QString("%1/%2").arg(up + on).arg(all + 1) : st == "paused" ? T("off", "desligada") : QString();
-            t->setData(0, Kind, KNet), t->setData(0, Data, n), t->setToolTip(0, n["mine"].toBool() ? T("This network is yours", "Esta rede é sua") : QString());
+            t->setData(0, Kind, KNet), t->setData(0, Data, n), t->setToolTip(0, !n["mine"].toBool() ? QString() : n["admins"].toArray().isEmpty() ? T("This network is yours", "Esta rede é sua") : T("You are an administrator of this network", "Você é administrador desta rede"));
             if (again && n["mine"].toBool() && st != "paused") {
                 auto *w = new QWidget;
                 auto *l = new QHBoxLayout(w);
