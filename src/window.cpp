@@ -1748,6 +1748,7 @@ private:
 
 #include "voice_ui.h"
 
+#include "front.h"
 #include "chat_ui.h"
 
 // ---------------------------------------------------------------- updates
@@ -2817,7 +2818,7 @@ int main(int argc, char **argv)
     QObject::connect(&woken, &QSocketNotifier::activated, &w, [&] {
         char c = 0;
         if (read(sig[1], &c, 1) == 1 && c == SIGTERM) QApplication::quit();
-        else w.hide(), w.show(), w.raise(), w.activateWindow(); // a new surface comes to the front
+        else to_front(&w);
     });
 #endif
     w.show();

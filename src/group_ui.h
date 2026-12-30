@@ -260,7 +260,7 @@ inline void Chats::show_group(const QString &net)
 {
     QWidget *&w = rooms[net];
     if (!w) w = new GroupWindow(s, this, net), w->show();
-    else if (!w->isActiveWindow()) w->hide(), w->show(); // a new surface comes to the front
+    else if (!w->isActiveWindow()) return to_front(w);
     w->raise(), w->activateWindow();
 }
 inline void Chats::group_said(const QJsonObject &o)

@@ -1068,7 +1068,7 @@ inline void Chats::show(const QString &peer)
     if (is_group(peer)) return show_group(peer);
     ChatWindow *&w = windows[peer];
     if (!w) w = new ChatWindow(s, this, peer), w->show();
-    else if (!w->isActiveWindow()) w->hide(), w->show(); // a new surface comes to the front
+    else if (!w->isActiveWindow()) return to_front(w);
     w->raise(), w->activateWindow();
 }
 inline void Chats::look_again()

@@ -294,6 +294,17 @@ int main(int argc, char **argv)
         };
         ok("the dot of who is online is green", green() > 10 && look::online.green() > 180 && look::online.red() < 100);
     }
+    { // opened again from the menu: what is over the window comes to the front with it
+        a.gear->click();
+        QPointer<QDialog> d = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+        QPointer<QDialog> over = new QDialog(d);
+        over->setAttribute(Qt::WA_DeleteOnClose), over->open(), to_front(&a), QCoreApplication::processEvents();
+        ok("the dialogs stay when the window comes to the front", d && over && a.isVisible() && d->isVisible() && over->isVisible() && d->windowModality() == Qt::WindowModal && QApplication::activeModalWidget() == over);
+        over->close(), QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete), QCoreApplication::processEvents();
+        ok("and wait for an answer in the same order", !over && d && QApplication::activeModalWidget() == d);
+        d->close(), QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete), QCoreApplication::processEvents();
+        ok("the window answers after them", !d && !QApplication::activeModalWidget() && a.isVisible());
+    }
     auto *st = new Settings(a.s, a.u, &a);
     st->show();
     {
