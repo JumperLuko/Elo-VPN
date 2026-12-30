@@ -221,6 +221,35 @@ def part_chat():
     A.ask(f'offer {toB} 00000000000000a3 5 x.zip'); B.until(lambda w: '00000000000000a3' in w.chat); A.k.close(); result('the window with the file closes: cancelled', B.until(lambda w: w.chat['00000000000000a3']['state'] == 'cancelled')); result('too late for a yes', B.ask(f'take {toA} 00000000000000a3 7001 ' + 'ab' * 16) == 'err gone')
     A = Win('a'); A.ask(f'offer {toB} 00000000000000a4 5 x.zip'); B.until(lambda w: '00000000000000a4' in w.chat); elo('b', 'off'); result('the friend leaves: not kept waiting', A.until(lambda w: w.chat['00000000000000a4']['state'] == 'failed'))
     result('nobody to talk to', A.ask(f'say {toB} oi') == 'err not_up'); m = [l.split()[1] for l in open(f'/proc/{procs[1].pid}/smaps_rollup') if l.startswith('Private_Dirty')]; print('INFO own memory with 41 messages', m[0], 'kB')
+def part_control():
+    # using the PC of a friend: the question, the yes, the friend who needs none, and who may change that
+    a, b = up(); time.sleep(2.5); A, B = Win('a'), Win('b'); toB, toA = A.now['peers'][0]['id'], B.now['peers'][0]['id']
+    P = lambda w: w.now['peers'][0]; C = lambda w, k: w.chat.get('00000000000000' + k, {})
+    result('both know the request', P(A)['remote'] and P(B)['remote'] and not P(A)['lets'] and P(B)['trust'] == 0)
+    tray = socket.socket(socket.AF_UNIX); tray.connect(f'{T}/b.sock'); tray.sendall(b'tray\n'); tray.settimeout(1)
+    def notices(t=.6):
+        time.sleep(t); r = ''
+        try: r = tray.recv(9999).decode()
+        except OSError: pass
+        return r
+    notices()
+    result('asked', A.ask(f'control {toB} 00000000000000a1') == 'ok' and B.until(lambda w: C(w, 'a1').get('state') == 'wait') and C(B, 'a1')['remote'] == '0'); r = notices(); result('the tray icon asks the person', f'remote {toA}\tAna\t' in r and 'state 1 1 1 0' not in r.replace('state 1 1 1 0\n', '', 1), repr(r))
+    result('one question at a time', A.ask(f'control {toB} 00000000000000a2') == 'err busy')
+    bg('pb', 'python3 -m http.server 7001', 'h.log'); time.sleep(.6); result('nothing is open before the yes', tcp_try(b, 7001) == 'shut')
+    B.ask(f'take {toA} 00000000000000a1 7001 ' + 'ab' * 16); A.until(lambda w: C(w, 'a1')['state'] == 'going'); result('the yes brings where to call', C(A, 'a1')['port'] == 7001 and C(A, 'a1')['token'] == 'ab' * 16 and tcp_try(b, 7001) == 'open')
+    r = notices(); result('the tray icon knows', 'state 1 1 1 4\n' in r, repr(r)); result('stopped from the tray icon', B.ask('let_go') == 'ok' and A.until(lambda w: C(w, 'a1')['state'] == 'cancelled') and C(B.hear(.2), 'a1')['state'] == 'cancelled'); r = notices(); result('and it shows it', 'state 1 1 1 0\n' in r, repr(r))
+    A.ask(f'control {toB} 00000000000000a3'); B.until(lambda w: C(w, 'a3')); B.ask(f'drop {toA} 00000000000000a3'); result('a no', A.until(lambda w: C(w, 'a3')['state'] == 'refused'))
+    # without asking
+    result('bad words', (B.ask(f'trust {toA} 8'), B.ask(f'trust {toA}'), B.ask('trust 00000000 1'), B.ask(f'trust {toA} 77'), B.ask(f'trust {P(B)["name"]} 3')) == ('err command', 'err command', 'err unknown', 'err command', 'err unknown'))
+    result('may come in from now on', B.ask(f'trust {toA} 3') == 'ok' and A.until(lambda w: P(w)['lets']) and P(B.hear(.2))['trust'] == 3 and not P(B)['lets'] and P(A)['trust'] == 0)
+    notices(); n0 = P(B)['unread']; A.ask(f'control {toB} 00000000000000b1'); result('no question: the window is told what is allowed', B.until(lambda w: C(w, 'b1').get('remote') == '3')); r = notices(); result('the tray icon only starts the window', f'serve {toA}\t' in r and 'remote ' not in r and P(B)['unread'] == n0, repr(r))
+    B.ask(f'drop {toA} 00000000000000b1'); A.hear(.3)
+    key = P(B)['key']; elo('b', 'quit'); time.sleep(.6); result('kept by key', f'trust {key} 3\n' in open(f'{T}/b.state').read()); start('b', keep=True); wait_up(20)
+    result('still allowed after a restart', bool(A.until(lambda w: P(w)['up'] and P(w)['lets'], 15)) and st('b')['peers'][0]['trust'] == 3)
+    A.ask(f'control {toB} 00000000000000b2'); result('nobody has a window there: said at once', A.until(lambda w: C(w, 'b2').get('state') == 'lost', 3), C(A, 'b2').get('state', ''))
+    B = Win('b'); result('not any more', B.ask(f'trust {toA} 0') == 'ok' and A.until(lambda w: not P(w)['lets']) and 'trust ' not in open(f'{T}/b.state').read())
+    A.ask(f'control {toB} 00000000000000b3'); result('asked again', B.until(lambda w: C(w, 'b3').get('remote') == '0'))
+    B.ask(f'trust {toA} 7'); n = B.now['nets'][0]['id']; B.ask(f'leave {n}'); B.hear(.5); result('leaving the network ends it', 'trust ' not in open(f'{T}/b.state').read() and not B.now['peers'], str(B.now['peers'])[:80])
 def part_crowd():
     # more PCs than the 32 of before, all in one network: N=60 to change it
     n = int(os.environ.get('N', 40)); sh('ip netns add inet'); ALL.append('inet'); ns('inet', 'ip link set lo up'); ns('inet', 'ip addr add 9.9.9.1/32 dev lo'); ns('inet', 'sysctl -qw net.ipv4.ip_forward=1')
@@ -576,7 +605,7 @@ def part_off_on():
     # Disconnect and Connect is a new start: the list says that it is trying, and the ways have their turns again. Two people, with nobody to help
     topo({'pcfw': 1}, {'pcfw': 1})
     for x, y in ('ab', 'ba'): nft('r' + x, f"table inet wall {{ chain f {{ type filter hook forward priority -5; ip daddr {WAN[y]} tcp flags syn counter\n ip daddr {WAN[y]} drop\n}}\n}}")
-    start('a', name='Ana'); start('b', name='Bob'); pair(); time.sleep(32)
+    start('a', name='Ana'); start('b', name='Bob'); pair(); until(lambda: pr('b', 'Ana').get('tried') == ['punch', 'ports', 'tcp'], 75) # the ports have their turn in the first half of each minute of the clock
     calls = lambda: int(re.search(r'packets (\d+)', ns('rb', 'nft list table inet wall')).group(1))
     was = pr('b', 'Ana').get('tried'); elo('b', 'off'); time.sleep(1); n = calls(); elo('b', 'on'); t0 = time.time(); l, first, soon = [], None, None
     while time.time() - t0 < 26:
@@ -1086,16 +1115,19 @@ def part_talk():
     os.symlink(f'{d}/bob/got', f'{d}/ana/got')
     for p in reversed(q): print(p.communicate(timeout=100)[0], end='', flush=True); result('window ends well', p.returncode == 0)
     sh(f'rm -rf {d}')
-def part_screen(narrow=False, fast=False):
+def part_screen(narrow=False, fast=False, prog='/t_screen', roles=('bob', 'ana'), before=None):
     # one shows the screen, the other watches it and reads how late it is
-    up(); d = os.environ.get('TMPDIR', '/tmp') + f'/elo-screen.{os.getpid()}'; q = []
+    up(); before and before(); d = os.environ.get('TMPDIR', '/tmp') + f'/elo-screen.{os.getpid()}'; q = []
     if narrow: # a poor connection: 6 Mbit/s up, 25 ms each way, one packet in a hundred lost
         for r in ('ra', 'rb'): ns(r, 'tc qdisc add dev wan root netem rate 6mbit delay 25ms loss 1% limit 60')
-    for s, who in (('b', 'bob'), ('a', 'ana')):
-        os.makedirs(f'{d}/{who}'); q.append(sp.Popen(f'exec ip netns exec p{s} env -u DISPLAY -u WAYLAND_DISPLAY {"NARROW=1" if narrow else "FAST=1" if fast else ""} ASAN_OPTIONS=detect_leaks=0 LANG=en_US.UTF-8 HOME={d}/{who} XDG_CONFIG_HOME={d}/{who} QT_QPA_PLATFORM={SCREEN} {os.path.dirname(ELOD)}/t_screen {T}/{s}.sock {who} {d}/{who}', shell=True, text=True, stdout=sp.PIPE, stderr=sp.STDOUT))
+    for s, who in zip('ba', roles):
+        os.makedirs(f'{d}/{who}'); q.append(sp.Popen(f'exec ip netns exec p{s} env -u DISPLAY -u WAYLAND_DISPLAY {"NARROW=1" if narrow else "FAST=1" if fast else ""} ASAN_OPTIONS=detect_leaks=0 LANG=en_US.UTF-8 HOME={d}/{who} XDG_CONFIG_HOME={d}/{who} QT_QPA_PLATFORM={SCREEN} {os.path.dirname(ELOD)}{prog} {T}/{s}.sock {who} {d}/{who}', shell=True, text=True, stdout=sp.PIPE, stderr=sp.STDOUT))
     for p in reversed(q): print(p.communicate(timeout=100)[0], end='', flush=True); result('screen window ends well', p.returncode == 0)
     sh(f'rm -rf {d}')
 def part_slow(): part_screen(True)
+def part_remote(): part_screen(prog='/t_remote')
+def part_alone(): # nobody is at the PC of Ana, and she trusts Bob
+    part_screen(prog='/t_remote', roles=('guest', 'hidden'), before=lambda: elo('a', 'trust', pr('a', 'Bob')['id'], '3'))
 def part_fast(): part_screen(fast=True)
 def part_moved():
     # a new local address: the router keeps the old port for the old one, so

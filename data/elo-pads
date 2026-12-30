@@ -1,0 +1,35 @@
+#!/bin/sh
+# Copyright (C) 2026 Kxinha. This credit must be kept, see the end of LICENSE.
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Lets whoever sits at this PC create game controllers, so that a friend can use
+# one here from far away:
+#
+#   elo-pads on     as root: the window asks with pkexec, once
+#   elo-pads off    takes it back, from the next start of the PC on
+#
+# It is the same rule that comes with Steam, and who has Steam is never asked.
+# It is not in the package by itself, because any program of that person can
+# then create a controller, a keyboard or a mouse, and most never need this.
+set -eu
+PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C.UTF-8
+export PATH LC_ALL
+umask 022
+f=/etc/udev/rules.d/70-elo-pads.rules
+case ${1-} in on|off) ;; *) echo "usage: elo-pads on | off" >&2; exit 2 ;; esac
+[ "$(id -u)" = 0 ] || { echo "this needs root" >&2; exit 1; }
+if [ "$1" = off ]; then
+  rm -f "$f"
+  udevadm control --reload || :
+else
+  mkdir -p "${f%/*}"
+  cat > "$f" <<'R'
+# Elo: a friend who uses this PC may bring a game controller. "elo-pads off" takes it back.
+KERNEL=="uinput", SUBSYSTEM=="misc", TAG+="uaccess", OPTIONS+="static_node=uinput"
+R
+  # from now on, without signing in again
+  modprobe uinput 2>/dev/null || :
+  udevadm control --reload
+  udevadm trigger --action=change --name-match=/dev/uinput 2>/dev/null || :
+  udevadm settle --timeout=5 || :
+fi

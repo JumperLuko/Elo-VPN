@@ -18,7 +18,7 @@ build/elod build/elod-user build/fuzz_group build/fuzz_join build/fuzz_plug buil
 build/elo: src/own_tray.h src/enlace.h
 
 # ---- the window
-UI += src/enlace.h src/front.h src/signs.h src/spoken_ui.h src/access_ui.h src/voice_note.h
+UI += src/enlace.h src/signs.h src/spoken_ui.h src/access_ui.h src/voice_note.h
 AUDIO += build/voice_note.o
 build/voice_note.o: src/voice_note.cpp src/voice_note.h src/audio.h
 	@mkdir -p build
@@ -44,7 +44,7 @@ check-rust: build/fuzz_book
 check: check-own
 check-own: check-rust build/elod build/elod-user build/fuzz_access build/t_access build/t_spoken | build/t_window build/t_chat build/t_voice build/t_screen build/t_group
 	build/fuzz_access
-	LAB=lab2.py tests/run.sh $(CURDIR)/build/elod spoken access access_time access_ask access_block access_window access_file
+	LAB=lab2.py tests/run.sh $(CURDIR)/build/elod spoken access access_time access_ask access_block block_remote access_window access_file
 # only what this change can break, in a minute or two: see tests/quick.sh
 quick:
 	tests/quick.sh

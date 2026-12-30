@@ -12,18 +12,18 @@
 #include "rt.h"
 #include "dbus.h"
 
-#define ELO_VERSION "0.24.0"
+#define ELO_VERSION "0.25.1"
 #define SNI_PATH "/StatusNotifierItem"
 #define MENU_PATH "/MenuBar"
 #define APP_BUS "com.kxinha.Elo"
 #define WATCHER "org.kde.StatusNotifierWatcher"
 
-enum { ID_ROOT, ID_STATE, ID_SEP1, ID_OPEN, ID_ON, ID_AUTO, ID_SEP2, ID_QUIT, ID_LAST = ID_QUIT };
+enum { ID_ROOT, ID_STATE, ID_STOP, ID_SEP1, ID_OPEN, ID_ON, ID_AUTO, ID_SEP2, ID_QUIT, ID_LAST = ID_QUIT };
 
 static struct db_conn sess;
 static unsigned char rep_buf[8192], sig_buf[2048];
 static char sni_name[64], token[256];
-static int svc = -1, net_on, n_up, n_all, busy /* 1 in a call, 2 the screen is shown */, autostart_on, pt, window_pid, ring_pid, quit_wanted;
+static int svc = -1, net_on, n_up, n_all, busy /* 1 in a call, 2 the screen is shown, 4 a friend uses this PC */, autostart_on, pt, window_pid, ring_pid, quit_wanted;
 static long svc_next, quit_at;
 static char svc_in[512];
 static unsigned svc_len, menu_rev = 1;
@@ -115,7 +115,7 @@ static void set_autostart(int on)
 static const char *icon_name(void)
 {
     static const char *const on[] = {"elo-vpn-online-symbolic", "elo-vpn-call-symbolic", "elo-vpn-sharing-symbolic", "elo-vpn-call-sharing-symbolic"};
-    return svc < 0 || !net_on ? "elo-vpn-off-symbolic" : on[busy & 3];
+    return svc < 0 || !net_on ? "elo-vpn-off-symbolic" : on[(busy & 3) | (busy & 4) >> 1]; /* who uses the PC also sees it */
 }
 static const char *state_text(void)
 {
@@ -125,6 +125,7 @@ static const char *state_text(void)
     if (!net_on) return T("Disconnected", "Desconectado");
     if (!n_all) return T("Connected, no friends yet", "Conectado, nenhum amigo ainda");
     sb_init(&s, b, sizeof b);
+    if (busy & 4) sb_add(&s, T("A friend is using this PC", "Um amigo está usando este PC")), sb_add(&s, " · ");
     if (busy & 2) sb_add(&s, T("Sharing your screen", "Compartilhando sua tela")), sb_add(&s, " · ");
     if (busy & 1) sb_add(&s, T("In a call", "Em chamada")), sb_add(&s, " · ");
     sb_num(&s, (unsigned long)n_up), sb_add(&s, T(" of ", " de ")), sb_num(&s, (unsigned long)n_all);
@@ -186,6 +187,8 @@ static void notify_chat(const char *peer, const char *name, const char *text, ch
     if (kind == 'f' && is_spoken(text)) text = T("Sent you a voice message", "Mandou uma mensagem de voz"), kind = 0;
     if (kind == 'f') sb_add(&s, T("Wants to send you a file: ", "Quer mandar um arquivo: "));
     if (kind == 's') text = T("Wants to show you their screen. Click to watch.", "Quer mostrar a tela para você. Clique para assistir.");
+    if (kind == 'r') text = T("Wants to use this PC. Click to answer.", "Quer usar este PC. Clique para responder.");
+    if (kind == 'v') text = T("Is using this PC now, as you allowed.", "Está usando este PC agora, como você permitiu.");
     add_plain(&s, text);
     dw_init(&w, sig_buf, sizeof sig_buf);
     dw_str(&w, "Elo"), dw_u32(&w, notes[at].id), dw_str(&w, "elo-vpn"), dw_str(&w, name), dw_str(&w, b);
@@ -311,6 +314,21 @@ static void friend_joined(const char *l)
     }
     play("joined");
 }
+static void start_window(int has_token, const char *how);
+/* "msg PEER, name and text with tabs between them", and the others like it */
+static int friend_says(const char *l)
+{
+    static const struct { const char *word; char kind; } all[] = {{"msg ", 0}, {"file ", 'f'}, {"screen ", 's'}, {"remote ", 'r'}, {"serve ", 'v'}};
+    for (unsigned i = 0; i < sizeof all / sizeof *all; i++) if (rt_startswith(l, all[i].word)) {
+        char b[400], *p[3];
+        path_join(b, sizeof b, l + rt_strlen(all[i].word), "");
+        if (parts(b, p, 3) != 3 || rt_strlen(p[0]) != 8) return 1;
+        notify_chat(p[0], p[1], p[2], all[i].kind), play("message");
+        if (all[i].kind == 'v') start_window(0, "--serve"); /* no question for the person: a window that nobody sees lets the friend in */
+        return 1;
+    }
+    return 0;
+}
 static void svc_line(const char *l)
 {
     if (rt_startswith(l, "state ")) {
@@ -332,12 +350,10 @@ static void svc_line(const char *l)
         hush(), ring_pid = play("ringing");
     } else if (rt_streq(l, "hush")) {
         hush();
-    } else if (rt_startswith(l, "msg ") || rt_startswith(l, "file ") || rt_startswith(l, "screen ")) { /* PEER, name and text with tabs between them */
-        char b[400], *p[3];
-        path_join(b, sizeof b, l + (*l == 's' ? 7 : *l == 'f' ? 5 : 4), "");
-        if (parts(b, p, 3) == 3 && rt_strlen(p[0]) == 8) notify_chat(p[0], p[1], p[2], *l), play("message");
     } else if (rt_streq(l, "err denied")) {
         notify("Elo", T("Only the person using this computer can control Elo", "Só quem está usando este computador controla o Elo"));
+    } else {
+        friend_says(l);
     }
 }
 static void svc_read(void)
@@ -362,11 +378,11 @@ static void svc_read(void)
 }
 
 /* ------------------------------------------------------------ the window */
-static void open_window(int has_token)
+static void start_window(int has_token, const char *how) /* how: "--serve", out of sight */
 {
     static char tok[300];
     if (window_pid > 0) { /* already open: it shows itself again */
-        rt_kill(window_pid, RT_SIGUSR1);
+        if (!how) rt_kill(window_pid, RT_SIGUSR1);
         return;
     }
     char *envp[260];
@@ -378,13 +394,14 @@ static void open_window(int has_token)
     int pid = rt_fork();
     if (pid == 0) {
         unsigned long none = 0;
-        char *args[] = {(char *)window_path, 0};
+        char *args[] = {(char *)window_path, (char *)how, 0};
         rt_sigmask(RT_SIG_SETMASK, &none);
         rt_execve(args[0], args, envp);
         rt_exit(127);
     }
     if (pid > 0) window_pid = pid;
 }
+static void open_window(int has_token) { start_window(has_token, 0); }
 static void reap(void)
 {
     int st, pid;
@@ -402,6 +419,7 @@ static void reap(void)
 static void on_click(int id)
 {
     switch (id) {
+    case ID_STOP: svc_send("let_go\n"); break;
     case ID_OPEN: open_window(0); break;
     case ID_ON: svc_send(net_on ? "off\n" : "on\n"); break;
     case ID_AUTO: set_autostart(!autostart_on), refresh_ui(); break;
@@ -425,6 +443,7 @@ static int item_props(struct db_w *w, int id, const char *key)
     switch (id) {
     case ID_ROOT: SP("children-display", "submenu"); break;
     case ID_STATE: SP("label", state_text()), NP("enabled", 'b', 0); break;
+    case ID_STOP: SP("label", T("End the remote access", "Encerrar o acesso remoto")), SP("icon-name", "process-stop"), NP("visible", 'b', !!(busy & 4)); break;
     case ID_SEP1: case ID_SEP2: SP("type", "separator"); break;
     case ID_OPEN: SP("label", T("Open Elo", "Abrir o Elo")), SP("icon-name", "elo-vpn"); break;
     case ID_ON:

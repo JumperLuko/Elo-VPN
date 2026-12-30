@@ -6,7 +6,11 @@
  *   seek IP PORT [FROM]          a game looking for others: prints who answers
  *   try tcp|udp IP PORT          open or shut
  *   minecraft say | hear         what "Open to LAN" sends, and who waits for it
- *   sink PORT | pour IP PORT S   speed: prints megabits per second */
+ *   sink PORT | pour IP PORT S   speed: prints megabits per second
+ *   window FILE                  over the whole screen: writes down what the mouse and the keyboard do
+ *   held FILE                    which keys and buttons are down now
+ *   tray N | tray menu           what a click on line N of the menu of the icon does, or shows that menu
+ *   unplug DEVICE MS             waits for that device to come, MS more, and takes it away */
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <windows.h>
@@ -19,6 +23,52 @@ static struct sockaddr_in at(const char *ip, int port)
     a.sin_addr.s_addr = *ip ? inet_addr(ip) : 0;
     return a;
 }
+static FILE *diary;
+static LRESULT CALLBACK seen(HWND h, UINT m, WPARAM w, LPARAM l)
+{
+    int x = (short)LOWORD(l), y = (short)HIWORD(l);
+    if (m == WM_MOUSEMOVE) fprintf(diary, "at %d %d\n", x, y);
+    else if (m == WM_LBUTTONDOWN || m == WM_LBUTTONUP) fprintf(diary, "left %d\n", m == WM_LBUTTONDOWN);
+    else if (m == WM_RBUTTONDOWN || m == WM_RBUTTONUP) fprintf(diary, "right %d\n", m == WM_RBUTTONDOWN);
+    else if (m == WM_MOUSEWHEEL) fprintf(diary, "wheel %d\n", (short)HIWORD(w));
+    else if (m == WM_KEYDOWN || m == WM_SYSKEYDOWN || m == WM_KEYUP || m == WM_SYSKEYUP) fprintf(diary, "key %x %d\n", (unsigned)(l >> 16) & 0x1ff, m == WM_KEYDOWN || m == WM_SYSKEYDOWN);
+    else return DefWindowProcA(h, m, w, l);
+    return fflush(diary), 0;
+}
+static int window(const char *file)
+{
+    WNDCLASSA c = {.lpfnWndProc = seen, .hInstance = GetModuleHandleA(0), .lpszClassName = "wintool", .hbrBackground = (HBRUSH)(COLOR_HIGHLIGHT + 1)};
+    MSG m;
+    if (!CreateMutexA(0, 0, "wintool window") || GetLastError() == ERROR_ALREADY_EXISTS) return 0; /* a second one would begin the diary again */
+    if (!(diary = fopen(file, "w")) || !RegisterClassA(&c)) return 1;
+    SetProcessDPIAware();
+    int w = GetSystemMetrics(SM_CXSCREEN), h = GetSystemMetrics(SM_CYSCREEN);
+    HWND me = CreateWindowExA(WS_EX_TOPMOST, "wintool", "wintool", WS_POPUP | WS_VISIBLE, 0, 0, w, h, 0, 0, c.hInstance, 0);
+    fprintf(diary, "size %d %d\n", w, h), fflush(diary), SetForegroundWindow(me);
+    while (GetMessageA(&m, 0, 0, 0) > 0) DispatchMessageA(&m);
+    return 0;
+}
+static int unplug(const char *id, int ms)
+{
+    static const GUID net = {0xcac88484, 0x7515, 0x4c03, {0x82, 0xe6, 0x71, 0xa8, 0x7a, 0xba, 0xc3, 0x61}}; /* GUID_DEVINTERFACE_NET */
+    HMODULE c = LoadLibraryA("cfgmgr32.dll"), i = LoadLibraryA("setupapi.dll"), d = LoadLibraryA("newdev.dll");
+    DWORD (WINAPI *ways)(const GUID *, const char *, char *, ULONG, ULONG) = (void *)GetProcAddress(c, "CM_Get_Device_Interface_ListA");
+    HANDLE (WINAPI *list)(const GUID *, HWND) = (void *)GetProcAddress(i, "SetupDiCreateDeviceInfoList");
+    BOOL (WINAPI *look)(HANDLE, const char *, HWND, DWORD, void *) = (void *)GetProcAddress(i, "SetupDiOpenDeviceInfoA");
+    BOOL (WINAPI *away)(HWND, HANDLE, void *, DWORD, BOOL *) = (void *)GetProcAddress(d, "DiUninstallDevice");
+    struct { DWORD size; GUID class; DWORD node; ULONG_PTR more; } info = {.size = sizeof info};
+    DWORD end = GetTickCount() + 15000;
+    BOOL again = 0;
+    char way[600] = "";
+    if (!ways || !list || !look || !away) return 3;
+    SetPriorityClass(GetCurrentProcess(), HIGH_PRIORITY_CLASS); /* before the service gets to use it */
+    while (ways(&net, id, way, sizeof way, 0) || !*way) if (GetTickCount() > end) return 1;
+    Sleep((DWORD)ms);
+    HANDLE l = list(0, 0);
+    int ok = look(l, id, 0, 0, &info) && away(0, l, &info, 0, &again);
+    printf("%s %lu\n", ok ? "gone" : "still there", ok ? 0 : GetLastError());
+    return !ok;
+}
 static void wait_ms(SOCKET s, DWORD ms) { setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, (char *)&ms, sizeof ms); }
 int main(int n, char **v)
 {
@@ -27,6 +77,17 @@ int main(int n, char **v)
     struct sockaddr_in a, f;
     int fl = sizeof f, r, one = 1;
     if (n < 3 || WSAStartup(0x202, &w)) return 2;
+    if (!strcmp(v[1], "window")) return window(v[2]);
+    if (!strcmp(v[1], "held")) {
+        FILE *o = fopen(v[2], "w");
+        for (int k = 1; o && k < 255; k++) if (GetAsyncKeyState(k) & 0x8000) fprintf(o, "%x ", k);
+        return !o || fputs("end", o) < 0 || fclose(o);
+    }
+    if (!strcmp(v[1], "tray")) {
+        HWND t = FindWindowA("EloTray", 0);
+        return !t || !(atoi(v[2]) ? PostMessageA(t, WM_COMMAND, (WPARAM)atoi(v[2]), 0) : PostMessageA(t, WM_APP + 1, MAKEWPARAM(420, 300), MAKELPARAM(WM_CONTEXTMENU, 1)));
+    }
+    if (!strcmp(v[1], "unplug")) return unplug(v[2], n > 3 ? atoi(v[3]) : 0);
     setvbuf(stdout, 0, _IONBF, 0);
     SOCKET u = socket(AF_INET, SOCK_DGRAM, 0), t = socket(AF_INET, SOCK_STREAM, 0);
     if (!strcmp(v[1], "tcp") || !strcmp(v[1], "sink")) {

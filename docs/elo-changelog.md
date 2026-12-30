@@ -1,6 +1,23 @@
-> What each version of Elo changed, as [Kxinha](https://github.com/Kxinha/Elo-VPN) wrote it. Enlace has everything up to 0.24.0. [What Enlace changed](../CHANGELOG.md) is in another list.
+> What each version of Elo changed, as [Kxinha](https://github.com/Kxinha/Elo-VPN) wrote it. Enlace has everything up to 0.25.1. [What Enlace changed](../CHANGELOG.md) is in another list.
 
 # Changelog
+
+## 0.25.1
+
+- Fixed: Elo could stop answering when you opened it again from the menu, the icon or a notice while one of its dialogs was open, such as Settings or the one that lets a friend use your PC. On Linux with Wayland the dialog went away or stayed behind the other programs. Now it comes to the front with its window.
+- JumperLuko found this and wrote the correction. Thank you!
+
+## 0.25.0
+
+- Remote access: use the PC of a friend with your mouse, your keyboard and your Xbox or PlayStation controllers. In the chat, click the screen with the arrow. Your friend accepts and marks what you may use.
+- It works on Wayland, on KDE Plasma, GNOME, Hyprland, Sway and labwc, and on Windows 10 and 11.
+- In the Properties of a friend, the tab Remote access lets that person use your PC at any time without asking. You choose between the mouse, the keyboard and the controller. It is off from the start.
+- When that PC has more than one screen, each one is a number at the top of the picture, also in full screen. Click it, or hold Ctrl+Alt+Shift and press an arrow or the number.
+- All the keys go to the PC of your friend, also Alt+Tab. Ctrl+Alt+Shift+Z gives the mouse and the keyboard back to you.
+- While a friend uses your PC, the icon and the chat say so, and end it with one click.
+- Both PCs need this version.
+- Fixed: on KDE Plasma 6.8, a virtual screen changed to 1920 x 1080 when it was shared. Now it keeps its size.
+- Fixed: on a busy Windows PC, Elo could start without its network and stay that way. Now it makes the network card again by itself.
 
 ## 0.24.0
 

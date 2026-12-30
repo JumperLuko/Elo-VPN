@@ -29,6 +29,8 @@ elo_serve() { # enlace-server, the first time: on with the PC, for ever. "server
   if [ -d /run/systemd/system ]; then systemctl start elo.service || :; fi
 }
 elo_stop() {
+  # the permission for controllers, when somebody gave it
+  if [ -e /etc/udev/rules.d/70-elo-pads.rules ]; then /usr/lib/elo/elo-pads off >/dev/null 2>&1 || rm -f /etc/udev/rules.d/70-elo-pads.rules; fi
   if [ -d /run/systemd/system ]; then systemctl stop elo.socket elo.service || :; fi
   systemctl disable elo.socket elo.service >/dev/null 2>&1 || :
   rm -f /etc/enlace/service.env; rmdir /etc/enlace 2>/dev/null || :

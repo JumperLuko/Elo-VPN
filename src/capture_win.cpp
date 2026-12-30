@@ -5,6 +5,8 @@
 // also games and what the graphics card draws, on Windows 10 version 1903 or
 // newer. The sound comes from WASAPI (sound_win.h): all that the PC plays
 // without Elo, so that nobody hears their own voice back, or only one program.
+// For a friend who uses this PC from far away, SendInput moves the mouse and
+// the keyboard, and the pointer goes apart from the picture.
 #include "capture.h"
 #include "audio.h"
 #include <QtWidgets>
@@ -149,26 +151,230 @@ std::vector<Capture::Target> Capture::targets()
     return all;
 }
 
+// ---------------------------------------------------- used from far away
+// The mouse and the keyboard, as if they were plugged in here.
+class WinHands : public control::Hands {
+    std::mutex lock;
+    RECT shown{};
+    static void mouse(DWORD what, LONG x, LONG y, DWORD data)
+    {
+        INPUT i{};
+        i.type = INPUT_MOUSE, i.mi.dwFlags = what, i.mi.dx = x, i.mi.dy = y, i.mi.mouseData = data;
+        SendInput(1, &i, sizeof i);
+    }
+public:
+    void over(const RECT &r) { std::lock_guard<std::mutex> g(lock); shown = r; }
+    RECT over() { std::lock_guard<std::mutex> g(lock); return shown; }
+    void at(double x, double y) override
+    {
+        const RECT r = over();
+        const int left = GetSystemMetrics(SM_XVIRTUALSCREEN), top = GetSystemMetrics(SM_YVIRTUALSCREEN), w = qMax(1, GetSystemMetrics(SM_CXVIRTUALSCREEN)), h = qMax(1, GetSystemMetrics(SM_CYVIRTUALSCREEN));
+        auto to = [](qint64 at, int all) { return LONG((at * 65536 + all - 1) / all); }; // of all the screens together; up, or it is the point before
+        mouse(MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK, to(r.left - left + std::lround(x * (r.right - r.left - 1)), w), to(r.top - top + std::lround(y * (r.bottom - r.top - 1)), h), 0);
+    }
+    void by(int dx, int dy) override { mouse(MOUSEEVENTF_MOVE, dx, dy, 0); }
+    void button(int n, bool on) override
+    {
+        if (n < 2 && GetSystemMetrics(SM_SWAPBUTTON)) n ^= 1; // the friend means the first button of a hand, not the left one
+        static const DWORD down[] = {MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_XDOWN, MOUSEEVENTF_XDOWN}, up[] = {MOUSEEVENTF_LEFTUP, MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_MIDDLEUP, MOUSEEVENTF_XUP, MOUSEEVENTF_XUP};
+        mouse((on ? down : up)[n], 0, 0, n == 3 ? XBUTTON1 : n == 4 ? XBUTTON2 : 0);
+    }
+    void wheel(int dx, int dy) override
+    {
+        if (dy) mouse(MOUSEEVENTF_WHEEL, 0, 0, DWORD(-dy));
+        if (dx) mouse(MOUSEEVENTF_HWHEEL, 0, 0, DWORD(dx));
+    }
+    void key(int code, bool on, bool) override // also one that is still held: Windows does not repeat what a program presses
+    {
+        INPUT i{};
+        const int scan = control::scan_of(code);
+        i.type = INPUT_KEYBOARD, i.ki.dwFlags = on ? 0 : KEYEVENTF_KEYUP;
+        // these two share a code, and only their names tell them apart
+        if (code == control::PauseKey) i.ki.wVk = VK_PAUSE, i.ki.wScan = 0x45;
+        else if (code == control::NumKey) i.ki.wVk = VK_NUMLOCK, i.ki.wScan = 0x45, i.ki.dwFlags |= KEYEVENTF_EXTENDEDKEY;
+        else i.ki.wScan = WORD(scan & 0xff), i.ki.dwFlags |= KEYEVENTF_SCANCODE | (scan & 0x100 ? KEYEVENTF_EXTENDEDKEY : 0);
+        SendInput(1, &i, sizeof i);
+    }
+};
+// How the pointer looks. Drawn over black and over white: what differs lets
+// through, and what is the other way around turns the colors below it, as the
+// one for text does. Nobody can do that from far away: it gets a black line
+// with a white border, which is seen over anything.
+static QImage look_of(HCURSOR c, QPoint &hot)
+{
+    ICONINFO n{};
+    BITMAP b{};
+    if (!GetIconInfo(c, &n)) return {};
+    GetObjectW(n.hbmColor ? n.hbmColor : n.hbmMask, sizeof b, &b);
+    const int w = b.bmWidth, h = n.hbmColor ? b.bmHeight : b.bmHeight / 2;
+    hot = QPoint(int(n.xHotspot), int(n.yHotspot));
+    if (n.hbmColor) DeleteObject(n.hbmColor);
+    if (n.hbmMask) DeleteObject(n.hbmMask);
+    if (w < 1 || h < 1 || w > 256 || h > 256) return {};
+    QImage over[2], r(w, h, QImage::Format_ARGB32);
+    for (int k = 0; k < 2; k++) {
+        BITMAPINFO i{};
+        void *bits = nullptr;
+        i.bmiHeader.biSize = sizeof i.bmiHeader, i.bmiHeader.biWidth = w, i.bmiHeader.biHeight = -h, i.bmiHeader.biPlanes = 1, i.bmiHeader.biBitCount = 32;
+        HDC dc = CreateCompatibleDC(nullptr);
+        HBITMAP map = CreateDIBSection(dc, &i, DIB_RGB_COLORS, &bits, nullptr, 0);
+        if (map && bits) {
+            HGDIOBJ old = SelectObject(dc, map);
+            memset(bits, k ? 0xff : 0, size_t(w) * size_t(h) * 4);
+            DrawIconEx(dc, 0, 0, c, w, h, 0, nullptr, DI_NORMAL), GdiFlush();
+            over[k] = QImage(static_cast<uchar *>(bits), w, h, w * 4, QImage::Format_RGB32).copy(), SelectObject(dc, old);
+        }
+        if (map) DeleteObject(map);
+        DeleteDC(dc);
+        if (over[k].isNull()) return {};
+    }
+    std::vector<QPoint> turned;
+    bool any = false;
+    for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
+        const QRgb on_black = over[0].pixel(x, y), on_white = over[1].pixel(x, y);
+        const int lets = qGreen(on_white) - qGreen(on_black), a = qBound(0, 255 - lets, 255);
+        auto color = [a](int v) { return a ? qMin(255, v * 255 / a) : 0; };
+        if (lets < -40) turned.push_back({x, y}), r.setPixel(x, y, 0xff000000);
+        else r.setPixel(x, y, a ? qRgba(color(qRed(on_black)), color(qGreen(on_black)), color(qBlue(on_black)), a) : 0);
+        any |= a > 0;
+    }
+    for (QPoint t : turned) for (int y = -1; y < 2; y++) for (int x = -1; x < 2; x++)
+        if (QPoint q = t + QPoint(x, y); r.valid(q) && !qAlpha(r.pixel(q))) r.setPixel(q, 0xffffffff);
+    return any ? r : QImage();
+}
+struct Monitor {
+    HMONITOR id;
+    RECT r;
+    std::wstring name;
+    bool operator==(const Monitor &m) const { return id == m.id && EqualRect(&r, &m.r) && name == m.name; }
+    static BOOL CALLBACK add(HMONITOR m, HDC, LPRECT, LPARAM p)
+    {
+        auto &to = *reinterpret_cast<std::vector<Monitor> *>(p);
+        MONITORINFOEXW i{};
+        i.cbSize = sizeof i;
+        if (GetMonitorInfoW(m, &i)) to.insert(i.dwFlags & MONITORINFOF_PRIMARY ? to.begin() : to.end(), Monitor{m, i.rcMonitor, i.szDevice});
+        return TRUE;
+    }
+    static std::vector<Monitor> all() // the main one first, as in the list for sharing
+    {
+        std::vector<Monitor> l;
+        EnumDisplayMonitors(nullptr, nullptr, add, reinterpret_cast<LPARAM>(&l));
+        return l;
+    }
+    static std::vector<Monitor> row() // as they stand, from left to right
+    {
+        std::vector<Monitor> l = all();
+        std::sort(l.begin(), l.end(), [](const Monitor &a, const Monitor &b) { return a.r.left != b.r.left ? a.r.left < b.r.left : a.r.top < b.r.top; });
+        return l;
+    }
+};
+// Windows lets nobody press anything in a program that runs with more rights
+// than the one who does it, such as the Task Manager.
+static int rights(HANDLE process) // -1: not even that may be asked
+{
+    HANDLE t = nullptr;
+    alignas(TOKEN_MANDATORY_LABEL) BYTE b[128];
+    DWORD n = 0;
+    int r = -1;
+    if (!OpenProcessToken(process, TOKEN_QUERY, &t)) return r;
+    if (GetTokenInformation(t, TokenIntegrityLevel, b, sizeof b, &n)) {
+        PSID s = reinterpret_cast<TOKEN_MANDATORY_LABEL *>(b)->Label.Sid;
+        r = int(*GetSidSubAuthority(s, DWORD(*GetSidSubAuthorityCount(s) - 1)));
+    }
+    return CloseHandle(t), r;
+}
+static bool above_us(HWND w)
+{
+    static const int mine = rights(GetCurrentProcess());
+    DWORD pid = 0;
+    if (!w || !GetWindowThreadProcessId(w, &pid) || pid == GetCurrentProcessId()) return false;
+    HANDLE p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!p) return GetLastError() == ERROR_ACCESS_DENIED;
+    const int other = rights(p);
+    return CloseHandle(p), other < 0 || other > mine;
+}
+
 // ---------------------------------------------------------------- the picture
 class WinCapture : public QObject, public Capture {
     Want want;
-    std::thread work;
-    std::atomic<bool> stop{false};
+    std::thread work, eye;
+    std::atomic<bool> stop{false}, apart{false}, above{false};
     std::atomic<int> fps{30};
+    std::vector<Monitor> all;       // of a PC that is used from far away
+    int at = 0;
+    bool told = false;
+    std::shared_ptr<WinHands> mine;
+    static std::wstring &last() { static std::wstring n; return n; } // the one that was shown, when another capture takes over
 public:
-    ~WinCapture() override
-    {
-        stop = true;
-        if (work.joinable()) work.join();
-    }
+    explicit WinCapture(bool away) { if (away) mine = std::make_shared<WinHands>(); }
+    ~WinCapture() override { end(); }
     void start(const Want &w) override
     {
         want = w, fps = w.fps;
-        work = std::thread([this] { run(); });
+        if (mine) {
+            all = Monitor::row(), at = 0;
+            for (size_t i = 0; i < all.size(); i++) if (!all[i].r.left && !all[i].r.top) at = int(i); // the main one
+            for (size_t i = 0; w.again && i < all.size(); i++) if (all[i].name == last()) at = int(i);
+            if (all.empty()) return tell([this] { if (failed) failed(T("This PC has no screen to show.", "Este PC não tem uma tela para mostrar.")); });
+        }
+        begin();
     }
     void speed(int n) override { fps = n; }
+    std::shared_ptr<control::Hands> hands() override { return mine; }
+    QList<QSize> screens() override { QList<QSize> l; for (const Monitor &m : all) l << QSize(m.r.right - m.r.left, m.r.bottom - m.r.top); return l; }
+    int screen() override { return at; }
+    void screen(int n) override
+    {
+        if (n < 0 || n >= int(all.size()) || n == at) return;
+        end(), at = n, none_yet(), begin();
+    }
+    bool barred() override { return above; }
 private:
+    void begin()
+    {
+        stop = false;
+        if (mine) want.target = reinterpret_cast<quintptr>(all[size_t(at)].id), last() = all[size_t(at)].name, mine->over(all[size_t(at)].r);
+        work = std::thread([this] { run(); });
+        if (mine) eye = std::thread([this] { watch(); });
+    }
+    void end()
+    {
+        stop = true;
+        if (work.joinable()) work.join();
+        if (eye.joinable()) eye.join();
+    }
     void tell(std::function<void()> f) { QMetaObject::invokeMethod(this, std::move(f), Qt::QueuedConnection); }
+    // where the pointer is, how it looks, and what else changes there
+    void watch()
+    {
+        HCURSOR was = nullptr;
+        const RECT r = all[size_t(at)].r;
+        UINT dpi = 96, same = 96;
+        if (auto f = look_up<HRESULT(WINAPI *)(HMONITOR, int, UINT *, UINT *)>(L"shcore.dll", "GetDpiForMonitor")) f(all[size_t(at)].id, 0, &dpi, &same);
+        const int size = GetSystemMetricsForDpi(SM_CXCURSOR, dpi);
+        for (int turn = 0; !stop; turn++) {
+            CURSORINFO c{};
+            c.cbSize = sizeof c;
+            if (GetCursorInfo(&c)) { // not while the screen is locked
+                QImage i;
+                QPoint hot;
+                if (c.hCursor && c.hCursor != was) {
+                    was = c.hCursor, i = look_of(c.hCursor, hot);
+                    if (i.width() == 32 && size > 32) hot = hot * size / 32, i = i.scaled(size, i.height() * size / 32, Qt::IgnoreAspectRatio, Qt::SmoothTransformation); // as Windows does on a screen with larger points
+                }
+                point([&](Pointer &p) {
+                    p.apart = apart, p.seen = c.flags & CURSOR_SHOWING && PtInRect(&r, c.ptScreenPos);
+                    p.x = std::clamp(double(c.ptScreenPos.x - r.left) / qMax<LONG>(1, r.right - r.left - 1), 0., 1.), p.y = std::clamp(double(c.ptScreenPos.y - r.top) / qMax<LONG>(1, r.bottom - r.top - 1), 0., 1.);
+                    if (!i.isNull()) p.image = i, p.hot = hot, p.shape++;
+                });
+            }
+            if (turn % 40 == 20) {
+                if (Monitor::row() != all) return tell([this] { if (stale) stale(); });
+                if (bool now = above_us(GetForegroundWindow()); above.exchange(now) != now) tell([this] { if (changed) changed(); });
+            }
+            Sleep(8);
+        }
+    }
     void run()
     {
         Apartment a;
@@ -205,6 +411,8 @@ private:
         if (SUCCEEDED(r)) {
             ComPtr<cap::IGraphicsCaptureSession3> three; // Windows 11 can leave the yellow border out
             if (SUCCEEDED(session.As(&three))) three->put_IsBorderRequired(FALSE);
+            ComPtr<cap::IGraphicsCaptureSession2> two; // Windows 10 2004 can leave the pointer out: then it goes apart
+            if (mine) apart = SUCCEEDED(session.As(&two)) && SUCCEEDED(two->put_IsCursorCaptureEnabled(FALSE));
             session.Get()->QueryInterface(CaptureIntervalId, reinterpret_cast<void **>(five.GetAddressOf())), often();
             r = session->StartCapture();
         }
@@ -212,7 +420,7 @@ private:
             QString why = T("Windows did not let Elo capture this (%1).", "O Windows não deixou o Elo capturar isto (%1).").arg(quint32(r), 8, 16, QChar('0'));
             return tell([this, why] { if (failed) failed(why); });
         }
-        tell([this] { if (ready) ready(want.window); });
+        tell([this] { if (!std::exchange(told, true) && ready) ready(want.window); }); // another screen is no news
         ComPtr<ID3D11Texture2D> copy;
         D3D11_TEXTURE2D_DESC have{};
         qint64 gap = 1000000 / rate;
@@ -227,7 +435,7 @@ private:
             qint64 now = clock.nsecsElapsed() / 1000;
             if (now < due) { Sleep(DWORD(std::clamp<qint64>((due - now) / 1000, 1, 15))); continue; }
             if (window ? !IsWindow(window) : !GetMonitorInfoW(reinterpret_cast<HMONITOR>(want.target), &mi)) {
-                tell([this] { if (over) over(); });
+                tell([this] { if (mine ? stale : over) (mine ? stale : over)(); });
                 break;
             }
             ComPtr<cap::IDirect3D11CaptureFrame> frame, next;
@@ -284,7 +492,9 @@ private:
         if (f && !f(GetCurrentProcess(), 4 /* ProcessPowerThrottling */, &s, sizeof s) && on) s.control = 1, f(GetCurrentProcess(), 4, &s, sizeof s); // Windows 10 only knows the first
     }
 };
-Capture *Capture::make() { return new WinCapture; }
+Capture *Capture::make(bool away) { return new WinCapture(away); }
+QString Capture::asks() { return {}; } // only Elo asks here
+bool Capture::chosen(bool) { return false; }
 
 // ------------------------------------------------------------------ the sound
 class WinHearing : public Hearing {

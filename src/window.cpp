@@ -390,6 +390,7 @@ static QString problem(const QString &e)
     if (e == "refused") return T("Your friend said no. Wait some minutes to ask again.", "Seu amigo recusou. Espere alguns minutos para pedir de novo.");
     if (e == "no_voice") return T("Voice calls need Elo 0.9.0 on both PCs.", "Chamadas precisam do Elo 0.9.0 nos dois PCs.");
     if (e == "no_screen") return T("Screen sharing needs Elo 0.10.0 on both PCs.", "Compartilhar a tela precisa do Elo 0.10.0 nos dois PCs.");
+    if (e == "no_remote") return T("Remote access needs Elo 0.25.0 on both PCs.", "O acesso remoto precisa do Elo 0.25.0 nos dois PCs.");
     if (e == "nobody") return T("Nobody else is online with Elo 0.12.0 or later.", "Ninguém mais está online com o Elo 0.12.0 ou mais novo.");
     if (e == "busy") return T("You are already in a call or sharing.", "Você já está em uma chamada ou compartilhando.");
     if (e == "paused") return T("This network is turned off on this PC. Turn it on first, with a right click on its name.", "Esta rede está desligada neste PC. Ligue antes, com o botão direito no nome dela.");
@@ -511,7 +512,7 @@ static QString net_help(const QJsonObject &me, const QJsonObject &p)
 // Small drawn buttons, the same on every desktop.
 class Glyph : public QAbstractButton {
 public:
-    enum What { Copy, Tune, Plus, Close, Done, Face, Clip, Send, Phone, Mic, Speaker, Screen, Full, Grid, One, Chat, Why, Play, Pause } what;
+    enum What { Copy, Tune, Plus, Close, Done, Face, Clip, Send, Phone, Mic, Speaker, Screen, Full, Grid, One, Chat, Why, Play, Pause, Remote, Mouse, Keyboard, Pad } what;
     int news = 0; // of the chat, while it is out of sight
     Glyph(What w, const QString &tip, QWidget *p = nullptr) : QAbstractButton(p), what(w)
     {
@@ -529,6 +530,27 @@ public:
     {
         g.drawRoundedRect(QRectF(-8, -7, 16, 11), 2, 2), g.drawLine(QPointF(-3.5, 7.5), QPointF(3.5, 7.5)), g.drawLine(QPointF(0, 4), QPointF(0, 7.5));
         g.drawPolyline(QPolygonF{{-2.6, -1.2}, {0, -3.8}, {2.6, -1.2}}), g.drawLine(QPointF(0, -3.6), QPointF(0, 1.4));
+    }
+    // the screen of somebody with my pointer in it
+    static void far_mouse(QPainter &g)
+    {
+        g.drawPolyline(QPolygonF{{-3.4, 4.2}, {-6, 4.2}, {-8, 2.4}, {-8, -5}, {-6, -7}, {6, -7}, {8, -5}, {8, -1.6}});
+        g.save(), g.setBrush(g.pen().color()), g.setPen(QPen(g.pen().color(), 1.1, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        g.drawPolygon(QPolygonF{{-.4, -2.4}, {-.4, 7}, {2, 4.8}, {3.5, 8.2}, {5.1, 7.5}, {3.6, 4.2}, {6.6, 4}}), g.restore();
+    }
+    static void mouse(QPainter &g) { g.drawRoundedRect(QRectF(-5, -8, 10, 16), 5, 5), g.drawLine(QPointF(0, -4.6), QPointF(0, -1.8)); }
+    static void keyboard(QPainter &g)
+    {
+        g.drawRoundedRect(QRectF(-9, -5.5, 18, 11), 2.4, 2.4);
+        for (double y : {-2.4, .2}) for (int i = 0; i < 5; i++) g.drawPoint(QPointF(-5.6 + i * 2.8, y));
+        g.drawLine(QPointF(-3.2, 2.8), QPointF(3.2, 2.8));
+    }
+    static void pad(QPainter &g)
+    {
+        QPainterPath p(QPointF(-5, -5.4));
+        p.lineTo(5, -5.4), p.cubicTo(8.4, -5.4, 9.8, 1.6, 9, 4.6), p.cubicTo(8.3, 7, 5.9, 6.3, 4, 3), p.lineTo(-4, 3), p.cubicTo(-5.9, 6.3, -8.3, 7, -9, 4.6), p.cubicTo(-9.8, 1.6, -8.4, -5.4, -5, -5.4);
+        g.drawPath(p), g.drawLine(QPointF(-5.4, -1.3), QPointF(-2.4, -1.3)), g.drawLine(QPointF(-3.9, -2.8), QPointF(-3.9, .2));
+        g.drawPoint(QPointF(2.7, -.3)), g.drawPoint(QPointF(5, -2.3));
     }
     void paintEvent(QPaintEvent *) override
     {
@@ -555,6 +577,13 @@ public:
             }
             break;
         case Screen: monitor(g); break;
+        case Remote: far_mouse(g); break;
+        case Mouse:
+            mouse(g);
+            if (isChecked()) g.setPen(Qt::NoPen), g.setBrush(look::online), g.drawEllipse(QPointF(7, -7), 3, 3);
+            break;
+        case Keyboard: keyboard(g); break;
+        case Pad: pad(g); break;
         case Full:
             for (int i = 0; i < 4; i++) g.drawPolyline(QPolygonF{{-6.5, -2.5}, {-6.5, -6.5}, {-2.5, -6.5}}), g.rotate(90);
             break;
@@ -1340,6 +1369,7 @@ public:
     QElapsedTimer since;
     double rx = -1, tx = -1;
     QString speed = "—";
+    QTabWidget *tabs = new QTabWidget;
     Hint *how = new Hint(T("How did we connect?", "Como nos conectamos?"), ""), *because = new Hint(T("Why is it not direct?", "Por que não é direta?"), ""), *inet = new Hint(T("What do IPv6 and NAT mean here?", "O que IPv6 e NAT querem dizer aqui?"), "");
     void row(Card *c, const QString &k, const QString &name, bool copy = false, Hint *help = nullptr)
     {
@@ -1372,18 +1402,28 @@ public:
         if (n < 3600) return QString::number(n / 60) + " min";
         return n < 86400 ? QString("%1 h %2 min").arg(n / 3600).arg(n % 3600 / 60) : QString("%1 d %2 h").arg(n / 86400).arg(n % 86400 / 3600);
     }
-    FriendDialog(Service *sv, QWidget *p, const QString &who) : QDialog(p), s(sv), id(who)
+    // access: the tab of what this friend may do here, see remote_ui.h
+    FriendDialog(Service *sv, QWidget *p, const QString &who, QWidget *access = nullptr) : QDialog(p), s(sv), id(who)
     {
         setWindowTitle(T("Properties", "Propriedades"));
-        auto *v = new QVBoxLayout(this);
-        v->setContentsMargins(18, 18, 18, 18), v->setSpacing(12);
+        auto *all = new QVBoxLayout(this), *l = new QVBoxLayout;
         auto *h = new QHBoxLayout;
-        auto *l = new QVBoxLayout;
-        h->addWidget(avatar), h->setSpacing(10);
-        l->setSpacing(1), l->addWidget(title), l->addWidget(sub), h->addLayout(l, 1), h->addWidget(ping, 0, Qt::AlignVCenter), v->addLayout(h);
+        all->setContentsMargins(0, 18, 0, 0), all->setSpacing(6);
+        h->setContentsMargins(18, 0, 18, 0), h->addWidget(avatar), h->setSpacing(10);
+        l->setSpacing(1), l->addWidget(title), l->addWidget(sub), h->addLayout(l, 1), h->addWidget(ping, 0, Qt::AlignVCenter), all->addLayout(h), all->addWidget(tabs, 1);
         connect(s, &Service::photoReady, avatar, [this] { avatar->showPeer(s, friend_of(s, id)); });
+        tabs->tabBar()->setDrawBase(false), tabs->setUsesScrollButtons(false);
+        auto page = [this](const QString &name, std::initializer_list<Card *> cards) {
+            auto *w = new QWidget;
+            auto *v = new QVBoxLayout(w);
+            v->setContentsMargins(18, 14, 18, 18), v->setSpacing(10), tabs->addTab(w, name);
+            for (Card *x : cards) x->in->setSpacing(3), v->addWidget(x);
+            v->addStretch();
+        };
         auto *a = new Card, *b = new Card, *c = new Card;
-        for (Card *x : {a, b, c}) x->in->setSpacing(3), v->addWidget(x);
+        page(T("Connection", "Conexão"), {a, b});
+        if (access) tabs->addTab(access, T("Remote access", "Acesso remoto"));
+        page(T("Details", "Detalhes"), {c});
         row(a, "ip", T("IPv4 address", "Endereço IPv4"), true), row(a, "ip6", T("IPv6 address", "Endereço IPv6"), true), row(a, "nets", T("Networks", "Redes"));
         row(b, "via", T("Connection", "Conexão")), row(b, "why", T("Reason", "Motivo"), false, because), row(b, "method", T("Method", "Método"), false, how);
         row(b, "ports", T("Ports", "Portas"));
@@ -1395,7 +1435,15 @@ public:
             q->setAttribute(Qt::WA_DeleteOnClose), q->setModal(true), q->open();
         });
         connect(s, &Service::changed, this, &FriendDialog::fill);
-        fill(), resize(430, 10), fit_to(this), ping->setFocus();
+        fill(), resize(430, 10), fit(), ping->setFocus();
+    }
+    void fit() // as tall as the longest tab, so that nothing moves when the other one opens
+    {
+        int tall = 0, bar = tabs->tabBar()->sizeHint().height() + 1;
+        for (int i = 0; i < tabs->count(); i++) tabs->widget(i)->resize(width(), tabs->widget(i)->height()), fit_to(tabs->widget(i)), tall = qMax(tall, tabs->widget(i)->minimumHeight());
+        layout()->activate();
+        const int h = layout()->contentsMargins().top() + layout()->itemAt(0)->sizeHint().height() + layout()->spacing() + bar + tall;
+        setMinimumHeight(qMin(h, fits(this, h))), resize(width(), fits(this, h));
     }
     void connection(const QJsonObject &p, bool up)
     {
@@ -1471,7 +1519,7 @@ public:
         put("why", text), because->answer(no_direct(s->now, o));
         if (same) return;
         for (QWidget *w : QList<QWidget *>{key["why"], val["why"], because}) w->setVisible(!text.isEmpty());
-        if (isVisible()) fit_to(this); // a line more, or less
+        if (isVisible()) fit(); // a line more, or less
     }
     void fill()
     {
@@ -1755,9 +1803,29 @@ private:
     }
 };
 
+// On Wayland only a new surface comes to the front, so the window is hidden and
+// shown again. That takes the dialogs over it from the screen too, while Qt
+// still waits for them: the window below would not react to anything, not even
+// to its close button. They are hidden first and shown again after it.
+static void to_front(QWidget *w)
+{
+    if (QWidget *menu = QApplication::activePopupWidget()) menu->close();
+    QWidgetList over{w};
+    QSet<QWidget *> waits;
+    bool files = false; // the file dialog of the desktop stays by itself, and asking for another one would lose its place
+    for (int i = 0; i < over.size(); i++)
+        for (QWidget *t : QApplication::topLevelWidgets()) {
+            if (!t->isVisible() || t->windowType() != Qt::Dialog || !t->parentWidget() || t->parentWidget()->window() != over[i] || over.contains(t)) continue;
+            over << t, files |= qobject_cast<QFileDialog *>(t) != nullptr;
+        }
+    if (!files) {
+        for (int i = int(over.size()); i-- > 0; over[i]->hide()) if (over[i]->isModal()) waits << over[i];
+        for (QWidget *t : over) if (auto *d = qobject_cast<QDialog *>(t); d && waits.contains(t)) d->open(); else t->show();
+    }
+    over.last()->raise(), over.last()->activateWindow();
+}
 #include "voice_ui.h"
 
-#include "front.h"
 #include "chat_ui.h"
 
 // ---------------------------------------------------------------- updates
@@ -2427,12 +2495,12 @@ public:
         share_row->setContentsMargins(14, 0, 14, 6), share_row->addWidget(shareBar), v->addLayout(share_row), shareBar->hide();
         shareBar->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred), shareBar->setObjectName("sharing");
         connect(s, &Service::changed, this, [this, shareBar] {
-            shareBar->setVisible(!!chats->mine);
-            if (!chats->mine) return;
-            QString text = T("Sharing your screen", "Compartilhando sua tela") + "  ·  ";
-            shareBar->setText(text.replace("&", "&&") + shareBar->fontMetrics().elidedText(chats->named(chats->mine->peer), Qt::ElideRight, qMax(46, width() - 60 - shareBar->fontMetrics().horizontalAdvance(text))).replace("&", "&&"));
+            shareBar->setVisible(chats->mine || chats->serving);
+            if (!chats->mine && !chats->serving) return;
+            QString text = (chats->serving ? T("Using this PC", "Usando este PC") : T("Sharing your screen", "Compartilhando sua tela")) + "  ·  ";
+            shareBar->setText(text.replace("&", "&&") + shareBar->fontMetrics().elidedText(chats->named(chats->serving ? chats->serving->peer : chats->mine->peer), Qt::ElideRight, qMax(46, width() - 60 - shareBar->fontMetrics().horizontalAdvance(text))).replace("&", "&&"));
         });
-        connect(shareBar, &QAbstractButton::clicked, this, [this] { if (chats->mine) chats->show(chats->mine->peer); });
+        connect(shareBar, &QAbstractButton::clicked, this, [this] { if (chats->serving) chats->show(chats->serving->peer); else if (chats->mine) chats->show(chats->mine->peer); });
         tree->setHeaderHidden(true), tree->setRootIsDecorated(false), tree->setIndentation(0), tree->setFrameShape(QFrame::NoFrame);
         auto *look_of = new Lines(tree);
         look_of->service = s, look_of->tree = tree;
@@ -2583,13 +2651,14 @@ public:
                 act(T("Chat…", "Conversar…"), [=, this] { chats->show(id); });
                 if (d["up"].toBool()) act(T("Send a file…", "Mandar um arquivo…"), [=, this] { chats->show(id), chats->windows[id]->browse(); });
                 if (d["screen"].toBool() && !chats->mine) act(T("Share screen…", "Compartilhar tela…"), [=, this] { chats->show(id), chats->ask_share(id, chats->windows[id]); });
+                if (d["remote"].toBool() && !chats->asked(id)) act(d["lets"].toBool() ? T("Use this PC", "Usar este PC") : T("Ask for remote access", "Pedir acesso remoto"), [=, this] { chats->show(id), chats->ask_control(id); });
                 m.addSeparator();
             }
             act(T("Copy address ", "Copiar endereço ") + addr, [=, this] { copied(addr); });
             if (QString six = d["ip6"].toString(); !six.isEmpty()) act(T("Copy address ", "Copiar endereço ") + six, [=, this] { copied(six); });
             if (d["up"].toBool()) act("Ping…", [=, this] { show_dialog(new PingDialog(s, this, id)); });
             if (!d["up"].toBool()) act(T("Try again now", "Tentar de novo agora"), [this] { order("retry"); });
-            act(T("Properties…", "Propriedades…"), [=, this] { show_dialog(new FriendDialog(s, this, id)); });
+            act(T("Properties…", "Propriedades…"), [=, this] { show_dialog(new FriendDialog(s, this, id, new TrustPage(chats, id))); });
             QJsonObject n = i->parent()->data(0, Data).toJsonObject();
             if (n["mine"].toBool()) {
                 m.addSeparator();
@@ -2823,8 +2892,10 @@ int main(int argc, char **argv)
         else to_front(&w);
     });
 #endif
-    w.show();
-    if (Updater::automatic() && qEnvironmentVariableIsEmpty("ELO_SHOT")) w.u->check();
+    // the icon starts it so when a friend who needs no question comes in and no window is open
+    if (argc > 1 && !strcmp(argv[1], "--serve")) w.chats->only_serve();
+    else w.show();
+    if (w.isVisible() && Updater::automatic() && qEnvironmentVariableIsEmpty("ELO_SHOT")) w.u->check();
     // tests: accept the new version without a click (the system still asks for the password)
     if (qEnvironmentVariableIsSet("ELO_UPDATE_GO")) QObject::connect(w.u, &Updater::changed, &w, [&w, once = false]() mutable {
         if (once || w.u->state != Updater::Found) return;
@@ -2852,8 +2923,10 @@ int main(int argc, char **argv)
                 a->close();
             }
             if (QString id = w.s->now["peers"].toArray().at(0).toObject()["id"].toString(); !id.isEmpty()) {
-                auto *f = new FriendDialog(w.s, &w, id);
-                f->show(), f->grab().save(d + "-friend.png"), f->close();
+                auto *f = new FriendDialog(w.s, &w, id, new TrustPage(w.chats, id));
+                f->show();
+                for (int i = 0; i < f->tabs->count(); i++) f->tabs->setCurrentIndex(i), QApplication::processEvents(), f->grab().save(d + QStringList{"-friend", "-trust", "-details"}[i] + ".png");
+                f->close();
                 auto *q = new PingDialog(w.s, &w, id);
                 q->beat.stop(), q->least = 13.2, q->most = 41, q->sum = 15.1 * 30, q->got = 30, q->gone = 1;
                 for (int i = 0; i < 30; i++) q->bars->v << (i == 17 ? -1 : i == 9 ? 41 : 13.2 + i * 7 % 5);

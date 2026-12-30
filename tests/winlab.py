@@ -62,6 +62,7 @@ def boot():
     print(f'INFO {KIND} is up in {time.time() - t:.0f} s', flush=True); return p
 def prepare():
     win(r'New-Item -ItemType Directory -Force C:\testes | Out-Null')
+    win('New-Item -Force HKLM:/SYSTEM/CurrentControlSet/Control/Network/NewNetworkWindowOff | Out-Null') # Windows 10 asks about each new network, over everything
     put(f'{BUILD}/win/{ARCH}/wintool.exe')
     if SETUP:
         put(SETUP, to='C:/testes/setup.exe')
@@ -346,6 +347,7 @@ def qmp(*cmds):
         f.write(json.dumps(c) + '\n'); f.flush()
         while 'return' not in (r := json.loads(f.readline())) and 'error' not in r: pass
     k.close(); return r
+def press_(k): qmp({'execute': 'send-key', 'arguments': {'keys': [{'type': 'qcode', 'data': k}]}})
 def screen(name): qmp({'execute': 'screendump', 'arguments': {'filename': f'{WORK}/{name}.png', 'format': 'png'}})
 def joins():
     """Windows as the owner: an invitation for one friend, the photo before the yes, and the dialogs."""
@@ -404,6 +406,58 @@ def behind():
     elo('b', 'quit'); time.sleep(1.5); result('nothing left behind', route() == '0', route())
     for i in ('lana', 'lanb'): ns('rb', f'bridge link set dev {i} isolated off')
     start('b', keep=True); t = until(lambda: via('LAN'), 25); result('they see each other: straight', t is not None and route() == '0' and check_ping() == 3, f"{t}s {st('b')['peers'][0]['via']} {route()}")
+def remote():
+    """A friend who needs no question uses this Windows: nobody opened a window, the icon lets the friend in."""
+    if not SETUP:
+        put(*(f'{BUILD}/win/{ARCH}/{x}' for x in ('elo.exe', 'elo-window.exe')))
+        win('Copy-Item C:\\testes\\elo.exe,C:\\testes\\elo-window.exe "C:\\Program Files\\Elo\\"')
+    a, b = up(); elo('b', 'trust', st('b')['peers'][0]['id'], '3')
+    def person(name, line): # in the session of who sits there
+        win(f"""Set-Content C:\\testes\\{name}.cmd '{line}'; schtasks /create /f /tn {name} /sc once /st 00:00 /ru ia /it /tr C:\\testes\\{name}.cmd | Out-Null; schtasks /run /tn {name} | Out-Null""", ok=False)
+    def down(): # the keys that are pressed now
+        win('Remove-Item C:/testes/held.txt -ErrorAction SilentlyContinue', ok=False); person('held', 'C:\\testes\\wintool.exe held C:\\testes\\held.txt'); t = time.time()
+        while 'end' not in (r := win('Get-Content C:/testes/held.txt -ErrorAction SilentlyContinue', ok=False)) and time.time() < t + 10: time.sleep(.3)
+        return r.strip()
+    def there(what): return win(f'(Get-Process {what} -ErrorAction SilentlyContinue | Measure-Object).Count', ok=False).strip()
+    person('tray', 'start "" "C:\\Program Files\\Elo\\elo.exe" --tray'); person('see', 'C:\\testes\\wintool.exe window C:\\testes\\seen.txt'); e = time.time() + 60 # the person may just be logging in
+    while time.time() < e and (there('elo'), 'size' in win('Get-Content C:/testes/seen.txt', ok=False)) != ('1', True): time.sleep(2); person('see', 'C:\\testes\\wintool.exe window C:\\testes\\seen.txt') if there('wintool') == '0' else None; person('tray', 'start "" "C:\\Program Files\\Elo\\elo.exe" --tray') if there('elo') == '0' else None
+    result('only the icon is there', (there('elo'), there('elo-window')) == ('1', '0')); d = f'{T}/guest'; os.makedirs(d, exist_ok=True)
+    g = sp.Popen(f'exec ip netns exec pa env -u DISPLAY -u WAYLAND_DISPLAY DRIVES=1 ASAN_OPTIONS=detect_leaks=0 LANG=en_US.UTF-8 HOME={d} XDG_CONFIG_HOME={d} QT_QPA_PLATFORM=offscreen {BUILD}/t_remote {T}/a.sock guest {d}', shell=True, text=True, stdout=sp.PIPE, stderr=sp.STDOUT)
+    for x in g.stdout:
+        print(x, end='', flush=True)
+        if 'with nobody there' in x: time.sleep(.8); screen(KIND + '-remote') # the sign says who is there
+        if 'somebody there ends it' in x:
+            held = [down()]
+            if os.environ.get('MENU'): person('menu', 'C:\\testes\\wintool.exe tray menu'); time.sleep(1); screen(KIND + '-remote-menu'); press_('esc'); time.sleep(.5)
+            person('end', 'C:\\testes\\wintool.exe tray 101') # ID_STOP of src/win/tray.c
+    result('the friend was in, until the icon ended it', g.wait(60) == 0)
+    time.sleep(1); l = win('Get-Content C:/testes/seen.txt').strip().split('\n'); w, h = map(int, l[0].split()[1:]); at = [tuple(map(int, x.split()[1:])) for x in l if x.startswith('at ')]; rest = [x for x in l if x[:2] not in ('at', 'si')]
+    near = lambda x, y: any(abs(p[0] - x * (w - 1)) <= 1 and abs(p[1] - y * (h - 1)) <= 1 for p in at)
+    result('the mouse went where the friend moved it', all(near(*p) for p in ((.5, .5), (.1, .2), (1, 1), (0, 0), (.25, .75))), f'{w} x {h}: {at}')
+    result('two buttons, the wheel and the keys', rest[:14] == ['left 1', 'left 0', 'right 1', 'right 0', 'wheel -120', 'key 1e 1', 'key 1e 0', 'key 14b 1', 'key 14b 0', 'key 145 1', 'key 145 0', 'key 1c 1', 'key 1c 0', 'key 11 1'], str(rest))
+    held.append(down()); result('nothing stays pressed', held == ['57 end', 'end'], str(held))
+    e = time.time() + 25
+    while time.time() < e and there('elo-window') != '0': time.sleep(1)
+    result('the window that nobody saw is gone', (there('elo'), there('elo-window')) == ('1', '0')); win('Get-Process wintool,elo -ErrorAction SilentlyContinue | Stop-Process -Force', ok=False)
+def again():
+    """On a busy PC Windows still takes the card of before away when the service starts, and the new one goes with it."""
+    topo(E_, E_); start('b', name='Bob'); ready('b'); n = int(os.environ.get('TIMES', 5))
+    o = win(rf"""$bad = 0; $hit = 0; $id = 'SWD\Wintun\{{E10A7C52-3D1B-4F86-9B27-5EC041D87F13}}'; $log = "C:\Program Files\Elo\Data\log.txt"
+$busy = 1..8 | ForEach-Object {{ Start-Process powershell -WindowStyle Hidden -PassThru -ArgumentList '-NoProfile','-Command','while (1) {{}}' }}
+foreach ($i in 1..{n}) {{
+    Stop-Service elo; Remove-Item $log -ErrorAction SilentlyContinue; $k = 0
+    while ((Get-PnpDevice -InstanceId $id -ErrorAction SilentlyContinue).Present -and $k++ -lt 50) {{ Start-Sleep -Milliseconds 100 }}
+    $p = Start-Process {TOOL} -WindowStyle Hidden -PassThru -ArgumentList 'unplug',$id
+    Start-Sleep -Milliseconds 600; Start-Service elo; [void]$p.WaitForExit(16000); $t = Get-Date
+    do {{ Start-Sleep -Milliseconds 200; $s = & "{EXE}" status | ConvertFrom-Json }} while (!$s.on -and !$s.error -and ((Get-Date) - $t).TotalSeconds -lt 15)
+    Start-Sleep -Milliseconds 1500; $s = & "{EXE}" status | ConvertFrom-Json
+    if ((Get-Content $log) -match 'once more') {{ $hit++ }}
+    if (!$s.on) {{ $bad++; "$i " + $s.error }}
+}}
+$busy | Stop-Process -Force
+"gone $hit times, not back $bad times"
+""", t=300).strip()
+    result('the card goes away while the service starts, and is made again', 'not back 0' in o and 'gone 0' not in o, f'{n} starts: ' + ', '.join(o.split('\n')))
 def shell(): up(); print('shell: ' + ' '.join(['ssh', *OPT, '-p', '2200', 'ia@127.0.0.1']), os.getpid(), flush=True); time.sleep(int(os.environ.get('STAY', 3000)))
 def uninstall():
     left = win(r'''$p = Start-Process "C:\Program Files\Elo\uninstall.exe" "/S /PURGE" -Wait -PassThru
@@ -421,7 +475,7 @@ if __name__ == '__main__':
     vm = None; signal.signal(signal.SIGTERM, stop) # by timeout: no more cases, the VM and its disk go too
     try:
         vm = boot(); prepare()
-        for c in PICK or [*CONNECT, 'protect', 'inside6', 'chat', 'photo', 'voice', 'games', 'back', 'behind', 'bridge', 'knock', 'joins', 'speed']:
+        for c in PICK or [*CONNECT, 'protect', 'inside6', 'chat', 'photo', 'voice', 'games', 'back', 'behind', 'bridge', 'knock', 'joins', 'remote', 'again', 'speed']:
             try: connect(c) if c in CONNECT else globals()[c]()
             except (SystemExit, Exception) as e: result(c, False, f'{type(e).__name__}: {e}')
             finally: clean()

@@ -328,7 +328,7 @@ public:
 };
 
 // In the place of the text while the person speaks. Enter sends it, Esc does not.
-class Recorder : public QWidget {
+class SpokenRecorder : public QWidget {
 public:
     std::function<void(QByteArray, int)> done; // the file and its seconds; nothing when it was thrown away
     std::unique_ptr<VoiceAudio> audio;
@@ -336,7 +336,7 @@ public:
     std::function<QString(const QByteArray &)> keep; // puts it in a file, to hear it before it goes
     QPointer<SpokenView> draft;
     Glyph *bin = new BinGlyph(T("Throw away", "Descartar")), *hear = new Glyph(Glyph::Pause, T("Stop and listen", "Parar e ouvir")), *go = new Glyph(Glyph::Send, T("Send", "Enviar"));
-    explicit Recorder(VoiceCall *v) : voice(v)
+    explicit SpokenRecorder(VoiceCall *v) : voice(v)
     {
         auto *h = new QHBoxLayout(this);
         h->setContentsMargins(0, 0, 0, 0), h->setSpacing(4), h->addWidget(bin), h->addStretch(), h->addWidget(hear), h->addWidget(go);
@@ -346,10 +346,10 @@ public:
         connect(&beat, &QTimer::timeout, this, [this] { if (note->seconds() >= VoiceNote::Longest) halt(); update(); });
         connect(bin, &QAbstractButton::clicked, this, [this] { end(false); });
         connect(go, &QAbstractButton::clicked, this, [this] { end(true); });
-        connect(hear, &QAbstractButton::clicked, this, &Recorder::listen);
+        connect(hear, &QAbstractButton::clicked, this, &SpokenRecorder::listen);
         connect(voice, &VoiceCall::changed, this, [this] { if (voice->live()) halt(); }); // the call has the microphone now
     }
-    ~Recorder() override { forget(); }
+    ~SpokenRecorder() override { forget(); }
     bool active() const { return !!note; }
     bool begin()
     {

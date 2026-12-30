@@ -226,6 +226,7 @@ static Job::End send_file(Job &j, quint32 to, quint16 port)
 
 struct Item {
     QString key, text, file, screen, state, why;
+    QString remote;          // the use of a PC: "0", or what this friend may use without a question
     QString path;            // where the file is on this PC
     QString net;             // of a group: the key then begins with whose it is
     int reach = 0, got = 0;  // a file of mine in a group: who was told of it, and who has it
@@ -242,7 +243,8 @@ struct Item {
     double speed = 0;
     QElapsedTimer began;     // the screen
     qint64 lasted = -1;      // seconds, once it ended
-    bool said() const { return file.isEmpty() && screen.isEmpty(); } // a message
+    bool live() const { return !screen.isEmpty() || !remote.isEmpty(); }
+    bool said() const { return file.isEmpty() && !live(); } // a message
     bool open() const { return !said() && (state == "wait" || state == "going"); }
     bool offered() const { return mine && !net.isEmpty() && !file.isEmpty() && (state == "sending" || state == "sent" || state == "part"); }
     QString from() const { return key.left(8); } // in a group
@@ -371,6 +373,7 @@ public:
         g.setRenderHint(QPainter::Antialiasing), g.translate(30, 30 + (head ? head->height() - 3 : 0));
         g.setPen(Qt::NoPen), g.setBrush(i->mine ? QColor(0x4a, 0x4e, 0x58) : look::raised), g.drawEllipse(QPointF(0, 0), 17, 17);
         g.setBrush(Qt::NoBrush), g.setPen(QPen(look::text, 1.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        if (!i->remote.isEmpty()) return Glyph::far_mouse(g);
         if (!i->screen.isEmpty()) return Glyph::monitor(g);
         g.drawPolygon(QPolygonF{{-5.5, -7.5}, {1.5, -7.5}, {5.5, -3.5}, {5.5, 7.5}, {-5.5, 7.5}}), g.drawPolyline(QPolygonF{{1.5, -7.5}, {1.5, -3.5}, {5.5, -3.5}});
     }
@@ -383,7 +386,7 @@ public:
     }
     void fill() override
     {
-        if (!i->screen.isEmpty()) return fill_screen();
+        if (i->live()) return fill_screen();
         const QString &st = i->state;
         QString z = bytes_of(double(i->size)), t;
         bool going = st == "going", moves = going && i->job, group = !i->net.isEmpty(), can = st == "wait" && !i->mine;
@@ -438,19 +441,21 @@ public:
     void fill_screen()
     {
         const QString &st = i->state;
-        bool wait = st == "wait", going = st == "going";
-        QString t = wait ? (i->mine ? T("waiting for the yes", "esperando aceitar") : T("wants to show you", "quer mostrar para você")) + (i->screen.contains("sound") ? T(", with sound", ", com som") : QString())
-                  : going ? (i->mine ? T("live", "ao vivo") : T("watching", "assistindo"))
+        bool wait = st == "wait", going = st == "going", use = !i->remote.isEmpty(), always = use && i->remote != "0";
+        QString t = wait ? (i->mine ? T("waiting for the yes", "esperando aceitar") : !use ? T("wants to show you", "quer mostrar para você") : always ? T("coming in…", "entrando…") : T("wants to use your PC", "quer usar o seu PC")) + (i->screen.contains("sound") ? T(", with sound", ", com som") : QString())
+                  : going ? (use ? i->mine ? T("you are using it", "você está usando") : T("using this PC", "usando este PC") : i->mine ? T("live", "ao vivo") : T("watching", "assistindo"))
                   : st == "refused" ? (i->mine ? T("refused", "recusado") : T("you refused", "você recusou"))
-                  : st == "failed" ? T("the connection was lost", "a conexão caiu") : T("ended", "terminou");
+                  : st == "lost" ? T("nobody is signed in on that PC", "ninguém está com a sessão aberta nesse PC")
+                  : st == "failed" ? T("the connection was lost", "a conexão caiu") : use && i->lasted < 0 ? T("no answer", "sem resposta") : T("ended", "terminou");
+        if (!i->why.isEmpty()) t = i->why;
         if (!wait && !going && i->lasted >= 0) t += "  ·  " + minutes(i->lasted);
-        sub->setText(t), tint(sub, st == "failed" ? look::trouble : look::soft), bar->hide();
-        yes->setText(T("Watch", "Assistir")), yes->setVisible(wait && !i->mine);
+        sub->setText(t), tint(sub, st == "failed" || st == "lost" ? look::trouble : look::soft), bar->hide();
+        yes->setText(use ? T("Accept", "Aceitar") : T("Watch", "Assistir")), yes->setVisible(wait && !i->mine && !always && !i->job);
         no->setText(going ? T("Stop", "Parar") : i->mine ? T("Cancel", "Cancelar") : T("Refuse", "Recusar")), no->setVisible(wait || going);
         row->setContentsMargins(56, 10, 14, 10);
         if (parentWidget()) fit(most_);
     }
-    QString named() const { return i->screen.isEmpty() ? i->file : i->screen.startsWith("window") ? T("Window", "Janela") : T("Screen", "Tela"); }
+    QString named() const { return !i->remote.isEmpty() ? T("Remote access", "Acesso remoto") : i->screen.isEmpty() ? i->file : i->screen.startsWith("window") ? T("Window", "Janela") : T("Screen", "Tela"); }
     int most_ = 300;
     void fit(int most) override
     {
@@ -670,9 +675,14 @@ public:
         closed = true, closed_at.start();
         QTimer::singleShot(Offers + 1000, this, &Chats::leave), leave();
     }
+    void only_serve() // there is no window: it goes away by itself when the friend does
+    {
+        closed = moving = true, closed_at.start();
+        QTimer::singleShot(15000, this, [this] { moving = false, leave(); });
+    }
     bool busy() const
     {
-        if (voice->busy() || mine || !writing.isEmpty()) return true;
+        if (voice->busy() || mine || serving || !writing.isEmpty()) return true;
         for (const auto &l : all) for (const ItemP &i : l) if (i->open() && (i->mine || i->job)) return true;
         for (const auto &l : groups) for (const ItemP &i : l) {
             if (!i->sends.empty() || (i->state == "going" && i->job)) return true;
@@ -720,6 +730,46 @@ public:
         ~Share() { job->stop = true, job->shows({}), ear.reset(); }
     };
     std::unique_ptr<Share> mine;
+    bool asked(const QString &peer) const { for (const ItemP &i : all.value(peer)) if (i->mine && !i->remote.isEmpty() && i->open()) return true; return false; } // to use that PC
+    // this PC, while a friend uses it: one at a time
+    struct Serve {
+        QString peer;
+        ItemP item;                    // of the request
+        int can = 0;                   // what may be used
+        bool heard = false;            // the sound of this PC goes there
+        bool asks = false;             // the desktop wants to hear a yes again
+        Capture::Want want;
+        std::shared_ptr<Capture> from, next; // as those of my own screen
+        std::shared_ptr<ScreenJob> job = std::make_shared<ScreenJob>();
+        std::unique_ptr<Hearing> ear;
+        std::unique_ptr<QWidget> sign;  // over everything, see Presence
+        std::unique_ptr<Awake> awake;
+        Serve() : ear(Hearing::make())
+        {
+            job->puppet = std::make_shared<control::Puppet>();
+            ear->out = [j = job.get()](const int16_t *pcm, unsigned n) { j->sound.feed(pcm, n); };
+        }
+        ~Serve() { job->stop = true, job->puppet->allow(0), job->shows({}), ear.reset(); }
+        void hear() // the talk apps bring the voice of the friend back: without them, where the system can
+        {
+            QString why;
+            if (!heard) ear->hear({}, 0, &why);
+            else if (!ear->hear(Hearing::NoTalk, 0, &why)) ear->hear(Hearing::All, 0, &why);
+        }
+    };
+    std::unique_ptr<Serve> serving;
+    void ask_control(const QString &peer);                              // may I use that PC?
+    bool uses(const QString &peer) const                                // I am doing it. Two who use each other would send every key round and round
+    {
+        for (const ItemP &i : all.value(peer)) if (!i->remote.isEmpty() && i->mine && i->job && i->open()) return true;
+        return false;
+    }
+    void ask_serve(const QString &peer, const ItemP &i, QWidget *over); // a friend asks for this one: what may be used
+    void ask_serving(QWidget *over);                                    // the same, while it goes on
+    void serve(const QString &peer, const ItemP &i, int can, bool sound);
+    void unserve(const QString &why = {});
+    void settle(std::function<void(QString)> done);                     // the question of the desktop, now and not when the friend comes in
+    std::shared_ptr<Capture> settling;
     struct Watching { QString net, key; std::shared_ptr<ScreenJob> job; QPointer<QWidget> view; bool opened = false; };
     enum { ScreensMost = 8 };
     std::vector<std::shared_ptr<Watching>> seeing; // the screens that others show to a group, and I watch
@@ -745,6 +795,10 @@ public:
     qint64 sharing() const; // seconds that it is live; -1: nobody watches yet
 private:
     void show_this(const Capture::Want &w);
+    void bring(bool again);
+    void tell_facts();
+    void use(const QString &peer, const ItemP &i, quint32 to, quint16 port, const QByteArray &token);
+    static void run_away(Capture *c) { QMetaObject::invokeMethod(qApp, [c] { delete c; }, Qt::QueuedConnection); } // they end in the thread of the interface
     void tell_group();
     void placed(const ItemP &i, const QJsonObject &o, const QString &key, const QString &tell);
     void complain(const QString &peer, const QString &e);
@@ -766,14 +820,15 @@ private:
 };
 
 #include "room_ui.h"
+#include "remote_ui.h"
 
 class ChatWindow : public Room {
 public:
     Avatar *avatar = new Avatar(36);
-    Glyph *phone = new Glyph(Glyph::Phone, T("Voice call", "Chamada de voz")), *screen_ = new Glyph(Glyph::Screen, {});
+    Glyph *phone = new Glyph(Glyph::Phone, T("Voice call", "Chamada de voz")), *screen_ = new Glyph(Glyph::Screen, {}), *far_ = new Glyph(Glyph::Remote, {});
     CallBar *bar;
-    QFrame *live = new QFrame; // my screen, while it goes to this friend
-    QLabel *live_text = label("", look::text, .96, true);
+    QFrame *live = new QFrame, *used = new QFrame; // my screen, while it goes to this friend; this PC, while the friend uses it
+    QLabel *live_text = label("", look::text, .96, true), *used_text = label("", look::text, .96, true);
     QTimer live_clock;
     QLabel *title = label("", look::text, 1.12, true), *sub = label("", look::soft, .92), *none = label("", look::faint, .95);
     Faces *faces = nullptr;
@@ -782,19 +837,24 @@ public:
         setMinimumSize(300, 320), resize(400, fits(this, 540));
         auto *h = new QVBoxLayout;
         head->setContentsMargins(18, 0, 18, 0), head->setSpacing(6), head->addWidget(avatar), head->addSpacing(4), head->addLayout(h, 1);
-        h->setSpacing(1), h->addWidget(title), h->addWidget(sub), head->addWidget(phone), head->addWidget(screen_), head->addWidget(words), head->addWidget(shut);
-        phone->setFocusPolicy(Qt::TabFocus), screen_->setFocusPolicy(Qt::TabFocus);
+        h->setSpacing(1), h->addWidget(title), h->addWidget(sub), head->addWidget(phone), head->addWidget(screen_), head->addWidget(far_), head->addWidget(words), head->addWidget(shut);
+        for (Glyph *g : {phone, screen_, far_}) g->setFocusPolicy(Qt::TabFocus);
+        connect(far_, &QAbstractButton::clicked, this, [this] { c->ask_control(id); });
         connect(screen_, &QAbstractButton::clicked, this, [this] { c->mine ? c->ask_change(this) : c->ask_share(id, this); });
         bar = new CallBar(c->voice, id);
         for (auto *b : bar->findChildren<QPushButton *>()) b->setFocusPolicy(Qt::TabFocus); // they go away: the cursor stays in the text
         under->addWidget(bar);
-        auto *lr = new QHBoxLayout, *lh = new QHBoxLayout(live);
-        auto *tune = MyScreen::tune_button(), *halt = MyScreen::halt_button();
-        live->setObjectName("call"), live->setStyleSheet("QFrame#call { background: #212327; border-radius: 10px; }"), live->hide();
-        lh->setContentsMargins(9, 6, 9, 6), lh->addWidget(live_text, 1), lh->addWidget(tune), lh->addWidget(halt);
-        connect(tune, &QPushButton::clicked, this, [this] { c->ask_change(this); }), tune->setFocusPolicy(Qt::TabFocus);
-        lr->setContentsMargins(12, 0, 12, 0), lr->addWidget(live), column->addLayout(lr);
-        connect(halt, &QPushButton::clicked, this, [this] { c->unshare(), pen->setFocus(); }), halt->setFocusPolicy(Qt::TabFocus);
+        auto strip = [this](QFrame *f, QLabel *text, std::function<void()> tune_, std::function<void()> halt_) {
+            auto *lr = new QHBoxLayout, *lh = new QHBoxLayout(f);
+            auto *tune = MyScreen::tune_button(), *halt = MyScreen::halt_button();
+            f->setObjectName("call"), f->setStyleSheet("QFrame#call { background: #212327; border-radius: 10px; }"), f->hide();
+            lh->setContentsMargins(9, 6, 9, 6), lh->addWidget(text, 1), lh->addWidget(tune), lh->addWidget(halt);
+            lr->setContentsMargins(12, 0, 12, 0), lr->addWidget(f), column->addLayout(lr);
+            for (auto [b, does] : {std::pair{tune, tune_}, std::pair{halt, halt_}}) b->setFocusPolicy(Qt::TabFocus), connect(b, &QPushButton::clicked, this, [does = does] { does(); });
+            return tune;
+        };
+        strip(live, live_text, [this] { c->ask_change(this); }, [this] { c->unshare(), pen->setFocus(); });
+        strip(used, used_text, [this] { c->ask_serving(this); }, [this] { c->unserve(), pen->setFocus(); })->setToolTip(T("What may be used, without stopping", "O que pode ser usado, sem parar"));
         connect(&live_clock, &QTimer::timeout, this, &ChatWindow::fill_live), live_clock.setInterval(1000);
         connect(phone, &QAbstractButton::clicked, this, [this] { c->voice->dial(id); });
         connect(c->voice, &VoiceCall::changed, this, &ChatWindow::fill);
@@ -828,16 +888,17 @@ public:
     void sync() override
     {
         bool on = stage->first<ScreenView>(), here = c->mine && c->mine->peer == id && !c->mine->key.isEmpty();
+        bool shows = stage->count<ScreenView>() > stage->count<RemoteView>(); // beside a PC that I use there is no place for mine
         auto *m = stage->first<MyScreen>();
         auto *i = stage->first<Invited>();
         if (m && (!on || !here || m->j != c->mine->job)) stage->drop(m), m = nullptr;
-        if (i && (!on || c->mine || !screen_->isEnabled())) stage->drop(i), i = nullptr;
+        if (i && (!shows || c->mine || !screen_->isEnabled())) stage->drop(i), i = nullptr;
         if (on && here && !m) {
             m = new MyScreen(s, c->mine->job, [this] { c->ask_change(this); }, [this] { c->unshare(), pen->setFocus(); });
             m->how = [this] { return c->sharing() < 0 ? T("waiting", "esperando") : T("%1 watches", "%1 assistindo").arg(called(friend_of(s, id))); };
             stage->put(m);
         }
-        if (on && !c->mine && !i && screen_->isEnabled()) i = new Invited(s), i->pressed = [this] { c->ask_share(id, this); }, stage->put(i);
+        if (shows && !c->mine && !i && screen_->isEnabled()) i = new Invited(s), i->pressed = [this] { c->ask_share(id, this); }, stage->put(i);
         open(on), live->setVisible(c->mine && c->mine->peer == id && !on);
     }
     void close_screens() override { while (auto *v = stage->first<ScreenView>()) stage->tiles.removeAll(v), v->hide(), v->close(); sync(); }
@@ -900,12 +961,16 @@ public:
         bool screens = p["screen"].toBool(), here = c->mine && c->mine->peer == id;
         screen_->setEnabled(here ? !c->mine->key.isEmpty() : up && screens && !c->mine), screen_->setAccessibleName(here ? T("Change what you share", "Trocar o que você mostra") : T("Share screen", "Compartilhar tela"));
         screen_->setToolTip(up && !screens ? problem("no_screen") : c->mine && !here ? T("Already sharing the screen", "A tela já está sendo compartilhada") : screen_->accessibleName());
-        fill_live();
+        // the PC of the friend: asked for, or in use already
+        bool there = p["remote"].toBool(), asked = c->asked(id), lets = p["lets"].toBool(), serves = c->serving && c->serving->peer == id;
+        far_->setEnabled(up && there && !asked), far_->setAccessibleName(lets ? T("Use this PC", "Usar este PC") : T("Ask for remote access", "Pedir acesso remoto"));
+        far_->setToolTip(up && !there ? problem("no_remote") : asked ? T("Remote access already asked for or open", "Acesso remoto já pedido ou aberto") : far_->accessibleName());
+        used->setVisible(serves), fill_live(), here |= serves;
         if (here != live_clock.isActive()) here ? live_clock.start() : live_clock.stop();
         phone->setToolTip(up && !p["voice"].toBool() ? problem("no_voice") : T("Voice call", "Chamada de voz"));
         QString nm = p.isEmpty() ? title->property("full").toString() : called(p);
         int ms = p["ms"].toInt(-1);
-        title->setProperty("full", nm), title->setText(title->fontMetrics().elidedText(nm, Qt::ElideRight, qMax(80, width() - 158 - (stage->isHidden() ? 0 : 72)))), setWindowTitle(nm);
+        title->setProperty("full", nm), title->setText(title->fontMetrics().elidedText(nm, Qt::ElideRight, qMax(80, width() - 194 - (stage->isHidden() ? 0 : 72)))), setWindowTitle(nm);
         sub->setText(!up ? why(s->now["on"].toBool() ? p["hint"].toString() : "off") : T("Online", "Online") + "  ·  " + way(p) + (ms < 0 ? QString() : "  ·  " + (ms ? QString::number(ms) + " ms" : QString("< 1 ms"))));
         none->setText(T("Only the two of you can read this.\nIt is gone when Elo closes.", "Só vocês dois leem isto.\nSome quando o Elo fecha."));
         pen->setPlaceholderText(can ? T("Message", "Mensagem") : up ? T("Your friend needs Elo 0.6.0", "Seu amigo precisa do Elo 0.6.0") : T("Your friend is offline", "Seu amigo está offline"));
@@ -918,6 +983,11 @@ public:
     }
     void fill_live()
     {
+        if (c->serving && c->serving->peer == id) {
+            const ItemP &i = c->serving->item;
+            used_text->setText(i->began.isValid() ? T("Using this PC", "Usando este PC") + "  ·  " + minutes(i->began.elapsed() / 1000) : T("Remote access", "Acesso remoto") + "  ·  " + T("starting", "iniciando"));
+            used_text->setToolTip(c->serving->can ? T("May use: ", "Pode usar: ") + RemoteView::names_of(c->serving->can) : T("May only watch", "Pode só assistir"));
+        }
         if (!c->mine || c->mine->peer != id) return;
         qint64 t = c->sharing();
         const auto &j = *c->mine->job;
@@ -957,7 +1027,7 @@ inline Chats::Chats(Service *sv) : QObject(sv), s(sv), voice(new VoiceCall(sv))
         for (auto &l : groups) for (const ItemP &i : l) if (i->sends.clear(), i->open() || i->offered()) i->state = i->mine ? "gone" : "failed";
         for (auto *w : windows) for (Bubble *b : w->shown) b->fill();
         for (auto *w : rooms) for (Bubble *b : static_cast<Room *>(w)->shown) b->fill();
-        mine.reset(), all.clear(), groups.clear(), reading.clear(); // a service that starts again remembers nothing
+        mine.reset(), serving.reset(), all.clear(), groups.clear(), reading.clear(); // a service that starts again remembers nothing
     });
 }
 inline Chats::~Chats()
@@ -969,10 +1039,11 @@ inline Chats::~Chats()
 }
 inline void Chats::changed(const QString &peer, const ItemP &i)
 {
-    if (!i->screen.isEmpty()) {
+    if (i->live()) {
         if (i->state == "going" && !i->began.isValid()) i->began.start();
         if (!i->open() && i->began.isValid() && i->lasted < 0) i->lasted = i->began.elapsed() / 1000;
         if (!i->open() && mine && mine->key == i->key) mine->job->stop = true, mine.reset();
+        if (!i->open() && serving && serving->item == i) serving.reset();
         if (!i->open() && i->job) if (auto *v = dynamic_cast<ScreenView *>(std::static_pointer_cast<ScreenJob>(i->job)->view.data())) v->over(); // not the tile of my own
         emit s->changed(); // the buttons of every window
     }
@@ -998,7 +1069,7 @@ inline void Chats::said(const QJsonObject &o)
     for (const ItemP &x : l) if (x->key == key) i = x;
     if (!i) {
         l << (i = std::make_shared<Item>());
-        i->key = key, i->mine = o["mine"].toBool(), i->text = o["text"].toString(), i->file = o["file"].toString(), i->screen = o["screen"].toString(), i->at = qint64(o["at"].toDouble()), i->size = qint64(qBound(0., o["size"].toDouble(), 9e15));
+        i->key = key, i->mine = o["mine"].toBool(), i->text = o["text"].toString(), i->file = o["file"].toString(), i->screen = o["screen"].toString(), i->remote = o["remote"].toString(), i->at = qint64(o["at"].toDouble()), i->size = qint64(qBound(0., o["size"].toDouble(), 9e15));
         if (l.size() > 500 && !l[0]->open()) l.removeFirst();
     }
     was = i->state, i->state = o["state"].toString();
@@ -1007,6 +1078,7 @@ inline void Chats::said(const QJsonObject &o)
         quint32 to = inet_addr(friend_of(s, peer)["ip"].toString().toLatin1().constData());
         quint16 port = quint16(o["port"].toInt());
         QByteArray token = QByteArray::fromHex(o["token"].toString().toLatin1());
+        if (!i->remote.isEmpty()) return use(peer, i, to, port, token);
         if (mine && mine->key == key) {
             i->job = mine->job, i->job->token = token;
             run(peer, i, [to, port, j = mine->job](Job &) { return send_screen(j, to, port); });
@@ -1017,7 +1089,9 @@ inline void Chats::said(const QJsonObject &o)
         if (paths.contains(key)) run(peer, i, [to, port](Job &j) { return send_file(j, to, port); });
     }
     if (i->job && !i->open() && i->state != "done") i->job->stop = true;
-    changed(peer, i), leave();
+    changed(peer, i);
+    if (!i->mine && i->state == "wait" && i->remote > "0" && !i->job) serve(peer, i, i->remote.toInt(), remote::file().value("remote/sound", true).toBool()); // the person said yes to this friend long ago
+    leave();
 }
 static QString reason(int end)
 {
@@ -1056,7 +1130,7 @@ inline void Chats::tick()
             i->why = reason(end);
             i->state = end == Job::Fine ? "done" : "failed"; // the service says it to the others
             s->send(order("filed", it.key(), i) + (end == Job::Fine ? " 1" : " 0"));
-            if (end == Job::Fine && !i->mine && i->screen.isEmpty()) i->path = i->job->path, s->send(order("path", it.key(), i) + " " + QDir::toNativeSeparators(i->path));
+            if (end == Job::Fine && !i->mine && !i->live()) i->path = i->job->path, s->send(order("path", it.key(), i) + " " + QDir::toNativeSeparators(i->path));
         }
         changed(it.key(), i);
     }
@@ -1297,6 +1371,152 @@ inline void Chats::watch(const QString &peer, const ItemP &i, std::function<void
     auto *v = new ScreenView(s, i->key, peer, job, sound);
     v->bye = [this, peer, i] { if (i->open()) drop(peer, i); QTimer::singleShot(0, this, &Chats::leave); };
     w->seat(v);
+}
+
+// -------------------------------------------------------------- the use of a PC
+inline void Chats::ask_control(const QString &peer)
+{
+    if (serving && serving->peer == peer) return complain(peer, T("This friend is using your PC now. One of you at a time.", "Este amigo está usando o seu PC agora. Um de cada vez."));
+    QByteArray k(8, 0);
+    QRandomGenerator::system()->generate(reinterpret_cast<quint32 *>(k.data()), reinterpret_cast<quint32 *>(k.data() + 8));
+    s->send("control " + peer + " " + k.toHex(), [this, peer](const QString &e) {
+        if (!e.isEmpty()) complain(peer, e == "busy" ? T("You already asked, or are using that PC.", "Você já pediu, ou está usando esse PC.") : problem(e));
+    });
+}
+// the friend said yes: this window calls the other one
+inline void Chats::use(const QString &peer, const ItemP &i, quint32 to, quint16 port, const QByteArray &token)
+{
+    auto job = std::make_shared<ScreenJob>();
+    job->wire = std::make_unique<Wire>(), job->token = token, i->job = job;
+    ChatWindow *&w = windows[peer];
+    if (!w) w = new ChatWindow(s, this, peer), w->show();
+    auto *v = new RemoteView(s, i->key, peer, job);
+    v->bye = [this, peer, i] { if (i->open()) drop(peer, i); QTimer::singleShot(0, this, &Chats::leave); };
+    run(peer, i, [to, port, job](Job &) { return use_screen(job, to, port); });
+    w->seat(v), w->chat(false), v->setFocus();
+}
+inline void Chats::ask_serve(const QString &peer, const ItemP &i, QWidget *over)
+{
+    QString why;
+    if (i->state != "wait" || i->job) return;
+    if (serving) return complain(peer, T("Somebody is using this PC already.", "Alguém já está usando este PC."));
+    if (uses(peer)) return complain(peer, T("You are using the PC of this friend now. Leave it first.", "Você está usando o PC deste amigo agora. Saia dele antes."));
+    if (!Capture::possible(&why)) return complain(peer, why);
+    auto *d = new ControlDialog(over, called(friend_of(s, peer)), remote::usual(), remote::file().value("remote/sound", true).toBool(), false);
+    d->setAttribute(Qt::WA_DeleteOnClose), d->setModal(true);
+    d->go = [this, peer, i](int can, bool sound) { serve(peer, i, can, sound); };
+    connect(s, &Service::changed, d, [d, i] { if (i->state != "wait") d->reject(); }); // the friend gave up meanwhile
+    d->open();
+}
+inline void Chats::ask_serving(QWidget *over)
+{
+    if (!serving) return;
+    auto *d = new ControlDialog(over, called(friend_of(s, serving->peer)), serving->can, serving->heard, true);
+    d->setAttribute(Qt::WA_DeleteOnClose), d->setModal(true);
+    d->go = [this, i = serving->item](int can, bool sound) {
+        if (!serving || serving->item != i) return;
+        serving->can = can, serving->job->puppet->allow(can);
+        if (std::exchange(serving->heard, sound) != sound) serving->hear();
+        tell_facts(), emit s->changed();
+    };
+    connect(s, &Service::changed, d, [this, d, i = serving->item] { if (!serving || serving->item != i) d->reject(); });
+    d->open();
+}
+inline void Chats::serve(const QString &peer, const ItemP &i, int can, bool sound)
+{
+    if (i->state != "wait" || i->job) return;
+    if (serving || uses(peer)) return void(s->send(order("drop", peer, i))); // one at a time
+    serving = std::make_unique<Serve>();
+    auto &v = *serving;
+    v.peer = peer, v.item = i, v.can = can, v.heard = sound, v.want.away = true, v.want.fps = 60;
+    v.job->fps = 60, v.job->spend(ShareDialog::budget());
+    auto p = v.job->puppet;
+    p->allow(can);
+    // These come from the thread of the connection, for as long as it lasts. Only the last wish counts, however many come.
+    struct Wish { std::atomic<int> screen{-1}, height{0}, fps{0}, share{-1}; std::atomic<bool> told{false}; };
+    auto wish = std::make_shared<Wish>();
+    auto soon = [this, wish, w = std::weak_ptr<ScreenJob>(v.job)] {
+        if (!wish->told.exchange(true)) QMetaObject::invokeMethod(qApp, [this, wish, w] {
+            wish->told = false;
+            auto j = w.lock();
+            if (!j || !serving || serving->job != j) return;
+            auto &now = *serving;
+            if (int n = wish->screen.exchange(-1); n >= 0 && now.from) now.from->screen(n);
+            if (int s = wish->share.exchange(-1); s >= 0) {
+                j->height = qBound(360, wish->height.load(), 4320), j->fps = now.want.fps = qBound(5, wish->fps.load(), 120), j->share = qMin(s, 2);
+                if (now.from) now.from->speed(now.want.fps);
+            }
+            tell_facts();
+        }, Qt::QueuedConnection);
+    };
+    p->screen = [wish, soon](int n) { wish->screen = n, soon(); };
+    p->quality = [wish, soon](int height, int fps, int share) { wish->height = height, wish->fps = fps, wish->share = share, soon(); };
+    emit s->changed();
+    bring(false);
+}
+// The screen, and with it the mouse and the keyboard. again: the screens of this
+// PC changed, and this one goes on in the place of the other.
+inline void Chats::bring(bool again)
+{
+    auto &v = *serving;
+    if (v.next) return;
+    v.next = std::shared_ptr<Capture>(Capture::make(true), run_away), v.want.again = again;
+    Capture *c = v.next.get();
+    auto is = [this, c] { return serving && (serving->next.get() == c || serving->from.get() == c); };
+    c->failed = [this, is](const QString &e) { if (is()) unserve(e); };
+    c->over = [this, is] { if (is()) unserve(); };
+    c->stale = [this, c] { if (serving && serving->from.get() == c) bring(true); };
+    c->changed = [this, c] { if (serving && serving->from.get() == c) tell_facts(); };
+    c->ready = [this, c](bool) {
+        if (!serving || serving->next.get() != c) return;
+        auto &w = *serving;
+        const bool first = !w.from;
+        w.from = std::move(w.next), w.asks = false, w.job->shows(w.from), tell_facts();
+        if (!first) return;
+        if (!w.from->hands() && w.can & (control::Mouse | control::Keys)) complain(w.peer, T("This desktop does not let a program move the mouse or type, so your friend can only watch.", "Este ambiente não deixa um programa mexer no mouse nem digitar, então o seu amigo só consegue assistir."));
+        w.hear(), w.awake = std::make_unique<Awake>(T("A friend is using this PC", "Um amigo está usando este PC"));
+        if (Presence::can()) w.sign = std::make_unique<Presence>(called(friend_of(s, w.peer)), [this] { unserve(); });
+        open_door(w.peer, w.item, w.job, [k = std::weak_ptr<ScreenJob>(w.job)](Job &, int door, quint32 from) {
+            auto j = k.lock();
+            return j ? serve_screen(j, door, from) : (hang_up(door), Job::Broken);
+        }, [this, i = w.item](const QString &e) { if (serving && serving->item == i) unserve(e); });
+    };
+    c->start(v.want);
+    // GNOME ends it when a screen that it showed is turned off, and asks again. The friend has the last picture until then
+    if (again) QTimer::singleShot(2500, this, [this, w = std::weak_ptr<Capture>(v.next)] { if (auto n = w.lock(); n && serving && serving->next == n) serving->asks = true, tell_facts(); });
+}
+// what the friend sees of this PC beside the picture
+inline void Chats::tell_facts()
+{
+    if (!serving || !serving->from) return;
+    auto &v = *serving;
+    QJsonArray shapes;
+    for (QSize z : v.from->screens()) shapes.append(QJsonArray{z.width(), z.height()});
+    QJsonObject o{{"can", v.from->hands() ? v.can : v.can & control::Pad}, {"screens", shapes}, {"screen", v.from->screen()}, {"pads", control::PadsOut::possible()}, {"barred", v.from->barred()},
+                  {"height", v.job->height.load()}, {"fps", v.job->fps.load()}, {"share", v.job->share.load()}, {"sound", v.heard}, {"asks", v.asks}};
+    v.job->state(QJsonDocument(o).toJson(QJsonDocument::Compact));
+}
+inline void Chats::unserve(const QString &why)
+{
+    if (!serving) return;
+    const QString peer = serving->peer;
+    const ItemP i = serving->item;
+    serving.reset(); // nothing of the friend counts any more, whatever the service answers
+    if (i->open()) s->send(order("drop", peer, i));
+    if (!why.isEmpty()) complain(peer, why);
+    emit s->changed();
+    leave();
+}
+inline void Chats::settle(std::function<void(QString)> done)
+{
+    settling = std::shared_ptr<Capture>(Capture::make(true), run_away);
+    Capture *c = settling.get();
+    auto end = [this, c, done](const QString &e) { if (settling.get() == c) settling.reset(), done(e); };
+    c->ready = [end](bool) { end({}); };
+    c->failed = [end](const QString &e) { end(e.isEmpty() ? T("Without that yes, your desktop asks each time that this friend comes in.", "Sem essa permissão, o seu ambiente pergunta toda vez que esse amigo entrar.") : e); };
+    Capture::Want w;
+    w.away = w.settle = true;
+    c->start(w);
 }
 
 #include "group_ui.h"

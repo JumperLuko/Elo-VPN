@@ -30,7 +30,7 @@ int main(int argc, char **argv)
     auto id_of = [&](const QString &name) { for (const auto &x : w.s->now["peers"].toArray()) if (x.toObject()["name"] == name) return x.toObject()["id"].toString(); return QString(); };
     const QString net = w.s->now["nets"].toArray().at(0).toObject()["id"].toString();
     // a voice of so many seconds into the microphone
-    auto speak = [](Recorder *r, double seconds) {
+    auto speak = [](SpokenRecorder *r, double seconds) {
         static double t = 0;
         int16_t b[320];
         for (int k = 0; r->audio && k < int(seconds * 50 + .5); k++) {

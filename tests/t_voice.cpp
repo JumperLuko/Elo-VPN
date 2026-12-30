@@ -71,8 +71,9 @@ static int run(QApplication &app, char **argv)
     check("Opus over the tunnel", speaks(x, y) && speaks(y, x));
     auto hiss = [&] { // how much of the noise of a fan gets to the other side
         int64_t sum = 0;
+        QRandomGenerator fan(7); // the same one each time: how long the filter takes to know a noise depends on it
         for (int j = 0; j < 70; j++) {
-            for (int16_t &v : out) v = int16_t(QRandomGenerator::global()->bounded(-3000, 3000));
+            for (int16_t &v : out) v = int16_t(fan.bounded(-3000, 3000));
             x->audio->capture(out, n);
             QTest::qWait(20);
             y->audio->play(out, n);

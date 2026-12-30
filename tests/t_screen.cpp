@@ -7,7 +7,14 @@
 // PC. The sound goes through the callbacks of the devices, without any device.
 #define ELO_TEST
 #include "../src/window.cpp"
+#ifdef Q_OS_WIN // where Qt is built without its part for tests
+namespace QTest {
+inline void qWait(int ms) { QEventLoop l; QTimer::singleShot(ms, &l, &QEventLoop::quit), l.exec(); }
+inline void keyClick(QWidget *w, Qt::Key k) { for (auto t : {QEvent::KeyPress, QEvent::KeyRelease}) { QKeyEvent e(t, k, {}); QCoreApplication::sendEvent(w, &e); } }
+}
+#else
 #include <QtTest>
+#endif
 #include <cstdio>
 static int bad;
 static void ok(const char *n, bool v, const QString &x = {}) { bad += !v; printf("%s screen: %s%s\n", v ? "PASS" : "FAIL", n, x.isEmpty() ? "" : ("  " + x).toUtf8().constData()), fflush(stdout); }
@@ -103,8 +110,13 @@ static double note(const std::vector<int16_t> &p, double hz) // of two channels 
     for (size_t k = 0; k < p.size() / 2; k++) a += p[k * 2] * std::cos(double(k) * hz * 2 * M_PI / 48000), b += p[k * 2] * std::sin(double(k) * hz * 2 * M_PI / 48000);
     return p.empty() ? 0 : 4 * std::sqrt(a * a + b * b) / double(p.size());
 }
-Capture *Capture::make() { return new Made; }
+static std::function<Capture *()> made_far; // t_remote.cpp has one of its own
+Capture *Capture::make(bool away) { return away && made_far ? made_far() : new Made; }
 bool Capture::possible(QString *) { return true; }
+static QString question; // of the desktop, before somebody uses this PC
+static bool marked = false; // and it remembers which screens the person marked
+QString Capture::asks() { return question; }
+bool Capture::chosen(bool again) { return marked && (again ? marked = false, question = "The desktop asks too.", true : true); }
 std::vector<Capture::Target> Capture::targets() { return {}; }
 
 int main(int argc, char **argv)

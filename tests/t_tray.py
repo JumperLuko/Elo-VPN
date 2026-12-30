@@ -16,9 +16,9 @@ def prop(p): return json.loads(call('get-property', N, '/StatusNotifierItem', 'o
 def labels(): return {i['data'][0]: {k: v['data'] for k, v in i['data'][1].items()} for i in json.loads(call('call', N, '/MenuBar', 'com.canonical.dbusmenu', 'GetLayout', 'iias', '0', '-1', '0'))['data'][1][2]}
 def click(i): call('call', N, '/MenuBar', 'com.canonical.dbusmenu', 'Event', 'isvu', str(i), 'clicked', 's', '', '0'); time.sleep(.3)
 ok('icon', prop('IconName') == 'elo-vpn-online-symbolic', prop('IconName')); ok('tooltip', '2' in str(prop('ToolTip')), prop('ToolTip')[-1])
-m = labels(); ok('menu', len(m) == 7, [v.get('label') for v in m.values()])
-click(4); log.seek(0); ok('disconnect reaches the service', 'off' in log.read())
-click(5); f = f'{D}/cfg/autostart/elo.desktop'; ok('start with system on', os.path.exists(f) and '--tray' in open(f).read()); click(5); ok('and off', not os.path.exists(f))
+m = labels(); ok('menu', len(m) == 8 and not m[2]['visible'], [v.get('label') for v in m.values()])
+click(5); log.seek(0); ok('disconnect reaches the service', 'off' in log.read())
+click(6); f = f'{D}/cfg/autostart/elo.desktop'; ok('start with system on', os.path.exists(f) and '--tray' in open(f).read()); click(6); ok('and off', not os.path.exists(f))
 # a message of a friend: one notice that changes, and a click on it opens that chat
 code = """
 import sys
@@ -50,9 +50,12 @@ r = say('joined 1 0a0b0c0d\tAna\tSexta\t3'); ok('somebody joined the call', r[-1
 for x in ('online', 'online 1', 'online 1 1 zz', 'online 1 1 a1b2c3d4\tBob', 'joined 1 0a0b0c0d\tAna', 'joined'): r = say(x)
 ok('half a line says nothing', len(r) == n + 1)
 r = say('screen a1b2c3d4\tBob\tscreen sound'); ok('a screen to watch', 'screen' in r[-1][4] or 'tela' in r[-1][4], r[-1][4])
+n = len(r); r = say('remote a1b2c3d4\tBob\t0'); ok('somebody asks for this PC: a question', len(r) == n + 1 and any(x in r[-1][4] for x in ('Wants to use this PC', 'Quer usar este PC')) and '--serve' not in played(), r[-1][4])
+say('state 1 2 6 4'); m = labels(); ok('a friend uses this PC: the icon, the words and a way to end it', prop('IconName') == 'elo-vpn-sharing-symbolic' and any(x in str(prop('ToolTip')) for x in ('using this PC', 'usando este PC')) and m[2]['visible'], m[2]); click(2); log.seek(0); ok('which reaches the service', 'let_go' in log.read()); say('state 1 2 6 0')
+r = say('serve a1b2c3d4\tBob\t3'); ok('one who may come in: told, and a window that nobody sees', len(r) == n + 2 and any(x in r[-1][4] for x in ('as you allowed', 'como você permitiu')) and '--serve' in played(), r[-1][4])
 r = say('msg a1b2c3d4\tBob\tclica'); log.seek(0); ok('a click asks for that chat', 'show a1b2c3d4' in log.read()); note.terminate(); k.close()
 mem = {l.split(':')[0]: int(l.split()[1]) for l in open(f'/proc/{tray.pid}/smaps_rollup') if 'kB' in l}; print('INFO tray memory', mem['Rss'], 'kB')
 svc.terminate(); svc.wait(); time.sleep(.3); ok('service gone', prop('IconName') == 'elo-vpn-off-symbolic'); 
 svc = sp.Popen([sys.executable, f'{here}/fake_service.py', f'{D}/t.sock', 'full'], stdout=log); time.sleep(5.5); ok('service back', prop('IconName') == 'elo-vpn-online-symbolic')
-click(7); log.seek(0); ok('quit reaches the service', 'quit' in log.read()); svc.terminate(); time.sleep(1.5); ok('tray closed', tray.poll() == 0)
+click(8); log.seek(0); ok('quit reaches the service', 'quit' in log.read()); svc.terminate(); time.sleep(1.5); ok('tray closed', tray.poll() == 0)
 sys.exit(bad)

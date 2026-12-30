@@ -69,6 +69,7 @@
 #define ROSTER_MAX (39 + NAME_MAX_LEN + 32 * MAX_MEMBERS + 64)
 #define MAX_CAND 14
 #define MAX_CLIENTS 8
+#define MAX_TRUST 64
 #define MAX_TCP 12
 #define NALT 256
 #define MAGIC 0xE10E10A1u
@@ -110,6 +111,7 @@ struct peer {
     int in6;             /* and whether it has the IPv6 address of the network */
     int chat, lists;     /* and whether it has the chat, and tells what it has (0.7.0) */
     int voice, screen;   /* calls (0.9.0), and the screen (0.10.0) */
+    int remote, lets;    /* its PC can be used from far away, if its person says yes (0.25.0); or said so already, for this one */
     int group;           /* the chat and the calls of a network (0.12.0), and what it does there: see group.h */
     int seat_flags, seat_what, voice_n;
     uint8_t seat_net[8], seat_call[8], seat_key[8], seat_told[8], watch_token[16];
@@ -198,6 +200,11 @@ static struct tconn tcps[MAX_TCP];
 static struct client clients[MAX_CLIENTS];
 static struct rule rules[MAX_RULES];
 static struct door doors[16];
+/* Who may use this PC without a question each time. It is said of a key and not
+ * of a name or an address, only by the person of this PC, and it ends when that
+ * friend is in none of my networks any more. */
+static struct trust { uint8_t pub[32]; int can; } trusts[MAX_TRUST];
+static int ntrust;
 static char show_id[9];
 static int64_t show_at;
 static int nrules, fw_open, door_on = 1, lan_on = 1, meet_on = 1, carry_on, carry_max, want_on = 1, is_on, tell_online = 1, tell_joined = 1; /* tell_*: which notices the person wants */
@@ -410,6 +417,7 @@ static int save_state(void)
     for (int i = 0; i < MAX_PEERS; i++)
         if (peers[i].used && peers[i].card.n) fputs("card ", f), hex(f, b, card_pack(&peers[i].card, b)), fputs("\n", f);
     for (int i = 0; i < nspare; i++) fputs("card ", f), hex(f, b, card_pack(&spare[i], b)), fputs("\n", f);
+    for (int i = 0; i < ntrust; i++) fputs("trust ", f), hex(f, trusts[i].pub, 32), fprintf(f, "%d\n", trusts[i].can);
     int bad = fflush(f) || fsync(fileno(f));
     if (fclose(f) || bad || rename(tmp, state_path)) {
         say("cannot save the settings: %s", strerror(errno));
@@ -417,6 +425,7 @@ static int save_state(void)
     }
     return 0;
 }
+static int trust_of(const uint8_t key_of[32]), trust_set(const uint8_t key_of[32], int can);
 static void load_net(const char *l), load_paused(void), load_mute(void), load_guest(const char *l), load_roster(const char *l), load_card(const char *l), peers_sync(void);
 static void load_state(void)
 {
@@ -460,6 +469,16 @@ static void load_state(void)
         else if (!strncmp(l, "guest ", 6)) load_guest(l + 6);
         else if (!strncmp(l, "roster ", 7)) load_roster(l + 7);
         else if (!strncmp(l, "card ", 5)) load_card(l + 5);
+        else if (!strncmp(l, "trust ", 6) && strlen(l) == 72 && l[71] > '0' && l[71] <= '7') {
+            uint8_t k[32];
+            int bad = 0;
+            for (int i = 0; i < 32; i++) {
+                unsigned v;
+                if (sscanf(l + 6 + 2 * i, "%2x", &v) != 1) bad = 1;
+                else k[i] = (uint8_t)v;
+            }
+            if (!bad) trust_set(k, l[71] - '0');
+        }
     }
     int why = errno;
     if (l) explicit_bzero(l, lcap), free(l);
@@ -1930,11 +1949,31 @@ static void meet_in(struct peer *f, const uint8_t *b)
  * is nothing left to tell.
  *   'F' features how nets (id[8] version[4])... (member[4] stamp[4])... */
 enum { CHAT = 1, PHOTOS = 2, PHOTO_ID = 4, VOICE = 8, SCREEN = 16, GATHER = 32, CARRY = 64, BRIDGED = 128 };
-enum { ASK = 1, MORE = 2, MEET = 4, LEND = 8, KNOWS = 16 }; /* answer me; I just sent you something, ask again; and since 0.21.0, whether this PC is a meeting point, lends its Internet, and understands the first */
+/* answer me; I just sent you something, ask again; and since 0.21.0, whether this PC is a meeting point, lends its Internet, and understands the first;
+ * and since 0.25.0, whether this Elo knows what a request to use the PC is, and whether this friend needs no answer to it */
+enum { ASK = 1, MORE = 2, MEET = 4, LEND = 8, KNOWS = 16, REMOTE = 32, LETS = 64 };
+static int trust_of(const uint8_t key_of[32])
+{
+    for (int i = 0; i < ntrust; i++) if (!memcmp(trusts[i].pub, key_of, 32)) return trusts[i].can;
+    return 0;
+}
+static int trust_set(const uint8_t key_of[32], int can) /* -1 when there is no room */
+{
+    int i = 0;
+    while (i < ntrust && memcmp(trusts[i].pub, key_of, 32)) i++;
+    if (!can) {
+        if (i < ntrust) trusts[i] = trusts[--ntrust];
+        return 0;
+    }
+    if (i == MAX_TRUST) return -1;
+    if (i == ntrust) memcpy(trusts[ntrust++].pub, key_of, 32);
+    trusts[i].can = can;
+    return 0;
+}
 static void about(struct peer *p, int how)
 {
     char v[] = "V?" ELO_VERSION;
-    uint8_t b[1150 + 16] = {'F', (uint8_t)(CHAT | PHOTOS | VOICE | SCREEN | GATHER | BRIDGED | (carry_on ? CARRY : 0)), (uint8_t)(how | KNOWS | (meet_on ? MEET : 0) | (carry_on ? LEND : 0))};
+    uint8_t b[1150 + 16] = {'F', (uint8_t)(CHAT | PHOTOS | VOICE | SCREEN | GATHER | BRIDGED | (carry_on ? CARRY : 0)), (uint8_t)(how | KNOWS | REMOTE | (meet_on ? MEET : 0) | (carry_on ? LEND : 0) | (trust_of(p->card.pub) ? LETS : 0))};
     int n = 4;
     v[1] = in6_on ? '6' : '4';
     ctl_send(p, v, sizeof v - 1);
@@ -1970,6 +2009,7 @@ static void on_about(struct peer *p, const uint8_t *b, int n)
     p->bridged = b[0] & BRIDGED;
     int how = n > 1 ? b[1] : 0, soon = !p->meets && how & MEET;
     p->meets = how & MEET, p->knows = how & KNOWS;
+    if (p->remote != (how & REMOTE) || p->lets != (how & LETS)) p->remote = how & REMOTE, p->lets = how & LETS, dirty = 1;
     p->helps = p->meets || b[0] & CARRY;
     if (soon) for (int i = 0; i < MAX_PEERS; i++) if (peers[i].next_meet > now + 300) peers[i].next_meet = now + 300;
     /* before 0.21.0 it was on for everybody: that is not a yes */
@@ -2113,6 +2153,11 @@ static void peers_sync(void)
         int wanted = 0; /* the network is on again: peer_new() takes it. Or it was left */
         for (int k = 0; k < MAX_NETS; k++) wanted |= nets[k].used && nets[k].state == N_MEMBER && member(&nets[k], spare[i].pub) >= 0;
         if (!wanted || by_pub(spare[i].pub)) spare[i] = spare[--nspare];
+    }
+    for (int i = ntrust; i--;) {
+        int known = 0; /* a network that is off for now does not count as gone */
+        for (int k = 0; k < MAX_NETS; k++) known |= nets[k].used && nets[k].state != N_OUT && member(&nets[k], trusts[i].pub) >= 0;
+        if (!known) trusts[i] = trusts[--ntrust];
     }
     for (int k = 0; k < MAX_NETS; k++) if (nets[k].used) {
         struct net *t = &nets[k];
@@ -3369,6 +3414,15 @@ bad:
     net_down();
     return -1;
 }
+static int net_start(void)
+{
+    int r = net_up();
+#ifdef _WIN32
+    /* Windows may still be taking the card of before away, and the new one goes with it: then it is not to be found */
+    for (int i = 0; r < 0 && !strncmp(run_error, "network: ", 9) && i < 3; i++) say("the network card, once more"), usleep(700000), r = net_up();
+#endif
+    return r;
+}
 static int peer_new(const uint8_t k[32], int admitted)
 {
     struct peer n = {.used = 1, .admitted = admitted, .relay = -1, .tc = -1, .ms = -1, .since = now, .begun = now}, *p;
@@ -3583,6 +3637,7 @@ static char *status(void)
         ADD(",\"carry\":%s,\"meets\":%s", !*p->ver || !p->knows ? "null" : p->carry ? "true" : "false", p->helps ? "true" : "false"); /* null: too old for that */
         ADD(",\"voice\":%s,\"screen\":%s", p->admitted && p->voice ? "true" : "false", p->chat && p->screen ? "true" : "false");
         ADD(",\"chat\":%s,\"unread\":%d", p->chat ? "true" : "false", chat_unread(p->id));
+        ADD(",\"remote\":%s,\"lets\":%s,\"trust\":%d", p->chat && p->remote ? "true" : "false", p->lets ? "true" : "false", trust_of(p->card.pub));
         ADD(",\"mac\":\"%02x:%02x:%02x:%02x:%02x:%02x\",\"key\":\"", p->mac[0], p->mac[1], p->mac[2], p->mac[3], p->mac[4], p->mac[5]);
         for (int k = 0; k < 32; k++) ADD("%02x", p->card.pub[k]);
         ADD("\"}");
@@ -3624,8 +3679,8 @@ static void tray_line(struct client *c)
 {
     char l[64];
     int up = anyone(1), all = up + anyone(0);
-    /* 1 in a call, 2 this screen is being shown */
-    int busy = ((voice.peer && voice.state == VOICE_LIVE) || group_doing(G_CALL)) | (chat_showing() || group_doing(G_SHARE)) << 1;
+    /* 1 in a call, 2 this screen is being shown, 4 a friend is using this PC */
+    int busy = ((voice.peer && voice.state == VOICE_LIVE) || group_doing(G_CALL)) | (chat_showing() || group_doing(G_SHARE)) << 1 | chat_controlled() << 2;
     unsigned v = 1 | (unsigned)is_on << 1 | (unsigned)up << 2 | (unsigned)all << 12 | (unsigned)busy << 22;
     if (v == c->told) return; /* nothing that the icon shows */
     c->told = v;
@@ -3693,23 +3748,35 @@ int chat_send(const uint8_t id[4], const void *b, size_t n)
     }
     return -1;
 }
+int chat_trust(const uint8_t id[4])
+{
+    for (int i = 0; i < MAX_PEERS; i++) if (peers[i].used && peers[i].admitted && !memcmp(peers[i].id, id, 4)) return trust_of(peers[i].card.pub);
+    return 0;
+}
+int chat_people(void)
+{
+    for (int i = 0; i < MAX_CLIENTS; i++) if (clients[i].fd >= 0 && (clients[i].watch || clients[i].tray)) return 1;
+    return 0;
+}
 static struct net *net_by_id(const char *h);
 #include "compat.h"
 #include "access_ask.h"
 #include "own_svc.h"
 #include "group.h"
 #include "plug.h"
-/* "WHO TEXT", for say, offer, share, take, drop, filed and path */
+/* "WHO TEXT", for say, offer, share, control, take, drop, filed and path */
 static const char *chat_order(struct client *c, const char *what, char *arg)
 {
     char *rest = strchr(arg, ' ');
     if (rest) *rest++ = 0;
     struct peer *p = peer_find(arg);
     if (!p) return "unknown";
-    int share = !strcmp(what, "share"), asks = share || !strcmp(what, "say") || !strcmp(what, "offer") || !strcmp(what, "take");
-    if (asks && p->state != S_UP) return "not_up";
-    if (asks && !p->chat) return "no_chat";
+    int share = !strcmp(what, "share"), control = !strcmp(what, "control");
+    int asks = share || control || !strcmp(what, "say") || !strcmp(what, "offer"), take = !strcmp(what, "take");
+    if ((asks || take) && p->state != S_UP) return "not_up";
+    if (asks && !p->chat) return "no_chat"; /* the one of "take" wrote first, maybe before it said what it can do */
     if (share && !p->screen) return "no_screen";
+    if (control && !p->remote) return "no_remote";
     return chat_command((int)(c - clients), what, p->id, p->card.name, rest ? rest : arg + strlen(arg));
 }
 /* the person clicked the notice of a message: the chat of that friend comes up */
@@ -3914,7 +3981,7 @@ static void command(struct client *c, char *l)
     } else if (!strcmp(l, "on") || !strcmp(l, "off")) {
         int on = l[1] == 'n';
         if (want_on != on) want_on = on, save_state();
-        if (on && !is_on && net_up() < 0) err = "network";
+        if (on && !is_on && net_start() < 0) err = "network";
         if (!on && is_on) net_down();
         *(!on ? run_error : out) = 0;
     } else if (!strcmp(l, "name")) {
@@ -3946,6 +4013,19 @@ static void command(struct client *c, char *l)
     } else if (!strcmp(l, "meet") || !strcmp(l, "relay")) {
         *(*l == 'm' ? &meet_on : &carry_on) = *arg == '1', save_state();
         for (int i = 0; i < MAX_PEERS; i++) if (peers[i].used && peers[i].state == S_UP) about(&peers[i], 0), ask_soon(&peers[i]);
+    } else if (!strcmp(l, "trust")) { /* ID 0..7: what this friend may use without a question, 0 to be asked */
+        char *can = strchr(arg, ' ');
+        if (can) *can++ = 0;
+        struct peer *p = peer_find(arg);
+        if (!p || !p->admitted || !id_is(p->card.pub, arg)) err = "unknown"; /* only the id: the name is what that friend says it is */
+        else if (!can || *can < '0' || *can > '7' || can[1]) err = "command";
+        else if (trust_set(p->card.pub, *can - '0')) err = "full";
+        else {
+            save_state();
+            if (p->state == S_UP) about(p, 0), ask_soon(p);
+        }
+    } else if (!strcmp(l, "let_go")) { /* whoever is using this PC stops now */
+        chat_let_go();
     } else if (!strcmp(l, "tell")) { /* online 0|1, joined 0|1: the notices */
         int *v = !strncmp(arg, "online ", 7) ? &tell_online : !strncmp(arg, "joined ", 7) ? &tell_joined : 0;
         if (!v || (arg[7] != '0' && arg[7] != '1')) err = "command";
@@ -3964,7 +4044,7 @@ static void command(struct client *c, char *l)
             firewall();
         }
         if (!err) save_state();
-    } else if (!strcmp(l, "say") || !strcmp(l, "offer") || !strcmp(l, "share") || !strcmp(l, "take") || !strcmp(l, "drop") || !strcmp(l, "filed") || !strcmp(l, "path")) {
+    } else if (!strcmp(l, "say") || !strcmp(l, "offer") || !strcmp(l, "share") || !strcmp(l, "control") || !strcmp(l, "take") || !strcmp(l, "drop") || !strcmp(l, "filed") || !strcmp(l, "path")) {
         err = chat_order(c, l, arg);
         if (!err) {
             client_send(c, "ok\n");
@@ -4313,6 +4393,7 @@ int main(int argc, char **argv)
                             "            allow 25565 | allow tcp/80,8000-8010 | deny udp/7777 | meet 0|1 | relay 0|1 | relay_max MBITS | router 0|1 | retry | watch | quit\n"
                             OWN_USAGE
                             "            ping NAME, or an address or id | say WHO TEXT\n"
+                            "            trust ID 0..7 (uses this PC without asking: 1 mouse + 2 keyboard + 4 controller) | let_go (ends it now)\n"
                             "            verify SHA256SUMS SHA256SUMS.sig\n");
             return 2;
         }
@@ -4343,7 +4424,7 @@ int main(int argc, char **argv)
     bind(nlmon, (void *)&nl, sizeof nl);
     watch_fd(lsock, T_LISTEN, 0, 0), watch_fd(nlmon, T_NL, 0, 0), watch_fd(sigfd, T_SIG, 0, 0);
 #endif
-    if (want_on) net_up();
+    if (want_on) net_start();
 
     while (!quitting) {
         struct epoll_event ev[32];
@@ -4378,7 +4459,7 @@ int main(int argc, char **argv)
                     snprintf(run_error, sizeof run_error, "the network card of Elo was removed");
                     say("%s%s", run_error, again ? ", once more" : ""), net_down();
                     if (!early) card_tries = 0;
-                    if (again) usleep(500000), net_up();
+                    if (again) usleep(500000), net_start();
                 } else if (!net_check) net_check = now + 1500;
                 break;
             case T_SIG: quitting = 1; break;

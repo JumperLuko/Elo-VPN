@@ -1,4 +1,4 @@
-> This is the README of Elo 0.24.0, as [Kxinha](https://github.com/Kxinha/Elo-VPN) wrote it. Enlace is made from it, so everything about networks, invitations, connections, chat, calls and screens is the same here. To install Enlace, and for what is different, see [its own README](../README.md).
+> This is the README of Elo 0.25.1, as [Kxinha](https://github.com/Kxinha/Elo-VPN) wrote it. Enlace is made from it, so everything about networks, invitations, connections, chat, calls and screens is the same here. To install Enlace, and for what is different, see [its own README](../README.md).
 
 # Elo VPN
 
@@ -17,6 +17,7 @@ Elo is a free and open source alternative to Hamachi and Radmin VPN, with a real
 - [Chat and files](#chat-and-files)
 - [Voice calls](#voice-calls)
 - [Screen sharing](#screen-sharing)
+- [Remote access](#remote-access)
 - [Groups](#groups)
 - [The tray icon](#the-tray-icon)
 - [Sounds and notices](#sounds-and-notices)
@@ -44,6 +45,7 @@ Elo is a free and open source alternative to Hamachi and Radmin VPN, with a real
 | Carries broadcasts, so games find each other | Yes | Yes | Yes | Yes | No |
 | Free plan | Everything, 255 members in a network | 5 computers in a network | Everything | 10 devices, 1 network, not for commercial use | 6 users, not for commercial use |
 | Voice calls and screen sharing | Yes | No | No | No | No |
+| Use the PC of a friend, with mouse, keyboard and controller | Yes | No | With another program, Radmin | No | No |
 
 Checked in December 2026 against the pages of [Hamachi](https://vpn.net/), [Radmin VPN](https://www.radmin-vpn.com/), [ZeroTier](https://www.zerotier.com/pricing/) and [Tailscale](https://tailscale.com/pricing). If something is wrong or changed, please [open an issue](https://github.com/Kxinha/Elo-VPN/issues).
 
@@ -55,7 +57,7 @@ Checked in December 2026 against the pages of [Hamachi](https://vpn.net/), [Radm
 
 ### Windows 10 and 11
 
-**[Download Elo for Windows (.zip)](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.24.0/elo-vpn-0.24.0-windows.zip)** or [get the installer directly (.exe)](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.24.0/elo-vpn-0.24.0-windows-setup.exe). Both downloads contain the same installer. You can also get them from [GitLab](https://gitlab.com/kxinha/Elo-VPN/-/tree/updates/v0.24.0).
+**[Download Elo for Windows (.zip)](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.25.1/elo-vpn-0.25.1-windows.zip)** or [get the installer directly (.exe)](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.25.1/elo-vpn-0.25.1-windows-setup.exe). Both downloads contain the same installer. You can also get them from [GitLab](https://gitlab.com/kxinha/Elo-VPN/-/tree/updates/v0.25.1).
 
 | System | Version installed |
 |---|---|
@@ -63,13 +65,13 @@ Checked in December 2026 against the pages of [Hamachi](https://vpn.net/), [Radm
 | Windows 10, version 1809 or later, 64-bit | x64 |
 | Windows 11, 64-bit | x64 |
 
-1. If you downloaded the ZIP, extract it first. Open `elo-vpn-0.24.0-windows-setup.exe`.
+1. If you downloaded the ZIP, extract it first. Open `elo-vpn-0.25.1-windows-setup.exe`.
 2. Confirm the administrator prompt to install the service and virtual network adapter. The installer chooses the right version automatically.
 3. Open Elo from the Start menu or the icon next to the clock. You can use it as a regular user. Leave Windows Firewall on.
 
 The installer has no Authenticode signature, so Windows SmartScreen may warn you about an unknown publisher. Check the file against the project's [signed release checksums](#updates) before continuing.
 
-To install silently, run `elo-vpn-0.24.0-windows-setup.exe /S` as administrator. To remove Elo, open **Settings → Apps → Elo → Uninstall**. The uninstaller lets you choose whether to delete your networks, friends and keys.
+To install silently, run `elo-vpn-0.25.1-windows-setup.exe /S` as administrator. To remove Elo, open **Settings → Apps → Elo → Uninstall**. The uninstaller lets you choose whether to delete your networks, friends and keys.
 
 <p align="center"><img src="images/windows.png" width="640" alt="Elo on Windows 11 with a Linux friend, a chat and the offer to watch a screen"></p>
 
@@ -81,11 +83,11 @@ We tested Windows 10 22H2 (32-bit and 64-bit) and Windows 11 x64 against Linux. 
 |---|---|
 | Install or update | `curl -fsSL https://raw.githubusercontent.com/Kxinha/Elo-VPN/main/install.sh \| sh` |
 | Download from GitLab | `curl -fsSL https://gitlab.com/kxinha/Elo-VPN/-/raw/main/install.sh \| ELO_MIRROR=gitlab sh` |
-| A certain version | `curl -fsSL https://raw.githubusercontent.com/Kxinha/Elo-VPN/main/install.sh \| ELO_VERSION=0.24.0 sh` |
+| A certain version | `curl -fsSL https://raw.githubusercontent.com/Kxinha/Elo-VPN/main/install.sh \| ELO_VERSION=0.25.1 sh` |
 | Remove, keep networks and keys | `curl -fsSL https://raw.githubusercontent.com/Kxinha/Elo-VPN/main/install.sh \| sh -s -- uninstall` |
 | Remove everything | `curl -fsSL https://raw.githubusercontent.com/Kxinha/Elo-VPN/main/install.sh \| sh -s -- uninstall --purge` |
 
-The installer picks the package of your system, checks its SHA256, checks the signature of the release when OpenSSL 3 is present, and hands the package to your package manager. The packages are also in the updates folders on [GitHub](https://github.com/Kxinha/Elo-VPN/tree/updates/v0.24.0) and [GitLab](https://gitlab.com/kxinha/Elo-VPN/-/tree/updates/v0.24.0).
+The installer picks the package of your system, checks its SHA256, checks the signature of the release when OpenSSL 3 is present, and hands the package to your package manager. The packages are also in the updates folders on [GitHub](https://github.com/Kxinha/Elo-VPN/tree/updates/v0.25.1) and [GitLab](https://gitlab.com/kxinha/Elo-VPN/-/tree/updates/v0.25.1).
 
 | Package | Tested on |
 |---|---|
@@ -131,7 +133,7 @@ To say **Could not connect**, Elo needs the word of the other PC: it knocked at 
 
 With more than one network, a right click on its name has **Move up** and **Move down**. The order is yours: it stays on this PC and nobody else sees it.
 
-A right click on a friend copies either address, shares your screen, and has **Ping**, which measures the delay once a second, and **Properties**, with the addresses, the [connection method](#connection-methods), the ports, the speed, the traffic and the version of Elo on that PC.
+A right click on a friend copies either address, shares your screen, asks for [remote access](#remote-access), and has **Ping**, which measures the delay once a second, and **Properties**, with the addresses, the [connection method](#connection-methods), the ports, the speed, the traffic and the version of Elo on that PC.
 
 Select **?** beside **Method** to see how Elo connected to this friend. **Local** is the port on your PC. **Remote** is the port your PC reaches, which may be different from the one on the other PC because of NAT. For IPv4 over UDP the explanation can also show which source port your friend saw during the test. If that address and port match a mapping on your router, Elo names the protocol that opened it. Public IP addresses stay hidden. A relay has no direct ports to show.
 
@@ -236,6 +238,41 @@ The picture opens in the window of the chat, beside the messages. A double click
 
 You can share with one friend or one group at a time, and watch while you share.
 
+## Remote access
+
+Use the PC of a friend as if you were sitting at it, to fix something or to play a game that only that PC has. It works between Linux and Windows in both directions, also on Wayland. Both computers need Elo 0.25.0 or later.
+
+<p align="center"><img src="images/remote.png" width="820" alt="The Windows 11 of Ana, with the sound settings open, in the Elo window of a friend on Linux"></p>
+
+1. Open the chat and click the screen with the arrow, or right click the friend and choose **Ask for remote access**.
+2. Your friend clicks **Accept** and marks what you may use: the **mouse**, the **keyboard**, the **controller**, or all three.
+3. That PC opens in the window of the chat, with its sound.
+
+<p align="center">
+  <img src="images/remote-accept.png" width="330" alt="What may Bob use? Mouse, keyboard and controller, all three marked, and a switch for the sound of this PC">
+  &nbsp;&nbsp;
+  <img src="images/remote-trust.png" width="355" alt="Tab Remote access in the properties of a friend, with the switch Let Bob in without asking and the mouse and the keyboard marked">
+</p>
+
+**Without asking.** To let a friend in at any time, open **Properties → Remote access** and turn on **Let Bob in without asking**. You mark there what that person may use. It works while your PC is on, with you signed in and the screen unlocked. It is off from the start, and only for somebody you would leave alone at your PC.
+
+**While a friend uses your PC**, the icon near the clock and the chat say so. On Windows and X11 a sign stays over everything. **Change** gives or takes the mouse, the keyboard and the controller without stopping, **Stop** ends it, and so does **End the remote access** in the menu of the icon.
+
+| Keys | What they do |
+|---|---|
+| All of them | Go to the PC of your friend, also `Alt+Tab` and the system key |
+| `Ctrl+Alt+Shift+Z` | Give the mouse and the keyboard back to you. A click on the picture goes in again |
+| `Ctrl+Alt+Shift+F` | Whole screen, and back |
+| `Ctrl+Alt+Shift` and `←`, `→` or a number | Another screen of that PC |
+| `Ctrl+Alt+Shift+M` | Game mouse, for games that turn the camera with it. Elo turns it on by itself when a game hides the pointer |
+| `Ctrl+Alt+Shift+Q` | Leave that PC |
+
+- **Controllers**: up to 4, from Xbox, PlayStation or another brand that your system knows, with vibration. On the PC of your friend each one is an Xbox 360 controller. Linux may need a permission once, and Elo has a button for it. Windows needs the free driver [ViGEmBus](https://github.com/nefarius/ViGEmBus). Elo offers to install it from the page of its author, after checking the file.
+- **Fast**: the pointer moves at once, because your own PC draws it. On a screen of 60 Hz, what a movement or a click changes was back in the picture after about 20 ms, plus the ping between you. The bar at the top has 720p, 1080p or native, and up to 120 frames per second.
+- **Several screens**: when that PC has more than one, each one is a number at the top of the picture, also in full screen. One click changes to it. If a screen is turned off meanwhile, the numbers follow and you stay on the one you chose. Only GNOME asks your friend again when that happens.
+- **Linux**: tested on KDE Plasma, GNOME, Hyprland, Sway and labwc. KDE and GNOME ask your friend once, in a window of their own, and then remember it. In that of GNOME, **Allow Remote Interaction** has to be on, and each screen that you may see has to be marked. To mark others later, your friend clicks **Choose again** after **Accept**. To use the PC of a friend any desktop works, also X11.
+- **Windows**: Windows keeps the permission screen, the lock screen and the programs that run as administrator out of reach.
+
 ## Groups
 
 Every network is also a group. The balloon beside its name opens a chat for all, and the phone starts a call. Everybody needs Elo 0.12.0 or later, 0.14.0 for several screens at the same time, and 0.15.0 for files.
@@ -260,7 +297,7 @@ Every network is also a group. The balloon beside its name opens a chat for all,
 | Faded rings | Elo is disconnected |
 | Green dot | Elo is connected. The text over the icon says how many friends are online |
 | Green phone | You are in a call, with one friend or with a group |
-| Red dot | You are sharing your screen, with a friend who accepted it or with a group |
+| Red dot | You are sharing your screen, with a friend who accepted it or with a group, or a friend is [using your PC](#remote-access) |
 
 ## Sounds and notices
 
@@ -477,6 +514,8 @@ The rules are the same for IPv4 and IPv6. Messages that announce IPv6 routers or
 
 Allow the port of a game only on the PC that hosts it. For example, `25565` for Minecraft Java.
 
+[Remote access](#remote-access) starts only with your **Accept**, or for a friend that you let in without asking. Your PC decides what counts: a key from somebody who may only use the mouse is thrown away there, whatever the other side says. The power and sleep keys never pass. The permission is tied to the key of that friend, not to the name, and goes away when you leave the last network you have together. One friend at a time can use your PC.
+
 A picture or a video can be made to attack the program that opens it. So the window never opens one. `elo-media` does, with the file already open and nothing else: before it reads the first byte it gives up everything but memory and time. On Linux a seccomp filter refuses every other call to the system, so it cannot open a file, use the network or start a program. On Windows it runs in an AppContainer without any permission, at low integrity, and cannot start other programs. When it falls or does not answer, the window goes on and the file stays a file.
 
 Each [plugin](#plugins) runs in a separate process. Elo verifies the signed catalog and checks every download against it. Developer mode also accepts unsigned local files. Their checksums detect corruption but do not establish trust. The Linux client requires Landlock ABI 3 or later and seccomp to restrict file access and network use. A plugin that talks to friends has no connection of its own. The window carries its data through the tunnel, over a port that only that friend can call and a one-time token. The tab is hidden on other systems.
@@ -499,7 +538,7 @@ Every update has a list of its files signed with a key that is only on the maint
 
 Elo checks GitHub and GitLab in parallel when you open the window. Either site can provide the update. Versions through 0.8.0 look for updates on the releases pages. Starting with 0.9.0, Elo checks the `updates` branch on both sites. To check manually, turn off automatic checks and use **Check now**.
 
-For manual verification, download [SHA256SUMS](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.24.0/SHA256SUMS) and [SHA256SUMS.sig](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.24.0/SHA256SUMS.sig) beside the package and run these commands on Linux.
+For manual verification, download [SHA256SUMS](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.25.1/SHA256SUMS) and [SHA256SUMS.sig](https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v0.25.1/SHA256SUMS.sig) beside the package and run these commands on Linux.
 
 ```sh
 printf -- '-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEACCNkvNoRlGDDMkC3THKO9n6DkgBsJ7RmFPY1xqDcV5M=\n-----END PUBLIC KEY-----\n' > elo.pem
@@ -517,6 +556,7 @@ On Windows, `Get-FileHash` in PowerShell shows the SHA256 of the installer, to c
 - **It is not a VPN to hide on the Internet.** Your browsing keeps going out through your own provider.
 - **On Windows** there is no version for ARM processors, nor for anything older than Windows 10 version 1809.
 - **Sharing the screen** needs Windows 10 version 1903 or newer, or Wayland on Linux. On Windows 10 before version 2004, and on Linux with PulseAudio instead of PipeWire, the shared sound includes your call.
+- **Remote access** to a Linux PC needs Wayland. X11, which Cinnamon and XFCE use, can only be on the side of who controls. A desktop that lets no program move the mouse only shows its screen, and Elo says so. GNOME ends it when the screen locks. On labwc `Alt+Tab` stays on your PC, and the menu **Press there** sends it. Keys go by their place, so with different keyboard layouts the letters are those of the PC of your friend.
 - **After a change of address**, such as switching Wi-Fi networks, some routers can take a few minutes to let friends reconnect. Keep Elo open while it retries. You usually keep the same invitation and virtual addresses. On Linux, a new temporary IPv6 address, which many homes get every day, does not interrupt anything: the connection stays on the old one, which is still valid. On Windows that is only so for the friends reached over another address.
 - **If everybody in a network changes address while all are offline**, somebody has to be invited again.
 
@@ -545,6 +585,8 @@ On Windows, `Get-FileHash` in PowerShell shows the SHA256 of the installer, to c
 | `elod meet 1`, `elod meet 0` | [Help friends connect](#help-from-a-friend) directly, or stop |
 | `elod relay 1`, `elod relay 0` | [Lend your Internet](#help-from-a-friend) to friends who cannot connect directly, or stop |
 | `elod relay_max 10` | Lend at most 10 Mbit/s, or `0` for no limit |
+| `elod trust ID 3` | Let a friend [use this PC](#remote-access) without asking. Add 1 for the mouse, 2 for the keyboard and 4 for the controller. `0` turns it off |
+| `elod let_go` | End the remote access now |
 | `elod --help` | All the others |
 
 ## Build and test
@@ -593,6 +635,7 @@ From a clean commit run `packaging/build.sh` and `packaging/sign.sh` with the ma
 | `tests/media.sh` | The pictures, videos and songs of every kind, the player and its sound, and hundreds of damaged files. It needs `ffmpeg` and `bwrap` |
 | `tests/plugins.sh` | Consent, mirrors, signed downloads, local imports, isolation and voice calls. `make check` also connects the plugins of three PCs. Requires a repository checkout, `openssl` and `python3` |
 | `tests/t_capture.cpp` | What the screen capture of the system brings, picture and sound |
+| `tests/t_hands.cpp`, `tests/t_pads.cpp`, `tests/t_pads_win.cpp` | The mouse, the keyboard and the controllers of a real desktop, moved the way a friend does it |
 | `tests/fuzz.c`, `tests/fuzz_chat.c`, `tests/fuzz_group.c`, `tests/fuzz_join.c`, `tests/fuzz_plug.c` | Damaged and hostile codes and messages |
 | `tests/t_online.c` | When a friend who comes online is announced, and when not |
 | `tests/t_wg.c` | The WireGuard of the Windows version and its filter of packets |
@@ -616,7 +659,7 @@ for arch in i686 x86_64; do
     "$arch-w64-mingw32-gcc" -O2 -s -static -o "build/win/$arch/wintool.exe" tests/wintool.c -lws2_32
 done
 export WINVMS=/path/to/Windows
-export WINSETUP="$PWD/dist/elo-vpn-0.24.0-windows-setup.exe"
+export WINSETUP="$PWD/dist/elo-vpn-0.25.1-windows-setup.exe"
 tests/winlab.sh win11 build easy ipv6 chat photo voice games protect inside6 back
 ```
 
