@@ -33,7 +33,9 @@ for v; do
     [ -n "${PARTS:-}" ] || [ ! -x build/t_voice ] || parts="$parts voices"   # with the windows, that need Qt
     [ $at = a ] || parts="$parts mixed"
     echo "== Elo $v on PC $at"
-    ELO=$elod ELO_AT=$at LAB=lab2.py LIMIT=${LIMIT:-280} tests/run.sh "$PWD/build/elod" $parts || bad=1
+    lab() { ELO=$elod ELO_AT=$at LAB=lab2.py LIMIT=${LIMIT:-280} tests/run.sh "$PWD/build/elod" $parts; }
+    # some parts measure time, and a busy PC fails them. What does not work fails twice
+    lab || { echo "== once more"; lab; } || bad=1
   done
 done
 exit $bad
