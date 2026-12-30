@@ -48,7 +48,8 @@ jobs:
           sudo modprobe -a wireguard vxlan nf_tables || true
           sudo git config --global --add safe.directory '*'
       - name: Install, use, update and remove
-        run: sudo TMPDIR=/var/tmp tests/distros.sh fedora:44 arch debian:13 ubuntu:24.04
+        run: |
+          sudo TMPDIR=/var/tmp tests/distros.sh fedora:44 arch debian:13 ubuntu:24.04 || { sudo sh -c 'tail -n 60 /var/tmp/elo-distros/out-* /var/tmp/elo-distros/image-*'; exit 1; }
 
   # the official Elo on one of the PCs, with the WireGuard and nftables of the kernel
   elo:
