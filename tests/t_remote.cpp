@@ -341,6 +341,10 @@ int main(int argc, char **argv)
         OK("mouse and keyboard at first", d->may->bits() == (control::Mouse | control::Keys));
         shot(d, "choose"), d->may->each[2]->click();
         OK("all three can be marked", d->may->bits() == control::All);
+        int up = 0; // the icon or a notice calls the chat: its question comes to the front with it
+        QObject::connect(d->windowHandle(), &QWindow::visibleChanged, d, [&](bool on) { up += on; });
+        d->activateWindow(), QTest::qWait(50), c.show(id), QTest::qWait(100);
+        OK("the question stays when the chat is called again", up == 1 && d->isVisible() && QApplication::activeModalWidget() == d && d->may->bits() == control::All, QString("shown %1 times").arg(up));
         d->yes->click();
         OK("it begins", until([&] { return is("going") && c.serving && c.serving->from; }) && desk && desk->asked.away && c.serving->can == control::All);
         OK("the chat says who uses this PC, with a way to end it", until([&] { return k->used->isVisible() && k->used_text->text().contains("Using this PC"); }), k->used_text->text());

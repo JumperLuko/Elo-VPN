@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.25.1
+
+- Fixed: Elo could stop answering when you opened it again from the menu, the icon or a notice while one of its dialogs was open, such as Settings or the one that lets a friend use your PC. On Linux with Wayland the dialog went away or stayed behind the other programs. Now it comes to the front with its window.
+- JumperLuko found this and wrote the correction. Thank you!
+
 ## 0.25.0
 
 - Remote access: use the PC of a friend with your mouse, your keyboard and your Xbox or PlayStation controllers. In the chat, click the screen with the arrow. Your friend accepts and marks what you may use.
