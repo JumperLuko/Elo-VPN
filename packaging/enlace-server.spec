@@ -6,7 +6,7 @@ Name:           enlace-server
 Version:        %{elo_version}
 Release:        1
 Summary:        Enlace for a server: the service and its menus in the terminal, without a window
-License:        GPL-3.0-or-later AND (BSD-2-Clause OR CC0-1.0)
+License:        GPL-3.0-or-later AND (BSD-2-Clause OR CC0-1.0) AND (MIT OR Apache-2.0)
 URL:            https://github.com/JumperLuko/Enlace
 ExclusiveArch:  x86_64
 Conflicts:      elo-vpn

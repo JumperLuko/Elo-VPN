@@ -63,10 +63,16 @@ if [ "${WINDOWS:-0}" = 1 ]; then
   podman run --rm --network none -e SOURCE_DATE_EPOCH -v "$work/windows:/src:Z" -v "$out:/out:Z" $image sh /src/packaging/windows/build.sh /src /out > "$work/windows.log" 2>&1 & windows=$!
 fi
 
-image=localhost/elo-build-media:22.04
-podman image exists $image || podman build -q -t $image - <<'D'
+# Rust: this version and no other, with the sums from the manifest of the Rust project
+rust=1.100.1 rust_day=2026-11-27
+rust_files="cargo:f0a81f7ea2e3238e85fadb3b9f5bc03111ed368697a04dd350567f6ed836d638
+ rustc:e8e8f0a79da23a7526aea34f2da59e96ea8f51e4ef5e5a3831f71f41e63a495e
+ rust-std:27c6ff8ce7d6a968dc98c74e0c214a92a1e7b61d7c2b027189040bc649a4bdc1"
+image=localhost/elo-build-media:22.04-rust$rust
+podman image exists $image || podman build -q -t $image - <<D
 FROM docker.io/library/ubuntu:22.04
-RUN export DEBIAN_FRONTEND=noninteractive; apt-get -qq update && apt-get -qq install -y --no-install-recommends gcc g++ make pkg-config libopus-dev libpipewire-0.3-dev qt6-base-dev libgl-dev binutils nasm perl meson ninja-build zlib1g-dev xz-utils && rm -rf /var/lib/apt/lists/*
+RUN export DEBIAN_FRONTEND=noninteractive; apt-get -qq update && apt-get -qq install -y --no-install-recommends gcc g++ make pkg-config libopus-dev libpipewire-0.3-dev qt6-base-dev libgl-dev binutils nasm perl meson ninja-build zlib1g-dev xz-utils curl ca-certificates && rm -rf /var/lib/apt/lists/*
+RUN set -e; cd /tmp; for f in $(echo $rust_files); do n=\${f%:*}-$rust-x86_64-unknown-linux-gnu; curl -fsSLO https://static.rust-lang.org/dist/$rust_day/\$n.tar.xz; echo "\${f#*:}  \$n.tar.xz" | sha256sum -c -; tar -xJf \$n.tar.xz; \$n/install.sh --prefix=/usr/local --disable-ldconfig --without=rust-docs >/dev/null; rm -rf \$n*; done; cargo --version
 D
 podman run --rm --network none -v "$work/$name:/src:Z" -w /src $image make -j4 -s all QT_CFLAGS="-I/usr/include/x86_64-linux-gnu/qt6 -I/usr/include/x86_64-linux-gnu/qt6/QtCore -I/usr/include/x86_64-linux-gnu/qt6/QtGui -I/usr/include/x86_64-linux-gnu/qt6/QtWidgets -I/usr/include/x86_64-linux-gnu/qt6/QtDBus" QT_LIBS="-lQt6DBus -lQt6Widgets -lQt6Gui -lQt6Core"
 stage=$work/stage
@@ -137,7 +143,7 @@ pack "$s" enlace-server
 
 # ---- deb
 d=$work/deb; cp -a "$stage" "$d"; mkdir -p "$d/DEBIAN" "$d/usr/share/doc/enlace-vpn"
-{ cat LICENSE; echo; echo "vendor/monocypher (the cryptography library):"; echo; cat vendor/LICENCE.md; echo; echo "libvpx (the VP9 codec):"; echo; cat "$work/$name/build/video/LICENSE.libvpx"; echo; echo "RNNoise (takes the noise out of the microphone):"; echo; cat "$work/$name/build/rnnoise/COPYING"; echo; echo "libyuv:"; echo; cat "$work/$name/build/video/LICENSE.libyuv"; echo; echo "FFmpeg (opens the pictures and videos of the chat, inside elo-media; built by packaging/media.sh):"; echo; cat "$work/$name/build/media/LICENSE.ffmpeg"; echo; echo "dav1d (AV1, inside elo-media):"; echo; cat "$work/$name/build/media/LICENSE.dav1d"; } > "$d/usr/share/doc/enlace-vpn/copyright"
+{ cat LICENSE; echo; echo "vendor/monocypher (the cryptography library):"; echo; cat vendor/LICENCE.md; echo; echo "Rust:"; echo; cat rust/LICENSE.core; echo; echo "libvpx (the VP9 codec):"; echo; cat "$work/$name/build/video/LICENSE.libvpx"; echo; echo "RNNoise (takes the noise out of the microphone):"; echo; cat "$work/$name/build/rnnoise/COPYING"; echo; echo "libyuv:"; echo; cat "$work/$name/build/video/LICENSE.libyuv"; echo; echo "FFmpeg (opens the pictures and videos of the chat, inside elo-media; built by packaging/media.sh):"; echo; cat "$work/$name/build/media/LICENSE.ffmpeg"; echo; echo "dav1d (AV1, inside elo-media):"; echo; cat "$work/$name/build/media/LICENSE.dav1d"; } > "$d/usr/share/doc/enlace-vpn/copyright"
 rm -r "$d/usr/share/licenses"
 cat > "$d/DEBIAN/control" <<P
 Package: enlace-vpn
@@ -168,7 +174,7 @@ if [ "$1" = purge ] && [ ! -e /usr/bin/elod ]; then rm -rf /var/lib/private/elo 
 (cd "$d" && find usr -type f -print0 | sort -z | xargs -0 md5sum > DEBIAN/md5sums)
 dpkg-deb --root-owner-group -Zxz --build "$d" "$out/enlace-vpn_$version-1_amd64.deb" >/dev/null
 v=$d; d=$work/deb-server; cp -a "$stage-server" "$d"; mkdir -p "$d/DEBIAN" "$d/usr/share/doc/enlace-server"
-{ cat LICENSE; echo; echo "vendor/monocypher (the cryptography library):"; echo; cat vendor/LICENCE.md; } > "$d/usr/share/doc/enlace-server/copyright"
+{ cat LICENSE; echo; echo "vendor/monocypher (the cryptography library):"; echo; cat vendor/LICENCE.md; echo; echo "Rust:"; echo; cat rust/LICENSE.core; } > "$d/usr/share/doc/enlace-server/copyright"
 rm -r "$d/usr/share/licenses"
 cat > "$d/DEBIAN/control" <<P
 Package: enlace-server

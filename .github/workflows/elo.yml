@@ -27,7 +27,7 @@ jobs:
       - name: Try it
         if: steps.new.outputs.last
         run: |
-          sudo apt-get -q update && sudo apt-get -yq install gcc make pkg-config nftables iproute2 iputils-ping tcpdump
+          sudo apt-get -q update && sudo apt-get -yq install gcc make cargo pkg-config nftables iproute2 iputils-ping tcpdump
           sudo modprobe -a wireguard vxlan nf_tables || true
           sudo git config --global --add safe.directory '*'
           sudo AS_ROOT=1 tests/compat.sh "$LAST" > result.txt 2>&1 && echo "**Enlace talks to it.** Every test passed." > body.md || echo "**Something does not work with it.** Look at the lines with FAIL before friends update." > body.md

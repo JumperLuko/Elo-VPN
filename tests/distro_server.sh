@@ -19,6 +19,7 @@ command -v apt-get >/dev/null && apt-get update -qq; was=$(size)
 ok "without a desktop, the installer chooses it" sh -c 'ENLACE_URL=file:///t/old sh /t/old/install.sh >/tmp/log 2>&1 && grep -q "version for a server" /tmp/log && ! ls /usr/bin/elo /usr/lib/elo/elo-window 2>/dev/null'
 echo "INFO $d server: $(($(size) - was)) MB more on the disk"
 v=$(elod --version | cut -d' ' -f2)
+ok "the part in Rust works here" sh -c '[ "$(elod --check)" = ok ]'
 ok "no Qt came with it" sh -c '! ls /usr/lib*/libQt6* /usr/lib/*/libQt6* 2>/dev/null | grep .'
 ok "on, and it starts with the PC" sh -c 'systemctl -q is-active elo.service && systemctl -q is-enabled elo.service && enlace-cli server status | grep -q on'
 ok "creates a network" sh -c 'enlace-cli new Casa >/tmp/log 2>&1 && enlace-cli allow tcp/22 >>/tmp/log 2>&1 && enlace-cli status | grep -q Casa'
