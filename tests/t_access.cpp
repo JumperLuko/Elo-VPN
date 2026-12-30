@@ -158,7 +158,28 @@ int main(int argc, char **argv)
         st.apart->apart_see->click();
         auto *q = top<AccessDialog>(&st);
         ok("and open the window of each", q && q->id == bob);
+        if (q) q->reject(), delete q;
     }
+    // Bob becomes an administrator too, and Ana leaves the network to him: see admins_ui.h
+    t = a.tree->topLevelItem(0);
+    const QString MAKE = T("Make administrator…", "Tornar administrador…"), OUT = T("Remove from the network…", "Tirar da rede…"), END = T("Delete network…", "Apagar rede…"), LEAVE = T("Leave network…", "Sair da rede…");
+    until([&] { return friend_()["council"].toBool(); });
+    const QStringList one = click(a, t->child(0), MAKE), all_ = click(a, t, "-");
+    ok("a friend can be made an administrator", one.contains(OUT) && one.indexOf(MAKE) == one.indexOf(OUT) - 1 && all_.contains(T("Hand over and leave", "Passar a rede e sair")) && all_.contains(END) && !all_.contains(LEAVE));
+    ok("not by who is a member", !click(b, b.tree->topLevelItem(0)->child(0), "-").contains(MAKE));
+    q = top<SureDialog>(&a);
+    if (!q) return 1;
+    shot(q, "admin"), q->findChildren<QPushButton *>().last()->click();
+    auto crown = [](Window &w) { auto *i = w.tree->topLevelItem(0)->child(0); return i && i->data(0, Data).toJsonObject()["owner"].toBool(); };
+    ok("now both are, and have the crown", until([&] { return net_of(b.s, net)["mine"].toBool() && net_of(a.s, net)["heirs"].toInt() == 1 && crown(a) && crown(b); }, 10000));
+    shot(&a, "admins");
+    const QStringList now_ = click(a, a.tree->topLevelItem(0)->child(0), "-"), his = click(b, b.tree->topLevelItem(0)->child(0), "-");
+    ok("none can take out the other", !now_.contains(OUT) && !now_.contains(MAKE) && !his.contains(OUT) && his.contains(T("Administrator: only leaves alone", "Administrador: só sai por conta própria")));
+    ok("and she can leave without ending it", click(a, a.tree->topLevelItem(0), LEAVE).contains(LEAVE) && !click(a, a.tree->topLevelItem(0), "-").contains(END));
+    q = top<SureDialog>(&a);
+    if (!q) return 1;
+    shot(q, "leave"), q->findChildren<QPushButton *>().last()->click();
+    ok("it is his now", until([&] { return a.s->now["nets"].toArray().isEmpty() && net_of(b.s, net)["members"].toArray().isEmpty(); }, 10000) && net_of(b.s, net)["mine"].toBool() && net_of(b.s, net)["state"] == "member");
     printf("%s\n", bad ? "FAILED" : "all right");
     return bad != 0;
 }

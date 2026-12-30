@@ -61,6 +61,10 @@ problem() {
     firewall) t "The system firewall refused the change." "O firewall do sistema recusou a mudança." ;;
     network) t "The network could not start. See the diagnosis." "A rede não conseguiu ligar. Veja o diagnóstico." ;;
     no_access) t "Your friend needs Enlace for this." "Para isso, seu amigo precisa do Enlace." ;;
+    chair) t "An administrator only leaves alone." "Um administrador só sai por conta própria." ;;
+    no_council) t "Your friend needs Enlace 1.3.0 for this." "Para isso, seu amigo precisa do Enlace 1.3.0." ;;
+    no_key) t "The new administrator did not get the key yet. Try again when that friend is online." "O novo administrador ainda não recebeu a chave. Tente de novo quando ele estiver online." ;;
+    alone) t "Nobody with Enlace is online in this network to hear that you left. Try again when one of them is." "Ninguém com Enlace está online nesta rede para saber que você saiu. Tente de novo quando alguém estiver." ;;
     refused) t "Your friend said no. Wait some minutes to ask again." "Seu amigo recusou. Espere alguns minutos para pedir de novo." ;;
     paused) t "This network is turned off on this PC. Turn it on first." "Esta rede está desligada neste PC. Ligue antes." ;;
     not_owner) t "Only the owner of the network can do this." "Só o dono da rede pode fazer isso." ;;
@@ -241,15 +245,16 @@ networks() {
   [ ${#ITEMS[@]} -gt 0 ]
 }
 network() {
-  local id=$1 name state mine mute m k
-  IFS=$US read -r name state mine mute m k < <(rows '.nets[] | select(.id == $i) | [.name, .state, .mine, .mute, (.members | length), (.asks | length)]' --arg i "$id")
+  local id=$1 name state mine mute m k with
+  IFS=$US read -r name state mine mute m k with < <(rows '. as $s | .nets[] | select(.id == $i) | [.name, .state, .mine, .mute, (.members | length), (.asks | length), ([.admins[]? as $a | $s.peers[] | select(.id == $a) | .name] | join(", "))]' --arg i "$id")
   [ -n "$state" ] || return 1
   TITLE=$name
   case $state in
     joining) head_ "$(t "Waiting for the owner to accept" "Esperando o dono aceitar")"; add "$(t "Give up" "Desistir")" leave_net "$id"; return 0 ;;
     out) head_ "$(t "You are no longer in this network" "Você não está mais nesta rede")"; add "$(t "Remove from the list" "Tirar da lista")" leave_net "$id"; return 0 ;;
   esac
-  if [ "$mine" = true ]; then head_ "$(t "This network is yours." "Esta rede é sua.") $((m + 1)) $(t "members" "membros")"; else head_ "$((m + 1)) $(t "members" "membros")"; fi
+  if [ "$mine" = true ] && [ -n "$with" ]; then head_ "$(t "You are an administrator, with" "Você é administrador, com") $with. $((m + 1)) $(t "members" "membros")"
+  elif [ "$mine" = true ]; then head_ "$(t "This network is yours." "Esta rede é sua.") $((m + 1)) $(t "members" "membros")"; else head_ "$((m + 1)) $(t "members" "membros")${with:+. $(t "Administrators:" "Administradores:") $with}"; fi
   if [ "$mine" = true ] && [ "$state" = member ]; then
     [ "$k" = 0 ] || add "$B$YEL$(t "Requests" "Pedidos") ($k)$N" page requests
     add "$(t "Invite a friend" "Convidar um amigo")" page invite "$id"
@@ -260,9 +265,13 @@ network() {
   if [ "$mine" = true ]; then
     add "$(t "Rename" "Mudar o nome")" rename_net "$id"
     add "$(t "Remove somebody" "Tirar alguém")" page kick "$id"
+    add "$(t "Make somebody an administrator" "Tornar alguém administrador")" page chairs "$id" add
     add "$(t "Cancel the invitations sent before" "Cancelar os convites já enviados")" reinvite "$id"
   fi
-  add "$(t "Leave the network" "Sair da rede")" leave_net "$id"
+  if [ "$mine" = true ] && [ -z "$with" ]; then
+    add "$(t "Hand over the network and leave" "Passar a rede e sair")" page chairs "$id" pass
+    add "$(t "Delete the network" "Apagar a rede")" leave_net "$id" all
+  else add "$(t "Leave the network" "Sair da rede")" leave_net "$id"; fi
 }
 flag() { order "$@"; }
 new_net() {
@@ -273,11 +282,25 @@ new_net() {
 }
 rename_net() { ask "$(t "New name" "Nome novo")" "$(q --arg i "$1" '.nets[] | select(.id == $i).name')" && order rename "$1" "$R"; }
 reinvite() { sure "$(t "Cancel every invitation that was not used yet?" "Cancelar todos os convites que ainda não foram usados?")" && order reinvite "$1" && good "$(t "The invitations sent before no longer work" "Os convites já enviados não valem mais")"; }
-leave_net() { sure "$(t "Leave this network? To come back you need a new invitation." "Sair desta rede? Para voltar é preciso um convite novo.")" && order leave "$1"; }
+leave_net() {
+  if [ -n "${2-}" ]; then sure "$(t "Delete this network? It ends for all members." "Apagar esta rede? Ela acaba para todos os membros.")" && order leave "$1"; return; fi
+  sure "$(t "Leave this network? To come back you need a new invitation." "Sair desta rede? Para voltar é preciso um convite novo.")" || return
+  order leave "$1" || { [[ $OUT = *alone* ]] && MSG='' && sure "$(t "Nobody with Enlace is online in this network to hear that you left. The others may go on seeing you as an administrator, that nobody can take out. Leave anyway?" "Ninguém com Enlace está online nesta rede para saber que você saiu. Os outros podem continuar vendo você como administrador, e ninguém consegue tirar. Sair mesmo assim?")" && order leave "$1" now; }
+}
+chairs() { # add: one more; pass: and this PC leaves
+  local id=$1 how=$2 p name n=0
+  if [ "$how" = pass ]; then TITLE=$(t "Who stays as the administrator?" "Quem fica como administrador?"); else TITLE=$(t "Who will be an administrator?" "Quem vai ser administrador?"); fi
+  while IFS=$US read -r p name; do n=1; add "$name" chair_one "$id" "$p" "$how" "$name"; done < <(rows '.peers as $p | .nets[] | select(.id == $i) | (.admins // []) as $a | .members[] as $m | $p[] | select(.id == $m and .council and ($a | index($m) | not)) | [.id, .name]' --arg i "$id")
+  [ $n = 1 ] || { head_ "$(t "Nobody can now: your friend has to be online, with Enlace 1.3.0." "Ninguém pode agora: seu amigo precisa estar online, com o Enlace 1.3.0.")"; add "$(t "Back" "Voltar")" back; }
+}
+chair_one() {
+  local q who=${*:4}; q=$(t "$who will invite, accept and remove people and change the name, like you, also when you are offline. This cannot be undone: no administrator can take out another one." "$who vai convidar, aceitar e tirar pessoas e mudar o nome, como você, mesmo com você offline. Não dá para desfazer: um administrador não consegue tirar outro.")
+  sure "$q" && order admin "$3" "$1" "$2" && good "$(t "Done" "Feito")" && END=1
+}
 kick() {
   local id=$1 p name
   TITLE=$(t "Remove whom?" "Tirar quem?")
-  while IFS=$US read -r p name; do add "$name" kick_one "$id" "$p"; done < <(rows '.peers as $p | .nets[] | select(.id == $i) | .members[] as $m | $p[] | select(.id == $m) | [.id, .name]' --arg i "$id")
+  while IFS=$US read -r p name; do add "$name" kick_one "$id" "$p"; done < <(rows '.peers as $p | .nets[] | select(.id == $i) | (.admins // []) as $a | .members[] as $m | $p[] | select(.id == $m and ($a | index($m) | not)) | [.id, .name]' --arg i "$id")
   [ ${#ITEMS[@]} -gt 0 ]
 }
 kick_one() { sure "$(t "Remove this PC? All members stop talking to it, and the invitations sent before stop working." "Tirar este PC? Todos os membros param de falar com ele, e os convites já enviados deixam de valer.")" && order kick "$1" "$2"; }
@@ -523,6 +546,7 @@ enlace-cli allow PORT [WHO] [MIN]  25565, tcp/22, udp/7777-7780. WHO is a friend
 enlace-cli deny PORT [WHO]
 enlace-cli block NAME, unblock NAME
 enlace-cli pause NET, resume NET, leave NET
+enlace-cli admin NET NAME          one more administrator, for good
 enlace-cli ping NAME
 enlace-cli server on, off, status  start with the PC and never turn off
 enlace-cli check                   what may be wrong
@@ -545,6 +569,7 @@ enlace-cli allow PORTA [QUEM] [MIN]  25565, tcp/22, udp/7777-7780. QUEM é um am
 enlace-cli deny PORTA [QUEM]
 enlace-cli block NOME, unblock NOME
 enlace-cli pause REDE, resume REDE, leave REDE
+enlace-cli admin REDE NOME         mais um administrador, sem volta
 enlace-cli ping NOME
 enlace-cli server on, off, status  liga com o PC e nunca desliga
 enlace-cli check                   o que pode estar errado
@@ -604,6 +629,7 @@ run() {
     block) need "$*"; find_ '.peers[]' "$*"; do_ access block 1 "$R" ;;
     unblock) need "$*"; find_ '.nets[].blocked[]?' "$*"; do_ access block 0 "$R" ;;
     pause|resume|leave) need "$*"; find_ '.nets[]' "$*"; case $c in pause) do_ pause "$R" 1 ;; resume) do_ pause "$R" 0 ;; *) do_ leave "$R" ;; esac ;;
+    admin) need "${2-}"; find_ '.nets[]' "$1"; p=$R; shift; find_ '.peers[]' "$*"; do_ admin add "$p" "$R" ;;
     ping) need "$*"; find_ '.peers[]' "$*"; "${ELOD[@]}" ping "$R" ;;
     *) usage >&2; exit 2 ;;
   esac

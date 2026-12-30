@@ -387,6 +387,9 @@ static QString problem(const QString &e)
     if (e == "port") return T("Write ports from 1 to 65535. A range is like 7777-7780.", "Escreva portas de 1 a 65535. Um intervalo é assim: 7777-7780.");
     if (e == "firewall") return T("The system firewall refused the change.", "O firewall do sistema recusou a mudança.");
     if (e == "no_access") return T("Your friend needs a newer Elo for this.", "Para isso, seu amigo precisa de um Elo mais novo.");
+    if (e == "chair") return T("An administrator only leaves alone.", "Um administrador só sai por conta própria.");
+    if (e == "no_council") return T("Your friend needs Enlace 1.3.0 for this.", "Para isso, seu amigo precisa do Enlace 1.3.0.");
+    if (e == "no_key") return T("The new administrator did not get the key yet. Try again when that friend is online.", "O novo administrador ainda não recebeu a chave. Tente de novo quando ele estiver online.");
     if (e == "refused") return T("Your friend said no. Wait some minutes to ask again.", "Seu amigo recusou. Espere alguns minutos para pedir de novo.");
     if (e == "no_voice") return T("Voice calls need Elo 0.9.0 on both PCs.", "Chamadas precisam do Elo 0.9.0 nos dois PCs.");
     if (e == "no_screen") return T("Screen sharing needs Elo 0.10.0 on both PCs.", "Compartilhar a tela precisa do Elo 0.10.0 nos dois PCs.");
@@ -1540,7 +1543,7 @@ public:
         QString six = p["ip6"].toString();
         put("ip6", !six.isEmpty() ? six : up && ver.isEmpty() ? T("needs Elo 0.5.0 there", "precisa do Elo 0.5.0 lá") : up ? T("IPv6 is off on that PC", "IPv6 desligado nesse PC") : none, six);
         QStringList in;
-        for (const auto &x : s->now["nets"].toArray()) if (x.toObject()["members"].toArray().contains(id)) in << x.toObject()["name"].toString() + (x.toObject()["owner"] == id ? T(" (owner)", " (dono)") : QString());
+        for (const auto &x : s->now["nets"].toArray()) if (x.toObject()["members"].toArray().contains(id)) in << x.toObject()["name"].toString() + (!rules(x.toObject(), id) ? QString() : x.toObject()["admins"].isArray() ? T(" (administrator)", " (administrador)") : T(" (owner)", " (dono)"));
         put("nets", in.isEmpty() ? none : in.join(", "));
         connection(p, up);
         put("carry", !p["carry"].isBool() ? !up ? none : T("needs Elo 0.21.0 there", "precisa do Elo 0.21.0 lá") : p["carry"].toBool() ? T("Yes, accepted to be a relay", "Sim, aceitou ser relay") : T("No", "Não"));
@@ -2091,6 +2094,7 @@ public:
     }
 };
 
+#include "admins_ui.h"
 #include "access_ui.h"
 class Settings : public QDialog {
 public:
@@ -2815,7 +2819,7 @@ public:
                 QList<QJsonObject> l;
                 for (const auto &m : n["members"].toArray()) {
                     QJsonObject p = peers[m.toString()];
-                    if (n["owner"] == m) p["owner"] = true;
+                    if (rules(n, m.toString())) p["owner"] = true;
                     l << p;
                 }
                 std::stable_sort(l.begin(), l.end(), [](const QJsonObject &a, const QJsonObject &b) {
@@ -2824,7 +2828,7 @@ public:
                 });
                 for (const QJsonObject &p : l) {
                     QString tip = details(o, p);
-                    if (p["owner"].toBool()) tip.prepend(T("Owner of this network", "Dono desta rede") + (tip.isEmpty() ? "" : "\n"));
+                    if (p["owner"].toBool()) tip.prepend((n["admins"].isArray() ? T("Administrator of this network", "Administrador desta rede") : T("Owner of this network", "Dono desta rede")) + (tip.isEmpty() ? "" : "\n"));
                     line(KPeer, p)->setToolTip(0, tip);
                 }
                 for (const auto &b : n["blocked"].toArray()) {

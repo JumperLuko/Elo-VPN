@@ -19,7 +19,8 @@ static void draw_way(QPainter *g, const QPointF &c, const QColor &ink, const QSt
     }
     g->restore();
 }
-// who owns a network
+// who owns a network, or is one of its administrators
+static bool rules(const QJsonObject &n, const QString &who) { return n["admins"].isArray() ? n["admins"].toArray().contains(who) : n["owner"] == who; }
 static void draw_crown(QPainter *g, const QPointF &c)
 {
     g->save(), g->translate(c), g->setPen(QPen(QColor(0xd8, 0xb4, 0x62), 1, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin)), g->setBrush(g->pen().color());
