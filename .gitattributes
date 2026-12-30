@@ -5,3 +5,7 @@ CHANGELOG.md merge=ours
 CONTRIBUTING.md merge=ours
 .github/** merge=ours
 src/update_key.h merge=ours
+assets/icons/elo-vpn*.svg merge=ours
+# This one is ours too, but what Elo corrects in it is wanted: only where both
+# changed the same lines ours stays.
+install.sh merge=ours-first

@@ -10,7 +10,7 @@ cd "$(dirname "$0")/.." || exit 1
 service='firewall access chat net again return lossy t_wg fuzz_join' # access sees that a closed port ends what came by it
 tests_of() { case $1 in
   src/access_ui.h) echo access_window ;;
-  src/access*.h) echo access access_time access_ask access_block fuzz_access ;;
+  src/access*.h|src/guest.h) echo access access_time access_ask access_block fuzz_access ;;
   src/compat.h) echo access_ask fuzz_access compat ;;
   src/chat.[ch]) echo chat crowd fuzz_chat ;;
   src/chat_ui.h) echo talk ;;
@@ -20,18 +20,18 @@ tests_of() { case $1 in
   src/plugin*|plugins/*|tests/plugin*) echo plugin_windows plugins.sh ;;
   src/voice.h) echo voice group ;;
   src/voice_ui.h|src/audio.*) echo voices ;;
-  src/spoken_ui.h) echo spoken ;;
+  src/spoken_ui.h|src/voice_note.*) echo spoken ;;
   src/screen_ui.h|src/room_ui.h|src/capture*|src/video.*) echo screen ;;
   src/media*) echo files ;;
   src/window.cpp|src/front.h|src/signs.h|src/photo_ui.h) echo window ;;
   rust/*|src/rust.h|tests/fuzz_book.c) echo rust ;;
   src/talk_apps.h) echo t_talk ;;
-  src/elo.c|src/rt.h|src/dbus.h) echo icon ;;
+  src/elo.c|src/own_tray.h|src/rt.h|src/dbus.h) echo icon ;;
   data/enlace-cli|tests/term.py) echo cli ;;
-  tests/lab2.py) git diff -U0 "$base" -- "$1" | grep -E '^(@@|\+def)' | grep -oE 'def part_[a-z0-9_]+' | cut -c10- ;;
+  tests/lab2.py|tests/lab_own.py) git diff -U0 "$base" -- "$1" | grep -E '^(@@|\+def)' | grep -oE 'def part_[a-z0-9_]+' | cut -c10- ;;
   tests/t_*.c*|tests/fuzz_*.c) t=${1##*/}; t=${t%.c*}; for x in "${!window[@]}"; do [ "${window[$x]}" != "$t" ] || t=$x; done; echo "${t/t_plugins/plugins.sh}" ;;
   *.md|*.txt|.git*|LICENSE*|assets/*|data/*|docs/*|install.sh|packaging/*|src/win/*|src/*_win.*|tests/*) ;; # GitHub, or eyes
-  src/elod.c|src/wg.[ch]|src/filter.[ch]|src/nl.c|src/code.c|src/helper.c|src/tunnel.*|src/elo.h|Makefile) echo $service ;;
+  src/elod.c|src/own*.h|src/wg.[ch]|src/filter.[ch]|src/nl.c|src/code.c|src/helper.c|src/tunnel.*|src/elo.h|Makefile|enlace.mk) echo $service ;;
   *) echo "quick: $1 is not in the table, so it gets the tests of the service" >&2; echo $service ;;
 esac; }
 # the parts of the lab that have a window, and the program that is their window
@@ -45,13 +45,13 @@ if [ $# = 0 ]; then
 fi
 q=build/quick make=build/quick.mk out=$(mktemp -d); trap 'rm -r "$out"' EXIT; mkdir -p $q
 # The same rules in a folder of its own. The windows go without the sanitizers, and a mistake ends t_wg: much quicker to compile
-sed -E 's#build/(t_|fuzz_|elod|plugin_talk)#build/quick/\1#g; s/-O1 -g -fsanitize=address,undefined -std=c\+\+17/-O0 -std=c++17/; s/undefined -o/undefined -fno-sanitize-recover=all -o/' Makefile >$make.new
+sed -E 's#build/(t_|fuzz_|elod|plugin_talk)#build/quick/\1#g; s/-O1 -g -fsanitize=address,undefined -std=c\+\+17/-O0 -std=c++17/; s/undefined -o/undefined -fno-sanitize-recover=all -o/' <(sed -e '/^include enlace.mk/{r enlace.mk' -e 'd}' Makefile) >$make.new
 cmp -s $make.new $make && rm $make.new || mv $make.new $make
 need=$q/elod; ln -sfn ../elo-media $q/elo-media; ln -sfn ../samples $q/samples
 unshare -Urn ip link add w type wireguard 2>/dev/null || { export USER_NET=abc; need+=" $q/elod-user" note=' (no WireGuard in this kernel: its firewall was left out)'; }
 for t; do case $t in
   plugins.sh) need+=" $q/t_plugins" ;; compat|rust) ;; t_*|fuzz_*) need+=" $q/$t" ;;
-  *) grep -q "^def part_$t(" tests/lab2.py || { echo "quick: there is no test called $t"; exit 2; }
+  *) grep -qs "^def part_$t(" tests/lab2.py tests/lab_own.py || { echo "quick: there is no test called $t"; exit 2; }
      [ -z "${window[$t]}" ] || need+=" $q/${window[$t]}"; [ $t != files ] || need+=" build/samples.ok" ;;
 esac; done
 make -s -j"$(nproc)" -f $make $need >"$out/make" 2>&1 || { grep -iE 'error|undefined|\*\*\*' "$out/make" | head -20; echo "quick: it does not compile"; exit 1; }

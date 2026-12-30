@@ -83,11 +83,12 @@ libc=$(objdump -T "$stage"/usr/bin/elod "$stage"/usr/lib/elo/elo-window "$stage"
 qt=$(objdump -T "$stage"/usr/lib/elo/elo-window | grep -o 'Qt_6[0-9.]*' | sort -Vu | tail -1)
 echo "needs glibc $libc, Qt $qt"
 [ "$(printf '%s\n' 2.34 "$libc" | sort -V | tail -1)" = 2.34 ] || { echo "build.sh: Alma 9 and Leap 15.6 have an older glibc than $libc" >&2; exit 1; }
-size=$(du -sk "$stage" | cut -f1) size_server=$(du -sk "$stage-server" | cut -f1)
+size=$(du -sk "$stage" | cut -f1)
 functions=$(sed '/^#/d' packaging/scripts.sh)
 summary='Direct virtual network between friends, with no servers in the middle'
 summary_server='Enlace for a server: the service and its menus in the terminal, without a window'
 url=https://github.com/JumperLuko/Enlace
+size_server=$(du -sk "$stage-server" | cut -f1)
 who='JumperLuko <JumperLuko@users.noreply.github.com>'
 
 # ---- pacman
