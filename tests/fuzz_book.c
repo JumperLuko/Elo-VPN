@@ -20,7 +20,7 @@ static size_t a_book(uint8_t *b, uint32_t people)
     size_t n = 0;
     for (uint32_t i = 0; i < 600 && n < BOOK_MAX; i++) if (rnd(600) < people) {
         memset(b + n, 0, 28), b[n + 28] = 7, b[n + 29] = 0, b[n + 30] = (uint8_t)(i >> 8), b[n + 31] = (uint8_t)i;
-        memset(b + n + 32, 0, 3), b[n + 35] = (uint8_t)rnd(5), n += BOOK_LINE;
+        memset(b + n + 32, 0, 4), b[n + 33] = (uint8_t)rnd(5), b[n + 35] = (uint8_t)rnd(4), n += BOOK_LINE;
         if (!rnd(40)) memset(b + n - 4, 255, 4);
     }
     return n;
@@ -31,7 +31,9 @@ static int slow_join(const uint8_t *a, size_t an, const uint8_t *b, size_t bn, u
     while (i < an || k < bn) {
         int d = i == an ? 1 : k == bn ? -1 : memcmp(a + i, b + k, 32);
         if (n == BOOK_MAX) return -1;
-        memcpy(o + n, d > 0 || (!d && memcmp(a + i + 32, b + k + 32, 4) < 0) ? b + k : a + i, BOOK_LINE), n += BOOK_LINE;
+        memcpy(o + n, d > 0 ? b + k : a + i, BOOK_LINE);
+        for (int h = 32; !d && h < 36; h += 2) if (memcmp(a + i + h, b + k + h, 2) < 0) memcpy(o + n + h, b + k + h, 2);
+        n += BOOK_LINE;
         if (d <= 0) i += BOOK_LINE;
         if (d >= 0) k += BOOK_LINE;
     }
@@ -80,6 +82,20 @@ int main(void)
         if (!is_book(a, an) ? n != -1 : n != slow_join(a, an, b, bn, y)) DIE("round %d: a damaged book gave %d", r, n);
         bad += n < 0;
     }
+    /* the decisions of a network: any bytes, and whole ones with some of them changed */
+    int read = 0;
+    for (int r = 0; r < 200000; r++) {
+        size_t nl = 1 + rnd(32), n = 44 + nl;
+        for (size_t i = 0; i < n; i++) a[i] = (uint8_t)(i < 44 ? rnd(256) : 'a' + rnd(20));
+        a[0] = 'B', a[43] = (uint8_t)nl, n += a_book(a + n, r % 100 ? 1 + rnd(20) : 600) + 64;
+        int whole = rnd(2), at;
+        for (uint32_t i = whole ? 0 : 1 + rnd(3); i; i--) a[rnd(2) ? rnd(80) : rnd((uint32_t)n)] = (uint8_t)rnd(256);
+        if (!whole && rnd(2)) n = rnd(2) ? rnd((uint32_t)n) : n + rnd(80);
+        at = rust_council_book(put(0, a, n), n);
+        if (at < 0 ? whole : a[0] != 'B' || at != 44 + a[43] || a[43] > 32 || (size_t)at + 64 > n || !is_book(a + at, n - 64 - (size_t)at)) DIE("decisions, round %d: %d", r, at);
+        read += at >= 0;
+    }
+    if (rust_council_book(0, 0) != -1 || rust_council_book(put(0, a, COUNCIL_MAX + 1), COUNCIL_MAX + 1) != -1) DIE("too long");
     if (rust_book_join(0, 0, b, 0, x, 1) != -1 || !rust_check()) DIE("the check");
-    printf("PASS book: 20000 rounds, %d too full, %d refused\n", full, bad);
+    printf("PASS book: 20000 rounds, %d too full, %d refused; decisions: 200000, %d read\n", full, bad, read);
 }

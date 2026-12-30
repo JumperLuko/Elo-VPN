@@ -2,14 +2,15 @@
 //! Who is in a network, when more than one person decides it.
 //!
 //! A book has one line for each person of whom something was decided: the key,
-//! and a number that grows. Even = in, odd = out, and each new decision takes
-//! the next number of its kind. Two books become one by keeping the higher
-//! number of each person. So it does not matter in which order the books
-//! arrive, or how many times, and of two decisions made at the same moment the
-//! one that takes somebody out is the one that stays.
+//! and two numbers that grow. The first says who is in: even = in, odd = out.
+//! The second says who is an administrator: odd = yes, even = no. Each new
+//! decision takes the next number of its kind. Two books become one by keeping
+//! the higher of each number of each person. So it does not matter in which
+//! order the books arrive, or how many times, and of two decisions made at the
+//! same moment the one that takes somebody out is the one that stays.
 //!
-//! On the wire: lines of 36 bytes, the key and the number in big endian, with
-//! the keys in order and none twice.
+//! On the wire: lines of 36 bytes, the key and the two numbers in big endian,
+//! with the keys in order and none twice.
 use core::cmp::Ordering;
 
 const KEY: usize = 32;
@@ -21,9 +22,11 @@ pub const MAX: usize = 511 * LINE;
 #[derive(Clone, Copy)]
 pub struct Book<'a>(&'a [u8]);
 
-fn split(line: &[u8]) -> Option<(&[u8], u32)> {
-    let number = line.get(KEY..LINE)?.try_into().ok()?;
-    Some((line.get(..KEY)?, u32::from_be_bytes(number)))
+type Half = [u8; 2]; // big endian: the bytes compare as the number does
+
+fn split(line: &[u8]) -> Option<(&[u8], Half, Half)> {
+    let (key, numbers) = (line.get(..KEY)?, line.get(KEY..LINE)?);
+    Some((key, numbers.get(..2)?.try_into().ok()?, numbers.get(2..)?.try_into().ok()?))
 }
 
 impl<'a> Book<'a> {
@@ -34,7 +37,7 @@ impl<'a> Book<'a> {
         }
         let mut last: Option<&[u8]> = None;
         for line in b.chunks_exact(LINE) {
-            let (key, _) = split(line)?;
+            let (key, ..) = split(line)?;
             if last.is_some_and(|l| l >= key) {
                 return None;
             }
@@ -50,24 +53,24 @@ impl<'a> Book<'a> {
         let mut room = out.chunks_exact_mut(LINE);
         let mut n = 0usize;
         loop {
-            let line = match (a.peek().copied(), b.peek().copied()) {
+            let (key, is_in, runs) = match (a.peek().copied(), b.peek().copied()) {
                 (None, None) => return Some(n),
-                (Some(_), None) => a.next()?,
-                (None, Some(_)) => b.next()?,
+                (Some(_), None) => split(a.next()?)?,
+                (None, Some(_)) => split(b.next()?)?,
                 (Some(x), Some(y)) => {
-                    let ((kx, nx), (ky, ny)) = (split(x)?, split(y)?);
-                    match kx.cmp(ky) {
-                        Ordering::Less => a.next()?,
-                        Ordering::Greater => b.next()?,
+                    let (x, y) = (split(x)?, split(y)?);
+                    match x.0.cmp(y.0) {
+                        Ordering::Less => split(a.next()?)?,
+                        Ordering::Greater => split(b.next()?)?,
                         Ordering::Equal => {
                             a.next();
                             b.next();
-                            if nx >= ny { x } else { y }
+                            (x.0, x.1.max(y.1), x.2.max(y.2))
                         }
                     }
                 }
             };
-            for (to, from) in room.next()?.iter_mut().zip(line) {
+            for (to, from) in room.next()?.iter_mut().zip(key.iter().chain(&is_in).chain(&runs)) {
                 *to = *from;
             }
             n = n.checked_add(LINE).filter(|n| *n <= MAX)?;
