@@ -57,7 +57,7 @@ You need a 64 bit x86 PC, systemd, and a kernel with WireGuard and VXLAN, which 
 | [Ports for one friend or one network](#ports-for-one-friend-or-one-network), also for a time | No | Yes |
 | Ask a friend for a port | No | Yes |
 | [Block a friend](#block) on this PC | No | Yes |
-| [Several administrators](#several-administrators) in a network | No, only who made it | Yes |
+| [Several administrators](#several-administrators) in a network, and [managers](#managers) | No, only who made it | Yes |
 | [Voice messages](#voice-messages) in the chat | Taken out in 0.24.0 | Yes |
 | [Menus in the terminal](#in-the-terminal) | No | Yes |
 | [On a server](#on-a-server), without a window and always on | No | Yes |
@@ -100,6 +100,17 @@ A network does not have to depend on one PC. Right click a friend in a network o
 - **Two may decide at the same time**, also without a connection between them. When they meet, or meet somebody who met the other, both decisions are joined. Between letting somebody in and taking the same person out, taking out wins. It can happen that this person needs a new invitation.
 - **The friend needs Enlace 1.3.0** to be an administrator. The others can have Elo: for them it is the same network as always. An administrator who goes back to Elo is a member there, and gets the crown again with Enlace.
 
+### Managers
+
+A manager helps while you are away, and does not get the key of the network. Right click a friend in a network of yours and choose **Make manager…**. You choose what this friend may do, and can change it or take it back at any time:
+
+- **Invite and accept** new people. Who was taken out of the network before comes back only by an administrator.
+- **Remove people**, but not an administrator or another manager.
+
+What a manager decides counts at once when an administrator is online: the PC of the administrator writes it in the list without asking. While there is none, the friends with Enlace already follow it, and the new friend shows up as **Waiting for an administrator**. Friends with Elo see it when an administrator comes back. If you take the post back before that, what still waits is gone, and who was already in the list stays. Up to 20 people can wait for each manager.
+
+A manager needs Enlace 1.4.0, and so does the administrator who makes one. A manager has a crown that is only drawn as a line.
+
 ### Voice messages
 
 With nothing written in the chat, the microphone takes the place of the arrow. Click it, speak, and press `Enter` or the arrow. `Esc` throws it away, and the pause button lets you hear it before it goes. Up to 5 minutes, about 150 kB for each one, for a friend or for a group.
@@ -117,6 +128,7 @@ Everybody can be in the same network. Enlace speaks the language of Elo, and wha
 | Ports for that friend, for a time, and block | Yes, the rules are on your PC | Yes |
 | Ask for a port, and see what is open there | No, and the window says so | Yes |
 | Be one of the administrators of a network | No, but all that they decide counts | Yes, from 1.3.0 on |
+| Be a manager of a network | No, and what one decides counts when an administrator is online | Yes, from 1.4.0 on |
 | Voice messages | With Elo 0.23.0 yes. With the others it is a sound file to accept and play | Yes |
 
 [A test](tests/compat.sh) puts the official Elo on one of the PCs, first as a member and then as the owner of the network, before each release.
@@ -132,7 +144,7 @@ Every PC gets a fixed address that starts with `10.66`. Use it in games and prog
 
 [The manual of Elo](docs/elo.md#how-to-use) explains the rest, and it is all valid here: what each sign in the list means, [how the connection is found](docs/elo.md#connection-methods), [the help of a friend](docs/elo.md#help-from-a-friend), [calls](docs/elo.md#voice-calls), [screens](docs/elo.md#screen-sharing), [groups](docs/elo.md#groups), [plugins](docs/elo.md#plugins), [encryption](docs/elo.md#encryption) and [what leaves your PC](docs/elo.md#what-leaves-your-pc).
 
-A crown marks the owner of each network, or all of its administrators. The sign before the kind of connection is a house for the same local network, **6** or **4** for IPv6 or IPv4, **T** for TCP, and a bridge when a friend lends the Internet.
+A crown marks the owner of each network, or all of its administrators, and an empty one its managers. The sign before the kind of connection is a house for the same local network, **6** or **4** for IPv6 or IPv4, **T** for TCP, and a bridge when a friend lends the Internet.
 
 ## In the terminal
 

@@ -19,11 +19,18 @@ static void draw_way(QPainter *g, const QPointF &c, const QColor &ink, const QSt
     }
     g->restore();
 }
+// what this person may do as a manager of the network, 0 for almost everybody: 1 = invite, 2 = remove. See src/manager.h
+static int post_of(const QJsonObject &n, const QString &who)
+{
+    for (const auto &x : n["managers"].toArray()) if (x.toObject()["id"] == who) return x.toObject()["can"].toInt();
+    return 0;
+}
+static bool hosts(const QJsonObject &n) { return n["mine"].toBool() || n["post"].toInt() & 1; } // this PC can invite to it
 // who owns a network, or is one of its administrators
 static bool rules(const QJsonObject &n, const QString &who) { return n["admins"].isArray() ? n["admins"].toArray().contains(who) : n["owner"] == who; }
-static void draw_crown(QPainter *g, const QPointF &c)
+static void draw_crown(QPainter *g, const QPointF &c, bool full = true) // not full: a manager
 {
-    g->save(), g->translate(c), g->setPen(QPen(QColor(0xd8, 0xb4, 0x62), 1, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin)), g->setBrush(g->pen().color());
+    g->save(), g->translate(c), g->setPen(QPen(QColor(0xd8, 0xb4, 0x62), 1, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin)), g->setBrush(full ? QBrush(g->pen().color()) : QBrush(Qt::NoBrush));
     g->drawPolygon(QPolygonF{{-4.6, 3.8}, {-5.8, -2.6}, {-2.6, -.2}, {0, -4.4}, {2.6, -.2}, {5.8, -2.6}, {4.6, 3.8}});
     g->restore();
 }

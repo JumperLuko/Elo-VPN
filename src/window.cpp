@@ -388,6 +388,12 @@ static QString problem(const QString &e)
     if (e == "firewall") return T("The system firewall refused the change.", "O firewall do sistema recusou a mudança.");
     if (e == "no_access") return T("Your friend needs a newer Elo for this.", "Para isso, seu amigo precisa de um Elo mais novo.");
     if (e == "chair") return T("An administrator only leaves alone.", "Um administrador só sai por conta própria.");
+    if (e == "not_owner") return T("Only an administrator of the network can do this.", "Só um administrador da rede pode fazer isso.");
+    if (e == "post") return T("Only an administrator takes out a manager.", "Só um administrador tira um gerente.");
+    if (e == "waits") return T("This friend is not in the list yet. Wait for an administrator.", "Este amigo ainda não está na lista. Espere um administrador.");
+    if (e == "was_out") return T("This friend was in this network before. Only an administrator can let it in again.", "Este amigo já esteve nesta rede. Só um administrador pode aceitar de novo.");
+    if (e == "many") return T("Too many people wait for an administrator. Try again when one of them is online.", "Há gente demais esperando um administrador. Tente de novo quando um deles estiver online.");
+    if (e == "no_manager") return T("Your friend needs Enlace 1.4.0 for this.", "Para isso, seu amigo precisa do Enlace 1.4.0.");
     if (e == "no_council") return T("Your friend needs Enlace 1.3.0 for this.", "Para isso, seu amigo precisa do Enlace 1.3.0.");
     if (e == "no_key") return T("The new administrator did not get the key yet. Try again when that friend is online.", "O novo administrador ainda não recebeu a chave. Tente de novo quando ele estiver online.");
     if (e == "refused") return T("Your friend said no. Wait some minutes to ask again.", "Seu amigo recusou. Espere alguns minutos para pedir de novo.");
@@ -781,7 +787,7 @@ public:
     // of a network: whether it has a group to talk with, and a call going on
     static bool gathers(const QJsonObject &d) { return d["state"] == "member" && (d["group"].toObject()["can"].toInt() || news(d) || calls(d)); }
     static int calls(const QJsonObject &d) { QJsonObject g = d["group"].toObject(); return int(g["who"].toArray().size()) + g["in"].toBool(); }
-    static int plus(const QJsonObject &d) { return d["mine"].toBool() && d["state"] != "paused" ? 46 : 16; } // from the right edge to what is left of the plus
+    static int plus(const QJsonObject &d) { return hosts(d) && d["state"] != "paused" ? 46 : 16; } // from the right edge to what is left of the plus
     static constexpr int Spot = 32;
     static int news(const QJsonObject &d) { return d["unread"].toInt(); }
     static bool talks(const QJsonObject &d) { return (d["up"].toBool() && d["chat"].toBool()) || news(d); }
@@ -854,9 +860,9 @@ public:
             }
             put(QRect(right - nw, r.top(), nw + 1, r.height()), small, look::faint, n);
             if (d["mute"].toBool()) draw_silence(g, QPointF(right - nw - 15, r.center().y() + .5)), right -= 22;
-            int room = right - nw - 10 - r.left() - 34, crown = d["mine"].toBool() ? 20 : 0, long_ = qMin(QFontMetrics(bold).horizontalAdvance(d["name"].toString()), room - crown);
+            int room = right - nw - 10 - r.left() - 34, crown = d["mine"].toBool() || d["post"].toInt() ? 20 : 0, long_ = qMin(QFontMetrics(bold).horizontalAdvance(d["name"].toString()), room - crown);
             put(QRect(r.left() + 34, r.top(), room - crown, r.height()), bold, d["state"] == "paused" ? look::soft : look::text, d["name"].toString());
-            if (crown) draw_crown(g, QPointF(r.left() + 34 + long_ + 13, r.center().y() + .5));
+            if (crown) draw_crown(g, QPointF(r.left() + 34 + long_ + 13, r.center().y() + .5), d["mine"].toBool());
         } else if (k == KPeer) {
             bool up = d["up"].toBool();
             if (hot || sel) g->setBrush(sel ? look::raised : look::over), g->drawRoundedRect(r.adjusted(6, 1, -6, -1), 9, 9);
@@ -875,11 +881,12 @@ public:
             QString t = !up || ms < 0 ? QString() : ms ? QString::number(ms) + " ms" : QString("< 1 ms");
             int tw = QFontMetrics(o.font).horizontalAdvance(t), w = right - x - tw - (tw ? 10 : 0), h = o.fontMetrics.height(), y = r.center().y() - h + 1;
             put(QRect(right - tw, r.top(), tw + 1, r.height()), o.font, look::soft, t);
-            int crown = d["owner"].toBool() ? 20 : 0;
+            int crown = d["owner"].toBool() || d["manages"].toBool() ? 20 : 0;
             const QFont &nf = up ? bold : o.font;
             put(QRect(x, y - 1, w - crown, h), nf, up ? look::text : look::soft, nm);
-            if (crown) draw_crown(g, QPointF(x + qMin(QFontMetrics(nf).horizontalAdvance(nm), w - crown) + 13, y - 1 + h / 2.));
-            if (!up) put(QRect(x, y + h, w, h), small, hint == "both_hard" || hint == "no_way" ? look::trouble : look::faint, why(hint));
+            if (crown) draw_crown(g, QPointF(x + qMin(QFontMetrics(nf).horizontalAdvance(nm), w - crown) + 13, y - 1 + h / 2.), d["owner"].toBool());
+            if (d["waits"].toBool()) put(QRect(x, y + h, w, h), small, look::faint, T("Waiting for an administrator", "Esperando um administrador"));
+            else if (!up) put(QRect(x, y + h, w, h), small, hint == "both_hard" || hint == "no_way" ? look::trouble : look::faint, why(hint));
             else {
                 QString ip = d["ip"].toString() + "  ·  ";
                 int iw = QFontMetrics(small).horizontalAdvance(ip);
@@ -1543,7 +1550,7 @@ public:
         QString six = p["ip6"].toString();
         put("ip6", !six.isEmpty() ? six : up && ver.isEmpty() ? T("needs Elo 0.5.0 there", "precisa do Elo 0.5.0 lá") : up ? T("IPv6 is off on that PC", "IPv6 desligado nesse PC") : none, six);
         QStringList in;
-        for (const auto &x : s->now["nets"].toArray()) if (x.toObject()["members"].toArray().contains(id)) in << x.toObject()["name"].toString() + (!rules(x.toObject(), id) ? QString() : x.toObject()["admins"].isArray() ? T(" (administrator)", " (administrador)") : T(" (owner)", " (dono)"));
+        for (const auto &x : s->now["nets"].toArray()) if (x.toObject()["members"].toArray().contains(id)) in << x.toObject()["name"].toString() + (post_of(x.toObject(), id) ? T(" (manager)", " (gerente)") : !rules(x.toObject(), id) ? QString() : x.toObject()["admins"].isArray() ? T(" (administrator)", " (administrador)") : T(" (owner)", " (dono)"));
         put("nets", in.isEmpty() ? none : in.join(", "));
         connection(p, up);
         put("carry", !p["carry"].isBool() ? !up ? none : T("needs Elo 0.21.0 there", "precisa do Elo 0.21.0 lá") : p["carry"].toBool() ? T("Yes, accepted to be a relay", "Sim, aceitou ser relay") : T("No", "Não"));
@@ -2736,7 +2743,7 @@ public:
         const QJsonArray nets = ordered(o["nets"].toArray());
         for (const auto &x : nets) {
             QJsonObject n = x.toObject();
-            sh << n["id"].toString() + n["state"].toString() + (n["mine"].toBool() ? "+" : ""); // the plus too: somebody may have made me an administrator
+            sh << n["id"].toString() + n["state"].toString() + (hosts(n) ? "+" : ""); // the plus too: somebody may have made me an administrator
             for (const auto &m : n["members"].toArray()) sh << m.toString();
             for (const auto &a : n["asks"].toArray()) sh << "?" + a.toObject()["id"].toString();
             for (const auto &b : n["blocked"].toArray()) sh << "-" + b.toObject()["id"].toString();
@@ -2754,8 +2761,8 @@ public:
             for (const auto &m : n["members"].toArray()) up += peers[m.toString()]["up"].toBool();
             n.remove("code");
             n["count"] = st == "member" ? QString("%1/%2").arg(up + on).arg(all + 1) : st == "paused" ? T("off", "desligada") : QString();
-            t->setData(0, Kind, KNet), t->setData(0, Data, n), t->setToolTip(0, !n["mine"].toBool() ? QString() : n["admins"].toArray().isEmpty() ? T("This network is yours", "Esta rede é sua") : T("You are an administrator of this network", "Você é administrador desta rede"));
-            if (again && n["mine"].toBool() && st != "paused") {
+            t->setData(0, Kind, KNet), t->setData(0, Data, n), t->setToolTip(0, n["post"].toInt() ? T("You are a manager of this network", "Você é gerente desta rede") : !n["mine"].toBool() ? QString() : n["admins"].toArray().isEmpty() ? T("This network is yours", "Esta rede é sua") : T("You are an administrator of this network", "Você é administrador desta rede"));
+            if (again && hosts(n) && st != "paused") {
                 auto *w = new QWidget;
                 auto *l = new QHBoxLayout(w);
                 l->setContentsMargins(0, ni > 1 ? Lines::Gap : 2, Lines::Side + 9, 0), l->addStretch();
@@ -2820,6 +2827,7 @@ public:
                 for (const auto &m : n["members"].toArray()) {
                     QJsonObject p = peers[m.toString()];
                     if (rules(n, m.toString())) p["owner"] = true;
+                    p["manages"] = post_of(n, m.toString()) > 0, p["waits"] = n["waits"].toArray().contains(m);
                     l << p;
                 }
                 std::stable_sort(l.begin(), l.end(), [](const QJsonObject &a, const QJsonObject &b) {
@@ -2829,6 +2837,8 @@ public:
                 for (const QJsonObject &p : l) {
                     QString tip = details(o, p);
                     if (p["owner"].toBool()) tip.prepend((n["admins"].isArray() ? T("Administrator of this network", "Administrador desta rede") : T("Owner of this network", "Dono desta rede")) + (tip.isEmpty() ? "" : "\n"));
+                    if (p["manages"].toBool()) tip.prepend(T("Manager of this network", "Gerente desta rede") + (tip.isEmpty() ? "" : "\n"));
+                    if (p["waits"].toBool()) tip.prepend(T("A manager let this friend in. Who has Elo sees it when an administrator is online.", "Um gerente aceitou este amigo. Quem usa o Elo só o vê quando um administrador estiver online.") + "\n");
                     line(KPeer, p)->setToolTip(0, tip);
                 }
                 for (const auto &b : n["blocked"].toArray()) {
@@ -2838,7 +2848,7 @@ public:
                 }
                 if (l.isEmpty() && !barred && again) {
                     auto *c = line(KNote, {{"text", T("Nobody here yet", "Ninguém aqui ainda")}});
-                    if (n["mine"].toBool()) buttons(c, {{T("Invite", "Convidar"), [this, id] { show_dialog(new InviteDialog(s, this, id)); }}});
+                    if (hosts(n)) buttons(c, {{T("Invite", "Convidar"), [this, id] { show_dialog(new InviteDialog(s, this, id)); }}});
                 }
             }
             if (again) t->setExpanded(!closed.contains(id));

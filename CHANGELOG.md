@@ -2,6 +2,10 @@
 
 What Enlace changes. It has everything of Elo up to the version that each entry says, and [the changes of Elo](docs/elo-changelog.md) are in another list.
 
+## Next
+
+- A network can have [managers](README.md#managers), who invite or remove people for you while you are away, without the key of the network. You choose what each one may do, and can take it back.
+
 ## 1.3.0
 
 - A network can have [several administrators](README.md#several-administrators). Right click a friend and choose Make administrator: that friend invites, accepts and removes people like you, also while your PC is off. Friends with Elo stay in the same network.
