@@ -194,7 +194,7 @@ Enlace looks only in this repository. The list of the files of each version is s
 
 ## Build and test
 
-You need a C and C++ compiler, `make`, `pkg-config`, `curl`, `sha256sum`, `nasm`, `perl`, `meson`, `ninja`, and the development files of Qt 6 (Widgets and DBus), libopus, libpipewire and zlib.
+You need a C and C++ compiler, Rust 1.75 or newer (`cargo`), `make`, `pkg-config`, `curl`, `sha256sum`, `nasm`, `perl`, `meson`, `ninja`, and the development files of Qt 6 (Widgets and DBus), libopus, libpipewire and zlib.
 
 ```sh
 make
@@ -202,12 +202,13 @@ sudo make install
 sudo systemctl enable --now elo.socket
 ```
 
-A copy installed this way does not update itself. On Fedora the packages are `gcc gcc-c++ make pkgconf curl nasm perl meson ninja-build qt6-qtbase-devel opus-devel pipewire-devel zlib-devel`.
-The tests also need `nftables iproute iputils python3 libasan libubsan`, and those of the windows `ffmpeg`.
+A copy installed this way does not update itself. On Fedora the packages are `gcc gcc-c++ cargo make pkgconf curl nasm perl meson ninja-build qt6-qtbase-devel opus-devel pipewire-devel zlib-devel`.
+The tests also need `nftables iproute iputils python3 libasan libubsan`, those of the windows `ffmpeg`, and the lints of Rust `clippy`.
 
 | Test | What it checks |
 |---|---|
 | `make quick` | Only what your change can break, in a minute or two. `tests/quick.sh chat t_wg` picks the tests by hand |
+| `make check-rust` | The [part in Rust](rust/README.md): the lints, damaged bytes, and that nothing in it can panic |
 | `make check` | The connection lab: private networks with routers of several kinds, no root needed. Includes the window, clicked from start to end |
 | `tests/compat.sh` | Enlace and the official Elo in the same network, on both sides |
 | `tests/distros.sh` | Install over Elo, use, update and remove, in each distro. With `SERVER=1`, the same for a server that is turned off and on |
@@ -232,4 +233,4 @@ Enlace tells your friends the version of the Elo inside, so everybody knows whic
 
 You can use, change and share it. If you share it, changed or not, the source code has to stay open under the same license, and the credit to Kxinha with the link to his repository has to stay, in the source and in the About screen. That is an additional term under section 7(b) of the GPL, written at the end of [LICENSE](LICENSE).
 
-Monocypher has its [own license](vendor/LICENCE.md). The window contains libvpx, libyuv and RNNoise (BSD 3 clause). `elo-media` contains FFmpeg (LGPL 2.1 or later) and dav1d (BSD 2 clause), both built from the unchanged source by [`packaging/media.sh`](packaging/media.sh). The sounds are made from the [Versilian Community Sample Library](https://github.com/sgossner/VCSL) (CC0).
+Monocypher has its [own license](vendor/LICENCE.md), and the library of Rust [too](rust/LICENSE.core). The window contains libvpx, libyuv and RNNoise (BSD 3 clause). `elo-media` contains FFmpeg (LGPL 2.1 or later) and dav1d (BSD 2 clause), both built from the unchanged source by [`packaging/media.sh`](packaging/media.sh). The sounds are made from the [Versilian Community Sample Library](https://github.com/sgossner/VCSL) (CC0).

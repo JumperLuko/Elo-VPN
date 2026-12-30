@@ -33,6 +33,7 @@
 #include "os.h"
 #include "elo.h"
 #include "enlace.h"
+#include "rust.h"
 #include "chat.h"
 #include "update_key.h"
 #include "../vendor/monocypher-ed25519.h"
@@ -4354,6 +4355,9 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--any-user")) no_auth = 1;
         else if (!strcmp(argv[i], "-v")) verbose = 1;
         else if (!strcmp(argv[i], "--version")) return puts("enlace " ENLACE_VERSION), 0;
+#ifndef _WIN32 /* no Rust there */
+        else if (!strcmp(argv[i], "--check")) return puts(rust_check() ? "ok" : "the part in Rust does not work"), !rust_check();
+#endif
         else if (!strcmp(argv[i], "--sock") && i + 1 < argc) snprintf(sock_path, sizeof sock_path, "%s", argv[++i]);
         else if (!strcmp(argv[i], "--state") && i + 1 < argc) snprintf(state_path, sizeof state_path, "%s", argv[++i]);
         else if (!strcmp(argv[i], "--stun") && i + 1 < argc) stun_arg = argv[++i];
