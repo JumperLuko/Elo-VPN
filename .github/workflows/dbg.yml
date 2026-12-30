@@ -1,0 +1,17 @@
+name: A package to try on one PC
+on: {push: {branches: [dbg/a]}}
+permissions: {contents: write}
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - run: sudo apt-get -q update && sudo apt-get -yq install podman libarchive-tools zstd rpm xxd
+      - run: ELO_AS=1.1.1 ALLOW_DIRTY=1 packaging/build.sh
+      - run: |
+          mkdir out && cp dist/enlace-vpn-1.1.1-1.x86_64.rpm out/ && cd out && sha256sum *.rpm > SUM && cat SUM
+          echo "A test build. Do not install it: see the branch updates." > README.md
+          git init -q -b x && git add -A && git -c user.name=ci -c user.email=ci@example.invalid commit -qm "test build"
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $(printf 'x-access-token:%s' "${{ github.token }}" | base64 -w0)" push -qf "https://github.com/$GITHUB_REPOSITORY" x:refs/heads/dbg/b
