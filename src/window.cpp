@@ -1722,6 +1722,27 @@ private:
     }
 };
 
+// On Wayland only a new surface comes to the front, so the window is hidden and
+// shown again. That takes the dialogs over it from the screen too, while Qt
+// still waits for them: the window below would not react to anything, not even
+// to its close button. They are hidden first and shown again after it.
+static void to_front(QWidget *w)
+{
+    if (QWidget *menu = QApplication::activePopupWidget()) menu->close();
+    QWidgetList over{w};
+    QSet<QWidget *> waits;
+    bool files = false; // the file dialog of the desktop stays by itself, and asking for another one would lose its place
+    for (int i = 0; i < over.size(); i++)
+        for (QWidget *t : QApplication::topLevelWidgets()) {
+            if (!t->isVisible() || t->windowType() != Qt::Dialog || !t->parentWidget() || t->parentWidget()->window() != over[i] || over.contains(t)) continue;
+            over << t, files |= qobject_cast<QFileDialog *>(t) != nullptr;
+        }
+    if (!files) {
+        for (int i = int(over.size()); i-- > 0; over[i]->hide()) if (over[i]->isModal()) waits << over[i];
+        for (QWidget *t : over) if (auto *d = qobject_cast<QDialog *>(t); d && waits.contains(t)) d->open(); else t->show();
+    }
+    over.last()->raise(), over.last()->activateWindow();
+}
 #include "voice_ui.h"
 
 #include "chat_ui.h"
@@ -2737,7 +2758,7 @@ int main(int argc, char **argv)
     QObject::connect(&woken, &QSocketNotifier::activated, &w, [&] {
         char c = 0;
         if (read(sig[1], &c, 1) == 1 && c == SIGTERM) QApplication::quit();
-        else w.hide(), w.show(), w.raise(), w.activateWindow(); // a new surface comes to the front
+        else to_front(&w);
     });
 #endif
     w.show();
