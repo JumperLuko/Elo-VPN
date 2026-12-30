@@ -47,7 +47,7 @@ int main(int argc, char **argv)
     QTemporaryDir home;
     QSettings::setPath(QSettings::NativeFormat, QSettings::UserScope, home.path());
     pt = qEnvironmentVariableIsSet("PT");
-    const QString MENU = T("Access to this PC…", "Acesso a este PC…");
+    const QString MENU = T("Ports for this friend…", "Portas para este amigo…"), NET = T("Ports for this network…", "Portas para esta rede…");
     auto type = [](auto *c, int proto, const char *port) { c->proto->g->button(proto)->click(), c->port->setText(port), c->add->click(); }; // 0 both, 1 TCP, 2 UDP
     look::dress(app);
     qputenv("ELO_SOCK", argv[1]);
@@ -62,7 +62,7 @@ int main(int argc, char **argv)
     auto *t = a.tree->topLevelItem(0);
     { // they are put in the menu of Elo by their neighbours: if a text of these changes there, they go to the end
         const QStringList one = click(a, t->child(0), "-"), all = click(a, t, "-");
-        const auto at = one.indexOf(MENU), of = all.indexOf(MENU);
+        const auto at = one.indexOf(MENU), of = all.indexOf(NET);
         ok("the menus have access and block where they belong", at > 0 && one.mid(at, 3) == QStringList{MENU, T("Properties…", "Propriedades…"), T("Block…", "Bloquear…")}
            && of > 0 && all[of - 1] == T("Turn off notices", "Desligar avisos") && of + 1 < all.size());
     }
@@ -99,7 +99,7 @@ int main(int argc, char **argv)
     d->all->click(), ok("and everything with it", until([&] { return d->all->isChecked() && !d->reach->text().contains("TCP 22"); })), order(a.s, "open 0");
     ok("both windows are small", d->height() <= 500 && d->width() == 400);
     d->reject(), delete d;
-    ok("a line in the menu of the network", click(a, t, MENU).contains(MENU));
+    ok("a line in the menu of the network", click(a, t, NET).contains(NET));
     d = top<AccessDialog>(&a);
     ok("the window of the network", d && d->net && d->title->text() == a.s->now["nets"].toArray()[0].toObject()["name"].toString() && ports(net_of(a.s, net)).isEmpty());
     if (!d) return 1;

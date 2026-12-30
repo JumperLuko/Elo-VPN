@@ -36,7 +36,7 @@ static int is_spoken(const char *s)
     for (const char *p = "voice-0m00s"; *p; p++, s++) if (*p == '0' ? *s < '0' || *s > '9' : *s != *p) return 0;
     return *s == '.' || *s == ' ';
 }
-/* a line of the service that only Enlace sends: PEER, name and ports of a friend who asks for access, or answered */
+/* a line of the service that only Enlace sends: PEER, name and ports of a friend who asks for a port, or answered */
 static int own_line(const char *l)
 {
     if (!rt_startswith(l, "wants ") && !rt_startswith(l, "given ") && !rt_startswith(l, "denied ")) return 0;
@@ -45,7 +45,7 @@ static int own_line(const char *l)
     path_join(b, sizeof b, l + (*l == 'd' ? 7 : 6), "");
     if (parts(b, p, 3) != 3 || rt_strlen(p[0]) != 8) return 1;
     sb_init(&s, t, sizeof t), sb_init(&y, x, sizeof x), sb_add(&s, p[1]);
-    sb_add(&s, *l == 'w' ? T(" asks for access", " pede acesso") : *l == 'g' ? T(" gave you access", " liberou o acesso") : T(" said no", " recusou"));
+    sb_add(&s, *l == 'w' ? T(" asks for a port", " pede uma porta") : *l == 'g' ? T(" opened a port for you", " liberou uma porta") : T(" said no", " recusou"));
     sb_add(&y, p[2]), sb_add(&y, *l == 'w' ? T("  ·  Open Elo to answer.", "  ·  Abra o Elo para responder.") : "");
     return notify(t, x), play("message"), 1;
 }

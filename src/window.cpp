@@ -2801,7 +2801,7 @@ public:
                 c->setToolTip(0, text);
                 if (again) buttons(c, {{T("Allow", "Liberar"), [this, who, seq, text, c] {
                     if (Lines::whole(tree, c->data(0, Data).toJsonObject())) order("access yes " + seq + " " + who);
-                    else sure(T("Allow access", "Liberar acesso"), T("Allow all of this?", "Liberar tudo isto?"), text, T("Allow", "Liberar"), "access yes " + seq + " " + who); // nobody says yes to what was cut
+                    else sure(T("Allow ports", "Liberar portas"), T("Allow all of this?", "Liberar tudo isto?"), text, T("Allow", "Liberar"), "access yes " + seq + " " + who); // nobody says yes to what was cut
                 }}, {"x", [this, who, seq] { order("access no " + seq + " " + who); }}});
             }
             if (st == "joining") {

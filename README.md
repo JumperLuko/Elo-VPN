@@ -69,7 +69,7 @@ Everything else is the same: [networks, invitations, connections, calls, groups 
 
 ### Ports for one friend or one network
 
-With **Protect this PC** on, which is the default, friends reach only the ports in **Settings → Network**. That list is for everybody. To give something to one friend, such as a game server, right click the friend and choose **Access to this PC…**. The same line on a network is for all who are in it.
+With **Protect this PC** on, which is the default, friends reach only the ports in **Settings → Network**. That list is for everybody. To give something to one friend, such as a game server, right click the friend and choose **Ports for this friend…**. The same line on a network is for all who are in it.
 
 - **Only for** this friend: ports that nobody else gets, for good or for a time that you choose. Write the ports yourself, as `25565` or `7777-7780`, for TCP, UDP or both. The program that uses the port has to be on in your PC.
 - **Use the general list**: turn it off and only the ports above get in, or none. That holds also with **Protect this PC** off, and games on the network do not see your PC either.
@@ -128,7 +128,7 @@ A crown marks the owner of each network. The sign before the kind of connection 
 `enlace-cli` opens menus. Move with the arrows or press the number, `Enter` chooses and `q` goes back. The list of friends is alive while you look at it.
 
 ```
- Enlace 1.1.0  ·  server  ·  10.66.241.214
+ Enlace 1.2.0  ·  server  ·  10.66.241.214
 
  Connected, 2 of 3 friends online
 

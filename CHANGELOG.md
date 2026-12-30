@@ -2,9 +2,10 @@
 
 What Enlace changes. It has everything of Elo up to the version that each entry says, and [the changes of Elo](docs/elo-changelog.md) are in another list.
 
-## Next
+## 1.2.0
 
 - Everything of Elo up to 0.25.1. The largest part is [remote access](docs/elo.md#remote-access): use the PC of a friend with your mouse, keyboard and controllers. The friend needs Enlace 1.2.0 or Elo 0.25.0.
+- Access to this PC, in the right click, is now called Ports for this friend, or Ports for this network, because it was easy to mistake for remote access. It works as before.
 - Who you block stops using your PC at once, and loses the permission to come in without asking.
 
 ## 1.1.0

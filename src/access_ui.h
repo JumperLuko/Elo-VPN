@@ -86,7 +86,7 @@ public:
     QPushButton *stop = button(T("Cancel", "Cancelar"), false, true);
     AccessDialog(Service *sv, QWidget *p, const QString &who) : QDialog(p), s(sv), id(who), net(friend_of(sv, who).isEmpty())
     {
-        setWindowTitle(T("Access to this PC", "Acesso a este PC"));
+        setWindowTitle(T("Ports", "Portas"));
         auto *v = new QVBoxLayout(this), *hv = new QVBoxLayout(here);
         v->setContentsMargins(18, 18, 18, 18), v->setSpacing(12), hv->setContentsMargins(0, 0, 0, 0), hv->setSpacing(12);
         auto *h = new QHBoxLayout;
@@ -125,7 +125,7 @@ public:
         QString nm = called(friend_of(s, id));
         side = new Pick({T("This PC", "Este PC"), fontMetrics().elidedText(T("PC of ", "PC de ") + nm, Qt::ElideRight, 150).replace("&", "&&")});
         CodeDialog::head(c, T("Open for you there", "Liberado para você lá"), {}), delete c->in->takeAt(1)->widget(), c->in->addWidget(his), his->setTextInteractionFlags(Qt::TextSelectableByMouse);
-        ask = new PortsCard(label(T("Ask for access", "Pedir acesso"), look::text, 1, true), new Hint(T("How is it used?", "Como se usa?"), ask_text()), T("Ask", "Pedir"), [this](const QString &r) { go("ask " + r, ask); });
+        ask = new PortsCard(label(T("Ask for a port", "Pedir uma porta"), look::text, 1, true), new Hint(T("How is it used?", "Como se usa?"), ask_text()), T("Ask", "Pedir"), [this](const QString &r) { go("ask " + r, ask); });
         auto *sh = new QHBoxLayout;
         sh->setSpacing(8), sh->addWidget(state, 1), sh->addWidget(stop, 0, Qt::AlignTop), ask->in->addLayout(sh);
         connect(stop, &QPushButton::clicked, this, [this] { go("unask -", ask); });
@@ -235,7 +235,7 @@ public:
     {
         auto *h = new QHBoxLayout;
         auto *l = new QVBoxLayout;
-        l->setSpacing(2), l->addWidget(label(T("Own access", "Acesso próprio"), look::text, 1, true)), l->addWidget(apart_who);
+        l->setSpacing(2), l->addWidget(label(T("With ports of their own", "Com portas próprias"), look::text, 1, true)), l->addWidget(apart_who);
         h->setSpacing(14), h->addLayout(l, 1), h->addWidget(apart_see, 0, Qt::AlignVCenter), in->addLayout(h), hide();
         connect(apart_see, &QPushButton::clicked, this, [this] {
             const auto own = AccessDialog::special(s);
@@ -276,10 +276,10 @@ template <class W> static void access_menu(W *w, QMenu &m, QTreeWidgetItem *i)
         QObject::connect(a, &QAction::triggered, w, f), m.insertAction(before, a);
         return a;
     };
-    const QString access = T("Access to this PC…", "Acesso a este PC…");
+    const QString ports = i->data(0, Kind) == KNet ? T("Ports for this network…", "Portas para esta rede…") : T("Ports for this friend…", "Portas para este amigo…");
     auto open = [=] { w->show_dialog(new AccessDialog(w->s, w, id)); };
     if (i->data(0, Kind) == KNet && d["state"] == "member")
-        put(after({T("Turn on notices", "Ligar avisos"), T("Turn off notices", "Desligar avisos")}), access, open);
+        put(after({T("Turn on notices", "Ligar avisos"), T("Turn off notices", "Desligar avisos")}), ports, open);
     else if (i->data(0, Kind) == KPeer && d["hint"] == "barred")
         m.clear(), put(nullptr, T("Unblock", "Desbloquear"), [=] { w->order("access block 0 " + id); });
     else if (i->data(0, Kind) == KPeer) {
@@ -289,6 +289,6 @@ template <class W> static void access_menu(W *w, QMenu &m, QTreeWidgetItem *i)
         });
         const auto l = m.actions();
         const auto at = l.indexOf(block);
-        put(at > 0 && l[at - 1]->text() == T("Properties…", "Propriedades…") ? l[at - 1] : block, access, open);
+        put(at > 0 && l[at - 1]->text() == T("Properties…", "Propriedades…") ? l[at - 1] : block, ports, open);
     }
 }
