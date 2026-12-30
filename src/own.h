@@ -6,7 +6,8 @@
  * from own_svc.h: not from one more place in elod.c.
  *
  * The ports of each friend (access.h) also touch the firewall and who is a
- * friend, and there it is not one line: look for "blocked" and "guest". */
+ * friend, and there it is not one line: look for "blocked" and "guest". A
+ * network with several administrators is in council.h. */
 #ifndef OWN_H
 #define OWN_H
 #include <stdio.h>
@@ -23,7 +24,12 @@ static void own_net_json(const struct net *t, char *b, size_t cap, size_t *at);
 static void own_peer_json(const struct peer *p, char *b, size_t cap, size_t *at);
 static int own_option(const char *o);                /* of the command line */
 static void kin_in(struct peer *p, const uint8_t *b, int n), kin_up(struct peer *p); /* compat.h: a message that Elo does not know; the friend connected */
+static void own_signing(struct net *t), own_signed(struct net *t); /* council.h: this PC signs a list of members */
+static int own_list(struct net *t, const struct peer *p, const uint8_t *b, int n), own_keeps(const struct net *t); /* a newer one arrived: 1 = it was seen to; the key is not for Elo */
+static const struct net *own_first(const struct net *t);
+static const uint8_t *own_saved(const struct net *t);
 #define OWN_USAGE \
+    "            admin add NET ID | admin pass NET ID   one more administrator, for good; pass: and leave when it has the key\n" \
     "            access allow tcp/22 WHO | access allow tcp/22@60 WHO | access deny tcp/22 WHO | access everybody 0|1 WHO\n" \
     "                ports of a friend or a network, here for 60 minutes; everybody: the ports that are for all\n" \
     "            access block 0|1 WHO\n" \

@@ -13,8 +13,8 @@ build/librust.a: rust/Cargo.toml rust/Cargo.lock $(wildcard rust/src/*.rs)
 	cp build/rust/release/libenlace.a $@
 build/elod: LDFLAGS += -Wl,-z,shstk # its functions return as they should, but the compiler does not write it
 build/elod-user: USER += build/librust.a
-OWN_SVC = src/own.h src/own_svc.h src/enlace.h src/rust.h src/guest.h src/access.h src/access_ask.h src/compat.h
-build/elod build/elod-user build/fuzz_group build/fuzz_join build/fuzz_plug build/fuzz_access build/t_online: $(OWN_SVC) build/librust.a
+OWN_SVC = src/own.h src/own_svc.h src/enlace.h src/rust.h src/guest.h src/access.h src/access_ask.h src/compat.h src/council.h
+build/elod build/elod-user build/fuzz_group build/fuzz_join build/fuzz_plug build/fuzz_access build/sim_council build/t_online: $(OWN_SVC) build/librust.a
 build/elo: src/own_tray.h src/enlace.h
 
 # ---- the window
@@ -33,6 +33,9 @@ build/t_access: tests/t_access.cpp $(AUDIO) $(UI)
 build/fuzz_access: tests/fuzz_access.c $(SVC) src/group.h src/plug.h src/voice.h src/elo.h
 	@mkdir -p build
 	$(CC) -g -O1 -D_GNU_SOURCE -std=gnu11 -fsanitize=address,undefined -fno-sanitize-recover=all -o $@ $< $(filter-out src/elod.c,$(SVC))
+build/sim_council: tests/sim_council.c $(SVC) src/group.h src/plug.h src/voice.h src/elo.h
+	@mkdir -p build
+	$(CC) -g -O1 -D_GNU_SOURCE -std=gnu11 -fsanitize=address,undefined -fno-sanitize-recover=all -o $@ $< $(filter-out src/elod.c,$(SVC))
 build/fuzz_book: tests/fuzz_book.c src/rust.h build/librust.a
 	$(CC) -g -O1 $(WARN) -fsanitize=address,undefined -fno-sanitize-recover=all -o $@ $< build/librust.a
 # the rules of rust/README.md: the lints, the tests, and no code left that can panic
@@ -42,9 +45,10 @@ check-rust: build/fuzz_book
 	! nm build/rust/own.o | grep -i panic
 	build/fuzz_book
 check: check-own
-check-own: check-rust build/elod build/elod-user build/fuzz_access build/t_access build/t_spoken | build/t_window build/t_chat build/t_voice build/t_screen build/t_group
+check-own: check-rust build/elod build/elod-user build/fuzz_access build/sim_council build/t_access build/t_spoken | build/t_window build/t_chat build/t_voice build/t_screen build/t_group
 	build/fuzz_access
-	LAB=lab2.py tests/run.sh $(CURDIR)/build/elod spoken access access_time access_ask access_block block_remote access_window access_file
+	build/sim_council
+	LAB=lab2.py tests/run.sh $(CURDIR)/build/elod spoken access access_time access_ask access_block block_remote access_window access_file admins admins_elo
 # only what this change can break, in a minute or two: see tests/quick.sh
 quick:
 	tests/quick.sh

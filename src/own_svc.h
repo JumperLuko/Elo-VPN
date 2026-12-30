@@ -1,15 +1,15 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* Included by elod.c, after the files that it calls. What own.h promises. */
-static void own_save(FILE *f) { grants_save(f); }
+static void own_save(FILE *f) { grants_save(f), councils_save(f); }
 static int own_load(const char *l)
 {
     if (!strncmp(l, "access ", 7)) return grant_load(l + 7), 1;
     if (!strncmp(l, "lease ", 6)) return lease_load(l + 6), 1;
-    return 0;
+    return council_load(l);
 }
 static int own_order(const char *what, char *arg, const char **err)
 {
-    if (strcmp(what, "access")) return 0;
+    if (strcmp(what, "access")) return council_order(what, arg, err);
     return *err = access_order(arg), 1;
 }
 static int64_t own_tick(void)
@@ -17,12 +17,13 @@ static int64_t own_tick(void)
     int64_t next = grants_tick(), t;
     if ((t = kins_tick()) < next) next = t;
     if ((t = talks_tick()) < next) next = t;
+    if ((t = councils_tick()) < next) next = t;
     return next;
 }
 static size_t own_room(void)
 {
     size_t n = 0;
-    for (int i = 0; i < MAX_NETS; i++) if (nets[i].used) n += 40 + MAX_LISTS * 110;
+    for (int i = 0; i < MAX_NETS; i++) if (nets[i].used) n += 80 + MAX_LISTS * 110 + CHAIRS * 11;
     for (int i = 0; i < MAX_LISTS; i++) if (grants[i].used) n += 700;
     for (int i = 0; i < MAX_PEERS; i++) if (peers[i].used) n += (guest_of(&peers[i], &(struct guest){0}) ? 1500 : 0) + (talks_to(&peers[i]) ? 3000 : 0);
     return n;
@@ -41,11 +42,12 @@ static void own_net_json(const struct net *t, char *b, size_t cap, size_t *at)
         jstr(b, cap, &n, spare_name(t->m[k])), ADD("\"}");
     }
     ADD("]");
-    access_json(grant_of(t->id, 1), b, cap, &n), *at = n;
+    access_json(grant_of(t->id, 1), b, cap, &n), council_json(t, b, cap, &n), *at = n;
 }
 static void own_peer_json(const struct peer *p, char *b, size_t cap, size_t *at)
 {
     access_json(grant_of(p->card.pub, 0), b, cap, at), reach_json(p, b, cap, at), talk_json(p, b, cap, at);
+    if (online(p) && kin_of(p)->knows & KIN_COUNCIL && *at + 20 < cap) *at += (size_t)snprintf(b + *at, cap - *at, ",\"council\":true");
 }
 static int own_option(const char *o)
 {

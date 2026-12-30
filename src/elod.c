@@ -407,12 +407,12 @@ static int save_state(void)
     for (int i = 0; i < MAX_NETS; i++) if (nets[i].used) {
         struct net *t = &nets[i];
         fprintf(f, "net %d ", t->state == N_PAUSED ? N_MEMBER : t->state);
-        hex(f, t->npub, 32), hex(f, t->secret, 16), hex(f, t->owner, 32), hex(f, t->nsec, t->mine ? 64 : 0);
+        hex(f, t->npub, 32), hex(f, t->secret, 16), hex(f, t->owner, 32), hex(f, t->nsec, t->mine && !own_keeps(t) ? 64 : 0);
         fprintf(f, "%s\n", t->name);
         if (t->state == N_PAUSED) fputs("paused\n", f); /* an older version does not know it, and connects */
         if (t->mute) fputs("mute\n", f);
         if (t->state == N_JOIN && t->tagged) fputs("guest ", f), hex(f, t->tag, 32), fputs("\n", f);
-        if (t->rn) fputs("roster ", f), hex(f, t->ros, t->rn), fputs("\n", f);
+        if (t->rn) fputs("roster ", f), hex(f, own_saved(t), t->rn), fputs("\n", f);
     }
     for (int i = 0; i < MAX_PEERS; i++)
         if (peers[i].used && peers[i].card.n) fputs("card ", f), hex(f, b, card_pack(&peers[i].card, b)), fputs("\n", f);
@@ -1675,6 +1675,7 @@ static void roster_sign(struct net *t)
     uint8_t *b = t->ros;
     uint32_t v = (uint32_t)(wall() / 1000);
     int nl = (int)strlen(t->name), n = 0;
+    own_signing(t);
     t->ver = v > t->ver ? v : t->ver + 1;
     b[n++] = 1;
     memcpy(b + n, t->npub, 32), n += 32;
@@ -1685,6 +1686,7 @@ static void roster_sign(struct net *t)
     memcpy(b + n, t->m, (size_t)t->n * 32), n += t->n * 32;
     crypto_eddsa_sign(b + n, t->nsec, b, (size_t)n);
     t->rn = n + 64;
+    own_signed(t);
 }
 /* A list of more than about 30 members does not fit in one packet of the tunnel. */
 #define PIECE 1100
@@ -2174,7 +2176,7 @@ static void on_roster(struct peer *p, const uint8_t *b, int n)
     if (!t || t->state == N_OUT) return;
     uint32_t v = (uint32_t)b[33] << 24 | (uint32_t)b[34] << 16 | (uint32_t)b[35] << 8 | b[36];
     if (v < t->ver) send_roster(p, t); /* the friend missed something */
-    if (v <= t->ver) return;
+    if (v <= t->ver || own_list(t, p, b, n)) return;
     uint8_t was[MAX_MEMBERS][32];
     int had = t->n;
     memcpy(was, t->m, (size_t)had * 32);
@@ -2362,6 +2364,7 @@ static void confirm_retry(struct peer *p, unsigned results)
 static const char *confirm_code(struct client *defer, const struct net *t, struct peer *guest, char out[CODE_MAX])
 {
     if (!t || !t->mine || t->state != N_MEMBER || !t->rn || !guest || member(t, guest->card.pub) <= 0) return "unknown";
+    t = own_first(t);
     uint8_t b[BLOB_MAX] = {C_CONFIRM}, plain[BLOB_MAX], k[32];
     put32(plain, (uint32_t)(wall() / 1000));
     plain[4] = (uint8_t)(t->rn >> 8), plain[5] = (uint8_t)t->rn;
@@ -3760,6 +3763,7 @@ int chat_people(void)
 }
 static struct net *net_by_id(const char *h);
 #include "compat.h"
+#include "council.h"
 #include "access_ask.h"
 #include "own_svc.h"
 #include "group.h"

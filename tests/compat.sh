@@ -38,5 +38,11 @@ for v; do
     # some parts measure time, and a busy PC fails them. What does not work fails twice
     lab || { echo "== once more"; lab; } || bad=1
   done
+  # it gets in by the invitation of a second administrator, and one of them goes back to that Elo
+  if [ -z "${PARTS:-}" ]; then
+    echo "== Elo $v in a network with two administrators"
+    chairs() { ELO=$elod LAB=lab2.py LIMIT=${LIMIT:-280} tests/run.sh "$PWD/build/elod" admins_elo; }
+    chairs || { echo "== once more"; chairs; } || bad=1
+  fi
 done
 exit $bad

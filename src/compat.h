@@ -7,9 +7,14 @@
  * does not know and skips:
  *   '~' 'V' how knows "1.0.0"    this is an Enlace; how: 1 = say yours too;
  *                                knows: what it has that Elo does not, below
- *   '~' and a message of access_ask.h
+ *   '~' and a message of access_ask.h or council.h
  * A friend that never says the first gets nothing else. */
-enum { KIN_ASK = 1, KIN_OPENS = 1, KIN_TRIES = 7, KIN_HEARD = 40 /* messages of one friend in 10 seconds */ };
+enum { KIN_ASK = 1, KIN_OPENS = 1, KIN_COUNCIL = 2, KIN_TRIES = 7, KIN_HEARD = 40 /* messages of one friend in 10 seconds */ };
+#ifdef _WIN32
+enum { KIN_ALL = KIN_OPENS };
+#else
+enum { KIN_ALL = KIN_OPENS | KIN_COUNCIL };
+#endif
 static struct kin {
     uint8_t id[4];
     char ver[12];       /* "" = it is Elo, or it did not say yet */
@@ -18,6 +23,7 @@ static struct kin {
 } kins[MAX_PEERS];
 
 static void talk_in(struct peer *p, const uint8_t *b, int n), talk_up(struct peer *p); /* access_ask.h */
+static void council_in(struct peer *p, const uint8_t *b, int n), councils_up(struct peer *p); /* council.h */
 static struct kin *kin_of(const struct peer *p)
 {
     struct kin *k = &kins[p - peers];
@@ -33,7 +39,7 @@ static void kin_send(struct peer *p, const uint8_t *b, size_t n)
 static void kin_hello(struct peer *p, int how)
 {
     uint8_t b[] = "V??" ENLACE_VERSION;
-    b[1] = (uint8_t)how, b[2] = KIN_OPENS;
+    b[1] = (uint8_t)how, b[2] = KIN_ALL;
     kin_send(p, b, sizeof b - 1);
 }
 /* a friend connected: it may have started again, as another version or as Elo */
@@ -61,15 +67,17 @@ static void kin_in(struct peer *p, const uint8_t *b, int n)
     if (n < 1 || !online(p)) return;
     if (now - k->since > 10000) k->since = now, k->heard = 0;
     if (++k->heard > KIN_HEARD) return;
+    if (b[0] == 'b' || b[0] == 'B' || b[0] == 'k') return council_in(p, b, n);
     if (b[0] != 'V') return talk_in(p, b, n);
     if (n < 4 || n - 3 >= (int)sizeof v) return;
     for (int i = 3; i < n; i++) { /* text from somebody else: only digits and dots get in */
         if (!isdigit(b[i]) && b[i] != '.') return;
         v[i - 3] = (char)b[i];
     }
-    int opened = k->knows & KIN_OPENS;
+    int opened = k->knows & KIN_OPENS, council = k->knows & KIN_COUNCIL;
     if (strcmp(k->ver, v) || k->knows != b[2]) strcpy(k->ver, v), k->knows = b[2], dirty = 1;
     if (!opened && k->knows & KIN_OPENS) talk_up(p);
+    if (!council && k->knows & KIN_COUNCIL) councils_up(p);
     if (b[1] & KIN_ASK) kin_hello(p, 0);
     else k->next = 0; /* that was the answer: it has mine */
 }

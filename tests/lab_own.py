@@ -134,6 +134,50 @@ def part_block_remote(): # Bob may use the PC of Ana without a question, and is 
     result('block: the permission is gone, also from the disk', 'trust ' not in open(f'{T}/a.state').read() and A.ask(f'trust {toB} 3') == 'err unknown')
     A.ask(f'access block 0 {toB}'); result('block: undone, he has to ask as the others', A.until(lambda w: w.now['peers'] and P(w)['up'], 25) and B.until(lambda w: P(w)['up'] and P(w)['remote'] and not P(w)['lets'], 25) and P(A)['trust'] == 0)
     B.ask(f'control {toA} 00000000000000c3'); result('block: and she is asked', A.until(lambda w: C(w, 'c3').get('remote') == '0'), str(C(A, 'c3')))
+def chair(s): return net(s).get('admins')
+def names(s, i=0): p = {x['id']: x['name'] for x in st(s)['peers']}; return ''.join(sorted((p[m] or '?')[0] for m in net(s, i)['members']))
+def wall_between(x, y): nft('inet', f'table inet between {{ chain f {{ type filter hook forward priority -5; ip saddr {{ {WAN[x]}, {WAN[y]} }} ip daddr {{ {WAN[x]}, {WAN[y]} }} drop\n}}\n}}')
+def part_admins():
+    # Ana made the network; Bob gets to do all that she does, and then it goes on without her
+    three(); join('b'); join('c'); result('admins: three of them', meet('abc', 25) is not None); n = net('a')['id']; bob, cid = pr('a', 'Bob')['id'], pr('a', 'Cid')['id']
+    until(lambda: pr('a', 'Bob').get('council'), 10); result('admins: who can be one says so, and nothing else changed', pr('a', 'Bob').get('council') is True and chair('a') is None and net('a')['mine'] and not net('b')['mine'])
+    result('admins: a member names nobody', elo('b', 'admin', 'add', n, cid, ok=False) == 'err not_owner\n' and elo('b', 'kick', n, cid, ok=False) == 'err not_owner\n' and chair('c') is None)
+    B = Win('b'); tray = socket.socket(socket.AF_UNIX); tray.connect(f'{T}/b.sock'); tray.sendall(b'tray\n'); before = net('a'); elo('a', 'admin', 'add', n, bob); t = until(lambda: net('b')['mine'] and net('a')['heirs'] == net('b')['heirs'] == 1, 10)
+    result('admins: Bob is one', t is not None, f'{t}s'); tray.settimeout(2); r = tray.recv(9999).decode(); result('admins: and hears it', 'chair ' in r and '\tAna\tSexta' in r, repr(r[-90:])); tray.close()
+    until(lambda: chair('c') and len(chair('c')) == 2, 8); result('admins: everybody knows who they are', chair('a') == [bob] and chair('b') == [pr('b', 'Ana')['id']] and sorted(chair('c')) == sorted([pr('c', 'Ana')['id'], bob]) and not net('c')['mine'], str(chair('c')))
+    result('admins: none takes out another', elo('a', 'kick', n, bob, ok=False) == 'err chair\n' == elo('b', 'kick', n, pr('b', 'Ana')['id'], ok=False) and names('c') == 'AB')
+    elo('a', 'quit'); time.sleep(1); key = lambda s: [l.split(' ')[5] for l in open(f'{T}/{s}.state') if l.startswith('net ')]; result('admins: the key is not where Elo looks for it', key('a') == ['-'] and oct(os.stat(f'{T}/a.state').st_mode)[-3:] == '600', str([len(k) for k in key('a')]))
+    elo('b', 'kick', n, cid); time.sleep(1.2); result('admins: Ana is off, and Bob removes Cid', net('c')['state'] == 'out' and names('b') == 'A'); elo('c', 'leave', n)
+    join('c', 'b'); r = until(lambda: net('c')['state'] == 'member' and pr('c', 'Bob')['up'], 25); result('admins: and invites him again', r is not None, net('c')['state'])
+    start('a', keep=True); r = meet('abc', 25); result('admins: Ana comes back and has it all', r is not None and net('a')['mine'] and names('a') == 'BC' and net('a')['heirs'] == 1, names('a'))
+    wall_between('a', 'b'); elo('c', 'quit'); time.sleep(1); until(lambda: not pr('a', 'Bob')['up'] and not pr('b', 'Ana')['up'], 90); apart = not pr('a', 'Bob')['up']
+    elo('a', 'rename', n, 'Sábado'); elo('b', 'kick', n, pr('b', 'Cid')['id']); time.sleep(1.2); two = net('a')['name'], names('a'), net('b')['name'], names('b'); ns('inet', 'nft delete table inet between')
+    r = until(lambda: net('a')['name'] == net('b')['name'] == 'Sábado' and names('a') == 'B' and names('b') == 'A', 60); result('admins: what both did while apart is joined', apart and two == ('Sábado', 'BC', 'Sexta à noite', 'A') and r is not None, f'{two} {r}s {names("a")} {names("b")} {net("b")["name"]}')
+    start('c', keep=True); time.sleep(1); elo('c', 'leave', n); join('c', 'a'); until(lambda: names('b') == 'AC' and net('c').get('heirs') is not None, 25); meet('abc', 15)
+    elo('b', 'quit'); time.sleep(.6); start('b', keep=True); r = meet('abc', 25); result('admins: it survives a restart', r is not None and net('b')['mine'] and net('b')['heirs'] == 1)
+    elo('a', 'rename', n, 'Domingo'); time.sleep(1); elo('a', 'quit'); time.sleep(1); elo('c', 'leave', n); r = until(lambda: names('b') == 'A', 8); result('admins: who leaves is heard by the one that is on', r is not None, names('b')); join('c', 'b'); start('a', keep=True); meet('abc', 25); time.sleep(1)
+    elo('a', 'leave', n); r = until(lambda: not st('a')['nets'] and names('b') == 'C', 12); ana = net('c'); result('admins: Ana leaves and the network goes on', r is not None and net('b')['mine'] and names('c') == 'B' and ana['state'] == 'member' and ana['owner'] == pr('c', 'Bob')['id'] and ping_to('b', 'c') == 2, f'{r}s {ana["state"]}')
+    elo('b', 'admin', 'pass', n, pr('b', 'Cid')['id']); r = until(lambda: not st('b')['nets'] and net('c')['mine'], 12); result('admins: handed over in one go', r is not None and names('c') == '' and net('c')['state'] == 'member', f'{r}s')
+    elo('c', 'leave', n); time.sleep(.5); result('admins: the last one ends it', not st('c')['nets'])
+def part_admins_elo():
+    # Cid has Elo (ELO=...), and Ana goes back to it for a while. Without ELO all of them have this version
+    old = os.environ.get('ELO') or None; F = {'pcfw': 1}; topo(F, F, F)
+    for s, x, e in (('a', 'Ana', None), ('b', 'Bob', None), ('c', 'Cid', old)): start(s, name=x, elod=e)
+    for s in 'abc': ready(s)
+    elo('a', 'create', 'Casa'); join('b'); meet('ab', 25); n = net('a')['id']; until(lambda: pr('a', 'Bob').get('council'), 10); elo('a', 'admin', 'add', n, pr('a', 'Bob')['id']); r = until(lambda: net('b')['mine'] and net('a')['heirs'] == 1, 10); result('admins, Elo: Bob is one', r is not None)
+    elo('a', 'quit'); time.sleep(.8); join('c', 'b'); r = until(lambda: net('c')['state'] == 'member' and pr('c', 'Bob')['up'], 25); result('admins, Elo: Cid gets in by Bob, and Ana is off', r is not None, f'{r}s {st("c")["version"]}')
+    start('a', keep=True); r = meet('abc', 30); result('admins, Elo: Ana finds him there', r is not None and names('a') == 'BC')
+    if old: result('admins, Elo: he cannot be one', elo('a', 'admin', 'add', n, pr('a', 'Cid')['id'], ok=False) == 'err no_council\n')
+    elo('b', 'kick', n, pr('b', 'Cid')['id']); time.sleep(1.5); result('admins, Elo: Bob removes him', net('c')['state'] == 'out' and names('a') == 'B'); elo('c', 'leave', n)
+    # the way of the confirmation code: Bob and Cid do not reach each other, and Bob is not the first of the list
+    wall_between('b', 'c'); elo('c', 'paste', invite('c', 'b')); elo('b', 'paste', net('c')['code']); k = net('b')['asks'][0]['id']; elo('b', 'admit', n, k); time.sleep(1)
+    s = net('c')['state']; code = elo('b', 'confirm', n, k, ok=False).strip(); r = elo('c', 'paste', code, ok=False).strip(); result('admins, Elo: the confirmation code of Bob', s == 'joining' and code.startswith('elo-') and r == 'ok' and net('c')['state'] == 'member', f'{s} {code[:20]} {r}')
+    ns('inet', 'nft delete table inet between'); r = meet('abc', 40); result('admins, Elo: and all three meet', r is not None and names('c') == 'AB')
+    elo('a', 'quit'); time.sleep(.8); start('a', keep=True, elod=old); r = meet('abc', 30); mine = net('a')['mine']; result('admins, Elo: Ana goes back to Elo, as a member', r is not None and mine is (old is None), str(mine))
+    if old:
+        elo('a', 'rename', n, 'Rua', ok=False); elo('a', 'quit'); time.sleep(.8); start('a', keep=True); r = until(lambda: net('a')['mine'], 30); result('admins, Elo: and is one again with Enlace', r is not None and net('a')['heirs'] == 1 and net('a')['name'] == 'Casa', f'{r}s')
+        elo('a', 'quit'); time.sleep(.8); start('a', keep=True, elod=old); meet('abc', 30)
+    elo('a', 'leave', n); time.sleep(3); result('admins, Elo: she leaves from there, and the network goes on', net('b')['state'] == net('c')['state'] == 'member' and names('b') == 'C' and names('c') == 'B' and net('b')['mine'], names('b') + ' ' + names('c'))
 def part_access_window():
     up(); r = sp.run(['ip', 'netns', 'exec', 'pa', f'{os.path.dirname(ELOD)}/t_access', f'{T}/a.sock', f'{T}/b.sock'], env={**os.environ, 'QT_QPA_PLATFORM': SCREEN, 'LANG': 'en_US.UTF-8', 'ASAN_OPTIONS': 'detect_leaks=0'}, text=True, capture_output=True)
     print(r.stdout + r.stderr[-3000:], end=''); result('access: the windows end well', r.returncode == 0)

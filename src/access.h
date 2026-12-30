@@ -30,7 +30,7 @@ static int talks_stale;   /* the rules changed: maybe there is something to tell
 static int firewall(void), member(const struct net *t, const uint8_t k[32]), parse_rules(const char *s, struct rule r[MAX_RULES]), id_is(const uint8_t k[32], const char *h);
 static struct peer *by_pub(const uint8_t k[32]), *peer_find(const char *who);
 static struct net *net_by_id(const char *h);
-static void peers_sync(void);
+static void peers_sync(void), councils_sync(void);
 static const char *talk_order(const char *what, char *v, const char *who); /* access_ask.h */
 
 static const char *spare_name(const uint8_t k[32]) /* of somebody that is not a friend at the moment */
@@ -122,6 +122,7 @@ static void grants_sync(void)
         any = 1;
     }
     if (any && is_on) firewall();
+    councils_sync();
 }
 static int64_t grants_tick(void)
 {
