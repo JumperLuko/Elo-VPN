@@ -1,0 +1,2 @@
+A network can have several administrators. Right click a friend and choose Make administrator: that friend invites, accepts and removes people like you, also while your PC is off. Friends with Elo stay in the same network.
+Who made a network can leave it, and it goes on. The last administrator can hand it over, or delete it for everybody.
