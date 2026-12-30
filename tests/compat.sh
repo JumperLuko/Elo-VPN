@@ -29,7 +29,8 @@ for v; do
   fi
   # a member with Elo, and then the owner of the network
   for at in b a; do
-    parts=${PARTS:-chat crowd voice voices return again rejoin two_nets group lossy secret}
+    parts=${PARTS:-chat crowd voice return again rejoin two_nets group lossy secret}
+    [ -n "${PARTS:-}" ] || [ ! -x build/t_voice ] || parts="$parts voices"   # with the windows, that need Qt
     [ $at = a ] || parts="$parts mixed"
     echo "== Elo $v on PC $at"
     ELO=$elod ELO_AT=$at LAB=lab2.py LIMIT=${LIMIT:-280} tests/run.sh "$PWD/build/elod" $parts || bad=1

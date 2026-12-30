@@ -66,6 +66,20 @@ jobs:
       - name: Ports for one friend or one network
         run: sudo AS_ROOT=1 LAB=lab2.py LIMIT=280 tests/run.sh "$PWD/build/elod" access access_time access_ask access_block access_file
 
+  # every test of the project, with the windows
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tools
+        run: |
+          sudo apt-get -q update && sudo apt-get -yq install gcc g++ make pkg-config nasm perl meson ninja-build qt6-base-dev libgl-dev libopus-dev libpipewire-0.3-dev zlib1g-dev nftables iproute2 iputils-ping tcpdump ffmpeg bubblewrap openssl python3 fonts-noto-core "linux-modules-extra-$(uname -r)"
+          sudo modprobe -a wireguard vxlan nf_tables || true
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+      - run: make -j4 all
+      - run: make -k check
+
   publish:
     needs: [packages, distros, elo]
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'

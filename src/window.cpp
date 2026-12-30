@@ -2145,12 +2145,12 @@ public:
         auto *ax = option(T("Own access", "Acesso próprio"), "-", apart_see);
         apart_who = qobject_cast<QLabel *>(ax->itemAt(0)->layout()->itemAt(1)->widget()), apart->in->addLayout(ax), apart->hide();
         connect(apart_see, &QPushButton::clicked, this, [this] {
-            const auto all = AccessDialog::special(s);
+            const auto own = AccessDialog::special(s);
             auto open = [this](const QString &id) { auto *q = new AccessDialog(s, this, id); q->setAttribute(Qt::WA_DeleteOnClose), q->setModal(true), q->open(); };
-            if (all.size() == 1) return open(all[0].first);
+            if (own.size() == 1) return open(own[0].first);
             QMenu m;
             m.setWindowFlag(Qt::FramelessWindowHint), m.setAttribute(Qt::WA_TranslucentBackground);
-            for (const auto &x : all) connect(m.addAction(QString(x.second).replace("&", "&&") + "…"), &QAction::triggered, this, [open, id = x.first] { open(id); });
+            for (const auto &x : own) connect(m.addAction(QString(x.second).replace("&", "&&") + "…"), &QAction::triggered, this, [open, id = x.first] { open(id); });
             m.exec(apart_see->mapToGlobal(QPoint(0, apart_see->height() + 4)));
         });
         auto *k = new Card;
