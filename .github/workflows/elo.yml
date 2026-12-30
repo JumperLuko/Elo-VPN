@@ -1,0 +1,38 @@
+# Looks once a day for a new version of Elo. When there is one, tries Enlace
+# with it and opens an issue here, once for each version, with the result.
+name: New Elo
+on:
+  schedule: [{cron: '23 9 * * *'}]
+  workflow_dispatch:
+permissions:
+  contents: read
+  issues: write
+jobs:
+  look:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Is there one?
+        id: new
+        run: |
+          have=$(sed -n 's/^#define ELO_VERSION "\(.*\)".*/\1/p' src/elo.h)
+          last=$(git ls-remote --tags --refs https://github.com/Kxinha/Elo-VPN 'v*' | sed -n 's|.*refs/tags/v\([0-9.]*\)$|\1|p' | sort -V | tail -1)
+          echo "Enlace has Elo $have, the last one is $last"
+          [ -n "$last" ] && [ "$last" != "$have" ] && [ "$(printf '%s\n' "$have" "$last" | sort -V | tail -1)" = "$last" ] || exit 0
+          [ "$(gh issue list -R "$GITHUB_REPOSITORY" --state all --search "\"Elo $last\" in:title" --json number --jq length)" = 0 ] || exit 0
+          echo "last=$last" >> "$GITHUB_OUTPUT"; echo "have=$have" >> "$GITHUB_OUTPUT"
+      - name: Try it
+        if: steps.new.outputs.last
+        run: |
+          sudo apt-get -q update && sudo apt-get -yq install gcc make pkg-config nftables iproute2 iputils-ping tcpdump "linux-modules-extra-$(uname -r)" || sudo apt-get -yq install gcc make pkg-config nftables iproute2 iputils-ping tcpdump
+          sudo modprobe -a wireguard vxlan nf_tables || true
+          sudo git config --global --add safe.directory '*'
+          sudo AS_ROOT=1 tests/compat.sh "$LAST" > result.txt 2>&1 && echo "**Enlace talks to it.** Every test passed." > body.md || echo "**Something does not work with it.** Look at the lines with FAIL before friends update." > body.md
+          { echo; echo '```'; grep -E '^(FAIL|==|passed)' result.txt || tail -30 result.txt; echo '```'; echo; echo "To bring it in: \`packaging/sync.sh v$LAST\`. What changed: https://github.com/Kxinha/Elo-VPN/compare/v$HAVE...v$LAST"; } >> body.md
+          gh issue create -R "$GITHUB_REPOSITORY" --title "Elo $LAST came out" --body-file body.md
+        env:
+          LAST: ${{ steps.new.outputs.last }}
+          HAVE: ${{ steps.new.outputs.have }}

@@ -1,0 +1,85 @@
+# Tests Enlace and builds its packages. On main, what it built goes without a
+# signature to the branch "build", where packaging/release.sh takes it from.
+name: Build
+on:
+  push:
+    branches: [main, 'next/**']
+    paths-ignore: ['**.md', 'docs/**', '.github/ISSUE_TEMPLATE/**']
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  packages:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - name: Tools
+        run: sudo apt-get -q update && sudo apt-get -yq install podman libarchive-tools zstd rpm xxd
+      - name: Packages
+        run: packaging/build.sh
+      - name: Plugins
+        run: |
+          python3 plugins/tools/catalog.py check
+          mkdir dist-plugins && PLATFORMS=linux-x86_64 plugins/build.sh "$PWD/dist-plugins"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: enlace
+          path: |
+            dist
+            dist-plugins
+
+  # Elo is there first, Enlace takes its place, updates itself and goes away
+  distros:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - name: Tools
+        run: |
+          sudo apt-get -q update && sudo apt-get -yq install podman libarchive-tools zstd rpm xxd ffmpeg "linux-modules-extra-$(uname -r)" || sudo apt-get -yq install podman libarchive-tools zstd rpm xxd ffmpeg
+          sudo modprobe -a wireguard vxlan nf_tables || true
+          sudo git config --global --add safe.directory '*'
+      - name: Install, use, update and remove
+        run: sudo TMPDIR=/var/tmp tests/distros.sh fedora:44 arch debian:13 ubuntu:24.04
+
+  # the official Elo on one of the PCs, with the WireGuard and nftables of the kernel
+  elo:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tools
+        run: |
+          sudo apt-get -q update && sudo apt-get -yq install gcc make pkg-config nftables iproute2 iputils-ping tcpdump "linux-modules-extra-$(uname -r)" || sudo apt-get -yq install gcc make pkg-config nftables iproute2 iputils-ping tcpdump
+          sudo modprobe -a wireguard vxlan nf_tables || true
+          sudo git config --global --add safe.directory '*'
+      - name: Enlace with Elo
+        run: sudo AS_ROOT=1 tests/compat.sh
+      - name: Ports for one friend or one network
+        run: sudo AS_ROOT=1 LAB=lab2.py LIMIT=280 tests/run.sh "$PWD/build/elod" access access_time access_ask access_block access_file
+
+  publish:
+    needs: [packages, distros, elo]
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: {name: enlace, path: out}
+      - name: To the branch "build"
+        run: |
+          cd out && mv dist-plugins plugins && echo "$GITHUB_SHA" > COMMIT
+          printf '%s\n' "What GitHub built from the commit in COMMIT, before the signature. Nobody should install from here: see the branch updates." > README.md
+          git init -q -b build && git add -A
+          git -c user.name=github-actions -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit -q -m "Built from $GITHUB_SHA"
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $(printf 'x-access-token:%s' "${{ github.token }}" | base64 -w0)" push -qf "https://github.com/$GITHUB_REPOSITORY" build

@@ -1,5 +1,5 @@
 blank_issues_enabled: true
 contact_links:
-  - name: Questions and ideas
-    url: https://github.com/Kxinha/Elo-VPN/discussions
-    about: Ask how something works, or tell how Elo connected on your network.
+  - name: Windows
+    url: https://github.com/JumperLuko/Enlace#linux-first
+    about: Enlace is for Linux. On Windows use the official Elo, which connects to friends with Enlace.

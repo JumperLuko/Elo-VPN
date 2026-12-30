@@ -4,7 +4,7 @@ labels: [bug]
 body:
   - type: input
     id: version
-    attributes: {label: Elo version and system, placeholder: "0.16.0 on Ubuntu 24.04, GNOME"}
+    attributes: {label: Enlace version and system, placeholder: "1.0.0 on Fedora 44, KDE"}
     validations: {required: true}
   - type: textarea
     id: what
