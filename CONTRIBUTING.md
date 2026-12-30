@@ -1,5 +1,11 @@
-# Contributing to Elo
+# Contributing to Enlace
 
-Elo is P2P between friends: status, chat, calls, screen, files and notifications. It is already big enough, so new features are rarely accepted. Fixes are always welcome.
+Enlace is [Elo](https://github.com/Kxinha/Elo-VPN), by Kxinha, with what did not fit in it. Fixes are always welcome. Before writing a feature, open an issue and wait for a yes.
 
-Before writing a feature, open an issue and wait for a yes. If it only serves a specific setup, it belongs in a [plugin](plugins/README.md), and a plugin must never affect someone who does not have it.
+- **Linux first.** A change has to work on Linux. Windows is frozen: do not spend time on it, and do not take its code out either, because that makes each new Elo harder to bring in.
+- **A fix for something that Elo also has goes to [Elo](https://github.com/Kxinha/Elo-VPN) first.** It comes here with the next sync, and helps everybody.
+- **Do not break the talk with Elo.** `tests/compat.sh` has to pass. What only Enlace knows goes through `src/compat.h`, in a message that Elo skips.
+- **Own things in own files**, with as few lines as possible in the files of Elo.
+- **What is off costs nothing**: no timer, no memory, no packet that passes through the service.
+- The same language as Elo: code, commits and documents in English, and the texts of the window in English and in Portuguese, `T("en", "pt")`.
+- A [plugin](plugins/README.md) is still the best place for what serves only some people.
