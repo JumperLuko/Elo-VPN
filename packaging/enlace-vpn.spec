@@ -2,13 +2,15 @@
 # No %%{?dist} in the release: one package for Fedora, openSUSE and the others.
 %global debug_package %{nil}
 %global _build_id_links none
-Name:           elo-vpn
+Name:           enlace-vpn
 Version:        %{elo_version}
 Release:        1
 Summary:        Direct virtual network between friends, with no servers in the middle
 License:        GPL-3.0-or-later AND (BSD-2-Clause OR CC0-1.0) AND BSD-3-Clause AND CC0-1.0 AND BSD-2-Clause AND LGPL-2.1-or-later
-URL:            https://github.com/Kxinha/Elo-VPN
+URL:            https://github.com/JumperLuko/Enlace
 ExclusiveArch:  x86_64
+# the same files and the same service: one or the other
+Conflicts:      elo-vpn
 Requires:       systemd
 Requires:       libpulse.so.0()(64bit)
 Requires:       nftables
@@ -21,14 +23,15 @@ Suggests:       xdg-desktop-portal
 Suggests:       (google-noto-color-emoji-fonts or google-noto-coloremoji-fonts)
 
 %description
-Elo joins the computers of friends in a private network over the Internet, as
+Enlace joins the computers of friends in a private network over the Internet, as
 if they were in the same room. The connection is direct and encrypted from end
 to end by WireGuard in the kernel. There is no account, no central service and
 no relay. A small service finds the path, a tray icon and a Qt window control it.
+It is a fork of Elo, by Kxinha, and connects with friends who have it.
 
 %install
 cp -a %{stage}/. %{buildroot}/
-mv %{buildroot}/usr/share/licenses/elo %{buildroot}/usr/share/licenses/elo-vpn
+mv %{buildroot}/usr/share/licenses/elo %{buildroot}/usr/share/licenses/enlace-vpn
 
 %post
 @FUNCTIONS@
@@ -43,7 +46,7 @@ if [ "$1" -eq 0 ]; then elo_stop; fi
 if [ "$1" -eq 0 ]; then elo_gone; fi
 
 %files
-%license /usr/share/licenses/elo-vpn
+%license /usr/share/licenses/enlace-vpn
 /usr/bin/elo
 /usr/bin/elod
 /usr/lib/elo
@@ -51,5 +54,5 @@ if [ "$1" -eq 0 ]; then elo_gone; fi
 /usr/lib/systemd/system/elo.socket
 /usr/lib/NetworkManager/conf.d/elo.conf
 /usr/share/applications/elo.desktop
-/usr/share/polkit-1/actions/com.kxinha.elo.policy
-/usr/share/icons/hicolor/scalable/apps/elo-vpn*.svg
+/usr/share/polkit-1/actions/io.github.jumperluko.enlace.policy
+/usr/share/icons/hicolor/scalable/apps/enlace-vpn*.svg

@@ -71,7 +71,7 @@ def read(i):
         need(isinstance(p, dict), 'not an object')
         fields = {'id', 'version', 'api', 'name', 'about', 'author', 'license', 'uses', 'settings', 'platforms'}
         need(set(p) == fields, 'missing or unknown: ' + ', '.join(sorted(set(p) ^ fields)))
-        need(p['id'] == i and re.fullmatch(r'[a-z][a-z0-9-]{1,31}', i) and not i.startswith('elo-vpn'), '"id" is the name of the folder: small letters, digits and -')
+        need(p['id'] == i and re.fullmatch(r'[a-z][a-z0-9-]{1,31}', i) and not i.startswith(('elo-vpn', 'enlace-vpn')), '"id" is the name of the folder: small letters, digits and -')
         need(re.fullmatch(r'\d{1,4}\.\d{1,4}\.\d{1,4}', str(p['version'])), '"version" is like 1.0.0')
         said(p['name'], 32, 'name'), said(p['about'], 200, 'about')
         for k in ('author', 'license'):

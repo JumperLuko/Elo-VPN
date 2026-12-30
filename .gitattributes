@@ -1,0 +1,7 @@
+# Enlace has its own version of these. packaging/sync.sh keeps ours when a new
+# Elo comes in, and shows what changed in the ones of Elo.
+README.md merge=ours
+CHANGELOG.md merge=ours
+CONTRIBUTING.md merge=ours
+.github/** merge=ours
+src/update_key.h merge=ours

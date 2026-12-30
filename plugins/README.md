@@ -58,7 +58,7 @@ Review the output before signing it with the existing release key on the maintai
 
     packaging/sign.sh OUT
 
-Publish the contents of `OUT` at the root of the **plugins** branch on both GitHub and GitLab. This is independent of the `updates` branch. The two mirrors must contain the same files. Without a published catalog, the tab offers retry and opt-out.
+In Enlace, GitHub builds the catalog together with the packages, and `packaging/release.sh` signs it and publishes it at the root of the **plugins** branch. This is independent of the `updates` branch. Without a published catalog, the tab offers retry and opt-out.
 
 Increase `number` in [catalog.txt](catalog.txt) with every publication. To withdraw a plugin, remove it from the build and add a `taken-back ID` line. The client disables it the next time it opens the tab and receives that signed catalog. An older catalog is rejected even after opting out. Plugin updates require a click and preserve the previous enabled state.
 

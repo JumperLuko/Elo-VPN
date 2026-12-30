@@ -4,30 +4,29 @@
 #
 # Builds everything of a release in dist/:
 #
-#   elo-vpn-V.tar.gz                 source
-#   elo-vpn-V-1-x86_64.pkg.tar.zst   Arch and derivatives
-#   elo-vpn_V-1_amd64.deb            Debian, Ubuntu and derivatives
-#   elo-vpn-V-1.x86_64.rpm           Fedora, openSUSE and the others
-#   elo-vpn-V-windows-setup.exe      Windows 10 and 11, 64 and 32 bits
-#   elo-vpn-V-windows.zip            the same installer in a .zip
+#   enlace-vpn-V.tar.gz                 source
+#   enlace-vpn-V-1-x86_64.pkg.tar.zst   Arch and derivatives
+#   enlace-vpn_V-1_amd64.deb            Debian, Ubuntu and derivatives
+#   enlace-vpn-V-1.x86_64.rpm           Fedora, openSUSE and the others
 #   install.sh, CHANGES.txt, SHA256SUMS
 #
 # The programs are compiled once, in a container of Ubuntu 22.04: the oldest
 # Qt 6 and C library that Elo supports, so the same files run on every newer
-# system. Those for Windows come from packaging/windows, in a container of their
-# own; making that one takes a while the first time, because it compiles Qt.
+# system.
 # Needs podman, bsdtar, dpkg-deb and rpmbuild, and no root.
 # packaging/sign.sh signs the result.
 #
 # For the tests: ELO_AS=9.9.9 pretends to be another version, ELO_KEY=<hex>
-# builds in another release key, OUT=dir writes somewhere else, WINDOWS=0
-# leaves the version for Windows out.
+# builds in another release key, OUT=dir writes somewhere else. WINDOWS=1 also
+# makes the version for Windows, as Elo does. It is not published: Enlace is for
+# Linux, and that part is kept only so that it can come back.
 set -euo pipefail
 top=$(cd "$(dirname "$0")/.." && pwd)
 cd "$top"
 die() { echo "build: $*" >&2; exit 1; }
-version=$(sed -n 's/^#define ELO_VERSION "\(.*\)".*/\1/p' src/elo.h)
-grep -q "^#define ELO_VERSION \"$version\"" src/elo.c || die "src/elo.c has another version"
+version=$(sed -n 's/^#define ENLACE_VERSION "\(.*\)".*/\1/p' src/enlace.h)
+elo=$(sed -n 's/^#define ELO_VERSION "\(.*\)".*/\1/p' src/elo.h)
+grep -q "^#define ELO_VERSION \"$elo\"" src/elo.c || die "src/elo.c has another version of Elo"
 sed -n "/^## $version\$/,/^## /p" CHANGELOG.md | sed '/^## /d' | sed 's/^- //; /^$/d' > /tmp/elo-changes.$$
 [ -s /tmp/elo-changes.$$ ] || die "CHANGELOG.md says nothing about $version"
 [ -n "${ELO_AS:-}${ELO_KEY:-}${ALLOW_DIRTY:-}" ] || [ -z "$(git status --porcelain)" ] || die "commit first (or ALLOW_DIRTY=1)"
@@ -41,21 +40,21 @@ mkdir "$work/tree"
 # The optional catalog and plugin sources have their own distribution channel.
 git ls-files -co --exclude-standard -z -- . ':!plugins' ':!tests/plugin_try.c' ':!tests/t_plugins.cpp' ':!tests/plugins.sh' | while IFS= read -r -d '' f; do [ ! -e "$f" ] || printf '%s\0' "$f"; done | tar --null -T - -cf - | tar -C "$work/tree" -xf -
 if [ -n "${ELO_AS:-}" ]; then
-  sed -i "s/^#define ELO_VERSION \"$version\"/#define ELO_VERSION \"$ELO_AS\"/" "$work"/tree/src/elo.[ch]
+  sed -i "s/^#define ENLACE_VERSION \"$version\"/#define ENLACE_VERSION \"$ELO_AS\"/" "$work"/tree/src/enlace.h
   version=$ELO_AS
 fi
 [ -z "${ELO_KEY:-}" ] || sed -i "s/^#define ELO_UPDATE_KEY .*/#define ELO_UPDATE_KEY \"$ELO_KEY\"/" "$work/tree/src/update_key.h"
-name=elo-vpn-$version
+name=enlace-vpn-$version
 mv "$work/tree" "$work/$name"
 tar -C "$work" --sort=name --mtime="@$SOURCE_DATE_EPOCH" --owner=0 --group=0 --numeric-owner -cf - "$name" | gzip -9n > "$out/$name.tar.gz"
 
-if [ "${WINDOWS:-1}" = 1 ]; then packaging/audio.sh windows; else packaging/audio.sh; fi
+if [ "${WINDOWS:-0}" = 1 ]; then packaging/audio.sh windows; else packaging/audio.sh; fi
 packaging/video.sh fetch
 packaging/media.sh fetch
 mkdir -p "$work/$name/build"
 cp build/miniaudio.h build/rnnoise.tar.gz build/vpx.tar.gz build/ffmpeg.tar.xz build/dav1d.tar.xz "$work/$name/build/"
 # ---- Windows, at the same time as the rest
-if [ "${WINDOWS:-1}" = 1 ]; then
+if [ "${WINDOWS:-0}" = 1 ]; then
   image=localhost/elo-build-win:$(cat packaging/windows/{Containerfile,qt.sh} | sha256sum | cut -c1-12)
   podman image exists $image || podman build -t $image packaging/windows
   cp -a "$work/$name" "$work/windows"
@@ -79,8 +78,8 @@ echo "needs glibc $libc, Qt $qt"
 size=$(du -sk "$stage" | cut -f1)
 functions=$(sed '/^#/d' packaging/scripts.sh)
 summary='Direct virtual network between friends, with no servers in the middle'
-url=https://github.com/Kxinha/Elo-VPN
-who='Kxinha <110578985+Kxinha@users.noreply.github.com>'
+url=https://github.com/JumperLuko/Enlace
+who='JumperLuko <JumperLuko@users.noreply.github.com>'
 
 # ---- pacman
 a=$work/arch; cp -a "$stage" "$a"
@@ -89,8 +88,8 @@ post_upgrade() { elo_renew; }
 pre_remove() { elo_stop; }
 post_remove() { elo_gone; }'; } > "$a/.INSTALL"
 cat > "$a/.PKGINFO" <<P
-pkgname = elo-vpn
-pkgbase = elo-vpn
+pkgname = enlace-vpn
+pkgbase = enlace-vpn
 xdata = pkgtype=pkg
 pkgver = $version-1
 pkgdesc = $summary
@@ -100,6 +99,7 @@ packager = $who
 size = $((size * 1024))
 arch = x86_64
 license = GPL-3.0-or-later
+conflict = elo-vpn
 depend = glibc
 depend = gcc-libs
 depend = systemd
@@ -120,13 +120,15 @@ P
  LANG=C bsdtar --zstd -cf "$out/$name-1-x86_64.pkg.tar.zst" --uid 0 --gid 0 --uname root --gname root .PKGINFO .MTREE .INSTALL usr)
 
 # ---- deb
-d=$work/deb; cp -a "$stage" "$d"; mkdir -p "$d/DEBIAN" "$d/usr/share/doc/elo-vpn"
-{ cat LICENSE; echo; echo "vendor/monocypher (the cryptography library):"; echo; cat vendor/LICENCE.md; echo; echo "libvpx (the VP9 codec):"; echo; cat "$work/$name/build/video/LICENSE.libvpx"; echo; echo "RNNoise (takes the noise out of the microphone):"; echo; cat "$work/$name/build/rnnoise/COPYING"; echo; echo "libyuv:"; echo; cat "$work/$name/build/video/LICENSE.libyuv"; echo; echo "FFmpeg (opens the pictures and videos of the chat, inside elo-media; built by packaging/media.sh):"; echo; cat "$work/$name/build/media/LICENSE.ffmpeg"; echo; echo "dav1d (AV1, inside elo-media):"; echo; cat "$work/$name/build/media/LICENSE.dav1d"; } > "$d/usr/share/doc/elo-vpn/copyright"
+d=$work/deb; cp -a "$stage" "$d"; mkdir -p "$d/DEBIAN" "$d/usr/share/doc/enlace-vpn"
+{ cat LICENSE; echo; echo "vendor/monocypher (the cryptography library):"; echo; cat vendor/LICENCE.md; echo; echo "libvpx (the VP9 codec):"; echo; cat "$work/$name/build/video/LICENSE.libvpx"; echo; echo "RNNoise (takes the noise out of the microphone):"; echo; cat "$work/$name/build/rnnoise/COPYING"; echo; echo "libyuv:"; echo; cat "$work/$name/build/video/LICENSE.libyuv"; echo; echo "FFmpeg (opens the pictures and videos of the chat, inside elo-media; built by packaging/media.sh):"; echo; cat "$work/$name/build/media/LICENSE.ffmpeg"; echo; echo "dav1d (AV1, inside elo-media):"; echo; cat "$work/$name/build/media/LICENSE.dav1d"; } > "$d/usr/share/doc/enlace-vpn/copyright"
 rm -r "$d/usr/share/licenses"
 cat > "$d/DEBIAN/control" <<P
-Package: elo-vpn
+Package: enlace-vpn
 Version: $version-1
 Section: net
+Conflicts: elo-vpn
+Replaces: elo-vpn
 Priority: optional
 Architecture: amd64
 Depends: libopus0, libpulse0, libpipewire-0.3-0t64 | libpipewire-0.3-0, libqt6dbus6t64 (>= 6.2) | libqt6dbus6 (>= 6.2), libc6 (>= $libc), libstdc++6, libqt6widgets6t64 (>= 6.2) | libqt6widgets6 (>= 6.2), qt6-qpa-plugins, zlib1g, systemd, nftables, iproute2, curl, pkexec | policykit-1
@@ -136,10 +138,11 @@ Maintainer: $who
 Installed-Size: $size
 Homepage: $url
 Description: $summary
- Elo joins the computers of friends in a private network over the Internet,
+ Enlace joins the computers of friends in a private network over the Internet,
  as if they were in the same room. The connection is direct and encrypted from
  end to end by WireGuard in the kernel. There is no account, no central
- service and no relay.
+ service and no relay. It is a fork of Elo, by Kxinha, and connects with
+ friends who have it.
 P
 s() { { echo '#!/bin/sh'; echo "$functions"; echo "$2"; } > "$d/DEBIAN/$1"; chmod 755 "$d/DEBIAN/$1"; }
 s postinst '[ "$1" != configure ] || if [ -n "${2-}" ]; then elo_renew; else elo_start; fi'
@@ -147,22 +150,22 @@ s prerm '[ "$1" != remove ] || elo_stop'
 s postrm 'elo_gone
 if [ "$1" = purge ]; then rm -rf /var/lib/private/elo /var/lib/elo; fi'
 (cd "$d" && find usr -type f -print0 | sort -z | xargs -0 md5sum > DEBIAN/md5sums)
-dpkg-deb --root-owner-group -Zxz --build "$d" "$out/elo-vpn_$version-1_amd64.deb" >/dev/null
+dpkg-deb --root-owner-group -Zxz --build "$d" "$out/enlace-vpn_$version-1_amd64.deb" >/dev/null
 
 # ---- rpm (format 4 with xz: every rpm in use reads it)
-python3 -I - "$functions" packaging/elo-vpn.spec "$work/elo-vpn.spec" <<'P'
+python3 -I - "$functions" packaging/enlace-vpn.spec "$work/enlace-vpn.spec" <<'P'
 import sys
 open(sys.argv[3], 'w').write(open(sys.argv[2]).read().replace('@FUNCTIONS@', sys.argv[1]))
 P
 rpmbuild --quiet --nodeps --define "_topdir $work/rpm" --define "stage $stage" --define "elo_version $version" --define "_buildhost elo" \
   --define "_rpmformat 4" --define "_binary_payload w9.xzdio" --define "use_source_date_epoch_as_buildtime 1" --define "clamp_mtime_to_source_date_epoch 1" \
-  -bb "$work/elo-vpn.spec" > "$work/rpm.log" 2>&1 || { cat "$work/rpm.log"; die "rpmbuild"; }
-cp "$work"/rpm/RPMS/x86_64/elo-vpn-"$version"-1.x86_64.rpm "$out/"
+  -bb "$work/enlace-vpn.spec" > "$work/rpm.log" 2>&1 || { cat "$work/rpm.log"; die "rpmbuild"; }
+cp "$work"/rpm/RPMS/x86_64/enlace-vpn-"$version"-1.x86_64.rpm "$out/"
 
-if [ "${WINDOWS:-1}" = 1 ]; then wait $windows || { cat "$work/windows.log"; die "windows"; }; fi
+if [ "${WINDOWS:-0}" = 1 ]; then wait $windows || { cat "$work/windows.log"; die "windows"; }; fi
 
 cp install.sh "$out/"
 if [ -n "${ELO_KEY:-}" ]; then sed -i "s|^KEY=.*|KEY='$(echo "302a300506032b6570032100$ELO_KEY" | xxd -r -p | base64)'|" "$out/install.sh"; fi
 cp /tmp/elo-changes.$$ "$out/CHANGES.txt"
-(cd "$out" && sha256sum -- elo-vpn* install.sh CHANGES.txt > SHA256SUMS)
+(cd "$out" && sha256sum -- enlace-vpn* install.sh CHANGES.txt > SHA256SUMS)
 ls -l "$out"
