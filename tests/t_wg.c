@@ -351,6 +351,28 @@ static void filter(void)
     check("behind another header, closed", !filter_in(d6, 68, 0, t)), d6[51] = 85, check("and open", filter_in(d6, 68, 0, t));
     filter_rules(0, 0, r, 2), check("games off", !filter_in(q, packet(17, he, all, 5000, 27015, 0), 1, t));
     filter_rules(1, 0, r, 2), check("open to all", filter_in(q, packet(6, he, me, 5000, 22, 2), 0, t));
+    /* ports of one friend: he has 22 and nobody else, she lost the ones for everybody */
+    static struct list l[MAX_LISTS] = {[3] = {1, {{R_TCP, 22, 22}}}, [63] = {1, {{R_BOTH, 9000, 9001}}}};
+    struct guest g[2] = {{he, 0x01020304, 1u << 3, 0}, {he + 1, 0x05060708, (uint64_t)1 << 63, 1}};
+    filter_rules(0, 1, r, 2), filter_forget(), filter_guests(g, 2, l);
+    check("his port", filter_in(q, packet(6, he, me, 5000, 22, 2), 0, t) && filter_in(q, packet(6, he, me, 5000, 85, 2), 0, t) && !filter_in(q, packet(17, he, me, 5000, 22, 0), 0, t));
+    check("not of others", !filter_in(q, packet(6, he + 2, me, 5000, 22, 2), 0, t) && !filter_in(q, packet(6, he + 1, me, 5000, 22, 2), 0, t));
+    check("over IPv6 too", filter_in(SIX(6, 5000, 22, 2), 60, 0, t));
+    check("who was held back", !filter_in(q, packet(6, he + 1, me, 5000, 85, 2), 0, t) && filter_in(q, packet(17, he + 1, me, 5000, 9001, 0), 0, t) && filter_in(q, packet(1, he + 1, me, 1, 0, 8), 0, t));
+    check("no games either", !filter_in(q, packet(17, he + 1, all, 5000, 27015, 0), 1, t) && filter_in(q, packet(17, he, all, 5000, 27015, 0), 1, t));
+    filter_door(he + 1, 7001, t + 90000), check("but files", filter_in(q, packet(6, he + 1, me, 5000, 7001, 2), 0, t));
+    filter_out(q, packet(6, me, he + 1, 7001, 5000, 0x12), 0, t), filter_in(q, packet(6, he + 1, me, 5000, 7001, 0x10), 0, t);
+    filter_out(q, packet(6, me, he, 22, 5000, 0x12), 0, t), filter_out(q, packet(17, me, he + 1, 9001, 5000, 0), 0, t), filter_out(q, packet(6, me, he, 41000, 22, 2), 0, t);
+    check("a session", filter_in(q, packet(6, he, me, 5000, 22, 0x10), 0, t) && filter_in(q, packet(6, he, me, 22, 41000, 0x12), 0, t) && filter_in(q, packet(6, he, me, 5000, 85, 0x10), 0, t));
+    filter_rules(1, 1, r, 2), check("protection off", filter_in(q, packet(6, he, me, 5000, 23, 2), 0, t) && !filter_in(q, packet(6, he + 1, me, 5000, 23, 2), 0, t));
+    filter_out(q, packet(6, me, he, 23, 5000, 0x12), 0, t), filter_in(q, packet(6, he, me, 5000, 23, 0x10), 0, t);
+    filter_out(q, packet(17, me, he, 42000, 7000, 0), 0, t), filter_in(q, packet(17, he, me, 7000, 42000, 0), 0, t);
+    memset(l, 0, sizeof l), g[0].lists = 0, g[0].shut = 0, filter_rules(0, 1, r, 0), filter_guests(g, 2, l);
+    check("closed: the session ends, also one without the protection", !filter_in(q, packet(6, he, me, 5000, 22, 0x10), 0, t) && !filter_in(q, packet(6, he, me, 5000, 85, 0x10), 0, t) && !filter_in(q, packet(6, he, me, 5000, 23, 0x10), 0, t) && !filter_in(q, packet(17, he + 1, me, 5000, 9001, 0), 0, t));
+    filter_out(q, packet(6, me, he, 22, 5000, 0x10), 0, t), check("also when this PC still writes", !filter_in(q, packet(6, he, me, 5000, 22, 0x10), 0, t));
+    check("what this PC began goes on", filter_in(q, packet(6, he, me, 22, 41000, 0x10), 0, t) && filter_in(q, packet(17, he, me, 7000, 42000, 0), 0, t));
+    check("and the file, long after its door", filter_in(q, packet(6, he + 1, me, 5000, 7001, 0x10), 0, t + 600000) && !filter_in(q, packet(6, he + 1, me, 5001, 7001, 2), 0, t + 600000));
+    filter_guests(g, 0, l);
     filter_rules(0, 1, r, 2), filter_forget();
     /* one friend with many connections does not take the places of the others */
     int64_t hour = t + 3600000;

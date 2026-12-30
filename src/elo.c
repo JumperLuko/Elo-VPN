@@ -327,6 +327,15 @@ static void svc_line(const char *l)
         friend_joined(l + 7);
     } else if (rt_startswith(l, "ask ")) {
         notify(l + 4, T("Wants to join your network. Open Elo to accept.", "Quer entrar na sua rede. Abra o Elo para aceitar."));
+    } else if (rt_startswith(l, "wants ") || rt_startswith(l, "given ") || rt_startswith(l, "denied ")) { /* PEER, name and ports: a friend asks for access, or answered */
+        char b[600], t[100], x[500], *p[3];
+        struct rt_sb s, y;
+        path_join(b, sizeof b, l + (*l == 'd' ? 7 : 6), "");
+        if (parts(b, p, 3) != 3 || rt_strlen(p[0]) != 8) return;
+        sb_init(&s, t, sizeof t), sb_init(&y, x, sizeof x), sb_add(&s, p[1]);
+        sb_add(&s, *l == 'w' ? T(" asks for access", " pede acesso") : *l == 'g' ? T(" gave you access", " liberou o acesso") : T(" said no", " recusou"));
+        sb_add(&y, p[2]), sb_add(&y, *l == 'w' ? T("  ·  Open Elo to answer.", "  ·  Abra o Elo para responder.") : "");
+        notify(t, x), play("message");
     } else if (rt_startswith(l, "ring ") && rt_strlen(l) >= 14 && l[13] == '\t') {
         char peer[9];
         for (int i = 0; i < 8; i++) peer[i] = l[5 + i];

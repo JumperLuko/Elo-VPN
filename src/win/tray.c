@@ -216,6 +216,14 @@ static void line(char *l)
         friend_joined(l + 7);
     } else if (!strncmp(l, "ask ", 4)) {
         notify(l + 4, T(L"Wants to join your network. Open Elo to accept.", L"Quer entrar na sua rede. Abra o Elo para aceitar."), "", 0);
+    } else if (!strncmp(l, "wants ", 6) || !strncmp(l, "given ", 6) || !strncmp(l, "denied ", 7)) { /* PEER, name and ports: a friend asks for access, or answered */
+        char *p[3], t[200], what = *l;
+        wchar_t x[600] = L"";
+        if (parts(l + (what == 'd' ? 7 : 6), p, 3) != 3 || strlen(p[0]) != 8) return;
+        snprintf(t, sizeof t, what == 'w' ? pt ? "%s pede acesso" : "%s asks for access" : what == 'g' ? pt ? "%s liberou o acesso" : "%s gave you access" : pt ? "%s recusou" : "%s said no", p[1]);
+        MultiByteToWideChar(CP_UTF8, 0, p[2], -1, x, 500);
+        if (what == 'w') lstrcatW(x, T(L"  ·  Open Elo to answer.", L"  ·  Abra o Elo para responder."));
+        notify(t, x, "", 0), sound(L"message");
     } else if (!strncmp(l, "ring ", 5) && strlen(l) >= 14 && l[13] == '\t') {
         l[13] = 0;
         notify(l + 14, T(L"Incoming voice call. Click to answer or decline.", L"Chamada de voz. Clique para atender ou recusar."), l + 5, 1);

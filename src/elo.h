@@ -32,6 +32,13 @@ struct ep { uint8_t v6, a[16], via; uint16_t port; };
 enum { R_TCP = 1, R_UDP, R_BOTH };
 #define MAX_RULES 32
 struct rule { uint8_t proto; uint16_t lo, hi; };
+/* ports that only some of them reach: the list of a person or of a network, and
+ * the friends for whom there is one. More about it in access.h */
+#define MAX_LISTS 64
+#define LIST_PORTS 16
+#define MAX_GUESTS 512
+struct list { int n; struct rule r[LIST_PORTS]; };
+struct guest { uint32_t ip, id; uint64_t lists; int shut; }; /* id: the end of its IPv6 address; lists: a bit for each; shut: not the ports for everybody */
 
 /* ---- the system: elod.c for Linux, win/port.c for Windows ---- */
 int64_t mono(void);               /* milliseconds since the PC started, asleep or not */
@@ -76,6 +83,8 @@ struct gate { uint32_t gw, local, mask, card; };  /* the router, this PC, its ne
 int gate_find(const struct ep *local, struct gate *g); /* 0 = there is one; else g is empty */
 int gate_set(const struct gate *g, uint32_t ip, uint16_t port, int on); /* what Elo sends from this port to this PC goes to the router, or no longer */
 void gate_clear(void);                            /* all of them, also what a crash left */
+#define KEPT_MARK 0xE1066                         /* Linux: a connection of a friend that goes on without a rule, see firewall() */
+#define OPEN_MARK 0xE100000                       /* and one that the rules of now let in, with a number of them */
 #define GATE_MARK 0xE10                           /* Linux: for the raw socket, whose packets have no port to look at */
 
 /* ---- code.c: addresses, cards and the codes friends exchange ---- */

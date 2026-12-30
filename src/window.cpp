@@ -375,6 +375,8 @@ static QString problem(const QString &e)
     if (e == "name") return T("Write a name.", "Escreva um nome.");
     if (e == "port") return T("Write ports from 1 to 65535. A range is like 7777-7780.", "Escreva portas de 1 a 65535. Um intervalo é assim: 7777-7780.");
     if (e == "firewall") return T("The system firewall refused the change.", "O firewall do sistema recusou a mudança.");
+    if (e == "no_access") return T("Your friend needs a newer Elo for this.", "Para isso, seu amigo precisa de um Elo mais novo.");
+    if (e == "refused") return T("Your friend said no. Wait some minutes to ask again.", "Seu amigo recusou. Espere alguns minutos para pedir de novo.");
     if (e == "no_voice") return T("Voice calls need Elo 0.9.0 on both PCs.", "Chamadas precisam do Elo 0.9.0 nos dois PCs.");
     if (e == "no_screen") return T("Screen sharing needs Elo 0.10.0 on both PCs.", "Compartilhar a tela precisa do Elo 0.10.0 nos dois PCs.");
     if (e == "nobody") return T("Nobody else is online with Elo 0.12.0 or later.", "Ninguém mais está online com o Elo 0.12.0 ou mais novo.");
@@ -392,6 +394,7 @@ static QString why(const QString &h)
     if (h == "connecting" || h == "starting") return T("Connecting…", "Conectando…");
     if (h == "off") return T("You are disconnected", "Você está desconectado");
     if (h == "left") return T("Offline", "Offline");
+    if (h == "barred") return T("Blocked on this PC", "Bloqueado neste PC");
     if (h == "offline") return T("You have no Internet", "Você está sem internet");
     if (h == "blocked") return T("UDP is blocked, trying TCP", "UDP bloqueado, tentando TCP");
     if (h == "both_hard") return T("Both networks block direct connections", "As duas redes barram conexão direta");
@@ -767,6 +770,10 @@ public:
         pressed.start(), (x < Spot && d["group"].toObject()["can"].toInt() && call ? call : chat)(d["id"].toString());
         return false; // the list goes on, and sees that this was not a click to close the network
     }
+    static bool whole(const QTreeWidget *t, const QJsonObject &d) // what a friend asks for fits in its line
+    {
+        return QFontMetrics(sized(t->font(), .9)).horizontalAdvance(d["wish"].toString()) < t->viewport()->width() - 2 * Side - 58 - 20 - d["room"].toInt();
+    }
     static bool last(const QModelIndex &i) { return i.row() == i.model()->rowCount(i.parent()) - 1; }
     QSize sizeHint(const QStyleOptionViewItem &, const QModelIndex &i) const override
     {
@@ -831,7 +838,9 @@ public:
         } else {
             int x = r.left() + 20;
             if (k == KAsk) draw_photo(*g, QRectF(r.left() + 14, r.center().y() - 15.5, 32, 32), service->photo(d), d["name"].toString(), bold), x = r.left() + 58;
-            put(QRect(x, r.top(), r.right() - 18 - d["room"].toInt() - x, r.height()), o.font, k == KAsk ? look::text : look::faint, d["text"].toString());
+            int w = r.right() - 18 - d["room"].toInt() - x, h = o.fontMetrics.height(), y = r.center().y() - h + 1;
+            if (QString wish = d["wish"].toString(); !wish.isEmpty()) put(QRect(x, y - 1, w, h), bold, look::text, called(d)), put(QRect(x, y + h, w, h), small, look::soft, wish);
+            else put(QRect(x, r.top(), w, r.height()), o.font, k == KAsk ? look::text : look::faint, d["text"].toString());
         }
         g->restore();
     }
@@ -1992,6 +2001,7 @@ public:
     }
 };
 
+#include "access_ui.h"
 class Settings : public QDialog {
 public:
     enum { General, Alerts, Network, Direct, Extra, About, Pages };
@@ -2008,6 +2018,9 @@ public:
     QLabel *msg = label("", look::trouble), *net = label("", look::faint, .92);
     QPushButton *add = button(T("Allow", "Liberar")), *del = button(T("Remove", "Remover"));
     QWidget *ports = new QWidget;
+    Card *apart = new Card; // only there when somebody has ports of their own
+    QLabel *apart_who = nullptr;
+    QPushButton *apart_see = button(T("See…", "Ver…"));
     Updater *u;
     QPushButton *picture = button(T("Profile photo", "Foto do perfil"), false, true);
     Switch *autoup = new Switch;
@@ -2022,12 +2035,6 @@ public:
     QPushButton *github = button("GitHub"), *gitlab = button("GitLab");
     QTabWidget *tabs = new QTabWidget;
     QWidget *pages[Pages] = {new QWidget, new QWidget, new QWidget, new QWidget, new QWidget, new QWidget};
-    // "25565 7777 - 7780; 80" as the service wants it: "25565,7777-7780,80"
-    static QString ports_of(QString t)
-    {
-        static const QRegularExpression dash("\\s*[-\u2013]\\s*"), gap("[\\s,;]+");
-        return t.replace(dash, "-").split(gap, Qt::SkipEmptyParts).join(',');
-    }
     static QString lends(int n)
     {
         return n ? T("Friends using your Internet now: ", "Amigos usando sua internet agora: ") + QString::number(n)
@@ -2123,6 +2130,17 @@ public:
         pv->addWidget(proto), pv->addLayout(ph), pv->addWidget(msg), msg->hide(), pv->addLayout(pl);
         b->in->addWidget(ports);
         c->in->addLayout(option(T("Games on the network", "Jogos na rede"), T("Games find matches of friends by themselves.", "Os jogos acham sozinhos as partidas dos amigos."), lan));
+        auto *ax = option(T("Own access", "Acesso próprio"), "-", apart_see);
+        apart_who = qobject_cast<QLabel *>(ax->itemAt(0)->layout()->itemAt(1)->widget()), apart->in->addLayout(ax), apart->hide();
+        connect(apart_see, &QPushButton::clicked, this, [this] {
+            const auto all = AccessDialog::special(s);
+            auto open = [this](const QString &id) { auto *q = new AccessDialog(s, this, id); q->setAttribute(Qt::WA_DeleteOnClose), q->setModal(true), q->open(); };
+            if (all.size() == 1) return open(all[0].first);
+            QMenu m;
+            m.setWindowFlag(Qt::FramelessWindowHint), m.setAttribute(Qt::WA_TranslucentBackground);
+            for (const auto &x : all) connect(m.addAction(QString(x.second).replace("&", "&&") + "…"), &QAction::triggered, this, [open, id = x.first] { open(id); });
+            m.exec(apart_see->mapToGlobal(QPoint(0, apart_see->height() + 4)));
+        });
         auto *k = new Card;
         auto asked = [](QVBoxLayout *to, const QString &t, const QString &sub, Hint *why, Switch *w) { // with a question mark beside the name
             auto *h = option(t, sub, w);
@@ -2200,7 +2218,7 @@ public:
         for (QWidget *w : {a, e}) v[General]->addWidget(w);
         for (QWidget *w : std::initializer_list<QWidget *>{r, k, net}) v[Direct]->addWidget(w);
         for (QWidget *w : {f, f2, f3}) v[Alerts]->addWidget(w);
-        for (QWidget *w : std::initializer_list<QWidget *>{b, c}) v[Network]->addWidget(w);
+        for (QWidget *w : std::initializer_list<QWidget *>{b, apart, c}) v[Network]->addWidget(w);
         for (QWidget *w : std::initializer_list<QWidget *>{g, h, d, more}) v[About]->addWidget(w);
         if (PluginRun::can()) v[Extra]->addWidget(new PluginsPage(u, s->findChild<VoiceCall *>()), 1);
         else tabs->setTabVisible(Extra, false);
@@ -2303,9 +2321,12 @@ public:
         for (const auto &a : o["allow"].toArray()) l << a.toString();
         if (l != list->property("have").toStringList() || !list->property("have").isValid()) {
             list->setProperty("have", l), list->clear();
-            for (const QString &a : l) (new QListWidgetItem((a.startsWith("both") ? QString("TCP + UDP") : a.section('/', 0, 0).toUpper()) + "   " + a.section('/', 1), list))->setData(Qt::UserRole, a);
+            for (const QString &a : l) (new QListWidgetItem(port_text(a), list))->setData(Qt::UserRole, a);
             del->setEnabled(false);
         }
+        QStringList who;
+        for (const auto &x : AccessDialog::special(s)) who << x.second;
+        if (QString t = who.join(", "); t != apart_who->text() || who.isEmpty() != apart->isHidden()) apart_who->setText(t), apart->setHidden(who.isEmpty()), isVisible() ? fit() : void();
         QStringList n;
         if (o["ready"].toBool()) {
             n << (o["v6"].toBool() ? "IPv6" : T("no IPv6", "sem IPv6"));
@@ -2437,7 +2458,7 @@ public:
         connect(join, &QPushButton::clicked, this, [this] { show_dialog(new JoinDialog(s, this)); });
         look_of->call = [this](const QString &id) { chats->show(id); if (!chats->voice->busy()) chats->voice->join(id); };
         connect(tree, &QTreeWidget::itemClicked, this, [look_of](QTreeWidgetItem *i) { if (i->data(0, Kind) == KNet && !(look_of->pressed.isValid() && look_of->pressed.elapsed() < 600)) i->setExpanded(!i->isExpanded()); });
-        connect(tree, &QTreeWidget::itemDoubleClicked, this, [this, look_of](QTreeWidgetItem *i) { if (i->data(0, Kind) == KPeer && !(look_of->pressed.isValid() && look_of->pressed.elapsed() < 600)) chats->show(i->data(0, Data).toJsonObject()["id"].toString()); });
+        connect(tree, &QTreeWidget::itemDoubleClicked, this, [this, look_of](QTreeWidgetItem *i) { if (i->data(0, Kind) == KPeer && i->data(0, Data).toJsonObject()["hint"] != "barred" && !(look_of->pressed.isValid() && look_of->pressed.elapsed() < 600)) chats->show(i->data(0, Data).toJsonObject()["id"].toString()); });
         connect(tree, &QTreeWidget::itemCollapsed, this, [this](QTreeWidgetItem *i) { closed << i->data(0, Data).toJsonObject()["id"].toString(); });
         connect(tree, &QTreeWidget::itemExpanded, this, [this](QTreeWidgetItem *i) { closed.remove(i->data(0, Data).toJsonObject()["id"].toString()); });
         connect(tree, &QWidget::customContextMenuRequested, this, &Window::menu);
@@ -2524,6 +2545,7 @@ public:
             if (d["state"] == "member") {
                 bool mute = d["mute"].toBool();
                 act(mute ? T("Turn on notices", "Ligar avisos") : T("Turn off notices", "Desligar avisos"), [=, this] { order("mute " + id + (mute ? " 0" : " 1")); });
+                act(T("Access to this PC…", "Acesso a este PC…"), [=, this] { show_dialog(new AccessDialog(s, this, id)); });
                 m.addSeparator();
             }
             if (d["mine"].toBool() && d["state"] == "paused")
@@ -2539,6 +2561,8 @@ public:
                 act(T("Give up joining", "Desistir de entrar"), [=, this] { order("leave " + id); });
             } else if (d["state"] == "out") act(T("Remove from the list", "Tirar da lista"), [=, this] { order("leave " + id); });
             else act(T("Leave network…", "Sair da rede…"), [=, this] { sure(T("Leave network", "Sair da rede"), T("Leave ", "Sair de ") + nm + "?", T("To come back you will need a new invitation.", "Para voltar, você vai precisar de um novo convite."), T("Leave", "Sair"), "leave " + id); });
+        } else if (i->data(0, Kind) == KPeer && d["hint"] == "barred") {
+            act(T("Unblock", "Desbloquear"), [=, this] { order("access block 0 " + id); });
         } else if (i->data(0, Kind) == KPeer) {
             QString addr = d["ip"].toString();
             if (d["up"].toBool() && !d["chat"].toBool() && !Lines::news(d)) m.addAction(T("Chat (needs Elo 0.6.0 there)", "Conversar (precisa do Elo 0.6.0 lá)"))->setEnabled(false), m.addSeparator();
@@ -2552,7 +2576,12 @@ public:
             if (QString six = d["ip6"].toString(); !six.isEmpty()) act(T("Copy address ", "Copiar endereço ") + six, [=, this] { copied(six); });
             if (d["up"].toBool()) act("Ping…", [=, this] { show_dialog(new PingDialog(s, this, id)); });
             if (!d["up"].toBool()) act(T("Try again now", "Tentar de novo agora"), [this] { order("retry"); });
+            act(T("Access to this PC…", "Acesso a este PC…"), [=, this] { show_dialog(new AccessDialog(s, this, id)); });
             act(T("Properties…", "Propriedades…"), [=, this] { show_dialog(new FriendDialog(s, this, id)); });
+            act(T("Block…", "Bloquear…"), [=, this] {
+                sure(T("Block", "Bloquear"), T("Block ", "Bloquear ") + called(d) + "?", T("On this PC only: no messages, calls, files, ping or ports, and this friend sees you as offline. The others in the network notice nothing. To undo it, right click the name in the list.",
+                     "Só neste PC: sem mensagens, chamadas, arquivos, ping ou portas, e esse amigo vê você offline. Os outros da rede não percebem nada. Para desfazer, clique com o botão direito no nome na lista."), T("Block", "Bloquear"), "access block 1 " + id);
+            });
             QJsonObject n = i->parent()->data(0, Data).toJsonObject();
             if (n["mine"].toBool()) {
                 m.addSeparator();
@@ -2569,6 +2598,18 @@ public:
             }
         }
         if (!m.isEmpty()) m.exec(tree->viewport()->mapToGlobal(at));
+    }
+    // The members of this network that ask for access. Who is in two shows up in the first one only.
+    QStringList wishes(const QJsonObject &n, const QHash<QString, QJsonObject> &peers) const
+    {
+        QStringList l;
+        for (const auto &m : n["members"].toArray()) {
+            QString who = m.toString(), first;
+            if (!peers[who].contains("wants")) continue;
+            for (const auto &x : ordered(s->now["nets"].toArray())) if (first.isEmpty() && x.toObject()["members"].toArray().contains(who)) first = x.toObject()["id"].toString();
+            if (first == n["id"].toString()) l << who;
+        }
+        return l;
     }
     static QString details(const QJsonObject &me, const QJsonObject &p)
     {
@@ -2616,6 +2657,8 @@ public:
             sh << n["id"].toString() + n["state"].toString();
             for (const auto &m : n["members"].toArray()) sh << m.toString();
             for (const auto &a : n["asks"].toArray()) sh << "?" + a.toObject()["id"].toString();
+            for (const auto &b : n["blocked"].toArray()) sh << "-" + b.toObject()["id"].toString();
+            for (const auto &w : wishes(n, peers)) sh << "!" + w + QString::number(peers[w]["wants"].toObject()["seq"].toInt());
         }
         bool again = sh.join(' ') != shape;
         if (again) shape = sh.join(' '), tree->clear();
@@ -2639,7 +2682,8 @@ public:
                 connect(b, &QAbstractButton::clicked, this, [this, id] { show_dialog(new InviteDialog(s, this, id)); });
                 tree->setItemWidget(t, 0, w);
             }
-            int at = 0, lines = int(n["asks"].toArray().size() + (st == "member" ? qMax(all, 1) : 1));
+            const QStringList want = wishes(n, peers);
+            int barred = int(n["blocked"].toArray().size()), at = 0, lines = int(n["asks"].toArray().size() + want.size() + barred + (st == "member" ? qMax(all, barred ? 0 : 1) : 1));
             auto line = [&](int kind, const QJsonObject &d) {
                 auto *c = again ? new QTreeWidgetItem(t) : t->child(at);
                 at++;
@@ -2670,6 +2714,18 @@ public:
                 buttons(line(KAsk, d),
                         {{T("Accept", "Aceitar"), [this, id, who] { order("admit " + id + " " + who); }}, {"x", [this, id, who] { order("refuse " + id + " " + who); }}});
             }
+            for (const QString &who : want) { // a friend that asks for a port, see access_ask.h
+                QJsonObject d = peers[who], w = d["wants"].toObject();
+                QString seq = QString::number(w["seq"].toInt()), wish = AccessDialog::wish(w), text = called(d) + T(" wants ", " quer ") + wish;
+                d["text"] = text, d["wish"] = T("Wants ", "Quer ") + wish;
+                if (!again) d["room"] = t->child(at)->data(0, Data).toJsonObject()["room"];
+                auto *c = line(KAsk, d);
+                c->setToolTip(0, text);
+                if (again) buttons(c, {{T("Allow", "Liberar"), [this, who, seq, text, c] {
+                    if (Lines::whole(tree, c->data(0, Data).toJsonObject())) order("access yes " + seq + " " + who);
+                    else sure(T("Allow access", "Liberar acesso"), T("Allow all of this?", "Liberar tudo isto?"), text, T("Allow", "Liberar"), "access yes " + seq + " " + who); // nobody says yes to what was cut
+                }}, {"x", [this, who, seq] { order("access no " + seq + " " + who); }}});
+            }
             if (st == "joining") {
                 if (again) buttons(line(KNote, {{"text", T("Waiting to be let in", "Esperando liberarem")}}), {{T("Details…", "Detalhes…"), [this, id] { show_dialog(new JoinDialog(s, this, id)); }}});
             } else if (st == "paused") {
@@ -2685,7 +2741,12 @@ public:
                     return a["name"].toString().localeAwareCompare(b["name"].toString()) < 0;
                 });
                 for (const QJsonObject &p : l) line(KPeer, p)->setToolTip(0, details(o, p));
-                if (l.isEmpty() && again) {
+                for (const auto &b : n["blocked"].toArray()) {
+                    QJsonObject p = b.toObject();
+                    p["hint"] = "barred"; // in the list only so that it can be undone
+                    line(KPeer, p);
+                }
+                if (l.isEmpty() && !barred && again) {
                     auto *c = line(KNote, {{"text", T("Nobody here yet", "Ninguém aqui ainda")}});
                     if (n["mine"].toBool()) buttons(c, {{T("Invite", "Convidar"), [this, id] { show_dialog(new InviteDialog(s, this, id)); }}});
                 }
