@@ -1,0 +1,3 @@
+Everything of Elo up to 0.25.1. The largest part is remote access: use the PC of a friend with your mouse, keyboard and controllers. The friend needs Enlace 1.2.0 or Elo 0.25.0.
+Access to this PC, in the right click, is now called Ports for this friend, or Ports for this network, because it was easy to mistake for remote access. It works as before.
+Who you block stops using your PC at once, and loses the permission to come in without asking.
