@@ -1422,6 +1422,7 @@ def part_cli(): # enlace-cli: the menus from start to end, and then the commands
     cli('a', 'unblock', 'Bob'); result('cli: unblock', not st('a')['nets'][0]['blocked'])
     cli('b', 'pause', 'Casa da Ana'); x = st('b')['nets'][0]['state']; cli('b', 'resume', 'Casa da Ana'); result('cli: pause and resume', (x, st('b')['nets'][0]['state']) == ('paused', 'member'))
     cli('b', 'name', 'Bob do servidor'); result('cli: the name', st('b')['name'] == 'Bob do servidor')
+    result('cli: without a language too', any(x in cli('b', 'status', l='C') for x in ('● Ana', '○ Ana')))
     result('cli: check', '✓ The service answers' in cli('a', 'check'), cli('a', 'check'))
     a.end(), b.end()
     q = term('a'); q.see('Enlace'); q.key('q'); time.sleep(.5); q.read(); result('cli: q leaves, and gives the terminal back', q.dead and q.raw.endswith('\x1b[?1049l')); q.end()

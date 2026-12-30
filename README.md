@@ -7,7 +7,7 @@
 **The two talk to each other.** You can use Enlace while your friends stay on Elo, in the same networks. [See what works between them](#with-friends-who-have-elo).
 
 <p align="center">
-  <img src="docs/images/window.png" width="270" alt="Main window with two networks and the friends of each one">
+  <img src="docs/images/enlace/window.png" width="270" alt="Main window with two networks and the friends of each one, and a crown on the owner">
   &nbsp;
   <img src="docs/images/enlace/access.png" width="300" alt="Window of the access of one friend, with a port open for good and another one for one hour">
   &nbsp;
@@ -19,6 +19,8 @@
 - [What is different from Elo](#what-is-different-from-elo)
 - [With friends who have Elo](#with-friends-who-have-elo)
 - [How to use](#how-to-use)
+- [In the terminal](#in-the-terminal)
+- [On a server](#on-a-server)
 - [Updates](#updates)
 - [Limits](#limits)
 - [Build and test](#build-and-test)
@@ -37,6 +39,7 @@ Enlace is made for Linux and tested on Linux. That is where the work goes, and n
 |---|---|
 | Install or update | `curl -fsSL https://raw.githubusercontent.com/JumperLuko/Enlace/main/install.sh \| sh` |
 | A certain version | `curl -fsSL https://raw.githubusercontent.com/JumperLuko/Enlace/main/install.sh \| ENLACE_VERSION=1.0.0 sh` |
+| [For a server](#on-a-server), chosen by itself when there is no desktop | `curl -fsSL https://raw.githubusercontent.com/JumperLuko/Enlace/main/install.sh \| ENLACE_SERVER=1 sh` |
 | Remove, keep networks and keys | `curl -fsSL https://raw.githubusercontent.com/JumperLuko/Enlace/main/install.sh \| sh -s -- uninstall` |
 | Remove everything | `curl -fsSL https://raw.githubusercontent.com/JumperLuko/Enlace/main/install.sh \| sh -s -- uninstall --purge` |
 
@@ -55,6 +58,10 @@ You need a 64 bit x86 PC, systemd, and a kernel with WireGuard and VXLAN, which 
 | Ask a friend for a port | No | Yes |
 | [Block a friend](#block) on this PC | No | Yes |
 | [Voice messages](#voice-messages) in the chat | Taken out in 0.24.0 | Yes |
+| [Menus in the terminal](#in-the-terminal) | No | Yes |
+| [On a server](#on-a-server), without a window and always on | No | Yes |
+| Who owns a network, and how each friend is connected | In Properties | Also in the list, with small signs |
+| A shared screen starts with | Full | Balanced, which leaves room for games and calls |
 | Windows | Yes | Frozen, use Elo |
 | Updates come from | Kxinha | JumperLuko, with another key |
 
@@ -112,19 +119,66 @@ Everybody can be in the same network. Enlace speaks the language of Elo, and wha
 
 Every PC gets a fixed address that starts with `10.66`. Use it in games and programs as you would use an address of your local network. Allow the port of the game only on the PC that hosts it.
 
-[The manual of Elo](docs/elo.md#how-to-use) explains the rest, and it is all valid here: what each sign in the list means, [how the connection is found](docs/elo.md#connection-methods), [the help of a friend](docs/elo.md#help-from-a-friend), [calls](docs/elo.md#voice-calls), [screens](docs/elo.md#screen-sharing), [groups](docs/elo.md#groups), [plugins](docs/elo.md#plugins), [encryption](docs/elo.md#encryption) and [what leaves your PC](docs/elo.md#what-leaves-your-pc). The commands are still `elod status`, `elod allow` and [the others](docs/elo.md#command-line). These are only in Enlace:
+[The manual of Elo](docs/elo.md#how-to-use) explains the rest, and it is all valid here: what each sign in the list means, [how the connection is found](docs/elo.md#connection-methods), [the help of a friend](docs/elo.md#help-from-a-friend), [calls](docs/elo.md#voice-calls), [screens](docs/elo.md#screen-sharing), [groups](docs/elo.md#groups), [plugins](docs/elo.md#plugins), [encryption](docs/elo.md#encryption) and [what leaves your PC](docs/elo.md#what-leaves-your-pc).
+
+A crown marks the owner of each network. The sign before the kind of connection is a house for the same local network, **6** or **4** for IPv6 or IPv4, **T** for TCP, and a bridge when a friend lends the Internet.
+
+## In the terminal
+
+`enlace-cli` opens menus. Move with the arrows or press the number, `Enter` chooses and `q` goes back. The list of friends is alive while you look at it.
+
+```
+ Enlace 1.1.0  ·  server  ·  10.66.241.214
+
+ Connected, 2 of 3 friends online
+
+  1 Requests (1)
+  2 Networks and friends
+  3 New network
+  4 Join a network
+  5 Ports open to everybody
+  6 Help friends connect
+  7 This PC: name, server mode, diagnosis, update
+  8 Disconnect
+  9 Exit
+
+ arrows or number, Enter chooses, q goes back
+```
+
+It invites and joins, answers who asks, opens ports for everybody or only for one friend and for how long, blocks, pauses, measures the delay, and says what may be wrong. It needs [jq](https://jqlang.org), which comes with `enlace-server`. On a desktop install it once: `sudo dnf install jq`, or the same with your package manager.
+
+The same as commands, for scripts. They end with 0 when it worked, and `enlace-cli help` lists all of them:
 
 | Command | What it does |
 |---|---|
-| `elod access allow tcp/22 WHO`, `elod access deny tcp/22 WHO` | Ports of one friend or network, by name or id |
-| `elod access allow tcp/22@60 WHO` | The same, for 60 minutes |
-| `elod access ask tcp/22@60 WHO` | Ask a friend for it. `elod access yes SEQ WHO` or `no` answers: the number is in `elod status` |
-| `elod access block 1 WHO` | Block a friend on this PC. `0` undoes it |
-| `elod access everybody 0 WHO` | Without the ports that are for everybody. `1` gives them back |
+| `enlace-cli status` | Networks and friends |
+| `enlace-cli new NAME`, `enlace-cli invite NET CODE` | A network, and an invitation for the code of a friend |
+| `enlace-cli code`, `enlace-cli join INVITATION` | My code, and the invitation that came for it |
+| `enlace-cli requests`, `enlace-cli accept` | Who wants to get in or wants a port, and yes to them |
+| `enlace-cli allow tcp/22`, `enlace-cli allow tcp/22 WHO 60` | A port for everybody, or for one friend or network, here for 60 minutes |
+| `enlace-cli check` | What may be wrong |
+
+`elod` is still there with [its own commands](docs/elo.md#command-line), for everything that the service understands. `elod --help` has those of Enlace too.
+
+## On a server
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/JumperLuko/Enlace/main/install.sh | sh
+enlace-cli
+```
+
+On a PC without a desktop the installer chooses `enlace-server`: only the service and `enlace-cli`, and nothing of Qt. It starts with the PC and stays on, also when nobody is logged in. To change from the version with the window, run the installer with `ENLACE_SERVER=1`. Networks and friends stay.
+
+- **To join the network of a friend**: `enlace-cli`, **Join a network**, send the code, and paste the invitation that comes back.
+- **Ports**: friends reach nothing until you allow it. For SSH only to yourself, choose your other PC in **Networks and friends**, then **Ports only for this friend**, and `tcp/22`.
+- **Firewall**: with firewalld or ufw, Enlace opens its own port. If the provider has a firewall outside, `enlace-cli check` says which UDP port to let in. Without it a connection is still found, because Enlace also calls out.
+- **Who may give orders**: root, and whoever is logged in, also over SSH.
+- **On a desktop PC**, `enlace-cli server on` does the same for the version with the window, and `server off` undoes it.
+- **In a container** (LXC, Docker), the PC outside needs the modules `wireguard` and `vxlan`, and the container needs `NET_ADMIN`. OpenVZ does not work.
 
 ## Updates
 
-When there is a new version, a notice shows up in the main window. Select **Update** and approve the prompt of the system. You can also turn the check off, or do it yourself, in **Settings → About**.
+When there is a new version, a notice shows up in the main window. Select **Update** and approve the prompt of the system. You can also turn the check off, or do it yourself, in **Settings → About**. In the terminal it is `enlace-cli update`.
 
 Enlace looks only in this repository. The list of the files of each version is signed with a key that is only on the PC of JumperLuko, and the public half is inside Enlace. If somebody breaks into GitHub and publishes a changed package, Enlace refuses it. GitHub compiles the packages [in the open](https://github.com/JumperLuko/Enlace/actions), and has no key.
 
@@ -154,7 +208,8 @@ A copy installed this way does not update itself. On Fedora the packages are `gc
 |---|---|
 | `make check` | The connection lab: private networks with routers of several kinds, no root needed. Includes the window, clicked from start to end |
 | `tests/compat.sh` | Enlace and the official Elo in the same network, on both sides |
-| `tests/distros.sh` | Install over Elo, use, update and remove, in each distro |
+| `tests/distros.sh` | Install over Elo, use, update and remove, in each distro. With `SERVER=1`, the same for a server that is turned off and on |
+| `tests/gnome.sh` | The window in a real GNOME, clicked |
 
 [The others](docs/elo.md#tests) are the ones of Elo.
 

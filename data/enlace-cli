@@ -13,6 +13,8 @@ read -ra ELOD <<<"${ELOD:-elod}"
 UPDATER=/usr/lib/elo/elo-update SITE=https://raw.githubusercontent.com/JumperLuko/Enlace/updates
 STAY=/etc/enlace/service.env
 case ${LC_ALL:-${LC_MESSAGES:-${LANG:-}}} in pt*) PT=1 ;; *) PT= ;; esac
+# servers often have no language: the letters are still counted as UTF-8
+if [ "$(locale charmap 2>/dev/null)" != UTF-8 ]; then { unset LC_ALL; export LC_CTYPE=C.UTF-8; } 2>/dev/null; fi
 t() { if [ "$PT" ]; then printf %s "$2"; else printf %s "$1"; fi; }
 US=$'\x1f' S='' OUT='' MSG='' BAD='' R='' PICK='' END='' UI=''
 if [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then
@@ -440,13 +442,13 @@ this_pc() {
   add "$(t "Look for the friends again" "Procurar os amigos de novo")" flag retry
 }
 rename_pc() { ask "$(t "Your name, or the one of this PC. Friends see it" "Seu nome, ou o deste PC. Os amigos veem")" "$(q .name)" && order name "$R"; }
-server_ask() { printf '\e[2J\e[H\n'; if server "$1"; then good "$(t "Done" "Feito")"; fi; printf '\e[2J'; }
+server_ask() { printf '\e[2J\e[H\n\e[?25h'; if server "$1"; then good "$(t "Done" "Feito")"; fi; printf '\e[?25l\e[2J'; }
 update_ask() {
   printf '\e[2J\e[H\n'
   if update_look; then
-    if sure "Enlace $NEW $(t "is out, here is" "saiu, aqui está o") $HAVE. $(t "Install? The network stops for some seconds." "Instalar? A rede para por alguns segundos.")"; then printf '\e[H'; update_do && good "Enlace $NEW $(t "is installed" "está instalado")"; fi
+    if sure "Enlace $NEW $(t "is out, here is" "saiu, aqui está o") $HAVE. $(t "Install? The network stops for some seconds." "Instalar? A rede para por alguns segundos.")"; then printf '\e[H\e[?25h'; update_do && good "Enlace $NEW $(t "is installed" "está instalado")"; fi
   fi
-  printf '\e[2J'
+  printf '\e[?25l\e[2J'
 }
 
 # ------------------------------------------------------------ this PC
