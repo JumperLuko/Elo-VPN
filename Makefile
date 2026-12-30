@@ -34,7 +34,7 @@ MOC := $(firstword $(wildcard $(shell pkg-config --variable=libexecdir Qt6Core 2
 # The sound, and the screen: the parts of the window that are compiled apart.
 AUDIO = build/audio.o build/video.o build/capture.o build/video/libelovideo.a build/rnnoise/rnnoise.a
 SOUND_LIBS = -lopus $(PW_LIBS) -ldl -pthread -Wl,--gc-sections
-UI = src/window.cpp src/voice_ui.h src/audio.h src/capture.h src/video.h src/chat_ui.h src/spoken_ui.h src/screen_ui.h src/room_ui.h src/group_ui.h src/media_ui.h src/media.h src/photo_ui.h src/plugins_ui.h src/access_ui.h src/plugin_box.h src/plugin_link.h src/elo.h build/window.moc
+UI = src/window.cpp src/voice_ui.h src/audio.h src/capture.h src/video.h src/chat_ui.h src/spoken_ui.h src/screen_ui.h src/room_ui.h src/group_ui.h src/media_ui.h src/media.h src/photo_ui.h src/plugins_ui.h src/access_ui.h src/plugin_box.h src/plugin_link.h src/elo.h build/window.moc src/enlace.h
 PART = $(CXX) $(CPPFLAGS) -O2 $(CXXFLAGS) -std=c++17 -fPIC -ffunction-sections -fdata-sections -Ibuild -Ibuild/video/include
 build/video/libelovideo.a: packaging/video.sh
 	packaging/video.sh
@@ -69,16 +69,16 @@ build/media/lib/libavcodec.a: packaging/media.sh
 build/elo-media: src/media.c src/media.h build/media/lib/libavcodec.a
 	$(CC) -D_GNU_SOURCE $(CPPFLAGS) -O2 $(CFLAGS) -std=gnu11 $(WARN) -fPIE -pie -fstack-protector-strong -ffunction-sections -Ibuild/media/include -o $@ $< $(LDFLAGS) \
 	  -Lbuild/media/lib -lavformat -lavcodec -lswresample -lswscale -lavutil -ldav1d -lz -lm -lpthread -Wl,--gc-sections -Wl,-z,relro,-z,now -s
-build/elo: src/elo.c src/rt.h src/dbus.h
+build/elo: src/elo.c src/enlace.h src/rt.h src/dbus.h
 	@mkdir -p build
 	$(CC) $(TRAY_CFLAGS) -o $@ src/elo.c $(TRAY_LDFLAGS)
-build/elod: $(SVC) src/elo.h src/voice.h src/group.h src/plug.h src/access.h src/access_ask.h src/chat.h src/update_key.h vendor/monocypher.h
+build/elod: $(SVC) src/elo.h src/voice.h src/group.h src/plug.h src/access.h src/access_ask.h src/compat.h src/enlace.h src/chat.h src/update_key.h vendor/monocypher.h
 	@mkdir -p build
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(SVC_CFLAGS) -o $@ $(SVC) $(LDFLAGS) -pie -Wl,--gc-sections -Wl,-z,relro,-z,now -s
 # the service as on Windows, with the traffic in tunnel.c, to test it here against the kernel
 USER = src/elod.c src/chat.c src/nl.c src/tunnel.c src/wg.c src/filter.c src/code.c src/helper.c vendor/monocypher.c vendor/monocypher-ed25519.c
 USER_FLAGS ?= -O2
-build/elod-user: $(USER) src/elo.h src/voice.h src/group.h src/plug.h src/access.h src/access_ask.h src/chat.h src/os.h src/wg.h src/filter.h src/tunnel.h src/thread.h
+build/elod-user: $(USER) src/elo.h src/voice.h src/group.h src/plug.h src/access.h src/access_ask.h src/compat.h src/enlace.h src/chat.h src/os.h src/wg.h src/filter.h src/tunnel.h src/thread.h
 	@mkdir -p build
 	$(CC) -D_GNU_SOURCE -DUSER_NET -std=gnu11 $(WARN) $(USER_FLAGS) -o $@ $(USER) -lpthread
 build/t_window: tests/t_window.cpp $(AUDIO) $(UI)
@@ -121,19 +121,19 @@ build/t_talk: tests/t_talk.cpp src/talk_apps.h
 	$(CXX) -std=c++17 $(WARN) -o $@ $<
 build/fuzz_chat: tests/fuzz_chat.c src/chat.c src/chat.h src/code.c
 	$(CC) -g -O1 -D_GNU_SOURCE $(WARN) -fsanitize=address,undefined -fno-sanitize-recover=all -o $@ tests/fuzz_chat.c src/chat.c src/code.c vendor/monocypher.c
-build/fuzz_group: tests/fuzz_group.c $(SVC) src/group.h src/plug.h src/access.h src/access_ask.h src/voice.h src/elo.h
+build/fuzz_group: tests/fuzz_group.c $(SVC) src/group.h src/plug.h src/access.h src/access_ask.h src/compat.h src/enlace.h src/voice.h src/elo.h
 	@mkdir -p build
 	$(CC) -g -O1 -D_GNU_SOURCE -std=gnu11 -fsanitize=address,undefined -fno-sanitize-recover=all -o $@ $< $(filter-out src/elod.c,$(SVC))
-build/fuzz_join: tests/fuzz_join.c $(SVC) src/group.h src/plug.h src/access.h src/access_ask.h src/voice.h src/elo.h
+build/fuzz_join: tests/fuzz_join.c $(SVC) src/group.h src/plug.h src/access.h src/access_ask.h src/compat.h src/enlace.h src/voice.h src/elo.h
 	@mkdir -p build
 	$(CC) -g -O1 -D_GNU_SOURCE -std=gnu11 -fsanitize=address,undefined -fno-sanitize-recover=all -o $@ $< $(filter-out src/elod.c,$(SVC))
-build/fuzz_plug: tests/fuzz_plug.c $(SVC) src/group.h src/plug.h src/access.h src/access_ask.h src/voice.h src/elo.h
+build/fuzz_plug: tests/fuzz_plug.c $(SVC) src/group.h src/plug.h src/access.h src/access_ask.h src/compat.h src/enlace.h src/voice.h src/elo.h
 	@mkdir -p build
 	$(CC) -g -O1 -D_GNU_SOURCE -std=gnu11 -fsanitize=address,undefined -fno-sanitize-recover=all -o $@ $< $(filter-out src/elod.c,$(SVC))
-build/fuzz_access: tests/fuzz_access.c $(SVC) src/group.h src/plug.h src/access.h src/access_ask.h src/voice.h src/elo.h
+build/fuzz_access: tests/fuzz_access.c $(SVC) src/group.h src/plug.h src/access.h src/access_ask.h src/compat.h src/enlace.h src/voice.h src/elo.h
 	@mkdir -p build
 	$(CC) -g -O1 -D_GNU_SOURCE -std=gnu11 -fsanitize=address,undefined -fno-sanitize-recover=all -o $@ $< $(filter-out src/elod.c,$(SVC))
-build/t_online: tests/t_online.c $(SVC) src/group.h src/plug.h src/access.h src/access_ask.h src/voice.h src/elo.h
+build/t_online: tests/t_online.c $(SVC) src/group.h src/plug.h src/access.h src/access_ask.h src/compat.h src/enlace.h src/voice.h src/elo.h
 	@mkdir -p build
 	$(CC) -g -O1 -D_GNU_SOURCE -std=gnu11 -fsanitize=address,undefined -fno-sanitize-recover=all -o $@ $< $(filter-out src/elod.c,$(SVC))
 build/t_wg: tests/t_wg.c src/wg.c src/filter.c src/code.c src/wg.h src/filter.h
@@ -170,12 +170,12 @@ install: all
 	if [ -f build/elo-media ]; then install -Dm755 build/elo-media $(LIBDIR)/elo/elo-media; fi
 	install -Dm755 data/elo-firewall $(LIBDIR)/elo/elo-firewall
 	install -Dm755 data/elo-update $(LIBDIR)/elo/elo-update
-	install -Dm644 data/com.kxinha.elo.policy $(SHARE)/polkit-1/actions/com.kxinha.elo.policy
+	install -Dm644 data/io.github.jumperluko.enlace.policy $(SHARE)/polkit-1/actions/io.github.jumperluko.enlace.policy
 	install -Dm644 data/elo.socket $(LIBDIR)/systemd/system/elo.socket
 	install -Dm644 data/elo.service $(LIBDIR)/systemd/system/elo.service
 	install -Dm644 data/elo-networkmanager.conf $(LIBDIR)/NetworkManager/conf.d/elo.conf
 	install -Dm644 data/elo.desktop $(SHARE)/applications/elo.desktop
-	for i in elo-vpn elo-vpn-off-symbolic elo-vpn-online-symbolic elo-vpn-call-symbolic elo-vpn-sharing-symbolic elo-vpn-call-sharing-symbolic; do install -Dm644 assets/icons/$$i.svg $(SHARE)/icons/hicolor/scalable/apps/$$i.svg; done
+	for i in enlace-vpn enlace-vpn-off-symbolic enlace-vpn-online-symbolic enlace-vpn-call-symbolic enlace-vpn-sharing-symbolic enlace-vpn-call-sharing-symbolic; do install -Dm644 assets/icons/$$i.svg $(SHARE)/icons/hicolor/scalable/apps/$$i.svg; done
 	install -Dm644 LICENSE $(SHARE)/licenses/elo/LICENSE
 	install -Dm644 vendor/LICENCE.md $(SHARE)/licenses/elo/MONOCYPHER
 	if [ -f build/video/LICENSE.libvpx ]; then install -m644 build/video/LICENSE.libvpx build/video/LICENSE.libyuv $(SHARE)/licenses/elo/; fi

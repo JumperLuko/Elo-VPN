@@ -8,7 +8,9 @@ USER_NET=b (or ab, bc...) runs these PCs with build/elod-user, which carries the
 traffic by itself as on Windows; the others leave it to the kernel."""
 import json, os, subprocess as sp, sys, time
 HERE = os.path.dirname(os.path.abspath(__file__)); ELOD = sys.argv[1]; ONLY = sys.argv[2:]
-def exe(s): return ELOD + '-user' if s in os.environ.get('USER_NET', '') else ELOD
+def exe(s): # ELO=an elod of Elo, for the PCs in ELO_AT: do the two still understand each other? See tests/compat.sh
+    if s in os.environ.get('ELO_AT', ''): return os.environ['ELO']
+    return ELOD + '-user' if s in os.environ.get('USER_NET', '') else ELOD
 T = '/run/elolab'; os.makedirs(T, exist_ok=True)  # /run is private to each run
 procs = []
 def sh(c, ok=True, inp=None):

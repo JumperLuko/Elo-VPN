@@ -64,11 +64,11 @@ def bmp(name, svg, w, h):
 
 
 out.mkdir(parents=True, exist_ok=True)
-app = (top / 'elo-vpn.svg').read_text()
+app = (top / 'enlace-vpn.svg').read_text()
 ico('elo.ico', app, (16, 20, 24, 32, 40, 48, 64, 96, 128, 256))
 for state in ('off', 'online', 'call', 'sharing', 'call-sharing'):
     # an icon next to the clock is small: less empty space around it than on Linux
-    svg = (top / f'elo-vpn-{state}-symbolic.svg').read_text()
+    svg = (top / f'enlace-vpn-{state}-symbolic.svg').read_text()
     assert 'viewBox="0 0 22 22" width="22" height="22"' in svg and '#fcfcfc' in svg
     svg = svg.replace('viewBox="0 0 22 22" width="22" height="22"', 'viewBox="0 .8 21.4 21.4"' if 'call' in state else 'viewBox="1.4 1.4 19.7 19.7"')
     for where, color in (('dark', '#fcfcfc'), ('light', '#1b1b1b')):

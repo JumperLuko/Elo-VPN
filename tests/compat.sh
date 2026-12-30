@@ -1,0 +1,38 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Do Enlace and Elo still understand each other? compat.sh [VERSION...]
+#
+# Each VERSION is a release of Elo, as 0.24.0, and is built from the source of
+# its own repository. Without one it is the Elo that is inside this Enlace. Then
+# the lab runs with that Elo on the PC of a friend, and on the PC of the owner
+# of the network. Run it before each release, and when a new Elo comes out.
+#
+#   ELO=PATH     an elod that is there already, instead of building one
+#   PARTS=...    only these parts of tests/lab2.py
+#   USER_NET=abc without the WireGuard and the nftables of the kernel
+set -eu
+cd "$(dirname "$0")/.."
+from=${ELO_FROM:-https://github.com/Kxinha/Elo-VPN}
+[ $# -gt 0 ] || set -- "$(sed -n 's/^#define ELO_VERSION "\(.*\)"/\1/p' src/elo.h)"
+make -s build/elod build/elod-user build/elo
+bad=0
+for v; do
+  if [ -n "${ELO:-}" ]; then elod=$ELO
+  else
+    d=$PWD/build/elo-$v elod=$PWD/build/elo-$v/build/elod${USER_NET:+-user}
+    if [ ! -x "$elod" ]; then
+      rm -rf "$d"
+      git -c advice.detachedHead=false clone -q --depth 1 -b "v$v" "$from" "$d"
+      make -s -C "$d" "build/elod${USER_NET:+-user}"
+    fi
+  fi
+  # a member with Elo, and then the owner of the network
+  for at in b a; do
+    parts=${PARTS:-chat crowd voice voices return again rejoin two_nets group lossy secret}
+    [ $at = a ] || parts="$parts mixed"
+    echo "== Elo $v on PC $at"
+    ELO=$elod ELO_AT=$at LAB=lab2.py LIMIT=${LIMIT:-280} tests/run.sh "$PWD/build/elod" $parts || bad=1
+  done
+done
+exit $bad

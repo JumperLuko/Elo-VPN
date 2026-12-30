@@ -11,8 +11,9 @@
  */
 #include "rt.h"
 #include "dbus.h"
+#include "enlace.h"
 
-#define ELO_VERSION "0.23.0"
+#define ELO_VERSION "0.24.0"
 #define SNI_PATH "/StatusNotifierItem"
 #define MENU_PATH "/MenuBar"
 #define APP_BUS "com.kxinha.Elo"
@@ -99,9 +100,9 @@ static void set_autostart(int on)
         char text[1024];
         struct rt_sb s;
         sb_init(&s, text, sizeof text);
-        sb_add(&s, "[Desktop Entry]\nType=Application\nName=Elo\nComment=Direct network between friends\nExec=\"");
+        sb_add(&s, "[Desktop Entry]\nType=Application\nName=" ENLACE_NAME "\nComment=Direct network between friends\nExec=\"");
         sb_add(&s, self_exe);
-        sb_add(&s, "\" --tray\nIcon=elo-vpn\nTerminal=false\nX-GNOME-Autostart-enabled=true\n");
+        sb_add(&s, "\" --tray\nIcon=enlace-vpn\nTerminal=false\nX-GNOME-Autostart-enabled=true\n");
         mkdir_p(p_cfg_auto);
         if (s.ok) write_file(p_auto, text);
     } else {
@@ -113,8 +114,8 @@ static void set_autostart(int on)
 /* ------------------------------------------------------------ the panel */
 static const char *icon_name(void)
 {
-    static const char *const on[] = {"elo-vpn-online-symbolic", "elo-vpn-call-symbolic", "elo-vpn-sharing-symbolic", "elo-vpn-call-sharing-symbolic"};
-    return svc < 0 || !net_on ? "elo-vpn-off-symbolic" : on[busy & 3];
+    static const char *const on[] = {"enlace-vpn-online-symbolic", "enlace-vpn-call-symbolic", "enlace-vpn-sharing-symbolic", "enlace-vpn-call-sharing-symbolic"};
+    return svc < 0 || !net_on ? "enlace-vpn-off-symbolic" : on[busy & 3];
 }
 static const char *state_text(void)
 {
@@ -159,7 +160,7 @@ static void notify(const char *summary, const char *text)
     struct rt_sb s;
     sb_init(&s, b, sizeof b), add_plain(&s, text);
     dw_init(&w, sig_buf, sizeof sig_buf);
-    dw_str(&w, "Elo"), dw_u32(&w, 0), dw_str(&w, "elo-vpn"), dw_str(&w, summary), dw_str(&w, b);
+    dw_str(&w, ENLACE_NAME), dw_u32(&w, 0), dw_str(&w, "enlace-vpn"), dw_str(&w, summary), dw_str(&w, b);
     unsigned a = dw_abegin(&w, 4);
     dw_aend(&w, a, 4);
     a = dw_abegin(&w, 8);
@@ -192,7 +193,7 @@ static void notify_chat(const char *peer, const char *name, const char *text, ch
     if (kind == 's') text = T("Wants to show you their screen. Click to watch.", "Quer mostrar a tela para você. Clique para assistir.");
     add_plain(&s, text);
     dw_init(&w, sig_buf, sizeof sig_buf);
-    dw_str(&w, "Elo"), dw_u32(&w, notes[at].id), dw_str(&w, "elo-vpn"), dw_str(&w, name), dw_str(&w, b);
+    dw_str(&w, ENLACE_NAME), dw_u32(&w, notes[at].id), dw_str(&w, "enlace-vpn"), dw_str(&w, name), dw_str(&w, b);
     unsigned a = dw_abegin(&w, 4);
     dw_str(&w, "default"), dw_str(&w, T("Open chat", "Abrir conversa"));
     dw_aend(&w, a, 4);
@@ -326,7 +327,7 @@ static void svc_line(const char *l)
     } else if (rt_startswith(l, "joined ")) {
         friend_joined(l + 7);
     } else if (rt_startswith(l, "ask ")) {
-        notify(l + 4, T("Wants to join your network. Open Elo to accept.", "Quer entrar na sua rede. Abra o Elo para aceitar."));
+        notify(l + 4, T("Wants to join your network. Open Enlace to accept.", "Quer entrar na sua rede. Abra o Enlace para aceitar."));
     } else if (rt_startswith(l, "wants ") || rt_startswith(l, "given ") || rt_startswith(l, "denied ")) { /* PEER, name and ports: a friend asks for access, or answered */
         char b[600], t[100], x[500], *p[3];
         struct rt_sb s, y;
@@ -334,7 +335,7 @@ static void svc_line(const char *l)
         if (parts(b, p, 3) != 3 || rt_strlen(p[0]) != 8) return;
         sb_init(&s, t, sizeof t), sb_init(&y, x, sizeof x), sb_add(&s, p[1]);
         sb_add(&s, *l == 'w' ? T(" asks for access", " pede acesso") : *l == 'g' ? T(" gave you access", " liberou o acesso") : T(" said no", " recusou"));
-        sb_add(&y, p[2]), sb_add(&y, *l == 'w' ? T("  ·  Open Elo to answer.", "  ·  Abra o Elo para responder.") : "");
+        sb_add(&y, p[2]), sb_add(&y, *l == 'w' ? T("  ·  Open Enlace to answer.", "  ·  Abra o Enlace para responder.") : "");
         notify(t, x), play("message");
     } else if (rt_startswith(l, "ring ") && rt_strlen(l) >= 14 && l[13] == '\t') {
         char peer[9];
@@ -349,7 +350,7 @@ static void svc_line(const char *l)
         path_join(b, sizeof b, l + (*l == 's' ? 7 : *l == 'f' ? 5 : 4), "");
         if (parts(b, p, 3) == 3 && rt_strlen(p[0]) == 8) notify_chat(p[0], p[1], p[2], *l), play("message");
     } else if (rt_streq(l, "err denied")) {
-        notify("Elo", T("Only the person using this computer can control Elo", "Só quem está usando este computador controla o Elo"));
+        notify(ENLACE_NAME, T("Only the person using this computer can control Enlace", "Só quem está usando este computador controla o Enlace"));
     }
 }
 static void svc_read(void)
@@ -408,7 +409,7 @@ static void reap(void)
             char *args[] = {self_exe, 0};
             rt_execve(self_exe, args, rt_envp);
         }
-        if ((st & 0x7f) == 0 && (st >> 8 & 0xff) == 127) notify("Elo", T("The window needs Qt 6 (qt6-base)", "A janela precisa do Qt 6 (qt6-base)"));
+        if ((st & 0x7f) == 0 && (st >> 8 & 0xff) == 127) notify(ENLACE_NAME, T("The window needs Qt 6 (qt6-base)", "A janela precisa do Qt 6 (qt6-base)"));
     }
 }
 static void on_click(int id)
@@ -438,7 +439,7 @@ static int item_props(struct db_w *w, int id, const char *key)
     case ID_ROOT: SP("children-display", "submenu"); break;
     case ID_STATE: SP("label", state_text()), NP("enabled", 'b', 0); break;
     case ID_SEP1: case ID_SEP2: SP("type", "separator"); break;
-    case ID_OPEN: SP("label", T("Open Elo", "Abrir o Elo")), SP("icon-name", "elo-vpn"); break;
+    case ID_OPEN: SP("label", T("Open Enlace", "Abrir o Enlace")), SP("icon-name", "enlace-vpn"); break;
     case ID_ON:
         SP("label", net_on ? T("Disconnect", "Desconectar") : T("Connect", "Conectar"));
         SP("icon-name", net_on ? "network-disconnect" : "network-connect"), NP("enabled", 'b', svc >= 0);
@@ -550,7 +551,7 @@ static int sni_prop(struct db_w *w, const char *n)
 {
     if (rt_streq(n, "Category")) dw_var_s(w, "Communications");
     else if (rt_streq(n, "Id")) dw_var_s(w, "elo");
-    else if (rt_streq(n, "Title")) dw_var_s(w, "Elo");
+    else if (rt_streq(n, "Title")) dw_var_s(w, ENLACE_NAME);
     else if (rt_streq(n, "Status")) dw_var_s(w, "Active");
     else if (rt_streq(n, "WindowId")) dw_var_i(w, 0);
     else if (rt_streq(n, "Menu")) dw_var_o(w, MENU_PATH);
@@ -566,7 +567,7 @@ static int sni_prop(struct db_w *w, const char *n)
         dw_pad(w, 8);
         dw_str(w, icon_name());
         dw_empty_pixmaps(w);
-        dw_str(w, "Elo");
+        dw_str(w, ENLACE_NAME);
         dw_str(w, state_text());
     } else
         return 0;
@@ -841,8 +842,8 @@ int main(int argc, char **argv)
     if (rt_getenv("ELO_WINDOW")) window_path = rt_getenv("ELO_WINDOW");
     int only_tray = argc > 1 && rt_streq(argv[1], "--tray");
     if (argc > 1 && !only_tray) {
-        static const char use[] = "usage: elo [--tray]\nOpens Elo; --tray starts only the icon. For the command line: elod status\n";
-        if (rt_streq(argv[1], "--version")) rt_write_all(1, "elo " ELO_VERSION "\n", sizeof("elo " ELO_VERSION "\n") - 1);
+        static const char use[] = "usage: elo [--tray]\nOpens Enlace; --tray starts only the icon. For the command line: elod status\n";
+        if (rt_streq(argv[1], "--version")) rt_write_all(1, "enlace " ENLACE_VERSION "\n", sizeof("enlace " ENLACE_VERSION "\n") - 1);
         else rt_write_all(1, use, sizeof use - 1);
         return 0;
     }

@@ -1084,6 +1084,21 @@ def part_access_ask():
     elo('c', 'off'); result('ask: who goes away asks for nothing', until(lambda: 'wants' not in pr('a', 'Cid'), 10) is not None); elo('c', 'on'); result('ask: and goes on when back', until(lambda: 'wants' in pr('a', 'Cid'), 40) is not None and until(lambda: 'lets' in pr('c', 'Ana'), 8) is not None)
     bad = [B.ask('access ' + x) for x in (f'ask tcp/0 {ia}', f'ask x {ia}', 'ask tcp/1 ffffffff', f'ask 1,2,3,4,5,6,7,8,9 {ia}', f'yes 1 {ia}', f'no x {ia}', 'yes 1', f'ask tcp/1@0 {ia}')]; result('ask: wrong orders', bad == ['err port', 'err port', 'err unknown', 'err full', 'err gone', 'err gone', 'err command', 'err command'], str(bad))
     elo('a', 'off'); time.sleep(1); result('ask: not to who is away', B.ask(f'access ask tcp/1 {ia}') == 'err not_up')
+def part_mixed():
+    # Ana has Enlace, and Bob has Elo: ELO and ELO_AT=b. Cid has Enlace too
+    if os.environ.get('ELO_AT') != 'b': return result('mixed: needs an Elo, see tests/compat.sh', True)
+    three(); join('b'); join('c'); meet('abc', 25); time.sleep(3); a = st('a')['ip']; to, talk, alive = access_tools(a); A, B, C = Win('a'), Win('b'), Win('c'); bob, cid = pr('a', 'Bob'), pr('a', 'Cid'); ib = bob['id']
+    result('mixed: who is what', 'enlace' not in st('b') and 'enlace' not in bob and cid.get('enlace') == st('c')['enlace'] and pr('c', 'Ana')['enlace'] == st('a')['enlace'], str((bob.get('enlace'), cid.get('enlace'))))
+    result('mixed: Elo hears of the Elo that is inside', pr('b', 'Ana')['ver'] == st('a')['version'] and pr('a', 'Bob')['ver'] == st('b')['version'], st('b')['version'])
+    result('mixed: nothing is asked of who has Elo', 'opens' not in bob and 'lets' not in bob and A.ask('access ask tcp/22 ' + ib) == 'err no_access' and 'lets' in cid)
+    elo('a', 'access', 'allow', 'tcp/8000', 'Bob'); t = talk('b'); time.sleep(.6); live = alive(t); elo('a', 'access', 'deny', 'tcp/8000', 'Bob'); time.sleep(.3); result('mixed: the ports work with who has Elo', live and not alive(t) and not to('b', 8000))
+    elo('a', 'allow', '8001'); elo('a', 'access', 'everybody', '0', 'Bob'); result('mixed: also held back', not to('b', 8001) and to('c', 8001))
+    r = B.ask('say ' + pr('b', 'Ana')['id'] + ' oi') == 'ok' and A.until(lambda w: w.texts() == ['oi']); result('mixed: the chat goes on', bool(r) and pr('b', 'Ana')['up'])
+    elo('a', 'access', 'block', '1', 'Bob'); r = until(lambda: not pr('b', 'Ana')['up'], 40); elo('a', 'access', 'block', '0', 'Bob'); w = until(lambda: pr('b', 'Ana')['up'], 60); result('mixed: blocked, he sees her offline, and then not', r is not None and w is not None, str((r, w)))
+    # Cid goes from Enlace to Elo and back, with the same settings
+    for old in (True, False):
+        elo('c', 'quit'); time.sleep(.6); start('c', keep=True, elod=os.environ['ELO'] if old else None); w = until(lambda: pr('a', 'Cid')['up'] and ('enlace' in pr('a', 'Cid')) == (not old), 40); result('mixed: Cid changes to Elo' if old else 'mixed: and back to Enlace', bool(w) and len(st('c')['nets']) == 1)
+
 def part_access_block():
     # Ana has nothing to do with Bob any more; Cid goes on with both
     three(); join('b'); join('c'); meet('abc', 25); a = st('a')['ip']; to, talk, alive = access_tools(a); A, B = Win('a'), Win('b'); ia, ib, ic = pr('b', 'Ana')['id'], pr('a', 'Bob')['id'], pr('a', 'Cid')['id']; n = net('a')['id']

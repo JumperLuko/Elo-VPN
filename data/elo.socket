@@ -1,5 +1,5 @@
 [Unit]
-Description=Elo, direct network between friends (starts when the app opens)
+Description=Enlace, direct network between friends (starts when the app opens)
 
 [Socket]
 ListenStream=/run/elo/elo.sock

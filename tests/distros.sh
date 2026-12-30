@@ -2,7 +2,7 @@
 # Copyright (C) 2026 Kxinha. This credit must be kept, see the end of LICENSE.
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
-# Installs, uses, updates from inside the app and removes Elo in every distro,
+# Installs, uses, updates from inside the app and removes Enlace in every distro,
 # each one in a container with its own systemd: distros.sh [DISTRO...]
 # The packages are real builds, signed with a key made only for this test.
 cd "$(dirname "$0")" || exit 1
@@ -13,9 +13,9 @@ mkdir -p "$w"; if [ ! -e "$w/bad/SHA256SUMS.sig" ] || [ -n "$REBUILD" ]; then
   rm -rf "${w:?}"/*; umask 022
   openssl genpkey -algorithm ed25519 -out "$w/key.pem"
   k=$(openssl pkey -in "$w/key.pem" -pubout -outform DER | tail -c 32 | xxd -p -c 64)
-  WINDOWS=0 ELO_KEY=$k OUT=$w/old ../packaging/build.sh >/dev/null && ELO_KEY=$k ELO_AS=9.9.9 OUT=$w/new ../packaging/build.sh >/dev/null || exit 1
+  ELO_KEY=$k OUT=$w/old ../packaging/build.sh >/dev/null && ELO_KEY=$k ELO_AS=9.9.9 OUT=$w/new ../packaging/build.sh >/dev/null || exit 1
   for d in old new; do ../packaging/sign.sh "$w/$d" "$w/key.pem"; done
-  cp -r "$w/new" "$w/bad"; for f in "$w"/bad/elo-vpn[-_]*; do echo x >>"$f"; done   # changed after it was signed
+  cp -r "$w/new" "$w/bad"; for f in "$w"/bad/enlace-vpn[-_]*; do echo x >>"$f"; done   # changed after it was signed
   cp -r "$w/new" "$w/forged"; openssl genpkey -algorithm ed25519 -out "$w/other.pem"; ../packaging/sign.sh "$w/forged" "$w/other.pem"
 fi
 make -s -C .. build/samples.ok && rm -rf "$w/samples" && cp -r ../build/samples "$w/" && cp distro.sh "$w/" || exit 1

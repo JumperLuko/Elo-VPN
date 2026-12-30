@@ -4,6 +4,7 @@
 // The Elo window. A voice call or file transfer keeps the process alive
 // when all windows are closed. Quitting the tray ends both.
 #include "elo.h"
+#include "enlace.h"
 #include "audio.h"
 #include "capture.h"
 #include <QtEndian>
@@ -34,7 +35,16 @@
 #endif
 
 static bool pt;
-static QString T(const char *en, const char *por) { return QString::fromUtf8(pt ? por : en); }
+// The texts are those of Elo, so that a new one of it comes in without a
+// conflict. Here they get the name of this program. What is about the Elo of a
+// friend, or about a version of it, stays.
+static QString T(const char *en, const char *por)
+{
+    static const QRegularExpression name("\\bElo\\b(?!-VPN| \\d| of your friend| do seu amigo)");
+    QString t = QString::fromUtf8(pt ? por : en);
+    if (t.contains("Elo")) t.replace("github.com/Kxinha/Elo-VPN", ENLACE_SITE).replace(name, ENLACE_NAME);
+    return t;
+}
 
 // The look: soft dark surfaces and light text, no strong colour anywhere. The
 // one thing that calls for attention is the light button of each screen.
@@ -1370,7 +1380,7 @@ public:
         row(b, "ports", T("Ports", "Portas"));
         row(b, "inet", T("Internet", "Internet"), false, inet), row(b, "carry", T("Lends Internet", "Empresta internet")), row(b, "ms", T("Delay", "Atraso"));
         row(b, "speed", T("Right now", "Agora")), row(b, "total", T("Total", "Total"));
-        row(c, "ver", T("Elo version", "Versão do Elo")), row(c, "mac", T("MAC address", "Endereço MAC"), true), row(c, "key", T("Public key", "Chave pública"), true), row(c, "shake", T("Keys renewed", "Chaves trocadas"));
+        row(c, "ver", T("Version", "Versão")), row(c, "mac", T("MAC address", "Endereço MAC"), true), row(c, "key", T("Public key", "Chave pública"), true), row(c, "shake", T("Keys renewed", "Chaves trocadas"));
         connect(ping, &QPushButton::clicked, this, [this] {
             auto *q = new PingDialog(s, this, id);
             q->setAttribute(Qt::WA_DeleteOnClose), q->setModal(true), q->open();
@@ -1491,7 +1501,7 @@ public:
         }
         put("speed", speed);
         put("total", "↓ " + l.formattedDataSize(qint64(r)) + "   ↑ " + l.formattedDataSize(qint64(t)));
-        put("ver", !ver.isEmpty() ? ver : up ? T("older than 0.5.0", "anterior à 0.5.0") : none);
+        put("ver", p["enlace"].isString() ? QString(ENLACE_NAME " %1  ·  Elo %2").arg(p["enlace"].toString(), ver) : !ver.isEmpty() ? "Elo " + ver : up ? T("older than 0.5.0", "anterior à 0.5.0") : none);
         put("mac", p["mac"].toString(), p["mac"].toString());
         QString key = QString::fromLatin1(QByteArray::fromHex(p["key"].toString().toLatin1()).toBase64()); // as wg shows it
         put("key", key.left(20) + "…", key);
@@ -1778,7 +1788,7 @@ public:
 #ifdef Q_OS_WIN
                         const char *mark = "  elo-vpn-(\\d+\\.\\d+\\.\\d+)-windows-setup\\.exe\n";
 #else
-                        const char *mark = "  elo-vpn-(\\d+\\.\\d+\\.\\d+)\\.tar\\.gz\n";
+                        const char *mark = "  enlace-vpn-(\\d+\\.\\d+\\.\\d+)\\.tar\\.gz\n";
 #endif
                         if (f.open(QIODevice::ReadOnly)) m = QRegularExpression(mark).match(f.readAll());
                         if (m.hasMatch()) found << Release{m.captured(1), d, by_version};
@@ -1848,8 +1858,7 @@ private:
     static QList<QPair<QString, QString>> mirrors()
     {
         if (QString t = qEnvironmentVariable("ELO_UPDATE_URL"); !t.isEmpty()) return {{t, t}}; // tests; the signature is needed all the same
-        return {{"https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/latest/", "https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates/v%1/"},
-                {"https://gitlab.com/kxinha/Elo-VPN/-/raw/updates/latest/", "https://gitlab.com/kxinha/Elo-VPN/-/raw/updates/v%1/"}};
+        return {{ENLACE_RAW "updates/latest/", ENLACE_RAW "updates/v%1/"}};
     }
     void set(State s, const QString &t = {}) { state = s, step = t; emit changed(); }
     void fail(const QString &t) { trouble = t, set(Failed); }
@@ -1891,7 +1900,7 @@ private:
         std::stable_sort(found.begin(), found.end(), [](const Release &a, const Release &b) { return QVersionNumber::fromString(a.version) > QVersionNumber::fromString(b.version); });
         found.erase(std::remove_if(found.begin(), found.end(), [v = found[0].version](const Release &x) { return x.version != v; }), found.end());
         version = found[0].version;
-        if (QVersionNumber::fromString(version) <= QVersionNumber::fromString(ELO_VERSION)) return set(Latest);
+        if (QVersionNumber::fromString(version) <= QVersionNumber::fromString(ENLACE_VERSION)) return set(Latest);
         // what is new, only if it is the text that was signed
         fetch(found[0].by_version.arg(version), found[0].dir, {"CHANGES.txt"}, [this](bool ok) {
             QFile f(found[0].dir + "/CHANGES.txt");
@@ -1974,7 +1983,7 @@ public:
 #endif
         sub->setText(busy ? u->step : st == Updater::Done ? T("Version ", "A versão ") + u->version + T(" is installed. Elo opens again now.", " está instalada. O Elo abre de novo agora.")
                      : st == Updater::Reboot ? T("The new version starts when you restart the PC.", "A versão nova começa quando você reiniciar o PC.")
-                     : st == Updater::Failed ? u->trouble : T("You have ", "Você tem a ") + ELO_VERSION + T(". Friends lose the connection for a few seconds.", ". Os amigos perdem a conexão por alguns segundos.") + asks);
+                     : st == Updater::Failed ? u->trouble : T("You have ", "Você tem a ") + ENLACE_VERSION + T(". Friends lose the connection for a few seconds.", ". Os amigos perdem a conexão por alguns segundos.") + asks);
         notes->setVisible(!busy && !over && !u->notes.isEmpty()), bar->setVisible(busy);
         later->setVisible(!busy && st != Updater::Done), go->setVisible(!busy && st != Updater::Reboot);
         later->setText(st == Updater::Reboot ? T("Close", "Fechar") : T("Later", "Depois"));
@@ -1992,12 +2001,15 @@ public:
     {
         QPainter g(this);
         g.setRenderHint(QPainter::Antialiasing), g.scale(width() / 56., height() / 56.);
-        QLinearGradient tone(0, 0, 0, 56);
-        tone.setColorAt(0, QColor(0x4a, 0x4d, 0x56)), tone.setColorAt(1, QColor(0x26, 0x28, 0x2d));
+        QLinearGradient tone(0, 0, 56, 56);
+        tone.setColorAt(0, QColor(0x3f, 0x8f, 0x86)), tone.setColorAt(1, QColor(0x1d, 0x3f, 0x58));
         g.setPen(QPen(QColor(255, 255, 255, 36), 1)), g.setBrush(tone), g.drawRoundedRect(QRectF(.5, .5, 55, 55), 13.5, 13.5);
         g.setPen(QPen(QColor(0xf4, 0xf4, 0xf6), 5, Qt::SolidLine, Qt::FlatCap)), g.setBrush(Qt::NoBrush);
-        for (auto [c, from] : {std::pair{QPointF(21.47, 27.57), 31.3}, std::pair{QPointF(34.53, 28.43), 211.3}})
-            g.drawArc(QRectF(c.x() - 11.5, c.y() - 11.5, 23, 23), int(from * 16), 335 * 16);
+        for (double from : {.394, 2.489, 4.583}) { // a knot of one line, which stops where it goes under: assets/icons/enlace-vpn.svg
+            QPolygonF line;
+            for (int i = 0; i <= 40; i++) { const double t = from + i * 1.855 / 40; line << QPointF(28 - 7.3 * (sin(t) + 2 * sin(2 * t)), 31.4 + 7.3 * (cos(t) - 2 * cos(2 * t))); }
+            g.drawPolyline(line);
+        }
     }
 };
 
@@ -2032,7 +2044,7 @@ public:
     Switch *ding = new Switch, *rings = new Switch, *arrives = new Switch, *arrival = new Switch, *joins = new Switch;
     std::unique_ptr<Chime> sample;
     QLabel *unnamed = label("", look::trouble);
-    QPushButton *github = button("GitHub"), *gitlab = button("GitLab");
+    QPushButton *ours = button(ENLACE_NAME), *elo = button("Elo");
     QTabWidget *tabs = new QTabWidget;
     QWidget *pages[Pages] = {new QWidget, new QWidget, new QWidget, new QWidget, new QWidget, new QWidget};
     static QString lends(int n)
@@ -2201,18 +2213,20 @@ public:
         auto *g = new Card, *h = new Card;
         auto *what = new QHBoxLayout, *sites = new QHBoxLayout;
         auto *what_is = new QVBoxLayout;
-        what_is->setSpacing(2), what_is->addStretch(), what_is->addWidget(label("Elo", look::text, 1.4, true)), what_is->addWidget(label(T("A private network between friends, with no company in the middle.", "Uma rede privada entre amigos, sem empresa no meio."), look::soft, .93)), what_is->addStretch();
+        what_is->setSpacing(2), what_is->addStretch(), what_is->addWidget(label(ENLACE_NAME, look::text, 1.4, true)), what_is->addWidget(label(T("A private network between friends, with no company in the middle.", "Uma rede privada entre amigos, sem empresa no meio."), look::soft, .93)), what_is->addStretch();
         what->setSpacing(14), what->addWidget(new Logo(52), 0, Qt::AlignVCenter), what->addLayout(what_is, 1), g->in->addLayout(what);
         auto *who = new QVBoxLayout;
-        who->setSpacing(2), who->addWidget(label("Kxinha", look::text, 1, true)), who->addWidget(label(T("Creator and owner of the project", "Criador e dono do projeto"), look::soft, .93));
-        sites->setSpacing(8), sites->addWidget(github, 1), sites->addWidget(gitlab, 1);
+        who->setSpacing(2), who->addWidget(label("JumperLuko", look::text, 1, true)), who->addWidget(label(QString::fromUtf8(pt ? "Faz o Enlace, um fork do Elo " ELO_VERSION " modificado para Linux" : "Makes Enlace, a fork of Elo " ELO_VERSION " changed for Linux"), look::soft, .93));
+        // the credit that the license asks for, word by word
+        who->addSpacing(8), who->addWidget(label("Created by Kxinha, https://github.com/Kxinha/Elo-VPN", look::soft, .93));
+        sites->setSpacing(8), sites->addWidget(ours, 1), sites->addWidget(elo, 1);
         h->in->addLayout(who), h->in->addSpacing(4), h->in->addLayout(sites);
-        for (auto [w, to] : {std::pair{github, "https://github.com/Kxinha"}, std::pair{gitlab, "https://gitlab.com/kxinha"}}) {
+        for (auto [w, to] : {std::pair{ours, "https://" ENLACE_SITE}, std::pair{elo, "https://github.com/Kxinha/Elo-VPN"}}) {
             w->setToolTip(to);
             connect(w, &QPushButton::clicked, this, [to = to] { QDesktopServices::openUrl(QUrl(to)); });
         }
         auto *more = label("", look::faint, .92);
-        const QString link = "<a style='color:#a6a8b0' href='https://github.com/Kxinha/Elo-VPN%1'>%2</a>";
+        const QString link = "<a style='color:#a6a8b0' href='https://" ENLACE_SITE "%1'>%2</a>";
         more->setTextFormat(Qt::RichText), more->setTextInteractionFlags(Qt::TextBrowserInteraction), more->setOpenExternalLinks(true), more->setAlignment(Qt::AlignHCenter);
         more->setText(link.arg("", T("Source code", "Código fonte")) + "&nbsp; · &nbsp;" + link.arg("/issues", T("Report a problem", "Relatar um problema")) + "&nbsp; · &nbsp;" + link.arg("/blob/main/LICENSE", T("GPL 3 license", "Licença GPL 3")));
         for (QWidget *w : {a, e}) v[General]->addWidget(w);
@@ -2294,7 +2308,7 @@ public:
     {
         auto st = u->state;
         bool there = st == Updater::Found || st == Updater::Failed;
-        upstate->setText(T("Version ", "Versão ") + ELO_VERSION + (st == Updater::Checking ? T(", checking…", ", verificando…") : st == Updater::Latest ? T(", the latest", ", a mais nova")
+        upstate->setText(T("Version ", "Versão ") + ENLACE_VERSION + (st == Updater::Checking ? T(", checking…", ", verificando…") : st == Updater::Latest ? T(", the latest", ", a mais nova")
                          : st == Updater::Unreachable ? T(", no answer from the sites", ", os sites não responderam") : there ? ", " + u->version + T(" is available", " disponível") : QString()));
         tabs->setTabText(About, T("About", "Sobre") + (there ? "  \u2022" : "")); // a dot, there is something new here
         look_now->setText(there ? T("Update…", "Atualizar…") : T("Check now", "Verificar")), look_now->setEnabled(st != Updater::Checking);
@@ -2360,9 +2374,9 @@ public:
     Window()
     {
         s = new Service(this), chats = new Chats(s), Plugins::all().join(s);
-        setWindowTitle("Elo");
+        setWindowTitle(ENLACE_NAME);
 #ifndef Q_OS_WIN // there it comes with the program
-        setWindowIcon(QIcon::fromTheme("elo-vpn"));
+        setWindowIcon(QIcon::fromTheme("enlace-vpn"));
 #endif
         setMinimumSize(310, 400);
         resize(360, fits(this, 580));
@@ -2436,7 +2450,7 @@ public:
         nh->setContentsMargins(14, 8, 14, 0), nh->addWidget(newer), v->addLayout(nh), newer->hide();
         connect(newer, &QPushButton::clicked, this, [this] { show_dialog(new UpdateDialog(u, this)); });
         connect(u, &Updater::changed, this, [this] {
-            newer->setText("Elo " + u->version + T(" is available", " está disponível"));
+            newer->setText(ENLACE_NAME " " + u->version + T(" is available", " está disponível"));
             newer->setVisible(u->state == Updater::Found || u->state == Updater::Failed);
         });
 
@@ -2624,7 +2638,7 @@ public:
         bool on = o["on"].toBool();
         QString err = o["error"].toString();
         power->set(on), power->setEnabled(s->alive), power->setToolTip(on ? T("Disconnect", "Desconectar") : T("Connect", "Conectar")), power->setAccessibleName(power->toolTip());
-        full_name = s->alive ? o["name"].toString() : "Elo";
+        full_name = s->alive ? o["name"].toString() : ENLACE_NAME;
         avatar->setVisible(o.contains("photo")), avatar->showPeer(s, o);
         ip->setText(s->alive ? o["ip"].toString() : "—");
         tint(ip, on ? look::text : look::faint);
@@ -2778,7 +2792,7 @@ int main(int argc, char **argv)
     if (argc > 2 && !strcmp(argv[1], "--play")) return sounds::play(argv[2]);
     QApplication app(argc, argv);
     QApplication::setApplicationName("elo");
-    QApplication::setApplicationDisplayName("Elo");
+    QApplication::setApplicationDisplayName(ENLACE_NAME);
     QGuiApplication::setDesktopFileName("elo");
     QByteArray l = qgetenv("LC_ALL");
     if (l.isEmpty()) l = qgetenv("LC_MESSAGES");

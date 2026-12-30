@@ -32,6 +32,7 @@
  */
 #include "os.h"
 #include "elo.h"
+#include "enlace.h"
 #include "chat.h"
 #include "update_key.h"
 #include "../vendor/monocypher-ed25519.h"
@@ -133,7 +134,6 @@ struct peer {
     int *alts, alt_at, list_at;
     int relay, tc;       /* TCP mode and bridge: local socket towards WireGuard, connection */
     int carry, bridged;  /* its person agreed to carry packets for others (0.21.0); it understands packets that come that way (0.11.1) */
-    int opens;           /* it knows what is in access_ask.h */
     int meets, knows, helps; /* it is a meeting point for others; it understands one (0.21.0); it can bring a new member in */
     int met_n;           /* how many times this search asked a meeting point */
     int64_t met, next_meet; /* when both sides last heard from each other over one: they try together from then on */
@@ -1962,11 +1962,11 @@ static void meet_in(struct peer *f, const uint8_t *b)
  * is nothing left to tell.
  *   'F' features how nets (id[8] version[4])... (member[4] stamp[4])... */
 enum { CHAT = 1, PHOTOS = 2, PHOTO_ID = 4, VOICE = 8, SCREEN = 16, GATHER = 32, CARRY = 64, BRIDGED = 128 };
-enum { ASK = 1, MORE = 2, MEET = 4, LEND = 8, KNOWS = 16, OPENS = 32 }; /* answer me; I just sent you something, ask again; since 0.21.0, whether this PC is a meeting point, lends its Internet, and understands the first; and whether it tells what is open there, see access_ask.h */
+enum { ASK = 1, MORE = 2, MEET = 4, LEND = 8, KNOWS = 16 }; /* answer me; I just sent you something, ask again; since 0.21.0, whether this PC is a meeting point, lends its Internet, and understands the first */
 static void about(struct peer *p, int how)
 {
     char v[] = "V?" ELO_VERSION;
-    uint8_t b[1150 + 16] = {'F', (uint8_t)(CHAT | PHOTOS | VOICE | SCREEN | GATHER | BRIDGED | (carry_on ? CARRY : 0)), (uint8_t)(how | KNOWS | OPENS | (meet_on ? MEET : 0) | (carry_on ? LEND : 0))};
+    uint8_t b[1150 + 16] = {'F', (uint8_t)(CHAT | PHOTOS | VOICE | SCREEN | GATHER | BRIDGED | (carry_on ? CARRY : 0)), (uint8_t)(how | KNOWS | (meet_on ? MEET : 0) | (carry_on ? LEND : 0))};
     int n = 4;
     v[1] = in6_on ? '6' : '4';
     ctl_send(p, v, sizeof v - 1);
@@ -1990,7 +1990,6 @@ static void about(struct peer *p, int how)
     }
     ctl_send(p, b, (size_t)n);
 }
-static void talk_up(struct peer *p);
 static void on_about(struct peer *p, const uint8_t *b, int n)
 {
     int same = 1, sent = 0, at = 3;
@@ -2004,7 +2003,6 @@ static void on_about(struct peer *p, const uint8_t *b, int n)
     int how = n > 1 ? b[1] : 0, soon = !p->meets && how & MEET;
     p->meets = how & MEET, p->knows = how & KNOWS;
     p->helps = p->meets || b[0] & CARRY;
-    if (p->opens != (how & OPENS)) p->opens = how & OPENS, talk_up(p), dirty = 1;
     if (soon) for (int i = 0; i < MAX_PEERS; i++) if (peers[i].next_meet > now + 300) peers[i].next_meet = now + 300;
     /* before 0.21.0 it was on for everybody: that is not a yes */
     if (p->carry != (how & LEND)) {
@@ -2083,7 +2081,8 @@ static int group_busy(void);
 static void group_in(struct peer *p, const uint8_t *b, int n);
 static void plug_in(struct peer *p, const uint8_t *b, int n);
 static void plug_up(struct peer *p);
-static void talk_in(struct peer *p, const uint8_t *b, int n);
+static void kin_in(struct peer *p, const uint8_t *b, int n);
+static void kin_up(struct peer *p);
 static void talk_json(const struct peer *p, char *b, size_t cap, size_t *at);
 static int talks_to(const struct peer *p);
 static void plug_client_gone(struct client *c);
@@ -2848,7 +2847,7 @@ static void ctl_in(uint32_t under, uint8_t *b, int n)
     if (b[0] == 'T') voice_receive(p, b, n);
     else if (b[0] == 'G') group_in(p, b, n);
     else if (b[0] == 'Q' || b[0] == 'q') plug_in(p, b, n);
-    else if (b[0] == 'O' || b[0] == 'o' || b[0] == 'U' || b[0] == 'u') talk_in(p, b, n);
+    else if (b[0] == '~') kin_in(p, b + 1, n - 1);
     else if (b[0] == 'E' && n == 9) {
         b[0] = 'R', ctl_send(p, b, 9);
     } else if (b[0] == 'C' || b[0] == 'c') {
@@ -3017,7 +3016,7 @@ static void wg_news(struct peer *p)
             if (p->kick) p->kick = 0, nl_wg_peer(if_wg, p->card.pub, 0, p->under, KEEPALIVE);
             say("%s: connected, %s%s", p->card.name, p->bridge ? "bridge " : p->over_tcp ? "TCP " : "", p->bridge ? peers[p->bridge - 1].card.name : eps(&p->cur));
             if (moved) return;
-            sync_with(p), ask_soon(p), friend_up(p), plug_up(p), talk_up(p);
+            sync_with(p), ask_soon(p), friend_up(p), plug_up(p), kin_up(p);
         } else if (now - p->set_at > 12000) {
             for (int i = 0; i < p->nc; i++) if (ep_eq(&p->cand[i].e, &p->cur)) p->cand[i].bad = now + 30000;
             int64_t bad[MAX_CAND];
@@ -3524,7 +3523,7 @@ static char *status(void)
     char *more = realloc(b, cap);
     if (!more) return "{}\n";
     b = more;
-    ADD("{\"version\":\"" ELO_VERSION "\",\"on\":%s,\"ready\":%s,\"error\":\"", is_on ? "true" : "false", ready ? "true" : "false");
+    ADD("{\"version\":\"" ELO_VERSION "\",\"enlace\":\"" ENLACE_VERSION "\",\"on\":%s,\"ready\":%s,\"error\":\"", is_on ? "true" : "false", ready ? "true" : "false");
     jstr(b, cap, &n, run_error);
     ADD("\",\"name\":\"");
     jstr(b, cap, &n, my_name);
@@ -3741,6 +3740,7 @@ int chat_send(const uint8_t id[4], const void *b, size_t n)
 static struct net *net_by_id(const char *h);
 #include "group.h"
 #include "plug.h"
+#include "compat.h"
 #include "access_ask.h"
 /* "WHO TEXT", for say, offer, share, take, drop, filed and path */
 static const char *chat_order(struct client *c, const char *what, char *arg)
@@ -4183,6 +4183,8 @@ static int64_t tick(void)
     SOON(plug_next);
     int64_t grant_next = grants_tick();
     SOON(grant_next);
+    int64_t kin_next = kins_tick();
+    SOON(kin_next);
     int64_t talk_next = talks_tick();
     SOON(talk_next);
     int64_t online_next = online_tick();
@@ -4347,7 +4349,7 @@ int main(int argc, char **argv)
         if (!strcmp(argv[i], "--stay")) stay = 1;
         else if (!strcmp(argv[i], "--any-user")) no_auth = 1;
         else if (!strcmp(argv[i], "-v")) verbose = 1;
-        else if (!strcmp(argv[i], "--version")) return puts("elo " ELO_VERSION), 0;
+        else if (!strcmp(argv[i], "--version")) return puts("enlace " ENLACE_VERSION), 0;
         else if (!strcmp(argv[i], "--sock") && i + 1 < argc) snprintf(sock_path, sizeof sock_path, "%s", argv[++i]);
         else if (!strcmp(argv[i], "--state") && i + 1 < argc) snprintf(state_path, sizeof state_path, "%s", argv[++i]);
         else if (!strcmp(argv[i], "--stun") && i + 1 < argc) stun_arg = argv[++i];

@@ -411,8 +411,7 @@ private:
 #ifdef ELO_TEST
         if (auto url = qEnvironmentVariable("ELO_PLUGINS_URL"); !url.isEmpty()) return url.split('|');
 #endif
-        return {"https://raw.githubusercontent.com/Kxinha/Elo-VPN/plugins/",
-                "https://gitlab.com/kxinha/Elo-VPN/-/raw/plugins/"};
+        return {ENLACE_RAW "plugins/"};
     }
     using Folder = std::shared_ptr<QTemporaryDir>;
     void fetch(Updater *u, const QString &base, const QStringList &names, int limit, std::function<void(bool, Folder)> done)

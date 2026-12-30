@@ -1,5 +1,5 @@
 [Unit]
-Description=Elo, direct network between friends
+Description=Enlace, direct network between friends
 Requires=elo.socket
 After=elo.socket network.target firewalld.service
 

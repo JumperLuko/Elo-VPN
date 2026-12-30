@@ -51,8 +51,9 @@ static const char *ports(void)
 static void people(void)
 {
     for (int i = 0; i < 4; i++) { /* the last one was not admitted */
-        peers[i] = (struct peer){.used = 1, .state = S_UP, .opens = OPENS, .admitted = i < 3, .relay = -1, .tc = -1};
+        peers[i] = (struct peer){.used = 1, .state = S_UP, .admitted = i < 3, .relay = -1, .tc = -1};
         memset(peers[i].card.pub, i + 2, 32), memset(peers[i].id, i * 2 + 1, 4), snprintf(peers[i].card.name, NAME_MAX_LEN, "p%d", i);
+        kin_of(&peers[i])->knows = KIN_OPENS;
     }
 }
 int main(void)
@@ -91,12 +92,20 @@ int main(void)
         }
         uint8_t *c = malloc((size_t)len + 1); /* a read past the end is seen */
         memcpy(c, b, (size_t)len);
-        if (len) talk_in(p, c, len);
+        if (len) kin_in(p, c, len);
+        if (!(rand() % 40)) { /* what it says about itself */
+            uint8_t v[20] = {'V', (uint8_t)rand(), (uint8_t)(rand() % 4), '1', '.', '0'};
+            if (rand() % 2) v[3 + rand() % 17] = (uint8_t)rand();
+            kin_in(p, v, rand() % 21);
+            const struct kin *k = kin_of(p);
+            assert(strlen(k->ver) < sizeof k->ver && strspn(k->ver, "0123456789.") == strlen(k->ver));
+            if (rand() % 3) kin_of(p)->knows = KIN_OPENS;
+        }
         free(c);
         assert(n % 8 || sum() == was); /* no message opens anything */
         if (p == &peers[3]) assert(!a->his.n && !a->known);
         now += rand() % 900;
-        if (!(n % 5)) talks_stale |= !(rand() % 9), talks_tick();
+        if (!(n % 5)) talks_stale |= !(rand() % 9), kins_tick(), talks_tick();
         if (!(n % 7)) {
             char l[300];
             int what = rand() % 8, to = rand() % 5;

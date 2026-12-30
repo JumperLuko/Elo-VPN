@@ -554,7 +554,7 @@ public:
 public:
     explicit Awake(const QString &why = T("Watching the screen of a friend", "Assistindo à tela de um amigo"))
     {
-        auto *w = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(call("Inhibit") << QString("Elo") << why), qApp);
+        auto *w = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(call("Inhibit") << QString(ENLACE_NAME) << why), qApp);
         QObject::connect(w, &QDBusPendingCallWatcher::finished, w, [w, k = std::weak_ptr<uint>(cookie)] {
             QDBusPendingReply<uint> r = *w;
             w->deleteLater();

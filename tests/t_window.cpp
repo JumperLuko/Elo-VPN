@@ -159,7 +159,7 @@ int main(int argc, char **argv)
     }
     auto *fr = new FriendDialog(a.s, &a, bob);
     fr->show();
-    ok("properties: addresses, version, network", until([&] { return fr->val["ip6"]->text().startsWith("fd66:e10::") && fr->val["ver"]->text() == ELO_VERSION && fr->val["nets"]->text() == "Noite do Zé \"2\"" && fr->val["shake"]->text().endsWith("ago"); }));
+    ok("properties: addresses, version, network", until([&] { return fr->val["ip6"]->text().startsWith("fd66:e10::") && fr->val["ver"]->text() == ENLACE_NAME " " ENLACE_VERSION "  ·  Elo " ELO_VERSION && fr->val["nets"]->text() == "Noite do Zé \"2\"" && fr->val["shake"]->text().endsWith("ago"); }));
     auto ports = [&] { return fr->val["ports"]->text() == QString("Local %1  ·  Remote %2").arg(a.s->now["port"].toInt()).arg(b.s->now["port"].toInt()); };
     ok("properties: UDP method, live ports and technical help", ports() && fr->val["method"]->text().contains("UDP") && fr->how->isVisible() && fr->how->accessibleDescription().contains("WireGuard"));
     fr->how->click();
@@ -257,9 +257,9 @@ int main(int argc, char **argv)
         ok("Internet: one house, none of it matters", net().contains("same local network") && !net().contains("the worst case"));
         shows(direct("IPv4", false, "easy"), {{"ready", false}, {"nat", ""}});
         ok("Internet: nothing is made up before my network is known", net().contains("still checking your network") && !net().contains("usually works"));
-        ok("Internet: a friend that is here has fresh data", !net().contains("the last that Elo received"));
+        ok("Internet: a friend that is here has fresh data", !net().contains("the last that Enlace received"));
         shows(down("waiting", false), mine(false, "easy"));
-        ok("Internet: of who is away, the data is the last one", net().contains("the last that Elo received"));
+        ok("Internet: of who is away, the data is the last one", net().contains("the last that Enlace received"));
         shows(direct("IPv4", false, ""), mine(false, "easy"));
         ok("Internet: nothing known, no question mark", fr->val["inet"]->text() == "—" && fr->inet->isHidden());
         a.s->now = real, emit a.s->changed();
@@ -318,9 +318,10 @@ int main(int argc, char **argv)
             void doSetSource(const QUrl &u, QTextDocument::ResourceType) override { seen << u.toString(); }
         } web;
         QDesktopServices::setUrlHandler("https", &web, "setSource");
-        ok("About names the owner", [&] { for (auto *l : st->pages[Settings::About]->findChildren<QLabel *>()) if (l->text() == "Kxinha" && l->isVisible()) return true; return false; }());
-        st->github->click(), st->gitlab->click();
-        ok("the buttons open the pages of the owner", web.seen == QStringList{"https://github.com/Kxinha", "https://gitlab.com/kxinha"});
+        ok("About has the credit that the license asks for", [&] { for (auto *l : st->pages[Settings::About]->findChildren<QLabel *>()) if (l->text() == "Created by Kxinha, https://github.com/Kxinha/Elo-VPN" && l->isVisible()) return true; return false; }());
+        st->ours->click(), st->elo->click();
+        ok("the buttons open the pages of both projects", web.seen == QStringList{"https://github.com/JumperLuko/Enlace", "https://github.com/Kxinha/Elo-VPN"});
+        ok("the texts have the name of this one, and a version of Elo stays", T("Elo keeps trying. Your friend needs Elo 0.6.0. The Elo of your friend", "") == "Enlace keeps trying. Your friend needs Elo 0.6.0. The Elo of your friend");
         QDesktopServices::unsetUrlHandler("https");
         a.u->state = Updater::Found, a.u->version = "9.9.9", emit a.u->changed();
         ok("a dot on About when there is a new version", bar->tabText(Settings::About).contains(QChar(0x2022)));

@@ -1,22 +1,23 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* Included by elod.c. A friend is told what access.h gives it, and can ask.
+/* Included by elod.c. A friend with Enlace is told what access.h gives it, and
+ * can ask. All of these go inside the message of compat.h.
  *
  *   'O' number every n {proto lo[2] hi[2] minutes[2]}...   what you reach here; every: all of it; minutes: 0 = it does not end
  *   'o' number                                             I have that list
  *   'U' number minutes[2] n {proto lo[2] hi[2]}...         may I? With n = 0: never mind
  *   'u' number answer                                      A_WAIT, A_YES or A_NO
- * All of it only between friends that say they know it (about(), OPENS). A list
- * is sent again until the friend has it. A request is repeated for as long as
+ * All of it only between friends that say they know it (KIN_OPENS). A list is
+ * sent again until the friend has it. A request is repeated for as long as
  * somebody waits for it, and when it is not, it is gone here. Nothing opens by
  * itself: the person at this PC says yes, to what was on the screen, and after
  * a no the friend is not heard about it for some minutes. */
 enum { A_WAIT, A_YES, A_NO };
-enum { ASK_MOST = 8, LETS_MOST = 64, TELLS = 10, ASK_AGAIN = 20000, ASK_GONE = 70000, ASK_LONG = 3600000, ASK_DEAF = 600000, ASK_HEARD = 40 /* messages in 10 seconds */ };
+enum { ASK_MOST = 8, LETS_MOST = 64, TELLS = 10, ASK_AGAIN = 20000, ASK_GONE = 70000, ASK_LONG = 3600000, ASK_DEAF = 600000 };
 struct wish { struct rule r[ASK_MOST]; int n, minutes; };
 static struct talk {
     uint8_t id[4], number, sum[8], every, known; /* the list that I told, and a hash of it; what the friend told: known, every */
-    int tells, heard, n;
-    int64_t next, since;                         /* when to tell again, 0 = no need */
+    int tells, n;
+    int64_t next;                                /* when to tell again, 0 = no need */
     struct rule r[LETS_MOST];
     int64_t until[LETS_MOST];
     struct wish mine, his;
@@ -38,7 +39,7 @@ static struct talk *talk_of(const struct peer *p)
     if (memcmp(a->id, p->id, 4)) memset(a, 0, sizeof *a), memcpy(a->id, p->id, 4), rnd(&a->mine_no, 1); /* another friend has this place now */
     return a;
 }
-static int talks_to(const struct peer *p) { return p->used && p->admitted && p->opens && online(p); }
+static int talks_to(const struct peer *p) { return p->used && p->admitted && online(p) && kin_opens(p); }
 /* what this friend reaches here; returns how many */
 static int reach_of(const struct peer *p, struct rule r[LETS_MOST], int64_t until[LETS_MOST], int *every)
 {
@@ -81,14 +82,14 @@ static void talk_tell(struct peer *p, struct talk *a, int again)
     if (memcmp(sum, a->sum, 8) || !a->number) memcpy(a->sum, sum, 8), a->number = (uint8_t)(a->number % 255 + 1), again = 1, a->tells = 0;
     if (!again) return;
     b[1] = a->number, b[2] = (uint8_t)every, b[3] = (uint8_t)n;
-    ctl_send(p, b, (size_t)(at - b));
+    kin_send(p, b, (size_t)(at - b));
     a->next = now + (a->tells < 4 ? 500 << a->tells : a->tells < TELLS ? 8000 : 60000), a->tells++;
 }
 static void talk_ask(struct peer *p, struct talk *a)
 {
     uint8_t b[5 + 5 * ASK_MOST] = {'U', a->mine_no, (uint8_t)(a->mine.minutes >> 8), (uint8_t)a->mine.minutes, (uint8_t)a->mine.n}, *at = b + 5;
     for (int i = 0; i < a->mine.n; i++) at = rule_put(at, a->mine.r[i]);
-    ctl_send(p, b, (size_t)(at - b));
+    kin_send(p, b, (size_t)(at - b));
 }
 /* a friend connected: it may have started again, and forgotten */
 static void talk_up(struct peer *p)
@@ -114,13 +115,11 @@ static void talk_notice(const struct peer *p, const char *what, const struct wis
     snprintf(l, sizeof l, "%s %02x%02x%02x%02x\t%s\t%s\n", what, p->id[0], p->id[1], p->id[2], p->id[3], p->card.name, t);
     clients_event(l);
 }
-static void talk_answer(struct peer *p, const struct talk *a) { ctl_send(p, (uint8_t[3]){'u', a->his_no, a->his_is}, 3); }
+static void talk_answer(struct peer *p, const struct talk *a) { kin_send(p, (uint8_t[3]){'u', a->his_no, a->his_is}, 3); }
 static void talk_in(struct peer *p, const uint8_t *b, int n)
 {
     struct talk *a = talk_of(p);
-    if (!p->admitted || !online(p) || n < 2) return;
-    if (now - a->since > 10000) a->since = now, a->heard = 0;
-    if (++a->heard > ASK_HEARD) return;
+    if (!p->admitted || !kin_opens(p) || n < 2) return;
     if (b[0] == 'o') {
         if (b[1] == a->number) a->next = 0;
     } else if (b[0] == 'O') {
@@ -131,7 +130,7 @@ static void talk_in(struct peer *p, const uint8_t *b, int n)
             int left = b[9 + 7 * i] << 8 | b[10 + 7 * i];
             a->until[a->n++] = left ? t + left * 60000LL : 0;
         }
-        ctl_send(p, (uint8_t[2]){'o', b[1]}, 2), dirty = 1;
+        kin_send(p, (uint8_t[2]){'o', b[1]}, 2), dirty = 1;
     } else if (b[0] == 'u') {
         if (n != 3 || !a->mine.n || b[1] != a->mine_no || a->mine_is != A_WAIT || b[2] > A_NO) return;
         a->mine_got = 1, a->mine_is = b[2], a->mine_next = now + ASK_AGAIN;
@@ -139,7 +138,7 @@ static void talk_in(struct peer *p, const uint8_t *b, int n)
         talk_notice(p, b[2] == A_YES ? "given" : "denied", &a->mine), dirty = 1;
         if (b[2] == A_YES) a->mine.n = 0;
         else a->mine_at = now;
-    } else {
+    } else if (b[0] == 'U') {
         struct wish w = {.minutes = n > 4 ? b[2] << 8 | b[3] : 0};
         if (n < 5 || b[4] > ASK_MOST || n != 5 + 5 * b[4]) return;
         for (int i = 0; i < b[4]; i++) if (!rule_get(&w.r[w.n++], b + 5 + 5 * i)) return;
@@ -228,6 +227,7 @@ static void talk_json(const struct peer *p, char *b, size_t cap, size_t *at)
 {
     const struct talk *a = &talks[p - peers];
     size_t n = *at;
+    if (online(p) && *kin_of(p)->ver) ADD(",\"enlace\":\"%s\"", kin_of(p)->ver), *at = n;
     if (!talks_to(p) || memcmp(a->id, p->id, 4)) return;
     ADD(",\"opens\":true");
     if (a->known) ADD(",\"lets\":{\"every\":%s,", a->every ? "true" : "false"), rules_json(b, cap, &n, a->r, a->until, a->n), ADD("}");
