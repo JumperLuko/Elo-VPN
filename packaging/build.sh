@@ -28,7 +28,7 @@ die() { echo "build: $*" >&2; exit 1; }
 version=$(sed -n 's/^#define ENLACE_VERSION "\(.*\)".*/\1/p' src/enlace.h)
 elo=$(sed -n 's/^#define ELO_VERSION "\(.*\)".*/\1/p' src/elo.h)
 grep -q "^#define ELO_VERSION \"$elo\"" src/elo.c || die "src/elo.c has another version of Elo"
-sed -n "/^## $version\$/,/^## /p" CHANGELOG.md | sed '/^## /d' | sed 's/^- //; /^$/d' > /tmp/elo-changes.$$
+sed -n "/^## $version\$/,/^## /p" CHANGELOG.md | sed '/^## /d' | sed 's/^- //; /^$/d; s/\[\([^]]*\)\]([^)]*)/\1/g' > /tmp/elo-changes.$$ # plain text: of a link, only the words
 [ -s /tmp/elo-changes.$$ ] || die "CHANGELOG.md says nothing about $version"
 [ -n "${ELO_AS:-}${ELO_KEY:-}${ALLOW_DIRTY:-}" ] || [ -z "$(git status --porcelain)" ] || die "commit first (or ALLOW_DIRTY=1)"
 export SOURCE_DATE_EPOCH=$(git log -1 --format=%ct 2>/dev/null || date +%s)
