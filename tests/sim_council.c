@@ -278,7 +278,7 @@ int main(void)
     all_meet(), agree("the administrator wrote it"), go(3), CHECK(in_list(5) && in_list_only(&nets[0], pcs[5].pub), "not in the list of Elo");
     /* now it may take out too */
     go(0), name_id(id, 1), strcat(id, " 3"), CHECK(!order("manager", id), "both"), run(6000), alone_(0), run(500), go(1);
-    name_id(id, 0), CHECK(!strcmp(order("kick", id), "chair"), "a manager takes out an administrator"), name_id(id, 5), CHECK(!order("kick", id), "taken out"), run(4000);
+    name_id(id, 0), CHECK(!strcmp(order("kick", id), "chair"), "a manager takes out an administrator"), name_id(id, 5), CHECK(!order("kick", id), "taken out"), run(4000), go(5), CHECK(nets[0].state == N_OUT, "5 did not hear that it is out");
     go(2), CHECK(!in_list(5), "2 has it still"), go(3), CHECK(in_list(5), "Elo knows"), go(1), CHECK(!let_in(5) && !strcmp(refused_, "was_out"), "who was out comes back by a manager");
     all_meet(), agree("taken out"), go(3), CHECK(!in_list(5), "Elo has it still"), go(0), CHECK(!in_list(5), "the administrator has it");
     /* a friend with Elo is let in: it waits, and is not told that it is out */

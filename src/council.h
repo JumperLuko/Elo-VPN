@@ -33,13 +33,13 @@ enum { BOOK, DESK }; /* the two papers that friends pass on: this one, and the o
 struct paper { uint8_t *b, *part, from[4]; int n, all, ends; uint32_t sum, part_sum, have; int64_t part_at; }; /* part: one that comes in pieces */
 struct mate { uint8_t id[4], key; struct { uint8_t heard; uint32_t sum; } has[2]; }; /* what a friend has: heard: it said so; key: also the key */
 static struct council {
-    int used, nsure, due, look, tries, pass, held_n, held_by, sure_now;
+    int used, nsure, due, out_over, look, tries, pass, held_n, held_by, sure_now;
     uint8_t npub[32], nsec[64], base[16]; /* nsec: only until the network is there; base: the secret of the invitations while nobody was removed */
     uint8_t sure[CHAIRS][32], heir[32];   /* who has the key, for certain; who gets it before I leave */
     struct paper paper[2];
     uint8_t *held;                        /* a list that waits for a book */
     uint32_t held_sum, turn;              /* turn: how many times this manager cancelled its invitations */
-    int64_t next, back_at, leaving, held_at;
+    int64_t next, back_at, leaving, held_at, out_at; /* out_at: when a slip that takes somebody out is followed */
     struct mate *mates;
 } councils[MAX_NETS];
 static void desk_new_book(struct council *c, struct net *t), desk_effect(struct council *c, struct net *t), desk_take(struct peer *p, struct council *c, struct net *t, const uint8_t *b, int n); /* manager.h */
@@ -674,6 +674,7 @@ static int64_t councils_tick(void)
         if (c->look && t->state == N_MEMBER) c->look = 0, council_look(c, t, 0);
         if (c->held) council_held(c, t);
         if (!c->used) continue;
+        if (c->out_at && now >= c->out_at) c->out_at = 0, c->out_over = 1, c->due = 1;
         if (c->due && t->state == N_MEMBER) c->due = 0, desk_effect(c, t);
         if (!c->used) continue;
         if (c->next && now >= c->next) council_tell(c, t);
@@ -686,6 +687,7 @@ static int64_t councils_tick(void)
         if (c->held && now + 500 < next) next = now + 500;
         if ((c->look || c->due) && t->state == N_MEMBER) next = now;
         if (c->next && c->next < next) next = c->next;
+        if (c->out_at && c->out_at < next) next = c->out_at;
     }
     return next;
 }

@@ -136,19 +136,32 @@ static void desk_new_book(struct council *c, struct net *t)
     else if (desk_write(c, posts - 33, n + 97, slips, k)) c->next = now + 1;
     c->due = 1;
 }
+/* Who goes out hears it from the list, that an administrator who is here signs
+ * now: so the slip alone is followed some seconds later, or at once when there
+ * is none. */
+static int out_later(struct council *c, const struct net *t)
+{
+    int here = 0;
+    if (c->out_at) return now < c->out_at;
+    for (int i = 0; i < MAX_PEERS; i++) here |= sits(t, &peers[i]) && kin_of(&peers[i])->knows & KIN_MANAGE && has_chair(council_line(c, peers[i].card.pub));
+    if (here) c->out_at = now + 3000;
+    return here;
+}
 /* The members: the list, and what the managers decided that is not in it yet.
  * An administrator has only the list, because it writes it. */
 static void own_extra(struct net *t)
 {
-    const struct council *c = t->mine || !t->rn ? 0 : council_of(t);
+    struct council *c = t->mine || !t->rn ? 0 : council_of(t);
     int k, nl = t->ros[37];
     const uint8_t *s = c ? slips_of(c, &k) : 0;
     if (!s) return;
+    int over = c->out_over;
+    c->out_over = 0;
     t->n = t->ros[38 + nl], memcpy(t->m, t->ros + 39 + nl, (size_t)t->n * 32);
     for (int i = 0; i < k; i++, s += SLIP) {
         int at = member(t, s);
         if (!(s[33] & 1)) { if (at < 0 && t->n < MAX_MEMBERS && !same_address(t, s)) memcpy(t->m[t->n++], s, 32); }
-        else if (at >= 0 && memcmp(s, pub, 32)) memmove(t->m[at], t->m[at + 1], (size_t)(t->n - 1 - at) * 32), t->n--; /* I hear it when it is in the list */
+        else if (at >= 0 && (over || !out_later(c, t))) memmove(t->m[at], t->m[at + 1], (size_t)(t->n - 1 - at) * 32), t->n--;
     }
 }
 static int in_list_only(const struct net *t, const uint8_t who[32]) /* in the signed one */
@@ -180,7 +193,7 @@ static void desk_effect(struct council *c, struct net *t)
         for (int i = 0; i < had; i++) if (member(t, was[i]) < 0) {
             struct peer *x = by_pub(was[i]);
             changed = 1;
-            if (x && online(x) && kin_of(x)->knows & KIN_MANAGE) council_push(c, t, x, DESK); /* it was in by a slip that is not good any more: it goes out too */
+            if (x && online(x) && kin_of(x)->knows & KIN_MANAGE) council_push(c, t, x, DESK), let_out(x); /* it sees why: a slip that takes it out, or one that is not good any more */
         }
         if (!changed && t->n == had) return;
         if (member(t, pub) < 0) t->state = N_OUT, t->n = 0, say("%s: this PC is no longer a member", t->name);
