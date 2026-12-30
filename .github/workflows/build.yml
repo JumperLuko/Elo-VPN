@@ -44,7 +44,7 @@ jobs:
         with: {fetch-depth: 0}
       - name: Tools
         run: |
-          sudo apt-get -q update && sudo apt-get -yq install podman libarchive-tools zstd rpm xxd ffmpeg "linux-modules-extra-$(uname -r)" || sudo apt-get -yq install podman libarchive-tools zstd rpm xxd ffmpeg
+          sudo apt-get -q update && sudo apt-get -yq install podman libarchive-tools zstd rpm xxd ffmpeg
           sudo modprobe -a wireguard vxlan nf_tables || true
           sudo git config --global --add safe.directory '*'
       - name: Install, use, update and remove
@@ -58,7 +58,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Tools
         run: |
-          sudo apt-get -q update && sudo apt-get -yq install gcc make pkg-config nftables iproute2 iputils-ping tcpdump "linux-modules-extra-$(uname -r)" || sudo apt-get -yq install gcc make pkg-config nftables iproute2 iputils-ping tcpdump
+          sudo apt-get -q update && sudo apt-get -yq install gcc make pkg-config nftables iproute2 iputils-ping tcpdump
           sudo modprobe -a wireguard vxlan nf_tables || true
           sudo git config --global --add safe.directory '*'
       - name: Enlace with Elo
@@ -74,7 +74,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Tools
         run: |
-          sudo apt-get -q update && sudo apt-get -yq install gcc g++ make pkg-config nasm perl meson ninja-build qt6-base-dev libgl-dev libopus-dev libpipewire-0.3-dev zlib1g-dev nftables iproute2 iputils-ping tcpdump ffmpeg bubblewrap openssl python3 fonts-noto-core "linux-modules-extra-$(uname -r)"
+          sudo apt-get -q update && sudo apt-get -yq install gcc g++ make pkg-config nasm perl meson ninja-build qt6-base-dev libgl-dev libopus-dev libpipewire-0.3-dev zlib1g-dev nftables iproute2 iputils-ping tcpdump ffmpeg bubblewrap openssl python3 fonts-noto-core
           sudo modprobe -a wireguard vxlan nf_tables || true
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
       - run: make -j4 all
