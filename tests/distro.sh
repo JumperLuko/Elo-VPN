@@ -15,6 +15,7 @@ ok "Elo is there first" sh -c 'curl -fsSL https://raw.githubusercontent.com/Kxin
 wait_ 60 "elod status | grep '\"on\":true'"; elod create Before >/dev/null; elod status | grep -o '"ip":"[^"]*"' >/tmp/before
 ok "installs, in the place of Elo" inst old
 v=$(elod --version | cut -d' ' -f2)
+ok "the part in Rust works here" sh -c '[ "$(elod --check)" = ok ]'
 ok "service answers" wait_ 60 "elod status | grep '\"on\":true.*\"error\":\"\"'"
 ok "address and network of Elo are still there" sh -c 'elod status | grep -F "$(head -n 1 /tmp/before)" | grep -q "\"name\":\"Before\""'
 ok "socket enabled" systemctl -q is-enabled elo.socket

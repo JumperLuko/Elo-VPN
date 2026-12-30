@@ -6,7 +6,7 @@ Name:           enlace-vpn
 Version:        %{elo_version}
 Release:        1
 Summary:        Direct virtual network between friends, with no servers in the middle
-License:        GPL-3.0-or-later AND (BSD-2-Clause OR CC0-1.0) AND BSD-3-Clause AND CC0-1.0 AND BSD-2-Clause AND LGPL-2.1-or-later
+License:        GPL-3.0-or-later AND (BSD-2-Clause OR CC0-1.0) AND BSD-3-Clause AND CC0-1.0 AND BSD-2-Clause AND LGPL-2.1-or-later AND (MIT OR Apache-2.0)
 URL:            https://github.com/JumperLuko/Enlace
 ExclusiveArch:  x86_64
 # the same files and the same service: one or the other
