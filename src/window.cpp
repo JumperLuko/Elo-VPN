@@ -42,7 +42,7 @@ static QString T(const char *en, const char *por)
 {
     static const QRegularExpression name("\\bElo\\b(?!-VPN| \\d| of your friend| do seu amigo)");
     QString t = QString::fromUtf8(pt ? por : en);
-    if (t.contains("Elo")) t.replace("github.com/Kxinha/Elo-VPN", ENLACE_SITE).replace(name, ENLACE_NAME);
+    if (t.contains("Elo")) t.replace("github.com/Kxinha/Elo-VPN", ENLACE_SITE).replace(name, ENLACE_NAME).remove(" or GitLab").remove(" ou GitLab"); // only one site here
     return t;
 }
 
@@ -1751,7 +1751,7 @@ private:
 #include "chat_ui.h"
 
 // ---------------------------------------------------------------- updates
-// Asks GitHub and GitLab for the newest release, and installs it. Every release
+// Asks GitHub for the newest release, and installs it. Every release
 // has a list of its files (SHA256SUMS) signed by the key of the project: that
 // signature, not the site, decides what is a new version. elo-update checks
 // everything again as root before it installs.
