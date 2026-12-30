@@ -2,6 +2,14 @@
 
 What Enlace changes. It has everything of Elo up to the version that each entry says, and [the changes of Elo](docs/elo-changelog.md) are in another list.
 
+## 1.1.0
+
+- The main window no longer stops answering, as if it was frozen, when Enlace was opened again with one of its dialogs open. It happened on GNOME and on every desktop with Wayland.
+- For servers: a version without the window, which starts with the PC and stays on. The installer chooses it on a PC without a desktop. Before, the network turned off one minute after the last command.
+- enlace-cli: Enlace in the terminal, with menus for the arrows and the numbers, or as commands for scripts. Networks, invitations, requests, ports, help for friends, server mode, a diagnosis and updates.
+- A crown shows who owns each network, and a small sign how each friend is connected.
+- A shared screen starts with Balanced, which leaves room for games and calls. Who chose another one keeps it.
+
 ## 1.0.0
 
 - The first version of Enlace, a fork of Elo 0.24.0 by Kxinha, made for Linux. It takes the place of Elo on this PC with the same friends and networks, and keeps connecting to friends who have Elo.

@@ -19,11 +19,19 @@ elo_renew() { # a new version: the tray icon and the window call the service aga
     systemctl stop elo.socket elo.service || :
     systemctl daemon-reload || :
     systemctl start elo.socket || :
+    if grep -qs -e --stay /etc/enlace/service.env; then systemctl start elo.service || :; fi
   fi
+}
+elo_serve() { # enlace-server, the first time: on with the PC, for ever. "server off" leaves the file there, empty
+  [ ! -e /etc/enlace/service.env ] || return 0
+  mkdir -p /etc/enlace && echo ELOD_ARGS=--stay >/etc/enlace/service.env
+  systemctl enable elo.service >/dev/null 2>&1 || :
+  if [ -d /run/systemd/system ]; then systemctl start elo.service || :; fi
 }
 elo_stop() {
   if [ -d /run/systemd/system ]; then systemctl stop elo.socket elo.service || :; fi
-  systemctl disable elo.socket >/dev/null 2>&1 || :
+  systemctl disable elo.socket elo.service >/dev/null 2>&1 || :
+  rm -f /etc/enlace/service.env; rmdir /etc/enlace 2>/dev/null || :
 }
 elo_gone() {
   if [ -d /run/systemd/system ]; then systemctl daemon-reload || :; fi

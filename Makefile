@@ -166,6 +166,7 @@ SHARE = $(DESTDIR)$(PREFIX)/share
 install: all
 	install -Dm755 build/elo $(DESTDIR)$(PREFIX)/bin/elo
 	install -Dm755 build/elod $(DESTDIR)$(PREFIX)/bin/elod
+	install -Dm755 data/enlace-cli $(DESTDIR)$(PREFIX)/bin/enlace-cli
 	if [ -f build/elo-window ]; then install -Dm755 build/elo-window $(LIBDIR)/elo/elo-window; fi
 	if [ -f build/elo-media ]; then install -Dm755 build/elo-media $(LIBDIR)/elo/elo-media; fi
 	install -Dm755 data/elo-firewall $(LIBDIR)/elo/elo-firewall
@@ -181,4 +182,15 @@ install: all
 	if [ -f build/video/LICENSE.libvpx ]; then install -m644 build/video/LICENSE.libvpx build/video/LICENSE.libyuv $(SHARE)/licenses/elo/; fi
 	if [ -f build/rnnoise/COPYING ]; then install -Dm644 build/rnnoise/COPYING $(SHARE)/licenses/elo/LICENSE.rnnoise; fi
 	if [ -f build/media/LICENSE.ffmpeg ]; then install -m644 build/media/LICENSE.ffmpeg build/media/LICENSE.dav1d $(SHARE)/licenses/elo/; fi
-.PHONY: install
+# without the window and the tray icon: only the service and its menus in the terminal
+install-server: build/elod
+	install -Dm755 build/elod $(DESTDIR)$(PREFIX)/bin/elod
+	install -Dm755 data/enlace-cli $(DESTDIR)$(PREFIX)/bin/enlace-cli
+	install -Dm755 data/elo-firewall $(LIBDIR)/elo/elo-firewall
+	install -Dm755 data/elo-update $(LIBDIR)/elo/elo-update
+	install -Dm644 data/elo.socket $(LIBDIR)/systemd/system/elo.socket
+	install -Dm644 data/elo.service $(LIBDIR)/systemd/system/elo.service
+	install -Dm644 data/elo-networkmanager.conf $(LIBDIR)/NetworkManager/conf.d/elo.conf
+	install -Dm644 LICENSE $(SHARE)/licenses/elo/LICENSE
+	install -Dm644 vendor/LICENCE.md $(SHARE)/licenses/elo/MONOCYPHER
+.PHONY: install install-server

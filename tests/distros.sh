@@ -17,10 +17,10 @@ mkdir -p "$w"; if [ ! -e "$w/bad/SHA256SUMS.sig" ] || [ -n "$REBUILD" ]; then
   k=$(openssl pkey -in "$w/key.pem" -pubout -outform DER | tail -c 32 | xxd -p -c 64)
   ELO_KEY=$k OUT=$w/old ../packaging/build.sh >/dev/null && ELO_KEY=$k ELO_AS=9.9.9 OUT=$w/new ../packaging/build.sh >/dev/null || exit 1
   for d in old new; do ../packaging/sign.sh "$w/$d" "$w/key.pem"; done
-  cp -r "$w/new" "$w/bad"; for f in "$w"/bad/enlace-vpn[-_]*; do echo x >>"$f"; done   # changed after it was signed
+  cp -r "$w/new" "$w/bad"; for f in "$w"/bad/enlace-*; do echo x >>"$f"; done   # changed after it was signed
   cp -r "$w/new" "$w/forged"; openssl genpkey -algorithm ed25519 -out "$w/other.pem"; ../packaging/sign.sh "$w/forged" "$w/other.pem"
 fi
-make -s -C .. build/samples.ok && rm -rf "$w/samples" && cp -r ../build/samples "$w/" && cp distro.sh "$w/" || exit 1
+make -s -C .. build/samples.ok && rm -rf "$w/samples" && cp -r ../build/samples "$w/" && cp distro.sh distro_server.sh "$w/" || exit 1
 image() { # a base system with systemd and curl, nothing of what Elo needs
   local apt='apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -yqq --no-install-recommends systemd systemd-sysv dbus curl ca-certificates openssl polkitd procps' from run
   case $1 in
@@ -40,9 +40,12 @@ one() {
   podman image exists "elo-distro-${1/:/-}" || image "$1" || { echo "FAIL $1: base image"; return; }
   podman rm -ft0 "$n" >/dev/null 2>&1
   podman run -d --name "$n" --systemd=always --cap-add NET_ADMIN,NET_RAW,SYS_ADMIN,AUDIT_WRITE,AUDIT_CONTROL,SYS_RESOURCE $PODMAN_ARGS -v "$w:/t:ro" "elo-distro-${1/:/-}" >/dev/null || { echo "FAIL $1: container"; return; }
-  timeout "${LIMIT:-280}" podman exec "$n" bash /t/distro.sh "$1" 2>&1
+  timeout "${LIMIT:-280}" podman exec "$n" bash "/t/distro${SERVER:+_server}.sh" "$1" 2>&1
+  if [ -n "$SERVER" ]; then # the PC is turned off and on
+    podman restart -t 5 "$n" >/dev/null 2>&1; timeout "${LIMIT:-280}" podman exec "$n" bash /t/distro_server.sh "$1" again 2>&1
+  fi
   [ -n "$KEEP" ] || podman rm -ft0 "$n" >/dev/null
 }
 for d; do one "$d" >"$w/out-${d/:/-}" & done; wait
-bad=0; for d; do o=$w/out-${d/:/-}; grep -E '^(FAIL|INFO)' "$o"; f=$(grep -c ^FAIL "$o"); p=$(grep -c ^PASS "$o"); printf '%-14s %s passed, %s failed\n' "$d" "$p" "$f"; [ "$f" = 0 ] && [ "$p" -ge 22 ] || bad=1; done
+bad=0; for d; do o=$w/out-${d/:/-}; grep -E '^(FAIL|INFO)' "$o"; f=$(grep -c ^FAIL "$o"); p=$(grep -c ^PASS "$o"); printf '%-14s %s passed, %s failed\n' "$d" "$p" "$f"; [ "$f" = 0 ] && [ "$p" -ge "$(if [ -n "$SERVER" ]; then echo 18; else echo 22; fi)" ] || bad=1; done
 exit $bad

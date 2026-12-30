@@ -8,6 +8,7 @@
 #   enlace-vpn-V-1-x86_64.pkg.tar.zst   Arch and derivatives
 #   enlace-vpn_V-1_amd64.deb            Debian, Ubuntu and derivatives
 #   enlace-vpn-V-1.x86_64.rpm           Fedora, openSUSE and the others
+#   enlace-server, in the same three      only the service and enlace-cli
 #   install.sh, CHANGES.txt, SHA256SUMS
 #
 # The programs are compiled once, in a container of Ubuntu 22.04: the oldest
@@ -70,14 +71,16 @@ D
 podman run --rm --network none -v "$work/$name:/src:Z" -w /src $image make -j4 -s all QT_CFLAGS="-I/usr/include/x86_64-linux-gnu/qt6 -I/usr/include/x86_64-linux-gnu/qt6/QtCore -I/usr/include/x86_64-linux-gnu/qt6/QtGui -I/usr/include/x86_64-linux-gnu/qt6/QtWidgets -I/usr/include/x86_64-linux-gnu/qt6/QtDBus" QT_LIBS="-lQt6DBus -lQt6Widgets -lQt6Gui -lQt6Core"
 stage=$work/stage
 make -s -o all -C "$work/$name" DESTDIR="$stage" install
-find "$stage" -exec touch -h -d "@$SOURCE_DATE_EPOCH" {} +
+make -s -o build/elod -C "$work/$name" DESTDIR="$stage-server" install-server
+find "$stage" "$stage-server" -exec touch -h -d "@$SOURCE_DATE_EPOCH" {} +
 libc=$(objdump -T "$stage"/usr/bin/elod "$stage"/usr/lib/elo/elo-window "$stage"/usr/lib/elo/elo-media | grep -o 'GLIBC_[0-9.]*' | sed 's/GLIBC_//' | sort -V | tail -1)
 qt=$(objdump -T "$stage"/usr/lib/elo/elo-window | grep -o 'Qt_6[0-9.]*' | sort -Vu | tail -1)
 echo "needs glibc $libc, Qt $qt"
 [ "$(printf '%s\n' 2.34 "$libc" | sort -V | tail -1)" = 2.34 ] || { echo "build.sh: Alma 9 and Leap 15.6 have an older glibc than $libc" >&2; exit 1; }
-size=$(du -sk "$stage" | cut -f1)
+size=$(du -sk "$stage" | cut -f1) size_server=$(du -sk "$stage-server" | cut -f1)
 functions=$(sed '/^#/d' packaging/scripts.sh)
 summary='Direct virtual network between friends, with no servers in the middle'
+summary_server='Enlace for a server: the service and its menus in the terminal, without a window'
 url=https://github.com/JumperLuko/Enlace
 who='JumperLuko <JumperLuko@users.noreply.github.com>'
 
@@ -100,6 +103,7 @@ size = $((size * 1024))
 arch = x86_64
 license = GPL-3.0-or-later
 conflict = elo-vpn
+conflict = enlace-server
 depend = glibc
 depend = gcc-libs
 depend = systemd
@@ -112,12 +116,24 @@ depend = opus
 depend = libpipewire
 depend = libpulse
 depend = zlib
+optdepend = jq: enlace-cli, the menus in the terminal
 optdepend = qt6-svg: the icon of the window on X11
 optdepend = xdg-desktop-portal-impl: share the screen
 optdepend = noto-fonts-emoji: emoji in the chat
 P
-(cd "$a" && LANG=C bsdtar -czf .MTREE --format=mtree --uid 0 --gid 0 --uname root --gname root --options='!all,use-set,type,uid,gid,mode,time,size,md5,sha256,link' .PKGINFO .INSTALL usr
- LANG=C bsdtar --zstd -cf "$out/$name-1-x86_64.pkg.tar.zst" --uid 0 --gid 0 --uname root --gname root .PKGINFO .MTREE .INSTALL usr)
+pack() { # DIR NAME: closes a package of pacman
+(cd "$1" && LANG=C bsdtar -czf .MTREE --format=mtree --uid 0 --gid 0 --uname root --gname root --options='!all,use-set,type,uid,gid,mode,time,size,md5,sha256,link' .PKGINFO .INSTALL usr
+ LANG=C bsdtar --zstd -cf "$out/$2-$version-1-x86_64.pkg.tar.zst" --uid 0 --gid 0 --uname root --gname root .PKGINFO .MTREE .INSTALL usr)
+}
+pack "$a" enlace-vpn
+s=$work/arch-server; cp -a "$stage-server" "$s"
+{ echo "$functions"; echo 'post_install() { elo_start; elo_serve; }
+post_upgrade() { elo_renew; }
+pre_remove() { elo_stop; }
+post_remove() { elo_gone; }'; } > "$s/.INSTALL"
+{ sed -n '/^pkgname\|^pkgbase/s/enlace-vpn/enlace-server/p; /^xdata\|^pkgver/p; /^url\|^builddate\|^packager/p; /^arch\|^license/p' "$a/.PKGINFO"
+  echo "pkgdesc = $summary_server"; echo "size = $((size_server * 1024))"; printf 'conflict = %s\n' elo-vpn enlace-vpn; printf 'depend = %s\n' glibc systemd nftables iproute2 curl jq bash; } > "$s/.PKGINFO"
+pack "$s" enlace-server
 
 # ---- deb
 d=$work/deb; cp -a "$stage" "$d"; mkdir -p "$d/DEBIAN" "$d/usr/share/doc/enlace-vpn"
@@ -127,12 +143,12 @@ cat > "$d/DEBIAN/control" <<P
 Package: enlace-vpn
 Version: $version-1
 Section: net
-Conflicts: elo-vpn
-Replaces: elo-vpn
+Conflicts: elo-vpn, enlace-server
+Replaces: elo-vpn, enlace-server
 Priority: optional
 Architecture: amd64
 Depends: libopus0, libpulse0, libpipewire-0.3-0t64 | libpipewire-0.3-0, libqt6dbus6t64 (>= 6.2) | libqt6dbus6 (>= 6.2), libc6 (>= $libc), libstdc++6, libqt6widgets6t64 (>= 6.2) | libqt6widgets6 (>= 6.2), qt6-qpa-plugins, zlib1g, systemd, nftables, iproute2, curl, pkexec | policykit-1
-Recommends: qt6-wayland, qt6-svg-plugins | libqt6svg6
+Recommends: qt6-wayland, qt6-svg-plugins | libqt6svg6, jq
 Suggests: fonts-noto-color-emoji, xdg-desktop-portal
 Maintainer: $who
 Installed-Size: $size
@@ -148,24 +164,50 @@ s() { { echo '#!/bin/sh'; echo "$functions"; echo "$2"; } > "$d/DEBIAN/$1"; chmo
 s postinst '[ "$1" != configure ] || if [ -n "${2-}" ]; then elo_renew; else elo_start; fi'
 s prerm '[ "$1" != remove ] || elo_stop'
 s postrm 'elo_gone
-if [ "$1" = purge ]; then rm -rf /var/lib/private/elo /var/lib/elo; fi'
+if [ "$1" = purge ] && [ ! -e /usr/bin/elod ]; then rm -rf /var/lib/private/elo /var/lib/elo; fi'
 (cd "$d" && find usr -type f -print0 | sort -z | xargs -0 md5sum > DEBIAN/md5sums)
 dpkg-deb --root-owner-group -Zxz --build "$d" "$out/enlace-vpn_$version-1_amd64.deb" >/dev/null
+v=$d; d=$work/deb-server; cp -a "$stage-server" "$d"; mkdir -p "$d/DEBIAN" "$d/usr/share/doc/enlace-server"
+{ cat LICENSE; echo; echo "vendor/monocypher (the cryptography library):"; echo; cat vendor/LICENCE.md; } > "$d/usr/share/doc/enlace-server/copyright"
+rm -r "$d/usr/share/licenses"
+cat > "$d/DEBIAN/control" <<P
+Package: enlace-server
+Version: $version-1
+Section: net
+Conflicts: elo-vpn, enlace-vpn
+Replaces: elo-vpn, enlace-vpn
+Priority: optional
+Architecture: amd64
+Depends: libc6 (>= $libc), systemd, nftables, iproute2, curl, jq, bash (>= 4.4)
+Maintainer: $who
+Installed-Size: $size_server
+Homepage: $url
+Description: $summary_server
+ The same private network between friends as enlace-vpn, for a PC without a
+ desktop. It starts with the PC and stays on. Run enlace-cli for the menus.
+P
+s postinst '[ "$1" != configure ] || { if [ -n "${2-}" ]; then elo_renew; else elo_start; fi; elo_serve; }'
+cp "$v/DEBIAN/prerm" "$v/DEBIAN/postrm" "$d/DEBIAN/"
+(cd "$d" && find usr -type f -print0 | sort -z | xargs -0 md5sum > DEBIAN/md5sums)
+dpkg-deb --root-owner-group -Zxz --build "$d" "$out/enlace-server_$version-1_amd64.deb" >/dev/null
 
 # ---- rpm (format 4 with xz: every rpm in use reads it)
-python3 -I - "$functions" packaging/enlace-vpn.spec "$work/enlace-vpn.spec" <<'P'
+for p in enlace-vpn enlace-server; do
+  python3 -I - "$functions" packaging/$p.spec "$work/$p.spec" <<'P'
 import sys
 open(sys.argv[3], 'w').write(open(sys.argv[2]).read().replace('@FUNCTIONS@', sys.argv[1]))
 P
-rpmbuild --quiet --nodeps --define "_topdir $work/rpm" --define "stage $stage" --define "elo_version $version" --define "_buildhost elo" \
-  --define "_rpmformat 4" --define "_binary_payload w9.xzdio" --define "use_source_date_epoch_as_buildtime 1" --define "clamp_mtime_to_source_date_epoch 1" \
-  -bb "$work/enlace-vpn.spec" > "$work/rpm.log" 2>&1 || { cat "$work/rpm.log"; die "rpmbuild"; }
-cp "$work"/rpm/RPMS/x86_64/enlace-vpn-"$version"-1.x86_64.rpm "$out/"
+  from=$stage; [ $p = enlace-vpn ] || from=$stage-server
+  rpmbuild --quiet --nodeps --define "_topdir $work/rpm" --define "stage $from" --define "elo_version $version" --define "_buildhost elo" \
+    --define "_rpmformat 4" --define "_binary_payload w9.xzdio" --define "use_source_date_epoch_as_buildtime 1" --define "clamp_mtime_to_source_date_epoch 1" \
+    -bb "$work/$p.spec" > "$work/rpm.log" 2>&1 || { cat "$work/rpm.log"; die "rpmbuild"; }
+  cp "$work/rpm/RPMS/x86_64/$p-$version-1.x86_64.rpm" "$out/"
+done
 
 if [ "${WINDOWS:-0}" = 1 ]; then wait $windows || { cat "$work/windows.log"; die "windows"; }; fi
 
 cp install.sh "$out/"
 if [ -n "${ELO_KEY:-}" ]; then sed -i "s|^KEY=.*|KEY='$(echo "302a300506032b6570032100$ELO_KEY" | xxd -r -p | base64)'|" "$out/install.sh"; fi
 cp /tmp/elo-changes.$$ "$out/CHANGES.txt"
-(cd "$out" && sha256sum -- enlace-vpn* install.sh CHANGES.txt > SHA256SUMS)
+(cd "$out" && sha256sum -- enlace-vpn* enlace-server* install.sh CHANGES.txt > SHA256SUMS)
 ls -l "$out"

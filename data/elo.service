@@ -4,7 +4,13 @@ Requires=elo.socket
 After=elo.socket network.target firewalld.service
 
 [Service]
-ExecStart=/usr/bin/elod
+# "enlace-cli server on" writes ELOD_ARGS=--stay there: without it the service
+# ends one minute after the last program that uses it
+Environment=ELOD_ARGS=
+EnvironmentFile=-/etc/enlace/service.env
+ExecStart=/usr/bin/elod $ELOD_ARGS
+Restart=on-failure
+RestartSec=2
 ExecStartPost=-+/usr/lib/elo/elo-firewall up
 ExecStopPost=-+/usr/lib/elo/elo-firewall down
 TimeoutStopSec=10
@@ -34,3 +40,7 @@ LockPersonality=yes
 MemoryDenyWriteExecute=yes
 SystemCallArchitectures=native
 SystemCallFilter=@system-service
+
+# only in server mode. On other PCs the socket starts it.
+[Install]
+WantedBy=multi-user.target

@@ -7,7 +7,7 @@ d=$1
 ok() { n=$1; shift; if "$@"; then echo "PASS $d: $n"; else echo "FAIL $d: $n"; tail -n 8 /tmp/log 2>/dev/null | sed 's/^/     /'; fi; }
 wait_() { for _ in $(seq "$1"); do sh -c "$2" >/dev/null 2>&1 && return 0; sleep .25; done; return 1; }
 wait_ 120 "systemctl is-system-running | grep -E 'running|degraded'"
-export ENLACE_NO_START=1 ELO_NO_START=1 LANG=C.UTF-8
+export ENLACE_SERVER=0 ENLACE_NO_START=1 ELO_NO_START=1 LANG=C.UTF-8
 inst() { ENLACE_URL=file:///t/$1 sh /t/$1/install.sh >/tmp/log 2>&1; }
 ok "tampered release is refused" sh -c '! ENLACE_URL=file:///t/forged sh /t/old/install.sh >/tmp/log 2>&1 && grep -q "signature" /tmp/log'
 # who had Elo keeps everything
@@ -40,4 +40,4 @@ ok "service is the new one" wait_ 60 "elod status >/tmp/log 2>&1; grep '\"enlace
 ok "address, network and ports kept" sh -c 'elod status | grep -F "$(cat /tmp/ip)" | grep "both/25565" | grep -q "\"name\":\"Test\""'
 pkill -x elo
 ok "uninstalls" sh -c 'sh /t/new/install.sh uninstall --purge >/tmp/log 2>&1'
-ok "nothing left" sh -c '! ls /usr/bin/elo* /usr/lib/elo /var/lib/private/elo /var/lib/elo /usr/lib/systemd/system/elo.* 2>/dev/null | grep . && ! ip link show elo0 2>/dev/null'
+ok "nothing left" sh -c '! ls /usr/bin/elo* /usr/bin/enlace* /usr/lib/elo /var/lib/private/elo /var/lib/elo /usr/lib/systemd/system/elo.* 2>/dev/null | grep . && ! ip link show elo0 2>/dev/null'

@@ -47,6 +47,10 @@ jobs:
           sudo apt-get -q update && sudo apt-get -yq install podman libarchive-tools zstd rpm xxd ffmpeg
           sudo modprobe -a wireguard vxlan nf_tables || true
           sudo git config --global --add safe.directory '*'
+      - name: On a server, without a desktop
+        run: |
+          sudo SERVER=1 WINDOW=1 TMPDIR=/var/tmp PODMAN_ARGS='--security-opt apparmor=unconfined --env WINDOW=1' tests/distros.sh fedora:44 arch debian:13 ubuntu:24.04 || { sudo sh -c 'tail -n 80 /var/tmp/elo-distros/out-* /var/tmp/elo-distros/image-*'; exit 1; }
+          sudo grep -h INFO /var/tmp/elo-distros/out-*
       - name: Install, use, update and remove
         run: |
           sudo TMPDIR=/var/tmp PODMAN_ARGS='--security-opt apparmor=unconfined' tests/distros.sh fedora:44 arch debian:13 ubuntu:24.04 || { sudo sh -c 'tail -n 60 /var/tmp/elo-distros/out-* /var/tmp/elo-distros/image-*'; exit 1; }
@@ -59,13 +63,13 @@ jobs:
       - uses: actions/checkout@v4
       - name: Tools
         run: |
-          sudo apt-get -q update && sudo apt-get -yq install gcc make pkg-config nftables iproute2 iputils-ping tcpdump
+          sudo apt-get -q update && sudo apt-get -yq install gcc make pkg-config nftables iproute2 iputils-ping tcpdump jq
           sudo modprobe -a wireguard vxlan nf_tables || true
           sudo git config --global --add safe.directory '*'
       - name: Enlace with Elo
         run: sudo AS_ROOT=1 tests/compat.sh
       - name: Ports for one friend or one network
-        run: sudo AS_ROOT=1 LAB=lab2.py LIMIT=280 tests/run.sh "$PWD/build/elod" access access_time access_ask access_block access_file
+        run: sudo AS_ROOT=1 LAB=lab2.py LIMIT=280 tests/run.sh "$PWD/build/elod" access access_time access_ask access_block access_file cli
 
   # every test of the project, with the windows
   check:
@@ -85,8 +89,19 @@ jobs:
           make -j4 -i check 2>&1 | tee check.log | grep -E '^(FAIL|passed|INFO)' || true
           grep -q '^passed' check.log; ! grep '^FAIL' check.log | grep -v 'media: moving.webp'
 
+  # the window in a real GNOME, clicked
+  gnome:
+    needs: packages
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: {name: enlace, path: out}
+      - run: sudo PODMAN_ARGS='--security-opt apparmor=unconfined' tests/gnome.sh out/dist/enlace-vpn-*.x86_64.rpm
+
   publish:
-    needs: [packages, distros, elo]
+    needs: [packages, distros, elo, gnome]
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     permissions:

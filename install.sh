@@ -15,6 +15,9 @@
 # friends and networks stay, and also if you go back to Elo later.
 #
 #   ENLACE_VERSION=1.0.0   that version instead of the newest one
+#   ENLACE_SERVER=1        only the service and its menus in the terminal, on
+#                          with the PC and without anything of a desktop. It is
+#                          chosen by itself when the PC has no desktop; 0 says no
 #   ENLACE_NO_START=1      do not open Enlace at the end
 #   ENLACE_URL=...         another folder with the files of a release
 set -eu
@@ -36,15 +39,24 @@ main() {
   elif has dnf || has zypper || has yum; then kind=rpm
   else die "no pacman, apt, dnf, zypper or yum here. See how to build it at https://github.com/JumperLuko/Enlace"; fi
 
+  installed() {
+    case $kind in
+      arch) pacman -Qq "$1" ;;
+      deb) dpkg -s "$1" | grep -q '^Status: .* installed$' ;;
+      *) rpm -q "$1" ;;
+    esac >/dev/null 2>&1
+  }
+
   if [ "${1-}" = uninstall ]; then
     ! has pkill || pkill -x elo || :
+    pkg=enlace-vpn; ! installed enlace-server || pkg=enlace-server
     case $kind in
-      arch) root pacman -R --noconfirm enlace-vpn ;;
-      deb) root apt-get remove -y enlace-vpn ;;
-      ostree) root rpm-ostree uninstall enlace-vpn ;;
-      rpm) if has dnf; then root dnf remove -y enlace-vpn; elif has zypper; then root zypper --non-interactive remove enlace-vpn; else root yum remove -y enlace-vpn; fi ;;
+      arch) root pacman -R --noconfirm $pkg ;;
+      deb) root apt-get remove -y $pkg ;;
+      ostree) root rpm-ostree uninstall $pkg ;;
+      rpm) if has dnf; then root dnf remove -y $pkg; elif has zypper; then root zypper --non-interactive remove $pkg; else root yum remove -y $pkg; fi ;;
     esac
-    if [ "${2-}" = --purge ]; then root rm -rf /var/lib/private/elo /var/lib/elo; say "removed, with its networks and keys"
+    if [ "${2-}" = --purge ]; then root rm -rf /var/lib/private/elo /var/lib/elo /etc/enlace; say "removed, with its networks and keys"
     else say "removed. Its networks and keys are still in /var/lib/private/elo"; fi
     return
   fi
@@ -70,13 +82,24 @@ main() {
       openssl pkeyutl -verify -pubin -inkey "$tmp/key" -rawin -in "$tmp/SHA256SUMS" -sigfile "$tmp/SHA256SUMS.sig" >/dev/null 2>&1 || die "the signature of the release is not valid, nothing was installed"
       say "signature of the release checked" ;;
   esac
-  case $kind in arch) p='enlace-vpn-.*-x86_64\.pkg\.tar\.zst' ;; deb) p='enlace-vpn_.*_amd64\.deb' ;; *) p='enlace-vpn-.*\.x86_64\.rpm' ;; esac
+  pkg=enlace-vpn
+  desktop() { [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] || ls /usr/share/wayland-sessions/*.desktop /usr/share/xsessions/*.desktop 2>/dev/null | grep -q .; }
+  case ${ENLACE_SERVER:-} in
+    0) ;;
+    ?*) pkg=enlace-server ;;
+    *) if installed enlace-server; then pkg=enlace-server
+       elif ! desktop; then
+         if installed enlace-vpn || installed elo-vpn; then say "this PC has no desktop. ENLACE_SERVER=1 installs the light version, for a server"
+         else pkg=enlace-server; say "no desktop here, so this is the version for a server. ENLACE_SERVER=0 installs the one with the window"; fi
+       fi ;;
+  esac
+  case $kind in arch) p="$pkg-.*-x86_64\.pkg\.tar\.zst" ;; deb) p="${pkg}_.*_amd64\.deb" ;; *) p="$pkg-.*\.x86_64\.rpm" ;; esac
   f=$(sed -n 's/^[0-9a-f]*  //p' "$tmp/SHA256SUMS" | grep -x "$p" | head -n 1) || die "the release has no package for this system"
   case $f in */*) die "strange file name" ;; esac
   # latest only contains the signed manifest. Download from the immutable
   # version directory, even if the next update lands in the meantime.
   if [ -z "${ENLACE_URL:-}$v" ]; then
-    version=$(echo "$f" | sed -n 's/^enlace-vpn[-_]\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)-.*/\1/p')
+    version=$(echo "$f" | sed -n 's/^enlace-[a-z]*[-_]\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)-.*/\1/p')
     [ -n "$version" ] || die "invalid version in package name"
     url=$site/v$version
   fi
@@ -84,12 +107,17 @@ main() {
   curl -fsSL -o "$tmp/$f" "$url/$f" || die "could not download $f"
   (cd "$tmp" && grep -F "  $f" SHA256SUMS | sha256sum -c - >/dev/null 2>&1) || die "$f does not match its SHA256, nothing was installed"
   chmod 644 "$tmp/$f"
-  # Elo has the same files, so it goes first. Its state in /var/lib stays.
-  case $kind in
-    arch) ! pacman -Qq elo-vpn >/dev/null 2>&1 || { say "taking the place of Elo"; root pacman -R --noconfirm elo-vpn; } ;;
-    ostree) ! rpm -q elo-vpn >/dev/null 2>&1 || { say "taking the place of Elo"; root rpm-ostree uninstall elo-vpn; } ;;
-    rpm) if rpm -q elo-vpn >/dev/null 2>&1; then say "taking the place of Elo"; root rpm -e elo-vpn; fi ;;
-  esac
+  # Elo, and the other one of ours, have the same files, so they go first.
+  # The state in /var/lib stays. apt does this by itself.
+  for old in elo-vpn enlace-vpn enlace-server; do
+    [ $old != $pkg ] && installed $old || continue
+    say "taking the place of $old"
+    case $kind in
+      arch) root pacman -R --noconfirm $old ;;
+      ostree) root rpm-ostree uninstall $old ;;
+      rpm) root rpm -e $old ;;
+    esac
+  done
   case $kind in
     arch) root pacman -U --noconfirm "$tmp/$f" ;;
     deb) root apt-get install -y "$tmp/$f" ;;
@@ -99,7 +127,9 @@ main() {
       elif has zypper; then root zypper --non-interactive install --allow-unsigned-rpm "$tmp/$f"
       else root yum install -y "$tmp/$f"; fi ;;
   esac
-  if [ -n "${ENLACE_NO_START:-}" ] || [ "$(id -u)" = 0 ] || [ -z "${WAYLAND_DISPLAY:-}${DISPLAY:-}" ]; then
+  if [ $pkg = enlace-server ]; then
+    say "installed, and on. It starts with the PC and does not turn off by itself. Now run: enlace-cli"
+  elif [ -n "${ENLACE_NO_START:-}" ] || [ "$(id -u)" = 0 ] || [ -z "${WAYLAND_DISPLAY:-}${DISPLAY:-}" ]; then
     say "installed. Open Enlace from the menu of applications"
   else
     if pkill -x elo 2>/dev/null; then sleep 1; fi

@@ -11,6 +11,7 @@ URL:            https://github.com/JumperLuko/Enlace
 ExclusiveArch:  x86_64
 # the same files and the same service: one or the other
 Conflicts:      elo-vpn
+Conflicts:      enlace-server
 Requires:       systemd
 Requires:       libpulse.so.0()(64bit)
 Requires:       nftables
@@ -19,6 +20,7 @@ Requires:       curl
 Requires:       /usr/bin/pkexec
 Recommends:     (qt6-qtsvg or libQt6Svg6)
 Recommends:     (qt6-qtwayland or qt6-wayland)
+Recommends:     jq
 Suggests:       xdg-desktop-portal
 Suggests:       (google-noto-color-emoji-fonts or google-noto-coloremoji-fonts)
 
@@ -49,6 +51,7 @@ if [ "$1" -eq 0 ]; then elo_gone; fi
 %license /usr/share/licenses/enlace-vpn
 /usr/bin/elo
 /usr/bin/elod
+/usr/bin/enlace-cli
 /usr/lib/elo
 /usr/lib/systemd/system/elo.service
 /usr/lib/systemd/system/elo.socket

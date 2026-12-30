@@ -1376,6 +1376,55 @@ def part_pcp():
     n = j['port']; result('for UDP, IPv4 and IPv6', opened('pcp.log') == f'udp/{n} v6/{n}', opened('pcp.log'))
     procs[-1].kill(); time.sleep(.5); start('a', keep=True); ready('a'); time.sleep(3); result('after a crash the router knows it again', st('a')['map'] == 'PCP', st('a')['router']['door'])
     elo('a', 'quit'); until(lambda: opened('pcp.log') == '', 4); result('all closed at the end', opened('pcp.log') == '', opened('pcp.log'))
+def part_cli(): # enlace-cli: the menus from start to end, and then the commands
+    from term import Term
+    topo({'pcfw': 1}, {'pcfw': 1}); start('a', name='Ana'); start('b', name='Bob'); ready('a'); ready('b')
+    prog = os.path.join(os.path.dirname(ELOD), '../data/enlace-cli')
+    env = lambda s, l='en_US.UTF-8': {'ELOD': f'{ELOD} --sock {T}/{s}.sock', 'LC_ALL': l}
+    term = lambda s, **k: Term(['ip', 'netns', 'exec', 'p' + s, prog], env(s), **k)
+    def cli(s, *a, ok=True, l='en_US.UTF-8'):
+        r = sp.run(['ip', 'netns', 'exec', 'p' + s, prog, *a], env={**os.environ, **env(s, l)}, text=True, capture_output=True, stdin=sp.DEVNULL)
+        return r.stdout.strip() if not ok or not r.returncode else f'ERROR {r.returncode} {r.stdout}{r.stderr}'
+    a, b = term('a'), term('b')
+    result('cli: opens and says what to do first', bool(a.see('Create a network, or join')) and bool(b.see('Enlace .* Bob')))
+    a.go('New network'); a.see('Name of the network'); a.write('Casa da Ana'); result('cli: a new network goes on to the invitation', bool(a.see('Invite to Casa da Ana')) and [n['name'] for n in st('a')['nets']] == ['Casa da Ana'])
+    b.go('Join a network'); code = b.see(r'elo-[a-z0-9]{40,}'); result('cli: joining shows my code', bool(code))
+    a.go('Paste the code'); a.see('Code of your friend'); a.write('elo-nonsense'); result('cli: a bad code is explained', bool(a.see('not a complete code|not the code of your friend')))
+    a.go('Paste the code'); a.see('Code of your friend'); a.write(code.group(0) if code else ''); inv = a.see(r'elo-[a-z0-9]{100,}'); result('cli: the invitation is whole on the screen', bool(inv))
+    b.go('Paste the invitation'); b.see('Paste it here'); b.write(inv.group(0) if inv else ''); 
+    if not a.see('Accept Bob', 8): # these routers do not let the request in
+        reply = b.see(r'(?s)Send this reply code.*?(elo-[a-z0-9]{100,})', 20); result('cli: the reply code comes when nobody hears', bool(reply))
+        a.go('The request did not come'); a.see('Reply code'); a.write(reply.group(1) if reply else '')
+    result('cli: who asks shows up on the same page', bool(a.see('Accept Bob', 10)))
+    a.go('Accept Bob'); result('cli: accepted, and both know', bool(a.see('Done')) and bool(b.see('You are in', 20)))
+    result('cli: connected', bool(wait_up(15)))
+    a.key('q'); a.go('Networks and friends'); result('cli: the list shows the friend online', bool(a.see(r'● Bob +10\.66\.\S+ .*IPv4', 15)))
+    A, B = (st(x) for x in 'ab'); pa, pb = A['peers'][0]['id'], B['peers'][0]['id']
+    a.go('.*● Bob'); result('cli: the page of a friend', bool(a.see(r'Networks: Casa da Ana')))
+    a.go('Ping'); result('cli: ping', bool(a.see(r'4: [0-9.]+ ms', 9))); a.key('x')
+    a.go('Ports only for this friend'); a.go('Allow a port'); a.see('Ports, as'); a.write('tcp/22'); a.go('1 hour'); time.sleep(.5)
+    g = st('a')['peers'][0].get('access', {}); result('cli: a port for one friend, for one hour', bool(a.see(r'Close 22  TCP.*until')) and len(g.get('ports', [])) == 1 and g['ports'][0].startswith('tcp/22@'), str(g))
+    if st('b')['peers'][0].get('opens'):
+        b.go('Networks and friends'); b.go('.*● Ana'); b.go('Ports on the PC of this friend'); result('cli: the friend sees it', bool(b.see('22  TCP')), b.screen())
+        b.go('Ask for a port'); b.see('Ports, as'); b.write('5900'); b.go('for good'); result('cli: asks for another one', bool(b.see('Waiting for the answer about both/5900')))
+        for _ in range(4): a.key('q')
+        a.end(); a = term('a'); a.go(r'Requests \(1\)', 15); result('cli: the request is in the first page', bool(a.see('Bob asks for the ports both/5900, for good')))
+        a.go('Allow'); result('cli: allowed with one key', bool(b.see('5900  TCP \\+ UDP', 10)) and 'both/5900' in st('a')['peers'][0]['access']['ports'])
+    small = term('b', cols=40, rows=12); small.go('This PC'); result('cli: fits in a small terminal', bool(small.see('Name: Bob')) and all(len(x) <= 40 for x in small.screen().split('\n') if 'elo-' not in x and '·' not in x), small.screen()); small.end()
+    # as commands
+    result('cli: status', 'Casa da Ana' in cli('b', 'status') and '● Ana' in cli('b', 'status'), cli('b', 'status'))
+    result('cli: and in Portuguese', 'amigos online' in cli('b', 'status', l='pt_BR.UTF-8'))
+    cli('a', 'allow', 'tcp/8000,9000'), cli('a', 'allow', 'udp/7', 'casa da ana', '30'); s = st('a'); result('cli: ports for all, and for a network by its name', {'tcp/8000', 'tcp/9000'} <= set(s['allow']) and s['nets'][0]['access']['ports'][0].startswith('udp/7@'), str((s['allow'], s['nets'][0].get('access'))))
+    cli('a', 'deny', 'tcp/9000'); result('cli: and closed', 'tcp/9000' not in st('a')['allow'])
+    result('cli: a wrong port says why and fails', '65535' in cli('a', 'allow', '99999') and cli('a', 'allow', '99999').startswith('ERROR 1'))
+    result('cli: a name that is not here', 'Nobody here is called Zed' in cli('a', 'ping', 'Zed'))
+    cli('a', 'block', 'bob'); time.sleep(1.5); n = st('a')['nets'][0]; result('cli: block', [x['name'] for x in n['blocked']] == ['Bob'] and 'blocked on this PC' in cli('a', 'status'))
+    cli('a', 'unblock', 'Bob'); result('cli: unblock', not st('a')['nets'][0]['blocked'])
+    cli('b', 'pause', 'Casa da Ana'); x = st('b')['nets'][0]['state']; cli('b', 'resume', 'Casa da Ana'); result('cli: pause and resume', (x, st('b')['nets'][0]['state']) == ('paused', 'member'))
+    cli('b', 'name', 'Bob do servidor'); result('cli: the name', st('b')['name'] == 'Bob do servidor')
+    result('cli: check', '✓ The service answers' in cli('a', 'check'), cli('a', 'check'))
+    a.end(), b.end()
+    q = term('a'); q.see('Enlace'); q.key('q'); time.sleep(.5); q.read(); result('cli: q leaves, and gives the terminal back', q.dead and q.raw.endswith('\x1b[?1049l')); q.end()
 try: globals()['part_' + part]()
 except SystemExit as e: result(part, False, str(e))
 finally: clean()
