@@ -5,6 +5,8 @@
 # Installs, uses, updates from inside the app and removes Enlace in every distro,
 # each one in a container with its own systemd: distros.sh [DISTRO...]
 # The packages are real builds, signed with a key made only for this test.
+# Where AppArmor holds the systemd of a container back, as on Ubuntu:
+# PODMAN_ARGS="--security-opt apparmor=unconfined"
 cd "$(dirname "$0")" || exit 1
 all="arch debian:12 debian:13 ubuntu:22.04 ubuntu:24.04 ubuntu:26.04 fedora:43 fedora:44 fedora:45 leap:15.6 leap:16.0 tumbleweed alma:9 alma:10"
 [ $# -gt 0 ] || set -- $all
@@ -37,7 +39,7 @@ one() {
   local n=elo-d-${1//[:.]/-}
   podman image exists "elo-distro-${1/:/-}" || image "$1" || { echo "FAIL $1: base image"; return; }
   podman rm -ft0 "$n" >/dev/null 2>&1
-  podman run -d --name "$n" --systemd=always --cap-add NET_ADMIN,NET_RAW,SYS_ADMIN,AUDIT_WRITE,AUDIT_CONTROL,SYS_RESOURCE -v "$w:/t:ro" "elo-distro-${1/:/-}" >/dev/null || { echo "FAIL $1: container"; return; }
+  podman run -d --name "$n" --systemd=always --cap-add NET_ADMIN,NET_RAW,SYS_ADMIN,AUDIT_WRITE,AUDIT_CONTROL,SYS_RESOURCE $PODMAN_ARGS -v "$w:/t:ro" "elo-distro-${1/:/-}" >/dev/null || { echo "FAIL $1: container"; return; }
   timeout "${LIMIT:-280}" podman exec "$n" bash /t/distro.sh "$1" 2>&1
   [ -n "$KEEP" ] || podman rm -ft0 "$n" >/dev/null
 }
