@@ -2,6 +2,11 @@
 
 What Enlace changes. It has everything of Elo up to the version that each entry says, and [the changes of Elo](docs/elo-changelog.md) are in another list.
 
+## Next
+
+- Everything of Elo up to 0.25.1. The largest part is [remote access](docs/elo.md#remote-access): use the PC of a friend with your mouse, keyboard and controllers. The friend needs Enlace 1.2.0 or Elo 0.25.0.
+- Who you block stops using your PC at once, and loses the permission to come in without asking.
+
 ## 1.1.0
 
 - The main window no longer stops answering, as if it was frozen, when Enlace was opened again with one of its dialogs open. It happened on GNOME and on every desktop with Wayland.

@@ -204,7 +204,11 @@ static const char *grant_block(const uint8_t *who, int on)
 {
     struct grant *g = on ? grant_new(who, 0) : grant_of(who, 0);
     if (!g) return on ? "full" : NULL;
-    if (on) g->l.n = 0; /* what it had does not come back with it */
+    if (on) { /* what it had does not come back with it, nor the use of this PC without a question */
+        const struct peer *p = by_pub(who);
+        g->l.n = 0, trust_set(who, 0);
+        if (p) chat_left(p->id); /* who is using this PC, or watching its screen, stops now: the window hears it */
+    }
     g->blocked = on, grant_tidy(g);
     return peers_sync(), save_state(), NULL;
 }

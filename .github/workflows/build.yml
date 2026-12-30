@@ -71,7 +71,7 @@ jobs:
       - name: Enlace with Elo
         run: sudo AS_ROOT=1 tests/compat.sh
       - name: Ports for one friend or one network
-        run: sudo AS_ROOT=1 LAB=lab2.py LIMIT=280 tests/run.sh "$PWD/build/elod" access access_time access_ask access_block access_file cli
+        run: sudo AS_ROOT=1 LAB=lab2.py LIMIT=280 tests/run.sh "$PWD/build/elod" access access_time access_ask access_block block_remote access_file cli
 
   # every test of the project, with the windows. It informs, and holds nothing
   # back: the tests that measure how fast a screen arrives fail on these shared

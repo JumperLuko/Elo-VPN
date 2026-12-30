@@ -10,9 +10,10 @@ cd "$(dirname "$0")/.." || exit 1
 service='firewall access chat net again return lossy t_wg fuzz_join' # access sees that a closed port ends what came by it
 tests_of() { case $1 in
   src/access_ui.h) echo access_window ;;
-  src/access*.h|src/guest.h) echo access access_time access_ask access_block fuzz_access ;;
+  src/access*.h|src/guest.h) echo access access_time access_ask access_block block_remote fuzz_access ;;
   src/compat.h) echo access_ask fuzz_access compat ;;
-  src/chat.[ch]) echo chat crowd fuzz_chat ;;
+  src/chat.[ch]) echo chat crowd control fuzz_chat ;;
+  src/remote_ui.h|src/control.h|src/hands*|src/wayland.h) echo remote alone control fuzz_remote ;;
   src/chat_ui.h) echo talk ;;
   src/group.h) echo group muted fuzz_group ;;
   src/group_ui.h) echo groups ;;
@@ -23,7 +24,7 @@ tests_of() { case $1 in
   src/spoken_ui.h|src/voice_note.*) echo spoken ;;
   src/screen_ui.h|src/room_ui.h|src/capture*|src/video.*) echo screen ;;
   src/media*) echo files ;;
-  src/window.cpp|src/front.h|src/signs.h|src/photo_ui.h) echo window ;;
+  src/window.cpp|src/signs.h|src/photo_ui.h) echo window ;;
   rust/*|src/rust.h|tests/fuzz_book.c) echo rust ;;
   src/talk_apps.h) echo t_talk ;;
   src/elo.c|src/own_tray.h|src/rt.h|src/dbus.h) echo icon ;;
@@ -35,7 +36,7 @@ tests_of() { case $1 in
   *) echo "quick: $1 is not in the table, so it gets the tests of the service" >&2; echo $service ;;
 esac; }
 # the parts of the lab that have a window, and the program that is their window
-declare -A window=([access_window]=t_access [voices]=t_voice [spoken]=t_spoken [groups]=t_group [talk]=t_chat [screen]=t_screen [files]=t_files [window]=t_window [plugin_windows]=t_link)
+declare -A window=([access_window]=t_access [voices]=t_voice [spoken]=t_spoken [groups]=t_group [talk]=t_chat [screen]=t_screen [remote]=t_remote [alone]=t_remote [files]=t_files [window]=t_window [plugin_windows]=t_link)
 
 if [ $# = 0 ]; then
   remote=$(git remote -v | awk 'tolower($2) ~ /\/enlace(\.git)?$/ { print $1; exit }')

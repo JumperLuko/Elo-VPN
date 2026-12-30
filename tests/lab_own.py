@@ -125,6 +125,15 @@ def part_access_block():
     elo('a', 'access', 'block', '1', ib); elo('a', 'kick', n, ib); time.sleep(1); result('block: who was removed is not in the list', not net('a')['blocked'] and until(lambda: net('b')['state'] == 'out', 15) is not None); elo('b', 'leave', n)
     join('b'); result('block: let in again by hand', until(lambda: up_('b', 'Ana') and up_('a', 'Bob'), 25) is not None and not net('a')['blocked'])
     result('block: wrong orders', [elo('a', 'access', *x.split(), ok=False) for x in ('block 1 Zed', 'block 2 Bob', 'block 1', 'block 1 ' + n)] == ['err unknown\n', 'err command\n', 'err command\n', 'err command\n'])
+def part_block_remote(): # Bob may use the PC of Ana without a question, and is using it, when she blocks him
+    a, b = up(); time.sleep(2.5); A, B = Win('a'), Win('b'); toB, toA = A.now['peers'][0]['id'], B.now['peers'][0]['id']; P = lambda w: w.now['peers'][0]; C = lambda w, k: w.chat.get('00000000000000' + k, {})
+    A.ask(f'trust {toB} 3'); B.until(lambda w: P(w)['lets']); B.ask(f'control {toA} 00000000000000c1'); A.until(lambda w: C(w, 'c1').get('remote') == '3')
+    A.ask(f'take {toB} 00000000000000c1 7001 ' + 'ab' * 16); result('block: he comes in without a question', B.until(lambda w: C(w, 'c1').get('state') == 'going') and C(A.hear(.2), 'c1')['state'] == 'going')
+    t = time.time(); A.ask(f'access block 1 {toB}'); result('block: the use of the PC ends at once, here and there', A.until(lambda w: C(w, 'c1')['state'] == 'failed', 3) and time.time() - t < 1.5 and B.until(lambda w: C(w, 'c1')['state'] == 'failed', 5), str((C(A, 'c1')['state'], C(B, 'c1')['state'])))
+    r = B.ask(f'control {toA} 00000000000000c2'), B.ask('retry'); time.sleep(6); result('block: he cannot ask', r[0] == 'err not_up' and not C(A.hear(.3), 'c2'), str(r))
+    result('block: the permission is gone, also from the disk', 'trust ' not in open(f'{T}/a.state').read() and A.ask(f'trust {toB} 3') == 'err unknown')
+    A.ask(f'access block 0 {toB}'); result('block: undone, he has to ask as the others', A.until(lambda w: w.now['peers'] and P(w)['up'], 25) and B.until(lambda w: P(w)['up'] and P(w)['remote'] and not P(w)['lets'], 25) and P(A)['trust'] == 0)
+    B.ask(f'control {toA} 00000000000000c3'); result('block: and she is asked', A.until(lambda w: C(w, 'c3').get('remote') == '0'), str(C(A, 'c3')))
 def part_access_window():
     up(); r = sp.run(['ip', 'netns', 'exec', 'pa', f'{os.path.dirname(ELOD)}/t_access', f'{T}/a.sock', f'{T}/b.sock'], env={**os.environ, 'QT_QPA_PLATFORM': SCREEN, 'LANG': 'en_US.UTF-8', 'ASAN_OPTIONS': 'detect_leaks=0'}, text=True, capture_output=True)
     print(r.stdout + r.stderr[-3000:], end=''); result('access: the windows end well', r.returncode == 0)

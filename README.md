@@ -51,7 +51,7 @@ You need a 64 bit x86 PC, systemd, and a kernel with WireGuard and VXLAN, which 
 
 ## What is different from Elo
 
-| | Elo 0.24.0 | Enlace |
+| | Elo 0.25.1 | Enlace |
 |---|---|---|
 | Ports for all friends | Yes | Yes |
 | [Ports for one friend or one network](#ports-for-one-friend-or-one-network), also for a time | No | Yes |
@@ -69,7 +69,7 @@ Everything else is the same: [networks, invitations, connections, calls, groups 
 
 ### Ports for one friend or one network
 
-With **Protect this PC** on, which is the default, friends reach only the ports in **Settings → Network**. That list is for everybody. To give something to one friend, such as remote desktop, right click the friend and choose **Access to this PC…**. The same line on a network is for all who are in it.
+With **Protect this PC** on, which is the default, friends reach only the ports in **Settings → Network**. That list is for everybody. To give something to one friend, such as a game server, right click the friend and choose **Access to this PC…**. The same line on a network is for all who are in it.
 
 - **Only for** this friend: ports that nobody else gets, for good or for a time that you choose. Write the ports yourself, as `25565` or `7777-7780`, for TCP, UDP or both. The program that uses the port has to be on in your PC.
 - **Use the general list**: turn it off and only the ports above get in, or none. That holds also with **Protect this PC** off, and games on the network do not see your PC either.
@@ -88,7 +88,7 @@ The other half of the window, **PC of** your friend, shows what is open for you 
 
 ### Block
 
-To have nothing to do with somebody who is in a network of yours, right click the friend and choose **Block…**. It is only on your PC: no messages, calls, files, `ping` or ports between the two of you, and that friend sees you as offline. The others notice nothing. The name stays in the list as **Blocked on this PC**, and a right click on it undoes that.
+To have nothing to do with somebody who is in a network of yours, right click the friend and choose **Block…**. It is only on your PC: no messages, calls, files, remote access, `ping` or ports between the two of you, and that friend sees you as offline. The others notice nothing. The name stays in the list as **Blocked on this PC**, and a right click on it undoes that.
 
 ### Voice messages
 
