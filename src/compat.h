@@ -7,23 +7,26 @@
  * does not know and skips:
  *   '~' 'V' how knows "1.0.0"    this is an Enlace; how: 1 = say yours too;
  *                                knows: what it has that Elo does not, below
- *   '~' and a message of access_ask.h or council.h
+ *   '~' 's' key[32]              the key that this PC signs with, see manager.h
+ *   '~' and a message of access_ask.h, council.h or manager.h
  * A friend that never says the first gets nothing else. */
-enum { KIN_ASK = 1, KIN_OPENS = 1, KIN_COUNCIL = 2, KIN_TRIES = 7, KIN_HEARD = 40 /* messages of one friend in 10 seconds */ };
+enum { KIN_ASK = 1, KIN_OPENS = 1, KIN_COUNCIL = 2, KIN_MANAGE = 4, KIN_TRIES = 7, KIN_HEARD = 80 /* messages of one friend in 10 seconds */ };
 #ifdef _WIN32
 enum { KIN_ALL = KIN_OPENS };
 #else
-enum { KIN_ALL = KIN_OPENS | KIN_COUNCIL };
+enum { KIN_ALL = KIN_OPENS | KIN_COUNCIL | KIN_MANAGE };
 #endif
 static struct kin {
     uint8_t id[4];
     char ver[12];       /* "" = it is Elo, or it did not say yet */
-    int knows, tries, heard;
+    int knows, tries, heard, signs;
+    uint8_t sign[32];
     int64_t next, since;
 } kins[MAX_PEERS];
 
 static void talk_in(struct peer *p, const uint8_t *b, int n), talk_up(struct peer *p); /* access_ask.h */
 static void council_in(struct peer *p, const uint8_t *b, int n), councils_up(struct peer *p); /* council.h */
+static const uint8_t *my_seal(uint8_t open[32]);
 static struct kin *kin_of(const struct peer *p)
 {
     struct kin *k = &kins[p - peers];
@@ -47,7 +50,7 @@ static void kin_up(struct peer *p)
 {
     struct kin *k = kin_of(p);
     if (*k->ver) dirty = 1;
-    *k->ver = 0, k->knows = 0, k->tries = 0, k->next = now;
+    *k->ver = 0, k->knows = 0, k->signs = 0, k->tries = 0, k->next = now;
 }
 static int64_t kins_tick(void)
 {
@@ -67,7 +70,8 @@ static void kin_in(struct peer *p, const uint8_t *b, int n)
     if (n < 1 || !online(p)) return;
     if (now - k->since > 10000) k->since = now, k->heard = 0;
     if (++k->heard > KIN_HEARD) return;
-    if (b[0] == 'b' || b[0] == 'B' || b[0] == 'k') return council_in(p, b, n);
+    if (b[0] == 'b' || b[0] == 'B' || b[0] == 'p' || b[0] == 'P' || b[0] == 'k') return council_in(p, b, n);
+    if (b[0] == 's' && n == 33) { k->signs = 1, memcpy(k->sign, b + 1, 32), dirty = 1; return; }
     if (b[0] != 'V') return talk_in(p, b, n);
     if (n < 4 || n - 3 >= (int)sizeof v) return;
     for (int i = 3; i < n; i++) { /* text from somebody else: only digits and dots get in */
@@ -78,6 +82,7 @@ static void kin_in(struct peer *p, const uint8_t *b, int n)
     if (strcmp(k->ver, v) || k->knows != b[2]) strcpy(k->ver, v), k->knows = b[2], dirty = 1;
     if (!opened && k->knows & KIN_OPENS) talk_up(p);
     if (!council && k->knows & KIN_COUNCIL) councils_up(p);
+    if (k->knows & KIN_ALL & KIN_MANAGE) { uint8_t s[33] = {'s'}; my_seal(s + 1), kin_send(p, s, sizeof s); }
     if (b[1] & KIN_ASK) kin_hello(p, 0);
     else k->next = 0; /* that was the answer: it has mine */
 }

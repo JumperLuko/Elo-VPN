@@ -7,7 +7,7 @@ Enlace is [Elo](https://github.com/Kxinha/Elo-VPN), by Kxinha, with what did not
 - **Do not break the talk with Elo.** `tests/compat.sh` has to pass. What only Enlace knows goes through `src/compat.h`, in a message that Elo skips.
 - **Own things in own files**, with as few lines as possible in the files of Elo, so that a new Elo comes in without conflicts. These are the places for them:
   - the service: `src/own_svc.h`, called from one line at each moment of `src/elod.c` ([`src/own.h`](src/own.h) says which);
-  - who is in a network, when it has several administrators: `src/council.h` and `rust/src/council.rs`. `tests/sim_council.c` plays hundreds of networks where they decide apart, and has to pass;
+  - who is in a network, when it has several administrators: `src/council.h` and `rust/src/council.rs`, and for the managers `src/manager.h` and `rust/src/desk.rs`. `tests/sim_council.c` plays hundreds of networks where they decide apart, and has to pass;
   - the window: `access_ui.h`, `admins_ui.h`, `spoken_ui.h` and `signs.h`. What goes in a menu of Elo is put there after it is made, as `access_menu()` does;
   - the tray icon: `src/own_tray.h`. The name of the program is put in the texts there, and by `T()` in the window: write new texts with "Elo";
   - what is built, tested and installed: `enlace.mk`, and the lab in `tests/lab_own.py`.

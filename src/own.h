@@ -7,7 +7,8 @@
  *
  * The ports of each friend (access.h) also touch the firewall and who is a
  * friend, and there it is not one line: look for "blocked" and "guest". A
- * network with several administrators is in council.h. */
+ * network with several administrators is in council.h, and its
+ * managers in manager.h. */
 #ifndef OWN_H
 #define OWN_H
 #include <stdio.h>
@@ -28,8 +29,11 @@ static void own_signing(struct net *t), own_signed(struct net *t); /* council.h:
 static int own_list(struct net *t, const struct peer *p, const uint8_t *b, int n), own_keeps(const struct net *t); /* a newer one arrived: 1 = it was seen to; the key is not for Elo */
 static const struct net *own_first(const struct net *t);
 static const uint8_t *own_saved(const struct net *t);
+static int own_host(const struct net *t), own_secret(const struct net *t, const uint8_t tag[32], uint8_t out[16]), own_quiet(const struct peer *p, const struct net *t); /* manager.h: this PC may invite; the secret of its invitations; no list for this friend yet */
+static void own_extra(struct net *t);                /* a list was read: and what the managers decided */
 #define OWN_USAGE \
     "            admin add NET ID | admin pass NET ID   one more administrator, for good; pass: and leave when it has the key\n" \
+    "            manager NET ID 0..3                    a manager: 1 may invite and accept, 2 may remove, 3 both, 0 not any more\n" \
     "            access allow tcp/22 WHO | access allow tcp/22@60 WHO | access deny tcp/22 WHO | access everybody 0|1 WHO\n" \
     "                ports of a friend or a network, here for 60 minutes; everybody: the ports that are for all\n" \
     "            access block 0|1 WHO\n" \

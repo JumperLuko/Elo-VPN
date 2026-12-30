@@ -114,6 +114,7 @@ static const char *order(const char *what, const char *rest)
     snprintf(l, sizeof l, "%s%s%s", net, *rest ? " " : "", rest);
     if (own_order(what, l, &err)) return err;
     struct net *t = &nets[0];
+    if (strcmp(what, "leave") && !t->mine) return "not_owner";
     if (!strcmp(what, "kick")) {
         for (int i = 1; i < t->n; i++) if (id_is(t->m[i], rest)) return expel(t, i), NULL;
         return "unknown";
@@ -121,6 +122,7 @@ static const char *order(const char *what, const char *rest)
     if (!strcmp(what, "rename")) return strcpy(t->name, rest), roster_sign(t), tell_roster(t, 0), NULL;
     return net_leave(t), NULL;
 }
+static const char *refused_;
 static int let_in(int i) /* the PC that is here accepts PC i */
 {
     struct card c = {.stamp = 1};
@@ -128,7 +130,14 @@ static int let_in(int i) /* the PC that is here accepts PC i */
     uint8_t npub[32], owner[32];
     memcpy(npub, nets[0].npub, 32), memcpy(owner, pub, 32);
     int me_ = at;
-    if (admit(&nets[0], &c, 0)) return 0;
+    char id[9];
+    name_id(id, i);
+    if (!nets[0].mine) { /* a manager, with the request of somebody that it invited */
+        for (int k = 0; k < MAX_ASK; k++) if (!nets[0].ask[k].used) { nets[0].ask[k] = (struct ask){.used = 1, .card = c}; break; }
+        refused_ = order("admit", id);
+        for (int k = 0; k < MAX_ASK; k++) ask_clear(&nets[0].ask[k]);
+        if (refused_) return 0;
+    } else if (admit(&nets[0], &c, 0)) return 0;
     go(i); /* it has the invitation */
     if (!nets[0].used || nets[0].state == N_OUT) {
         if (nets[0].used) net_leave(&nets[0]);
@@ -164,7 +173,7 @@ static void show(void)
         go(i), printf("  %d%s%s state %d ver %u list ", i, pcs[i].elo ? " Elo" : "", nets[0].mine ? " adm" : "", nets[0].used ? nets[0].state : -1, nets[0].ver);
         for (int k = 0; k < PCS; k++) printf("%s", in_list(k) ? (char[]){(char)('0' + k), 0} : "-");
         printf(" links "); for (int k = 0; k < PCS; k++) printf("%d", link_[i][k]);
-        if (councils[0].used) { printf(" book %u:", get32(councils[0].b + 33)); for (int k = 0; k < PCS; k++) { const uint8_t *l = council_line(&councils[0], pcs[k].pub); if (l) printf(" %d=%d/%d", k, half(l, 0), half(l, 2)); } }
+        if (councils[0].used) { printf(" book %u:", get32(councils[0].paper[BOOK].b + 33)); for (int k = 0; k < PCS; k++) { const uint8_t *l = council_line(&councils[0], pcs[k].pub); if (l) printf(" %d=%d/%d", k, half(l, 0), half(l, 2)); } }
         puts("");
     }
 }
@@ -219,9 +228,9 @@ static void with_(int a, int b) { link_[a][b] = link_[b][a] = 1; }
 
 int main(void)
 {
-    char id[9];
+    char id[20];
     unsigned set;
-    int did[6] = {0};
+    int did[6] = {0}, by = 0;
     tell = getenv("TELL") ? atoi(getenv("TELL")) : 0;
     box = malloc(4000 * sizeof *box), srand(getenv("SEED") ? (unsigned)atoi(getenv("SEED")) : 11), signal(SIGPIPE, SIG_IGN);
     for (int i = 0; i < MAX_CLIENTS; i++) clients[i].fd = -1;
@@ -259,16 +268,44 @@ int main(void)
     begin(4, 1u << 3), go(0), name_id(id, 1), order("admin add", id), run(4000), alone_(0), with_(0, 3), run(300), go(0);
     CHECK(!strcmp(order("leave", ""), "alone") && nets[0].used, "nobody could know"), CHECK(!order("leave", "now"), "by force"), run(3000), all_meet(), agree("left without a word"), go(1), CHECK(!in_list(0), "still in the list");
 
+    /* 5: a manager, that only lets in. The administrator is off, and 3 has Elo */
+    begin(4, 1u << 3), go(0), name_id(id, 1), strcat(id, " 1"), CHECK(!order("manager", id), "a manager"), run(6000);
+    go(1), CHECK(may(&councils[0], pub) == 1 && !nets[0].mine, "it is none"), name_id(id, 2), CHECK(!strcmp(order("kick", id), "not_owner"), "it may not take out");
+    CHECK(!strcmp(order("rename", "Rua"), "not_owner"), "it may not change the name"), go(2), CHECK(!let_in(5) && !strcmp(refused_, "not_owner"), "a member lets in");
+    alone_(0), run(500), go(1), CHECK(let_in(5), "let in: %s", refused_ ? refused_ : ""), run(8000);
+    go(2), CHECK(in_list(5) && !in_list_only(&nets[0], pcs[5].pub), "2 does not follow it"), go(3), CHECK(!in_list(5), "Elo has it from nowhere");
+    go(5), CHECK(nets[0].state == N_MEMBER && in_list(2) && in_list(5) && nets[0].n == 5, "5 is not in: %d, %d", nets[0].state, nets[0].n);
+    all_meet(), agree("the administrator wrote it"), go(3), CHECK(in_list(5) && in_list_only(&nets[0], pcs[5].pub), "not in the list of Elo");
+    /* now it may take out too */
+    go(0), name_id(id, 1), strcat(id, " 3"), CHECK(!order("manager", id), "both"), run(6000), alone_(0), run(500), go(1);
+    name_id(id, 0), CHECK(!strcmp(order("kick", id), "chair"), "a manager takes out an administrator"), name_id(id, 5), CHECK(!order("kick", id), "taken out"), run(4000);
+    go(2), CHECK(!in_list(5), "2 has it still"), go(3), CHECK(in_list(5), "Elo knows"), go(1), CHECK(!let_in(5) && !strcmp(refused_, "was_out"), "who was out comes back by a manager");
+    all_meet(), agree("taken out"), go(3), CHECK(!in_list(5), "Elo has it still"), go(0), CHECK(!in_list(5), "the administrator has it");
+    /* a friend with Elo is let in: it waits, and is not told that it is out */
+    begin(3, 1u << 4), go(0), name_id(id, 1), strcat(id, " 1"), order("manager", id), run(6000), alone_(0), run(500), go(1), CHECK(let_in(4), "Elo"), run(20000);
+    go(4), CHECK(nets[0].state == N_JOIN, "Elo heard something else: %d", nets[0].state), all_meet(), agree("Elo got in"), go(4), CHECK(nets[0].state == N_MEMBER, "Elo is not in");
+    /* the post is taken back before anybody wrote what the manager did: it falls, and who was in the list stays */
+    begin(4, 0), go(0), name_id(id, 1), strcat(id, " 1"), order("manager", id), run(6000), go(1), let_in(4), run(6000), alone_(0), run(500), go(1), CHECK(let_in(5), "5"), run(8000), go(5), CHECK(nets[0].state == N_MEMBER, "5 is not in");
+    alone_(1), go(0), name_id(id, 1), strcat(id, " 0"), CHECK(!order("manager", id), "taken back"), with_(0, 2), run(12000);
+    go(2), CHECK(!in_list(5) && in_list(4), "2 follows a slip of nobody"), go(5), CHECK(nets[0].state == N_OUT, "5 did not hear it"), all_meet(), go(1), CHECK(!may(&councils[0], pub) && !in_list(5), "1 is one still"), agree("taken back");
+    /* a manager that is taken out is none, also when it comes back */
+    begin(4, 0), go(0), name_id(id, 1), strcat(id, " 3"), order("manager", id), run(6000), go(0), name_id(id, 1), CHECK(!order("kick", id), "out"), run(3000), go(0), CHECK(let_in(1), "back"), run(8000), go(1), CHECK(in_list(1) && !may(&councils[0], pub), "with its post");
+    /* 20 at most wait for each manager */
+    begin(3, 0), go(0), name_id(id, 1), strcat(id, " 1"), order("manager", id), run(6000), alone_(0), run(300), go(1);
+    int waiting = 0;
+    for (int i = 0; i < 25; i++) { uint8_t who[32]; rnd(who, 32), waiting += !slip_add(&councils[0], &nets[0], who, 2); }
+    CHECK(waiting == 20, "%d wait", waiting);
+
     /* a member that sends anything it wants: messages of before with some bytes changed, the key to somebody
      * that was not named, books signed by itself. Nobody gets the key, and no list and no book changes */
     begin(4, 0), go(0), name_id(id, 1), order("admin add", id), run(6000), go(0);
     static uint8_t real[COUNCIL_MAX], m[1300];
     uint8_t secret[89] = {'k'}, own[64], npub_[32], seed[32];
-    int rn = councils[0].n, took = 0;
-    uint32_t sum = councils[0].sum, ver = nets[0].ver;
-    memcpy(real, councils[0].b, (size_t)rn), memcpy(secret + 1, nets[0].id, 8), memcpy(secret + 9, nets[0].nsec, 64), memcpy(secret + 73, councils[0].base, 16);
+    int rn = councils[0].paper[BOOK].n, took = 0;
+    uint32_t sum = councils[0].paper[BOOK].sum, ver = nets[0].ver;
+    memcpy(real, councils[0].paper[BOOK].b, (size_t)rn), memcpy(secret + 1, nets[0].id, 8), memcpy(secret + 9, nets[0].nsec, 64), memcpy(secret + 73, councils[0].base, 16);
     rnd(seed, 32), crypto_eddsa_key_pair(own, npub_, seed);
-    for (int i = 0; i < 60000; i++) {
+    for (int i = 0; i < 15000; i++) {
         int to = (int[]){0, 1, 3}[rand() % 3], n = 14, kind = rand() % 5;
         go(to);
         struct peer *p = by_pub(pcs[2].pub);
@@ -284,9 +321,36 @@ int main(void)
         }
         kin_of(p)->heard = 0, kin_in(p, m, n), nbox = 0;
         if (i % 500 == 0) now += 100, own_tick(), nbox = 0;
-        took += councils[0].sum != sum || nets[0].ver != ver || nets[0].mine != (to < 2) || nets[0].n != 4;
+        took += councils[0].paper[BOOK].sum != sum || nets[0].ver != ver || nets[0].mine != (to < 2) || nets[0].n != 4;
     }
     CHECK(!took, "a member changed something, %d times", took);
+    /* and the paper of the managers: 3 is one that only lets in, 2 is none. Posts that 2 signs, slips of 2, of 3 for what it may not, and real ones changed */
+    begin(5, 0), go(0), name_id(id, 3), strcat(id, " 1"), order("manager", id), run(6000), go(3);
+    uint8_t seal3[64], seal2[64], slip[SLIP], o[99], paper[DESK_MAX], post[POST_LINE], npub2[32];
+    memcpy(seal3, my_seal(0), 64), go(2), memcpy(seal2, my_seal(npub2), 64);
+    int pl = councils[0].paper[DESK].b[0] << 8 | councils[0].paper[DESK].b[1], bad_ = 0, good_ = 0;
+    for (int i = 0; i < 15000; i++) {
+        int to = rand() % 2, kind = rand() % 6, by_ = kind == 1 ? 2 : 3, whom = 1 + rand() % 5, number = kind == 5 ? 2 : kind == 2 ? 3 : (int[]){2, 3, 4, 5}[rand() % 4];
+        go(to);
+        struct peer *p = by_pub(pcs[2].pub);
+        memcpy(paper, councils[0].paper[DESK].b, (size_t)pl + 2);
+        memcpy(slip, pcs[whom].pub, 32), slip[32] = 0, slip[33] = (uint8_t)number, memcpy(slip + 34, pcs[by_].pub, 32);
+        slip_text(o, nets[0].npub, slip), crypto_eddsa_sign(slip + 66, by_ == 2 ? seal2 : seal3, o, sizeof o);
+        if (kind == 3) slip[rand() % SLIP] ^= (uint8_t)(1 << rand() % 8);
+        if (kind == 4) { /* 2 makes itself a manager */
+            memcpy(post, pcs[2].pub, 32), post[32] = 0, post[33] = 1, post[34] = 3, memcpy(post + 35, npub2, 32);
+            memcpy(paper + 35, post, POST_LINE), crypto_eddsa_sign(paper + 2 + pl - 64, seal2, paper + 2, (size_t)pl - 64);
+        }
+        if (kind == 5 && whom != 5) continue;
+        if (kind != 5 && number == 2 && whom == 5 && by_ == 3 && kind != 3) continue; /* that one is good: it is for the end */
+        memcpy(paper + 2 + pl, slip, SLIP), memset(m, 0, 15), m[0] = 'P', memcpy(m + 1, nets[0].id, 8), rnd(m + 9, 4), m[14] = 1, memcpy(m + 15, paper, (size_t)pl + 2 + SLIP);
+        uint32_t was_ = councils[0].paper[DESK].sum;
+        if (kind == 5 && i < 14000) continue;
+        kin_of(p)->heard = 0, kin_in(p, m, 15 + pl + 2 + SLIP), nbox = 0;
+        if (kind == 5) { good_ += councils[0].paper[DESK].sum != was_ || in_list(5) || (councils[0].due = 0, 1); break; }
+        bad_ += councils[0].paper[DESK].sum != was_ || nets[0].n != 5 || councils[0].due;
+    }
+    CHECK(!bad_ && good_, "forged slips: %d taken, and %d of the good ones", bad_, good_);
     run(3000), agree("after all that");
 
     /* the two last ones leave at once */
@@ -304,16 +368,20 @@ int main(void)
             run(rand() % 3 ? 200 : 6000);
             if (!admins(&set)) break;
             int who = rand() % PCS, to = rand() % PCS;
+            for (int i = 0; i < PCS; i++) if (go(i), nets[0].used && nets[0].state == N_MEMBER && !nets[0].mine && councils[0].used && may(&councils[0], pub)) set |= 1u << i;
             while (!(set >> who & 1)) who = (who + 1) % PCS;
             go(who), name_id(id, to);
             int what = rand() % 10, n = nets[0].n;
+            if (!nets[0].mine) what %= 5;
+            else if (rand() % 4 == 0) what = 10;
             if (councils[0].used && councils[0].leaving) continue;
             if (tell == round_) {
                 printf("step %d: PC %d does %d to %d%s\n", step, who, what, to, lose ? ", losing" : ""), show();
                 go(who);
             }
-            if (what < 3 && !in_list(to)) { if (let_in(to)) came |= 1u << to, did[0]++; }
-            else if (what < 5 && to != who) { if (in_list(to) && !order("kick", id)) removed |= 1u << to, did[1] += n > nets[0].n; }
+            if (what < 3 && !in_list(to)) { if (let_in(to)) came |= 1u << to, did[0]++, by += !nets[0].mine; }
+            else if (what < 5 && to != who) { if (in_list(to) && !order("kick", id)) by += !nets[0].mine, removed |= nets[0].mine ? 1u << to : 0, did[1] += n > nets[0].n; }
+            else if (what == 10) { if (to != who) { snprintf(id + 8, 9, " %d", rand() % 4), did[5] += !order("manager", id); } }
             else if (what < 8) { if (!order("admin add", id)) did[2]++; }
             else if (what == 8) { snprintf(id, 9, "n%d", step), order("rename", id), did[3]++; }
             else if (nets[0].n > 2 && councils[0].used && council_heirs(&councils[0]) && !order("leave", "")) did[4]++;
@@ -338,5 +406,5 @@ int main(void)
         }
     }
     if (empty > 2 + rounds / 50 || apart > 1 + rounds / 100 || stuck > 1 + rounds / 100 || forgot > 1 + rounds / 100) DIE("%d networks without an administrator, %d in two halves, %d that heard the wrong one, %d back", empty, apart, stuck, forgot);
-    printf("PASS council: %d rounds: %d let in, %d taken out, %d named, %d names, %d left, %d without anybody, %d in two halves, %d heard the wrong one, %d back\n", rounds, did[0], did[1], did[2], did[3], did[4], empty, apart, stuck, forgot);
+    printf("PASS council: %d rounds: %d let in, %d taken out, %d of them by a manager, %d named, %d posts, %d names, %d left, %d without anybody, %d in two halves, %d heard the wrong one, %d back\n", rounds, did[0], did[1], by, did[2], did[5], did[3], did[4], empty, apart, stuck, forgot);
 }

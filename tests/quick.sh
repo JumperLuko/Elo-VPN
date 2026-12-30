@@ -12,7 +12,7 @@ tests_of() { case $1 in
   src/access_ui.h) echo access_window ;;
   src/access*.h|src/guest.h) echo access access_time access_ask access_block block_remote fuzz_access ;;
   src/compat.h) echo access_ask fuzz_access admins_elo compat ;;
-  src/council.h|tests/sim_council.c) echo sim_council admins admins_elo net compat ;;
+  src/council.h|src/manager.h|tests/sim_council.c) echo sim_council admins admins_elo managers net compat ;;
   src/admins_ui.h) echo access_window ;;
   src/chat.[ch]) echo chat crowd control fuzz_chat ;;
   src/remote_ui.h|src/control.h|src/hands*|src/wayland.h) echo remote alone control fuzz_remote ;;

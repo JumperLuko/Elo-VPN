@@ -1693,6 +1693,7 @@ static void roster_sign(struct net *t)
 static void send_roster(struct peer *p, const struct net *t)
 {
     uint8_t b[1201] = {'N'};
+    if (own_quiet(p, t)) return;
     if (t->rn < (int)sizeof b) { /* the only form that versions before 0.6.0 know */
         memcpy(b + 1, t->ros, (size_t)t->rn);
         ctl_send(p, b, (size_t)t->rn + 1);
@@ -2181,6 +2182,7 @@ static void on_roster(struct peer *p, const uint8_t *b, int n)
     int had = t->n;
     memcpy(was, t->m, (size_t)had * 32);
     if (roster_read(t, b, n)) return;
+    own_extra(t);
     if (member(t, pub) < 0) {
         t->state = N_OUT, t->n = 0;
         say("%s: this PC is no longer a member", t->name);
@@ -2247,6 +2249,7 @@ enum { C_OPEN = 2, C_OLD, C_CODE, C_INVITE, C_REPLY, C_CONFIRM };
 static void guest_secret(const struct net *t, const uint8_t tag[32], uint8_t out[16])
 {
     uint8_t m[48];
+    if (own_secret(t, tag, out)) return;
     memcpy(m, t->secret, 16), memcpy(m + 16, tag, 32);
     crypto_blake2b_keyed(out, 16, t->nsec, 64, m, 48);
     crypto_wipe(m, 48);
@@ -2598,7 +2601,7 @@ static void on_ask(const uint8_t *b, int n, const struct ep *from, int deaf)
     uint8_t face[16], key_[32];
     for (int i = 0; i < MAX_NETS; i++) {
         struct net *t = &nets[i];
-        if (!t->used || !t->mine || t->state == N_PAUSED || unseal(t, &c, face, key_, b, n) || !memcmp(c.pub, pub, 32)) continue;
+        if (!t->used || !own_host(t) || t->state == N_PAUSED || unseal(t, &c, face, key_, b, n) || !memcmp(c.pub, pub, 32)) continue;
         if (member(t, c.pub) >= 0) { /* already accepted: only its addresses matter */
             struct peer *p = by_pub(c.pub);
             if (p && !card_news(p, &c, 0) && p->state == S_SEARCH && now > p->burst) search(p, 30000);
@@ -2650,7 +2653,7 @@ static void on_face(const uint8_t *b, int n)
     for (int i = 0; i < MAX_NETS; i++) for (int j = 0; j < MAX_ASK; j++) {
         struct net *t = &nets[i];
         struct ask *k = &t->ask[j];
-        if (!t->used || !t->mine || !k->used || memcmp(t->id, b + 8, 8) || memcmp(k->tag, b + 16, 32) || knock_open(k->key, b, n, d)) continue;
+        if (!t->used || !own_host(t) || !k->used || memcmp(t->id, b + 8, 8) || memcmp(k->tag, b + 16, 32) || knock_open(k->key, b, n, d)) continue;
         if (!k->photo || d[16] >= PHOTO_PARTS || !(k->missing >> d[16] & 1) || memcmp(k->photo->id, d, 16)) return;
         memcpy(k->photo->rgb + PHOTO_PART * d[16], d + 17, PHOTO_PART);
         k->missing &= ~(1u << d[16]);
@@ -2722,7 +2725,7 @@ static const char *paste(const char *text)
         int mine = 0;
         for (int i = 0; i < MAX_NETS; i++) if (nets[i].used && n > 9 && !memcmp(nets[i].id, b + 1, 8)) {
             struct net *t = &nets[i];
-            if (!t->mine) return "own_reply";
+            if (!own_host(t)) return "own_reply";
             if (t->state == N_PAUSED) return "paused";
             mine = 1;
             if (b[0] == C_OLD || unseal(t, &c, face, k, b + 1, n - 1)) continue;
@@ -2816,6 +2819,7 @@ static void load_roster(const char *l)
     int n = unhex(&l, b, sizeof b);
     struct net *t = n > 37 ? net_by_key(b + 1) : 0;
     if (t && roster_read(t, b, n)) say("%s: the saved list of members is damaged", t->name), t->n = 0;
+    else if (t) own_extra(t);
     if (t && t->state == N_OUT) t->n = 0;
 }
 static void load_card(const char *l)
@@ -3764,6 +3768,7 @@ int chat_people(void)
 static struct net *net_by_id(const char *h);
 #include "compat.h"
 #include "council.h"
+#include "manager.h"
 #include "access_ask.h"
 #include "own_svc.h"
 #include "group.h"
@@ -3945,7 +3950,7 @@ static void command(struct client *c, char *l)
         rest = rest ? rest + 1 : arg + strlen(arg);
         if (!t) err = "unknown";
         else if (*l == 'l') net_leave(t);
-        else if (!t->mine) err = "not_owner";
+        else if (!own_host(t)) err = "not_owner";
         else if (t->state == N_PAUSED && (!strcmp(l, "invite") || !strcmp(l, "admit"))) err = "paused";
         else if (!strcmp(l, "invite") || !strcmp(l, "confirm")) {
             char code[CODE_MAX + 1];
@@ -4190,7 +4195,7 @@ static int64_t tick(void)
             SOON(t);
         }
         for (int i = 0; ready && have_card && i < MAX_NETS; i++) if (nets[i].used && nets[i].state == N_JOIN) SOON(join_tick(&nets[i]));
-        for (int i = 0; ready && have_card && i < MAX_NETS; i++) if (nets[i].used && nets[i].mine) SOON(ask_tick(&nets[i]));
+        for (int i = 0; ready && have_card && i < MAX_NETS; i++) if (nets[i].used && own_host(&nets[i])) SOON(ask_tick(&nets[i]));
         if (!searching && !bridged && tlisten >= 0) tcp_listen(0);
         for (int i = 0; i < MAX_TCP; i++)
             if (tcps[i].fd >= 0 && !tcps[i].up && now - tcps[i].born > 10000) tcp_close(i);
