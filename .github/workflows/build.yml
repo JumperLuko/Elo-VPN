@@ -79,7 +79,7 @@ jobs:
           sudo modprobe -a wireguard vxlan nf_tables || true
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
       - run: make -j4 all
-      - run: make -k check
+      - run: make -j4 -k check
 
   publish:
     needs: [packages, distros, elo]
