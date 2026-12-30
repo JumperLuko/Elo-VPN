@@ -28,10 +28,10 @@ get() {
   local i
   for i in 1 2 3 4 5 6; do
     S=$("${ELOD[@]}" status 2>&1) && [[ $S == '{'* ]] && return 0
-    [ "$i" = 1 ] && [ -z "$S" ] && break # it answered with nothing: not for this person
+    [[ $S != *'err denied'* ]] || break
     sleep .4
   done
-  if [ -z "$S" ]; then MSG=$(t "Only root, or who is logged in at this PC, gives orders to Enlace. Try: sudo enlace-cli" "Só o root, ou quem está com a sessão aberta neste PC, dá ordens ao Enlace. Tente: sudo enlace-cli")
+  if [[ $S == *'err denied'* ]]; then MSG=$(t "Only root, or who is logged in at this PC, gives orders to Enlace. Try: sudo enlace-cli" "Só o root, ou quem está com a sessão aberta neste PC, dá ordens ao Enlace. Tente: sudo enlace-cli")
   else MSG=$(t "The service of Enlace does not answer. See: systemctl status elo.socket elo.service" "O serviço do Enlace não responde. Veja: systemctl status elo.socket elo.service"); fi
   S='' BAD=1
   return 1

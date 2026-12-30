@@ -24,6 +24,7 @@ ok "on, and it starts with the PC" sh -c 'systemctl -q is-active elo.service && 
 ok "creates a network" sh -c 'enlace-cli new Casa >/tmp/log 2>&1 && enlace-cli allow tcp/22 >>/tmp/log 2>&1 && enlace-cli status | grep -q Casa'
 ok "has a code for who invites" sh -c 'enlace-cli code | tee /tmp/log | grep -q ^elo-'
 useradd -m friend >/dev/null 2>&1
+command -v setpriv >/dev/null && [ -e /etc/pam.d/login ] || dnf install -y util-linux >/dev/null 2>&1   # the image of Fedora has little
 ok "who is logged in may use it, also from outside" sh -c 'systemd-run -q --pipe --wait -p PAMName=login -p User=friend enlace-cli status >/tmp/log 2>&1; grep -q Casa /tmp/log'
 ok "somebody who is not may not" sh -c 'setpriv --reuid=friend --regid=friend --clear-groups enlace-cli status >/tmp/log 2>&1; grep -q sudo /tmp/log'
 pid=$(systemctl show -p MainPID --value elo.service)
