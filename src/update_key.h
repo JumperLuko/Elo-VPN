@@ -3,5 +3,5 @@
 /* The public half of the key that signs the releases (Ed25519). The updater
  * installs nothing that this key did not sign. Tests build with their own. */
 #ifndef ELO_UPDATE_KEY
-#define ELO_UPDATE_KEY "0000000000000000000000000000000000000000000000000000000000000000"
+#define ELO_UPDATE_KEY "43598bf955b98ef57ac64f63cd7ac2d1f1a9294ef909a497fd88b084d9c60f9a"
 #endif
