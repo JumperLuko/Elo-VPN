@@ -95,7 +95,38 @@ int main(void)
         if (at < 0 ? whole : a[0] != 'B' || at != 44 + a[43] || a[43] > 32 || (size_t)at + 64 > n || !is_book(a + at, n - 64 - (size_t)at)) DIE("decisions, round %d: %d", r, at);
         read += at >= 0;
     }
+    /* the managers: two lists of posts against a slow join, and whole desks with something changed */
+    int desks = 0;
+    for (int r = 0; r < 60000; r++) {
+        size_t an = 0, bn = 0, k = 0, i = 0, q = 0;
+        for (uint32_t w = 0; w < 80; w++) for (int which = 0; which < 2; which++) if (rnd(r % 20 ? 8 : 2) == 0) {
+            uint8_t *l = which ? b + bn : a + an;
+            if ((which ? bn : an) == POSTS_MAX) continue;
+            memset(l, 9, POST_LINE), l[31] = (uint8_t)w, l[32] = 0, l[33] = (uint8_t)rnd(3), l[34] = (uint8_t)rnd(4), l[66] = (uint8_t)rnd(3);
+            *(which ? &bn : &an) += POST_LINE;
+        }
+        while (i < an || q < bn) {
+            int d = i == an ? 1 : q == bn ? -1 : memcmp(a + i, b + q, 32), take_b = d > 0;
+            if (!d) { int e = memcmp(a + i + 32, b + q + 32, 2); take_b = e < 0 || (!e && memcmp(a + i + 34, b + q + 34, 33) > 0); }
+            memcpy(y + k, take_b ? b + q : a + i, POST_LINE), k += POST_LINE;
+            if (d <= 0) i += POST_LINE;
+            if (d >= 0) q += POST_LINE;
+        }
+        uint8_t *to = room[2] + most - POSTS_MAX;
+        int n = rust_posts_join(put(0, a, an), an, put(1, b, bn), bn, to, POSTS_MAX);
+        if (n != (k > POSTS_MAX ? -1 : (int)k) || (n > 0 && memcmp(to, y, k))) DIE("posts, round %d: %d and not %zu", r, n, k);
+        /* a desk with these posts and some slips */
+        size_t pl = 33 + an + 64, at = 2 + pl, slips = rnd(r % 50 ? 6 : 65);
+        c[0] = (uint8_t)(pl >> 8), c[1] = (uint8_t)pl, memset(c + 2, 5, pl), c[2] = 'M', memcpy(c + 35, a, an);
+        for (size_t s = 0; s < slips; s++, at += SLIP) memset(c + at, 3, SLIP), c[at + 31] = (uint8_t)s;
+        int whole = rnd(2);
+        if (!whole) for (uint32_t s = 1 + rnd(3); s; s--) c[rnd(3) ? rnd((uint32_t)at) : rnd(3)] = (uint8_t)rnd(256);
+        if (!whole && rnd(2)) at = rnd((uint32_t)at + 1);
+        n = rust_desk_slips(put(0, c, at), at), desks += n >= 0;
+        if (whole ? n != (int)slips : n > 64) DIE("desk, round %d: %d", r, n);
+    }
+    if (rust_desk_slips(0, 0) != -1 || rust_desk_slips(put(0, a, DESK_MAX + 1), DESK_MAX + 1) != -1 || rust_posts_join(0, 0, b, 0, x, 1) != -1) DIE("a desk too long");
     if (rust_council_book(0, 0) != -1 || rust_council_book(put(0, a, COUNCIL_MAX + 1), COUNCIL_MAX + 1) != -1) DIE("too long");
     if (rust_book_join(0, 0, b, 0, x, 1) != -1 || !rust_check()) DIE("the check");
-    printf("PASS book: 20000 rounds, %d too full, %d refused; decisions: 200000, %d read\n", full, bad, read);
+    printf("PASS book: 20000 rounds, %d too full, %d refused; decisions: 200000, %d read; managers: 60000, %d read\n", full, bad, read, desks);
 }

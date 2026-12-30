@@ -5,7 +5,7 @@
 #![allow(unsafe_code)]
 use crate::{
     book::{Book, MAX},
-    council,
+    council, desk,
 };
 use core::{ffi::c_int, slice};
 
@@ -37,6 +37,35 @@ pub unsafe extern "C" fn rust_council_book(b: *const u8, n: usize) -> c_int {
     // SAFETY: not null and not longer than MOST, looked at above; the rest is what C promises
     let b = unsafe { slice::from_raw_parts(b, n) };
     council::book_at(b).and_then(|at| c_int::try_from(at).ok()).unwrap_or(-1)
+}
+
+/// See src/rust.h. How many slips there are, or -1.
+///
+/// # Safety
+/// `b` can be read for `n` bytes.
+#[no_mangle]
+pub unsafe extern "C" fn rust_desk_slips(b: *const u8, n: usize) -> c_int {
+    if b.is_null() || n > desk::MOST {
+        return -1;
+    }
+    // SAFETY: not null and not longer than MOST, looked at above; the rest is what C promises
+    let b = unsafe { slice::from_raw_parts(b, n) };
+    desk::read(b).and_then(|slips| c_int::try_from(slips).ok()).unwrap_or(-1)
+}
+
+/// See src/rust.h. The length of the joined posts, or -1.
+///
+/// # Safety
+/// `a` and `b` can be read for `an` and `bn` bytes, `out` can be written for
+/// `cap`, and `out` is apart from both.
+#[no_mangle]
+pub unsafe extern "C" fn rust_posts_join(a: *const u8, an: usize, b: *const u8, bn: usize, out: *mut u8, cap: usize) -> c_int {
+    if a.is_null() || b.is_null() || out.is_null() || an > desk::POSTS_MAX || bn > desk::POSTS_MAX {
+        return -1;
+    }
+    // SAFETY: not null and not longer than POSTS_MAX, looked at above; the rest is what C promises
+    let (a, b, out) = unsafe { (slice::from_raw_parts(a, an), slice::from_raw_parts(b, bn), slice::from_raw_parts_mut(out, cap.min(desk::POSTS_MAX))) };
+    desk::join(a, b, out).and_then(|n| c_int::try_from(n).ok()).unwrap_or(-1)
 }
 
 /// The compiler wants one. Nothing gets here: tests/rust.sh looks that no code
