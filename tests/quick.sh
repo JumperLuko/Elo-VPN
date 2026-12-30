@@ -1,0 +1,69 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Only the tests that a change can break: quick.sh [TEST...]
+# Without a TEST it takes the files that differ from the main branch of Enlace,
+# committed or not, and the table below. TEST is a part of lab2.py, or t_wg,
+# fuzz_chat, plugins.sh, compat... Everything runs on GitHub, at each push.
+# BASE=COMMIT compares with something else.
+cd "$(dirname "$0")/.." || exit 1
+service='firewall access chat net again return lossy t_wg fuzz_join' # access sees that a closed port ends what came by it
+tests_of() { case $1 in
+  src/access_ui.h) echo access_window ;;
+  src/access*.h) echo access access_time access_ask access_block fuzz_access ;;
+  src/compat.h) echo access_ask fuzz_access compat ;;
+  src/chat.[ch]) echo chat crowd fuzz_chat ;;
+  src/chat_ui.h) echo talk ;;
+  src/group.h) echo group muted fuzz_group ;;
+  src/group_ui.h) echo groups ;;
+  src/plug.h) echo plugins fuzz_plug ;;
+  src/plugin*|plugins/*|tests/plugin*) echo plugin_windows plugins.sh ;;
+  src/voice.h) echo voice group ;;
+  src/voice_ui.h|src/audio.*) echo voices ;;
+  src/spoken_ui.h) echo spoken ;;
+  src/screen_ui.h|src/room_ui.h|src/capture*|src/video.*) echo screen ;;
+  src/media*) echo files ;;
+  src/window.cpp|src/front.h|src/signs.h|src/photo_ui.h) echo window ;;
+  src/talk_apps.h) echo t_talk ;;
+  src/elo.c|src/rt.h|src/dbus.h) echo icon ;;
+  data/enlace-cli|tests/term.py) echo cli ;;
+  tests/lab2.py) git diff -U0 "$base" -- "$1" | grep -E '^(@@|\+def)' | grep -oE 'def part_[a-z0-9_]+' | cut -c10- ;;
+  tests/t_*.c*|tests/fuzz_*.c) t=${1##*/}; t=${t%.c*}; for x in "${!window[@]}"; do [ "${window[$x]}" != "$t" ] || t=$x; done; echo "${t/t_plugins/plugins.sh}" ;;
+  *.md|*.txt|.git*|LICENSE*|assets/*|data/*|docs/*|install.sh|packaging/*|src/win/*|src/*_win.*|tests/*) ;; # GitHub, or eyes
+  src/elod.c|src/wg.[ch]|src/filter.[ch]|src/nl.c|src/code.c|src/helper.c|src/tunnel.*|src/elo.h|Makefile) echo $service ;;
+  *) echo "quick: $1 is not in the table, so it gets the tests of the service" >&2; echo $service ;;
+esac; }
+# the parts of the lab that have a window, and the program that is their window
+declare -A window=([access_window]=t_access [voices]=t_voice [spoken]=t_spoken [groups]=t_group [talk]=t_chat [screen]=t_screen [files]=t_files [window]=t_window [plugin_windows]=t_link)
+
+if [ $# = 0 ]; then
+  remote=$(git remote -v | awk 'tolower($2) ~ /\/enlace(\.git)?$/ { print $1; exit }')
+  base=${BASE:-$(git merge-base HEAD "${remote:-origin}/main")} || exit 1
+  set -- $({ git diff --name-only "$base"; git ls-files -o --exclude-standard; } | while read -r f; do tests_of "$f"; done | awk '!seen[$0]++' | tr ' ' '\n' | awk '!seen[$0]++')
+  [ $# -gt 0 ] || { echo "quick: nothing in this change has a quick test"; exit 0; }
+fi
+q=build/quick make=build/quick.mk out=$(mktemp -d); trap 'rm -r "$out"' EXIT; mkdir -p $q
+# The same rules in a folder of its own. The windows go without the sanitizers, and a mistake ends t_wg: much quicker to compile
+sed -E 's#build/(t_|fuzz_|elod|plugin_talk)#build/quick/\1#g; s/-O1 -g -fsanitize=address,undefined -std=c\+\+17/-O0 -std=c++17/; s/undefined -o/undefined -fno-sanitize-recover=all -o/' Makefile >$make.new
+cmp -s $make.new $make && rm $make.new || mv $make.new $make
+need=$q/elod; ln -sfn ../elo-media $q/elo-media; ln -sfn ../samples $q/samples
+unshare -Urn ip link add w type wireguard 2>/dev/null || { export USER_NET=abc; need+=" $q/elod-user" note=' (no WireGuard in this kernel: its firewall was left out)'; }
+for t; do case $t in
+  plugins.sh) need+=" $q/t_plugins" ;; compat) ;; t_*|fuzz_*) need+=" $q/$t" ;;
+  *) grep -q "^def part_$t(" tests/lab2.py || { echo "quick: there is no test called $t"; exit 2; }
+     [ -z "${window[$t]}" ] || need+=" $q/${window[$t]}"; [ $t != files ] || need+=" build/samples.ok" ;;
+esac; done
+make -s -j"$(nproc)" -f $make $need >"$out/make" 2>&1 || { grep -iE 'error|undefined|\*\*\*' "$out/make" | head -20; echo "quick: it does not compile"; exit 1; }
+built=$SECONDS
+
+run() { case $1 in # its text goes to a file
+  compat) PARTS='chat return two_nets' tests/compat.sh ;;
+  plugins.sh) T_PLUGINS=$q/t_plugins tests/plugins.sh ;;
+  t_*|fuzz_*) $q/"$1" && echo "PASS $1" || echo "FAIL $1 ended with $?" ;;
+  *) LAB=lab2.py LIMIT=200 tests/run.sh "$PWD/$q/elod" "$1" ;;
+esac >"$out/$1" 2>&1; ! grep -q '^FAIL' "$out/$1" && grep -q '^PASS' "$out/$1"; }
+for t; do { run "$t" || touch "$out/$t.bad"; } & done; wait
+for t; do [ ! -e "$out/$t.bad" ] || run "$t" || bad+=" $t"; done # once more and alone: some measure time
+for t in $bad; do echo "== $t"; { grep '^FAIL' "$out/$t" || tail -15 "$out/$t"; } | cut -c1-300; done
+echo "quick: $(cat "$out"/* | grep -c '^PASS') passed in $SECONDS s, $built of them to compile$note${bad:+. FAILED:$bad}  [$*]"
+[ -z "$bad" ]

@@ -74,4 +74,4 @@ s = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(H, direc
 open(sys.argv[3], "w").write(str(s.server_port)); s.serve_forever()' "$w/www" "$w/asked" "$w/port" & site=$!
 while [ ! -s "$w/port" ]; do kill -0 "$site" || exit 1; sleep .1; done; : >"$w/asked"
 export PATH="$w/bin:$PATH" ELO_UPDATE_URL=x TRY_PORT="$(cat "$w/port")" XDG_DATA_HOME="$w/home/data" XDG_CONFIG_HOME="$w/home/config" QT_QPA_PLATFORM="${QT_QPA_PLATFORM:-offscreen}" ELO_SOCK="$w/none"
-build/t_plugins "http://127.0.0.1:$(cat "$w/port")" "$w/asked" "$w/files"
+"${T_PLUGINS:-build/t_plugins}" "http://127.0.0.1:$(cat "$w/port")" "$w/asked" "$w/files"

@@ -157,9 +157,12 @@ check: build/samples.ok build/t_media build/t_files build/t_spoken build/elod bu
 	USER_NET=ab LAB=lab2.py tests/run.sh $(CURDIR)/build/elod renewed4 renewed_user behind behind_first relay_last meet no_way off_on direct_join
 	LAB=lab2.py tests/run.sh $(CURDIR)/build/elod direct_join confirm_timeout window_confirm
 	LAB=lab2.py tests/run.sh $(CURDIR)/build/elod voice voices group muted groups gfiles files spoken plugins plugin_windows access access_time access_ask access_block access_window access_file online photo screen slow fast chat crowd lossy inside6 firewall return again rejoin net two_nets paused reach knock bridge_join bridge_stuck bridge_ends bridge_direct relay_default relay_last meet meet_off no_way off_on wg_blocked behind behind_first behind_no order secret fraud window talk router router_no pcp renewed renewed4 shifted
+# only what this change can break, in a minute or two: see tests/quick.sh
+quick:
+	tests/quick.sh
 clean:
 	rm -rf build
-.PHONY: all check clean
+.PHONY: all check quick clean
 
 LIBDIR = $(DESTDIR)$(PREFIX)/lib
 SHARE = $(DESTDIR)$(PREFIX)/share

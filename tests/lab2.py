@@ -1379,7 +1379,7 @@ def part_pcp():
 def part_cli(): # enlace-cli: the menus from start to end, and then the commands
     from term import Term
     topo({'pcfw': 1}, {'pcfw': 1}); start('a', name='Ana'); start('b', name='Bob'); ready('a'); ready('b')
-    prog = os.path.join(os.path.dirname(ELOD), '../data/enlace-cli')
+    prog = os.path.join(HERE, '../data/enlace-cli')
     env = lambda s, l='en_US.UTF-8': {'ELOD': f'{ELOD} --sock {T}/{s}.sock', 'LC_ALL': l}
     term = lambda s, **k: Term(['ip', 'netns', 'exec', 'p' + s, prog], env(s), **k)
     def cli(s, *a, ok=True, l='en_US.UTF-8'):

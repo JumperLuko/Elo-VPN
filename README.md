@@ -203,9 +203,11 @@ sudo systemctl enable --now elo.socket
 ```
 
 A copy installed this way does not update itself. On Fedora the packages are `gcc gcc-c++ make pkgconf curl nasm perl meson ninja-build qt6-qtbase-devel opus-devel pipewire-devel zlib-devel`.
+The tests also need `nftables iproute iputils python3 libasan libubsan`, and those of the windows `ffmpeg`.
 
 | Test | What it checks |
 |---|---|
+| `make quick` | Only what your change can break, in a minute or two. `tests/quick.sh chat t_wg` picks the tests by hand |
 | `make check` | The connection lab: private networks with routers of several kinds, no root needed. Includes the window, clicked from start to end |
 | `tests/compat.sh` | Enlace and the official Elo in the same network, on both sides |
 | `tests/distros.sh` | Install over Elo, use, update and remove, in each distro. With `SERVER=1`, the same for a server that is turned off and on |
