@@ -2,6 +2,11 @@
 
 What Enlace changes. It has everything of Elo up to the version that each entry says, and [the changes of Elo](docs/elo-changelog.md) are in another list.
 
+## Next
+
+- A network can have [several administrators](README.md#several-administrators). Right click a friend and choose Make administrator: that friend invites, accepts and removes people like you, also while your PC is off. Friends with Elo stay in the same network.
+- Who made a network can leave it, and it goes on. The last administrator can hand it over, or delete it for everybody.
+
 ## 1.2.0
 
 - Everything of Elo up to 0.25.1. The largest part is [remote access](docs/elo.md#remote-access): use the PC of a friend with your mouse, keyboard and controllers. The friend needs Enlace 1.2.0 or Elo 0.25.0.

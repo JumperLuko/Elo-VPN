@@ -57,6 +57,7 @@ You need a 64 bit x86 PC, systemd, and a kernel with WireGuard and VXLAN, which 
 | [Ports for one friend or one network](#ports-for-one-friend-or-one-network), also for a time | No | Yes |
 | Ask a friend for a port | No | Yes |
 | [Block a friend](#block) on this PC | No | Yes |
+| [Several administrators](#several-administrators) in a network | No, only who made it | Yes |
 | [Voice messages](#voice-messages) in the chat | Taken out in 0.24.0 | Yes |
 | [Menus in the terminal](#in-the-terminal) | No | Yes |
 | [On a server](#on-a-server), without a window and always on | No | Yes |
@@ -90,6 +91,15 @@ The other half of the window, **PC of** your friend, shows what is open for you 
 
 To have nothing to do with somebody who is in a network of yours, right click the friend and choose **Block…**. It is only on your PC: no messages, calls, files, remote access, `ping` or ports between the two of you, and that friend sees you as offline. The others notice nothing. The name stays in the list as **Blocked on this PC**, and a right click on it undoes that.
 
+### Several administrators
+
+A network does not have to depend on one PC. Right click a friend in a network of yours and choose **Make administrator…**. That friend can then do all that you do: invite, accept and remove people, and change the name, also while your PC is off. Everybody sees a crown on each administrator.
+
+- **There is no way back.** No administrator can take out another one: each one only leaves alone. What keeps this rule is the program, and not the encryption, because all of them have the key of the network. Somebody with a changed program could break it, and then the way out is another network. Choose who you trust.
+- **You can leave**, and the network goes on. The last administrator can choose **Hand over and leave**, or delete the network for everybody.
+- **Two may decide at the same time**, also without a connection between them. When they meet, or meet somebody who met the other, both decisions are joined. Between letting somebody in and taking the same person out, taking out wins. It can happen that this person needs a new invitation.
+- **The friend needs Enlace 1.3.0** to be an administrator. The others can have Elo: for them it is the same network as always. An administrator who goes back to Elo is a member there, and gets the crown again with Enlace.
+
 ### Voice messages
 
 With nothing written in the chat, the microphone takes the place of the arrow. Click it, speak, and press `Enter` or the arrow. `Esc` throws it away, and the pause button lets you hear it before it goes. Up to 5 minutes, about 150 kB for each one, for a friend or for a group.
@@ -106,6 +116,7 @@ Everybody can be in the same network. Enlace speaks the language of Elo, and wha
 | Chat, files, calls, groups, shared screens | Yes | Yes |
 | Ports for that friend, for a time, and block | Yes, the rules are on your PC | Yes |
 | Ask for a port, and see what is open there | No, and the window says so | Yes |
+| Be one of the administrators of a network | No, but all that they decide counts | Yes, from 1.3.0 on |
 | Voice messages | With Elo 0.23.0 yes. With the others it is a sound file to accept and play | Yes |
 
 [A test](tests/compat.sh) puts the official Elo on one of the PCs, first as a member and then as the owner of the network, before each release.
@@ -121,7 +132,7 @@ Every PC gets a fixed address that starts with `10.66`. Use it in games and prog
 
 [The manual of Elo](docs/elo.md#how-to-use) explains the rest, and it is all valid here: what each sign in the list means, [how the connection is found](docs/elo.md#connection-methods), [the help of a friend](docs/elo.md#help-from-a-friend), [calls](docs/elo.md#voice-calls), [screens](docs/elo.md#screen-sharing), [groups](docs/elo.md#groups), [plugins](docs/elo.md#plugins), [encryption](docs/elo.md#encryption) and [what leaves your PC](docs/elo.md#what-leaves-your-pc).
 
-A crown marks the owner of each network. The sign before the kind of connection is a house for the same local network, **6** or **4** for IPv6 or IPv4, **T** for TCP, and a bridge when a friend lends the Internet.
+A crown marks the owner of each network, or all of its administrators. The sign before the kind of connection is a house for the same local network, **6** or **4** for IPv6 or IPv4, **T** for TCP, and a bridge when a friend lends the Internet.
 
 ## In the terminal
 
