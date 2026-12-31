@@ -156,6 +156,9 @@ static int make(const char *name, AVBufferRef *card, const struct card_ask *q, c
 }
 static uint32_t open_one(const struct card_ask *q, int n)
 {
+#ifdef CARD_PRETEND
+    if (getenv("CARD_SLOW")) usleep((useconds_t)atoi(getenv("CARD_SLOW")) * 1000);
+#endif
 #ifndef CARD_PRETEND
     static const char *const names[] = {"av1_vaapi", "hevc_vaapi", "h264_vaapi"};
 #else

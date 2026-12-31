@@ -166,11 +166,11 @@ VP9, which Elo uses for a shared screen, is made by the processor. Between two E
 | 1440p at 60 fps | 317% | 13% |
 | 1080p at 120 fps | 360% | 17% |
 
-It uses as much of the Internet as before, and looks a little better with it. H.264 looks worse than VP9, so a card that only makes that one comes in when the processor cannot keep up.
+It uses as much of the Internet as before, and looks a little better with it. H.264 would look worse than VP9, so a card that only makes that one is not used.
 
-Nothing has to be chosen. It needs a driver with VA-API, which Mesa has for AMD and Intel; some systems, such as Fedora, only bring AV1 in it, and HEVC and H.264 come from another package. The driver of NVIDIA does not make pictures that way, and there it goes on with VP9, as with a friend who has Elo or an older Enlace, and in a group with one of them. The line over the screen says which one is in use, and the switch is in **Settings → General**.
+Nothing has to be chosen. It needs a driver with VA-API, which Mesa has for AMD and Intel; some systems, such as Fedora, only bring AV1 in it, and HEVC comes from another package. The driver of NVIDIA does not make pictures that way, and there it goes on with VP9, as with a friend who has Elo or an older Enlace, and in a group with one of them. The line over the screen says which one is in use, and the switch is in **Settings → General**.
 
-`elo-card`, a program of its own, talks to the driver, and runs only while a screen needs it. If the driver fails, the processor takes over in the same picture. What a friend sends is opened there without your files and without the network, or in `elo-media`, which may do even less.
+`elo-card`, a program of its own, talks to the driver, and runs only while a screen needs it. If the driver fails, the processor takes over in the same picture. A card that stops answering, even once, stays off until you turn it on again in the settings: when a card hangs the system may have to reset it, and your session can end with it. What a friend sends is opened there without your files and without the network, or in `elo-media`, which may do even less.
 
 ### Voice messages
 

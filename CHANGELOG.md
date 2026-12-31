@@ -4,7 +4,7 @@ What Enlace changes. It has everything of Elo up to the version that each entry 
 
 ## Next
 
-- The [graphics card](README.md#screens-by-the-graphics-card) compresses the screen that you share, and opens the one that you watch: about twenty times less work for the processor of who shares, with the same Internet and a slightly better picture. It is AV1, or HEVC, between two Enlaces 1.7.0 with a card that VA-API reaches (AMD and Intel). With Elo and with older ones it goes on as it was, and by itself when the card fails.
+- The [graphics card](README.md#screens-by-the-graphics-card) compresses the screen that you share, and opens the one that you watch: about twenty times less work for the processor of who shares, with the same Internet and a slightly better picture. It is AV1, or HEVC, between two Enlaces 1.7.0 with a card that VA-API reaches (AMD and Intel). With Elo and with older ones it goes on as it was, and by itself when the card fails. A card that stops answering stays off until you turn it on again.
 
 ## 1.6.0
 

@@ -93,9 +93,17 @@ int main()
         for (int i = 0; i < 20; i++) v = v && t.step() && !t.last;
         ok("who does not answer gets VP9", v && t.looks() > 28, num(t.looks()) + " dB");
     });
+    apart("h264", [] {
+        Two t(320, 180);
+        t.hello(), t.step(), t.enc.opens(CARD_H264);
+        bool v = true;
+        for (int i = 0; i < 40; i++) v = v && t.step() && !t.last, std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        ok("who only opens H.264 gets VP9", v && ScreenEncoder::possible() && t.looks() > 28);
+    });
+    setenv("CARD_H264", "1", 1); // it is still opened: see sent()
     for (bool quick : {false, true}) apart("codecs", [quick] {
         for (int codec : {CARD_AV1, CARD_HEVC, CARD_H264}) {
-            Two t(1280, 720, quick, 1080, codec == CARD_H264 ? 500 : 30); // H.264 only when the processor cannot keep up
+            Two t(1280, 720, quick);
             t.hello(), t.step(), t.enc.opens(codec);
             bool in = t.until(codec);
             for (int i = 0; i < 15 && in; i++) in = t.step();
@@ -172,13 +180,24 @@ int main()
         t.hello();
         bool v = t.until(CARD_AV1);
         double worst = 0;
+        static std::string said;
+        ScreenEncoder::stuck = [](bool on) { said += on ? "stuck " : "fine "; };
         for (int i = 0; i < 40 && v; i++) { auto a = std::chrono::steady_clock::now(); v = t.step(); worst = std::max(worst, std::chrono::duration<double>(std::chrono::steady_clock::now() - a).count()); }
         ok("the driver hangs: a second, only once, and VP9 goes on", v && !t.last && worst < 2 && !ScreenEncoder::possible(), num(worst) + " s");
+        ok("it is written down once, and the card stays off until the person turns it on", said == "stuck " && !ScreenEncoder::use() && ScreenEncoder::use(1) && ScreenEncoder::possible(), said);
     });
-    unsetenv("CARD_HANG");
+    unsetenv("CARD_HANG"), setenv("CARD_SLOW", "1500", 1);
+    apart("slow", [] {
+        static std::string said;
+        ScreenEncoder::stuck = [](bool on) { said += on ? "stuck " : "fine "; };
+        Two t(640, 360);
+        t.hello();
+        ok("one that only takes long to begin is not taken for that", t.until(CARD_AV1, 600) && said == "stuck fine " && ScreenEncoder::use(), said);
+    });
+    unsetenv("CARD_SLOW");
     apart("harm", [] {
         for (int codec : {CARD_AV1, CARD_HEVC, CARD_H264}) for (bool quick : {false, true}) {
-            Two t(640, 360, quick, 1080, codec == CARD_H264 ? 500 : 30);
+            Two t(640, 360, quick);
             t.hello(), t.step(), t.enc.opens(codec);
             bool in = t.until(codec), v = true;
             uint32_t s = 7;

@@ -7,6 +7,7 @@
 #include <atomic>
 #include <cerrno>
 #include <chrono>
+#include <cmath>
 #include <csignal>
 #include <cstring>
 #include <fcntl.h>
@@ -35,9 +36,24 @@ static std::string beside_me(const char *name) // these programs are next to the
 }
 static bool there(const char *name) { return !::access(beside_me(name).c_str(), X_OK); }
 
+enum { Failures = 2, PictureTime = 1000, OpenTime = 5000, Silent = 900 };
+static std::atomic<int> failed{0};          // since the window opened: a card that fails again is left alone
+static std::atomic<int> without{0};         // the codecs that this card does not make
+static std::atomic<bool> wanted{true}, deaf{false}; // deaf: this driver does not hear of another rate
+std::function<void(bool)> ScreenEncoder::stuck;
+// H.264 looks worse than VP9, and it was the one that hung a card with its
+// driver. It is opened, so that another Enlace may send it, but only the tests make it
+static int sent() { static const int all = CARD_AV1 | CARD_HEVC | (::getenv("CARD_H264") ? CARD_H264 : 0); return all; }
+
 class Beside {
     pid_t pid = 0;
     int fd = -1;
+    double asked = 0;
+    bool card = false, silent = false;
+    // A card that hangs is reset by the system after about two seconds, and the
+    // whole desktop may go with it. So it is written down before that, and the
+    // card stays off until the person wants it again.
+    void tell(bool b) { silent = b; if (ScreenEncoder::stuck) ScreenEncoder::stuck(b); }
 public:
     uint8_t *memory = nullptr;
     ~Beside() { close(); if (memory) ::munmap(memory, CARD_MEMORY); }
@@ -48,10 +64,11 @@ public:
         if (fd >= 0) ::close(fd);
         if (pid > 0) { ::kill(pid, SIGKILL); while (::waitpid(pid, nullptr, 0) < 0 && errno == EINTR) {} }
         pid = 0, fd = -1;
+        if (std::exchange(silent, false)) wanted = false; // it never answered
     }
     bool open(const char *name, const char *how)
     {
-        close();
+        close(), card = !strcmp(name, "elo-card");
         if (memory) ::munmap(memory, CARD_MEMORY), memory = nullptr;
         int of = ::memfd_create("elo-card", MFD_CLOEXEC | MFD_ALLOW_SEALING), s[2]; // it costs only what is written in it
         if (of < 0) return false;
@@ -70,7 +87,7 @@ public:
         posix_spawnattr_setflags(&a, POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF), posix_spawnattr_setsigmask(&a, &none), posix_spawnattr_setsigdefault(&a, &every);
         // of the environment only what chooses the driver. Nothing is kept on the disk
         std::vector<std::string> keep{"MESA_SHADER_CACHE_DISABLE=true"};
-        for (const char *k : {"LIBVA_DRIVER_NAME", "LIBVA_DRIVERS_PATH", "CARD_CRASH", "CARD_HANG"}) if (const char *v = ::getenv(k)) keep.push_back(std::string(k) + "=" + v);
+        for (const char *k : {"LIBVA_DRIVER_NAME", "LIBVA_DRIVERS_PATH", "CARD_CRASH", "CARD_HANG", "CARD_SLOW"}) if (const char *v = ::getenv(k)) keep.push_back(std::string(k) + "=" + v);
         std::vector<char *> env;
         for (auto &k : keep) env.push_back(k.data());
         env.push_back(nullptr);
@@ -82,19 +99,22 @@ public:
         if (e) pid = 0, close();
         return !e;
     }
-    bool ask(const card_ask &q) { return on() && ::send(fd, &q, sizeof q, MSG_NOSIGNAL) == ssize_t(sizeof q); }
+    bool ask(const card_ask &q) { return asked = now_ms(), on() && ::send(fd, &q, sizeof q, MSG_NOSIGNAL) == ssize_t(sizeof q); }
     // 1: it answered, 0: not yet, -1: it is gone
     int hear(card_say &s, int ms)
     {
         const double end = now_ms() + ms;
         for (size_t got = 0; on();) {
             pollfd p{fd, POLLIN, 0};
-            int r = ::poll(&p, 1, std::max(0, int(end - now_ms())));
+            const double until = card && !silent ? std::min(end, asked + Silent) : end;
+            int r = ::poll(&p, 1, std::max(0, int(std::ceil(until - now_ms()))));
             if (r < 0 && errno == EINTR) continue;
+            if (!r && card && !silent && now_ms() >= asked + Silent) tell(true);
+            if (!r && now_ms() < end) continue;
             if (!r && !got) return 0;
             ssize_t k = r > 0 ? ::recv(fd, reinterpret_cast<char *>(&s) + got, sizeof s - got, 0) : 0;
             if (k <= 0) break;
-            if ((got += size_t(k)) == sizeof s) return 1;
+            if ((got += size_t(k)) == sizeof s) return silent ? tell(false) : void(), 1; // only slow
         }
         return close(), -1;
     }
@@ -111,11 +131,6 @@ struct Lines {
 };
 
 // ---- who shows
-enum { Failures = 2, PictureTime = 1000, OpenTime = 5000 };
-static std::atomic<int> failed{0};          // since the window opened: a card that fails again is left alone
-static std::atomic<int> without{0};         // the codecs that this card does not make
-static std::atomic<bool> wanted{true}, deaf{false}; // deaf: this driver does not hear of another rate
-
 struct ScreenEncoder::State {
     std::unique_ptr<VideoEncoder> vp9 = std::make_unique<VideoEncoder>();
     std::unique_ptr<Beside> card;
@@ -126,16 +141,13 @@ struct ScreenEncoder::State {
     int asked = 0, aw = 0, ah = 0, af = 0;  // it was asked to begin, with these
     bool full = true;
     int none = 0, nw_none = 0, nh_none = 0;  // what it does not make in this size
-    double slow = 0, asked_at = 0;          // how long VP9 takes, in the middle
+    double asked_at = 0;
     double since = 0; int64_t bytes = 0; int opened_at = 0; // whether the card keeps to the rate
 
-    // AV1 and HEVC look better than VP9 with the same connection. H.264 looks
-    // worse: it only comes in when the processor cannot keep up
     int best(int nw, int nh)
     {
         if (nw != nw_none || nh != nh_none) none = 0;
-        int k = wanted && failed < Failures ? others & ~without & ~none : 0;
-        return k & (CARD_AV1 | CARD_HEVC) ? k & (CARD_AV1 | CARD_HEVC) : slow > 700. / fps ? k & CARD_H264 : 0;
+        return wanted && failed < Failures ? sent() & others & ~without & ~none : 0;
     }
     void leave() { codec = asked = 0, w = h = 0, full = true, card.reset(); } // VP9 from now on
     void broke(int n = 1) { failed += n, leave(); }
@@ -215,8 +227,8 @@ struct ScreenEncoder::State {
 };
 ScreenEncoder::ScreenEncoder() : s(new State) {}
 ScreenEncoder::~ScreenEncoder() = default;
-bool ScreenEncoder::use(int on) { return on < 0 ? wanted.load() : (wanted = on != 0); }
-bool ScreenEncoder::possible() { return wanted && failed < Failures && without != CARD_CODECS && here(); }
+bool ScreenEncoder::use(int on) { if (on > 0) failed = 0; return on < 0 ? wanted.load() : (wanted = on != 0); }
+bool ScreenEncoder::possible() { return wanted && failed < Failures && (sent() & ~without) && here(); }
 bool ScreenEncoder::here()
 {
     if (!there("elo-card")) return false;
@@ -233,7 +245,7 @@ int ScreenEncoder::codec() const { return s->codec; }
 void ScreenEncoder::goal(int height, int fps, int kbit)
 {
     if (height == s->height && fps == s->fps) return rate(kbit);
-    s->height = height, s->fps = fps, s->kbit = kbit, s->slow = 0, s->vp9->goal(height, fps, kbit);
+    s->height = height, s->fps = fps, s->kbit = kbit, s->vp9->goal(height, fps, kbit);
 }
 void ScreenEncoder::rate(int kbit) { s->kbit = kbit, s->vp9->rate(kbit); }
 void ScreenEncoder::restart() { s->full = true, s->vp9->restart(); }
@@ -254,10 +266,7 @@ bool ScreenEncoder::encode(const Picture &p, int64_t ms, std::vector<uint8_t> &o
         s->put(p);
         if (s->press(out, full)) return true;
     }
-    const double t = now_ms();
-    bool ok = s->vp9->encode(p, ms, out, full);
-    if (!full) s->slow += (now_ms() - t - s->slow) / 60;
-    return ok;
+    return s->vp9->encode(p, ms, out, full);
 }
 bool ScreenEncoder::again(int64_t ms, std::vector<uint8_t> &out, bool &full)
 {

@@ -1,11 +1,13 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #pragma once
 #include "video.h"
+#include <functional>
 #include <memory>
 
 // What compresses the picture of a shared screen, and what opens it. It is the
-// VP9 of video.h, as every Elo has, and between two Enlaces also AV1, HEVC or
-// H.264 made by the graphics card, which takes that work off the processor.
+// VP9 of video.h, as every Elo has, and between two Enlaces also AV1 or HEVC
+// made by the graphics card, which takes that work off the processor. H.264 is
+// opened too, but none makes it.
 //
 // Who shows starts with VP9 and, if there is a card here, asks what the other
 // side opens: a message 'E' with one letter, '0' + the codecs of card.h. An Elo
@@ -20,7 +22,8 @@
 //
 // The card is worked by elo-card, a program of its own. When it fails, VP9 goes
 // on from the same picture; when the other side cannot open what came, it says
-// so. Nothing of this is ever a reason to end the connection.
+// so. Nothing of this is ever a reason to end the connection. A card that stops
+// answering is not used again until the person turns it on: see stuck.
 enum { CARD_FULL = 64 };
 
 class Beside; // the other program, and the memory that both see
@@ -32,6 +35,7 @@ public:
     static bool use(int on = -1);  // the choice of the person; false: only VP9
     static bool here();            // this PC has a card, and the program for it
     static bool possible();        // it makes sense to ask the other side
+    static std::function<void(bool)> stuck; // the card does not answer, or it does after all. From any thread, and there may be no time after it
     void opens(int codecs);        // what everybody who watches opens
     int codec() const;             // that goes out now, as in card.h; 0: VP9
     // as in VideoEncoder. Here width() is 0 when the next picture has to be a new one, not the last one again
