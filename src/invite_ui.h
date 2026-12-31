@@ -11,6 +11,8 @@ static QString own_problem(const QString &e)
     if (e == "pin_wrong") return T("This PIN is not right. Ask your friend for it, and try again.", "Este PIN não está certo. Confira com seu amigo e tente de novo.");
     if (e == "pin_shut") return T("The PIN was wrong too many times, and this invitation no longer works. Ask for another one.", "O PIN foi errado vezes demais, e este convite não vale mais. Peça outro.");
     if (e == "text") return T("This is not the whole invitation. Copy it again, from “enlace-” to the end.", "Isso não é o convite inteiro. Copie de novo, de “enlace-” até o fim.");
+    if (e == "organic") return T("This network belongs to nobody: each member only leaves alone, and the name stays.", "Esta rede não tem dono: cada um só sai por conta própria, e o nome não muda.");
+    if (e == "yours") return T("You let 32 people into this network already. Another member can invite.", "Você já colocou 32 pessoas nesta rede. Outro membro pode convidar.");
     if (e == "tickets") return T("This network has four open invitations already. Cancel one of them.", "Esta rede já tem quatro convites abertos. Cancele um deles.");
     return {};
 }
@@ -70,11 +72,14 @@ public:
         connect(end, &QPushButton::clicked, this, [this] { stop(id); });
         connect(d->more, &QPushButton::clicked, this, [this] { if (!classic && !ticket(id).isEmpty()) d->mine->setText(text->text()), d->go(InviteDialog::Send); }); // for many: the same text
         connect(d->s, &Service::changed, this, &OwnInvite::fill);
+        if (organic(d->net(d->id))) d->still->setText(T("Your friend is in, and the two PCs did not connect yet. Keep Elo open on both.", "Seu amigo já está na rede, e os dois PCs ainda não se conectaram. Deixem o Elo aberto nos dois."));
         told(), fill();
     }
     void told()
     {
-        note->setText(ask->isChecked() ? T("Only who knows its four digits can ask to join. Your friend needs Enlace 1.4.0. The PIN does not hide your IP address, which is in the text.", "Só pede para entrar quem souber os quatro números. Seu amigo precisa do Enlace 1.4.0. O PIN não esconde o seu IP, que vai no texto.")
+        if (organic(d->net(d->id))) // Elo has no such network
+            note->setText((ask->isChecked() ? T("Only who knows its four digits can ask to join. ", "Só pede para entrar quem souber os quatro números. ") : QString()) + T("Your friend needs Enlace 1.5.0. Your IP address and the name of the network are in the text, so send it only to who will join.", "Seu amigo precisa do Enlace 1.5.0. Seu IP e o nome da rede vão no texto, então mande só para quem vai entrar."));
+        else note->setText(ask->isChecked() ? T("Only who knows its four digits can ask to join. Your friend needs Enlace 1.4.0. The PIN does not hide your IP address, which is in the text.", "Só pede para entrar quem souber os quatro números. Seu amigo precisa do Enlace 1.4.0. O PIN não esconde o seu IP, que vai no texto.")
                                        : plain("It works with Enlace and with Elo. Your IP address and the name of the network are in the text, so send it only to who will join.", "Serve para o Enlace e para o Elo. Seu IP e o nome da rede vão no texto, então mande só para quem vai entrar."));
         d->fit();
     }
@@ -164,6 +169,8 @@ public:
     QLabel *hint = label("", look::soft, .95), *why = label("", look::trouble);
     Card *again = new Card;
     QPushButton *retry = button(T("Try again", "Tentar de novo"), true);
+    QWidget *apart = new QWidget; // of an organic network: who this PC connects with
+    Switch *some = new Switch;
     static QLineEdit *field()
     {
         auto *e = new QLineEdit;
@@ -178,6 +185,11 @@ public:
         retitle(d->one, T("No invitation yet?", "Ainda não tem convite?"), T("If your friend asks for your code, send this one. It says nothing about you, and changes each time you open Elo.", "Se seu amigo pedir o seu código, mande este. Ele não diz nada sobre você e muda toda vez que você abre o Elo."));
         d->send->setProperty("main", false);
         d->two->in->insertWidget(d->two->in->indexOf(d->msg), hint), d->two->in->insertWidget(d->two->in->indexOf(d->msg), pin);
+        auto *a = new QVBoxLayout(apart);
+        a->setContentsMargins(0, 6, 0, 6), a->setSpacing(8);
+        a->addWidget(label(T("This network is organic: any member lets others in, and nobody removes anybody. You will be in it with people that you may not know, and who connects with you knows your IP address.", "Esta rede é orgânica: qualquer membro coloca outros, e ninguém tira ninguém. Você vai estar com pessoas que talvez não conheça, e quem se conecta com você sabe o seu IP."), look::text, .95));
+        a->addLayout(switch_row(some, only_text(), only_note())), d->two->in->insertWidget(d->two->in->indexOf(d->msg), apart), apart->hide();
+        connect(some, &QAbstractButton::clicked, this, [this] { some->set(!some->isChecked()); });
         CodeDialog::head(again, T("The PIN", "O PIN"), T("Your friend has it next to the invitation.", "Seu amigo tem ele ao lado do convite."));
         for (QWidget *w : QList<QWidget *>{why, other, retry}) again->in->addWidget(w);
         d->v->insertWidget(d->v->indexOf(d->three), again), again->hide();
@@ -188,18 +200,21 @@ public:
         d->installEventFilter(this), fit(), take();
         QTimer::singleShot(0, this, [this] { if (d->id.isEmpty()) (closed() ? pin : d->inv)->setFocus(); });
     }
-    bool closed() const { return d->inv->text().contains("enlace-", Qt::CaseInsensitive); }
+    // the first letters say what it is: src/ticket.h
+    bool is(const char *what) const { return d->inv->text().contains(QRegularExpression(what, QRegularExpression::CaseInsensitiveOption)); }
+    bool closed() const { return is("enlace-(a|b[m-p])"); }
+    bool nobodys() const { return is("enlace-b[i-t]"); }
     void fit()
     {
-        const bool w = closed(), was = pin->isVisibleTo(d->two);
+        const bool w = closed(), was = pin->isVisibleTo(d->two), o = nobodys(), had = apart->isVisibleTo(d->two);
         pin->setVisible(w), hint->setVisible(!hint->text().isEmpty() && !d->inv->text().isEmpty());
-        if (w) d->join->setEnabled(pin->hasAcceptableInput());
-        if (w != was) d->fit(), w ? pin->setFocus() : void();
+        apart->setVisible(o), d->join->setEnabled(w ? pin->hasAcceptableInput() : is("(elo|enlace)-"));
+        if (w != was || o != had) d->fit(), w ? pin->setFocus() : void();
     }
     // Only when this window opens, or comes to the front with nothing in it. Never the code of this PC, or a reply.
     void take()
     {
-        static const QRegularExpression one("enlace-a[i-l][a-z2-7]{100,}|elo-a[i-lu-x][a-z2-7]{100,}", QRegularExpression::CaseInsensitiveOption);
+        static const QRegularExpression one("enlace-(a[i-l]|b[i-t])[a-z2-7]{100,}|elo-a[i-lu-x][a-z2-7]{100,}", QRegularExpression::CaseInsensitiveOption);
         if (!d->id.isEmpty() || !d->inv->text().isEmpty()) return;
         const auto m = one.match(QGuiApplication::clipboard()->text().left(8000));
         if (!m.hasMatch()) return;
@@ -210,17 +225,27 @@ public:
         if (e->type() == QEvent::WindowActivate) take();
         return false;
     }
-    bool use() // what Continue does with an invitation that has a PIN
+    bool use() // what Continue does with an invitation that Elo does not know
     {
-        if (!closed()) return false;
+        if (!closed() && !nobodys()) return false;
         QSet<QString> had;
         for (const auto &x : d->s->now["nets"].toArray()) if (x.toObject()["state"] == "joining") had << x.toObject()["id"].toString();
-        d->s->send("ticket use " + pin->text() + " " + d->inv->text().simplified().left(3000), [w = QPointer<JoinDialog>(d), had](const QString &e) {
+        d->s->send((nobodys() ? QString("organic join ") + (some->isChecked() ? "1 " : "0 ") + (closed() ? pin->text() : QString("-")) : "ticket use " + pin->text()) + " " + d->inv->text().simplified().left(3000), [w = QPointer<JoinDialog>(d), had](const QString &e) {
             if (!w) return;
             if (!e.isEmpty()) return w->say(problem(e), true);
             w->before = had, w->waiting = true; // the next news has the network
         });
         return true;
+    }
+    // the page of who waits, as in Elo. There is no owner who accepts, and no confirmation code
+    void wait(const QJsonObject &n)
+    {
+        const bool heard = n["heard"].toBool(), late = !heard && d->asked + d->since.elapsed() / 1000 >= HelpAfter;
+        const QString t = T("Asking to join ", "Pedindo para entrar em ") + n["name"].toString(), h = heard ? T("Your request arrived. Now who invited you has to accept it.", "Seu pedido chegou. Agora quem convidou você precisa aceitar.")
+                              : late ? T("Still trying.", "Ainda tentando.") : T("Looking for the PC of who invited you…", "Procurando o PC de quem convidou você…");
+        d->put(d->rep, d->copy, n["code"].toString()), d->approval->hide();
+        if (d->asking->text() == t && d->how->text() == h && d->four->isHidden() == !late) return;
+        d->asking->setText(t), d->how->setText(h), d->four->setVisible(late), d->fit();
     }
     bool stopped(const QJsonObject &n) // the other PC says that the PIN is wrong: this page, in place of the waiting
     {
@@ -228,7 +253,7 @@ public:
         const bool was = again->isVisibleTo(d);
         if (p.isEmpty()) {
             if (was) again->hide(), d->three->show(), d->since.start(), d->asked = 0, d->fit();
-            return false;
+            return organic(n) && (wait(n), true);
         }
         const QString t = problem("pin_" + p);
         if (was && why->text() == t) return true;

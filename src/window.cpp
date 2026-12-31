@@ -366,6 +366,11 @@ private:
 };
 
 static QString own_problem(const QString &e); // invite_ui.h
+class NameDialog;
+static NameDialog *own_new(NameDialog *d); // organic_ui.h
+static QString own_create();
+static QList<QJsonObject> strangers(const QJsonObject &n);
+static void own_person(const QJsonObject &n, QJsonObject &p);
 static QString problem(const QString &e)
 {
     if (const QString o = own_problem(e); !o.isEmpty()) return o;
@@ -417,6 +422,7 @@ static QString why(const QString &h)
     if (h == "connecting" || h == "starting") return T("Connecting…", "Conectando…");
     if (h == "off") return T("You are disconnected", "Você está desconectado");
     if (h == "left") return T("Offline", "Offline");
+    if (h == "dark") return T("Maybe you were not allowed", "Talvez não tenha permitido você"); // organic_ui.h
     if (h == "barred") return T("Blocked on this PC", "Bloqueado neste PC");
     if (h == "offline") return T("You have no Internet", "Você está sem internet");
     if (h == "blocked") return T("UDP is blocked, trying TCP", "UDP bloqueado, tentando TCP");
@@ -862,9 +868,10 @@ public:
             }
             put(QRect(right - nw, r.top(), nw + 1, r.height()), small, look::faint, n);
             if (d["mute"].toBool()) draw_silence(g, QPointF(right - nw - 15, r.center().y() + .5)), right -= 22;
-            int room = right - nw - 10 - r.left() - 34, crown = d["mine"].toBool() || d["post"].toInt() ? 20 : 0, long_ = qMin(QFontMetrics(bold).horizontalAdvance(d["name"].toString()), room - crown);
+            int room = right - nw - 10 - r.left() - 34, crown = d["mine"].toBool() || d["post"].toInt() || organic(d) ? 20 : 0, long_ = qMin(QFontMetrics(bold).horizontalAdvance(d["name"].toString()), room - crown);
             put(QRect(r.left() + 34, r.top(), room - crown, r.height()), bold, d["state"] == "paused" ? look::soft : look::text, d["name"].toString());
-            if (crown) draw_crown(g, QPointF(r.left() + 34 + long_ + 13, r.center().y() + .5), d["mine"].toBool());
+            if (organic(d)) draw_nobody(g, QPointF(r.left() + 34 + long_ + 13, r.center().y() + .5));
+            else if (crown) draw_crown(g, QPointF(r.left() + 34 + long_ + 13, r.center().y() + .5), d["mine"].toBool());
         } else if (k == KPeer) {
             bool up = d["up"].toBool();
             if (hot || sel) g->setBrush(sel ? look::raised : look::over), g->drawRoundedRect(r.adjusted(6, 1, -6, -1), 9, 9);
@@ -888,12 +895,12 @@ public:
             put(QRect(x, y - 1, w - crown, h), nf, up ? look::text : look::soft, nm);
             if (crown) draw_crown(g, QPointF(x + qMin(QFontMetrics(nf).horizontalAdvance(nm), w - crown) + 13, y - 1 + h / 2.), d["owner"].toBool());
             if (d["waits"].toBool()) put(QRect(x, y + h, w, h), small, look::faint, T("Waiting for an administrator", "Esperando um administrador"));
-            else if (!up) put(QRect(x, y + h, w, h), small, hint == "both_hard" || hint == "no_way" ? look::trouble : look::faint, why(hint));
+            else if (!up) put(QRect(x, y + h, w, h), small, hint == "both_hard" || hint == "no_way" ? look::trouble : look::faint, why(hint) + let_in_by(d));
             else {
                 QString ip = d["ip"].toString() + "  ·  ";
                 int iw = QFontMetrics(small).horizontalAdvance(ip);
                 put(QRect(x, y + h, w, h), small, look::faint, ip);
-                if (w > iw + 40) draw_way(g, QPointF(x + iw + 7, y + h + h / 2.), look::soft, d["via"].toString(), o.font), put(QRect(x + iw + 18, y + h, w - iw - 18, h), small, look::faint, way(d));
+                if (w > iw + 40) draw_way(g, QPointF(x + iw + 7, y + h + h / 2.), look::soft, d["via"].toString(), o.font), put(QRect(x + iw + 18, y + h, w - iw - 18, h), small, look::faint, way(d) + let_in_by(d));
             }
         } else {
             int x = r.left() + 20;
@@ -1115,7 +1122,7 @@ public:
         bool ask = !entered && !(trying && slow.isActive());
         if (in->text() == text && still->isHidden() == !ask) return;
         if (entered) msg->hide(); // about a code that nobody needs now
-        in->setText(text), still->setVisible(ask), confirmCode->setVisible(ask), fit();
+        in->setText(text), still->setVisible(ask), confirmCode->setVisible(ask && !net(id).contains("organic")), fit();
     }
     void back() { go(mine->text().isEmpty() ? Code : Send); }
     void go(int to)
@@ -2113,6 +2120,7 @@ public:
 };
 
 #include "admins_ui.h"
+#include "organic_ui.h"
 #include "invite_ui.h"
 #include "access_ui.h"
 class Settings : public QDialog {
@@ -2579,10 +2587,10 @@ public:
     }
     void new_net()
     {
-        show_dialog(new NameDialog(this, T("New network", "Nova rede"), T("Your friends see this name.", "Seus amigos veem este nome."), {}, T("Create", "Criar"), [this](const QString &t) {
+        show_dialog(own_new(new NameDialog(this, T("New network", "Nova rede"), T("Your friends see this name.", "Seus amigos veem este nome."), {}, T("Create", "Criar"), [this](const QString &t) {
             QSet<QString> had;
             for (const auto &n : s->now["nets"].toArray()) had << n.toObject()["id"].toString();
-            s->send("create " + t, [this, had](const QString &e) {
+            s->send(own_create() + t, [this, had](const QString &e) {
                 if (!e.isEmpty()) return toast->say(problem(e), true);
                 // the next news from the service brings the new network: go on to the invitation
                 auto *c = new QMetaObject::Connection;
@@ -2595,7 +2603,7 @@ public:
                         }
                 });
             });
-        }));
+        })));
     }
     void sure(const QString &title, const QString &q, const QString &more, const QString &yes, const QString &cmd)
     {
@@ -2759,6 +2767,7 @@ public:
             for (const auto &m : n["members"].toArray()) sh << m.toString();
             for (const auto &a : n["asks"].toArray()) sh << "?" + a.toObject()["id"].toString();
             for (const auto &b : n["blocked"].toArray()) sh << "-" + b.toObject()["id"].toString();
+            for (const auto &p : strangers(n)) sh << "~" + p["id"].toString();
             for (const auto &w : wishes(n, peers)) sh << "!" + w + QString::number(peers[w]["wants"].toObject()["seq"].toInt());
         }
         bool again = sh.join(' ') != shape;
@@ -2770,10 +2779,11 @@ public:
             auto *t = again ? new QTreeWidgetItem(tree) : tree->topLevelItem(ni);
             ni++;
             int up = 0, all = int(n["members"].toArray().size());
+            const auto far_ = strangers(n);
             for (const auto &m : n["members"].toArray()) up += peers[m.toString()]["up"].toBool();
             n.remove("code");
-            n["count"] = st == "member" ? QString("%1/%2").arg(up + on).arg(all + 1) : st == "paused" ? T("off", "desligada") : QString();
-            t->setData(0, Kind, KNet), t->setData(0, Data, n), t->setToolTip(0, n["post"].toInt() ? T("You are a manager of this network", "Você é gerente desta rede") : !n["mine"].toBool() ? QString() : n["admins"].toArray().isEmpty() ? T("This network is yours", "Esta rede é sua") : T("You are an administrator of this network", "Você é administrador desta rede"));
+            n["count"] = st == "member" ? QString("%1/%2").arg(up + on).arg(all + 1 + far_.size()) : st == "paused" ? T("off", "desligada") : QString();
+            t->setData(0, Kind, KNet), t->setData(0, Data, n), t->setToolTip(0, organic(n) ? T("An organic network: everybody invites, and nobody owns it", "Rede orgânica: todos convidam, e ela não tem dono") : n["post"].toInt() ? T("You are a manager of this network", "Você é gerente desta rede") : !n["mine"].toBool() ? QString() : n["admins"].toArray().isEmpty() ? T("This network is yours", "Esta rede é sua") : T("You are an administrator of this network", "Você é administrador desta rede"));
             if (again && hosts(n) && st != "paused") {
                 auto *w = new QWidget;
                 auto *l = new QHBoxLayout(w);
@@ -2784,7 +2794,7 @@ public:
                 tree->setItemWidget(t, 0, w);
             }
             const QStringList want = wishes(n, peers);
-            int barred = int(n["blocked"].toArray().size()), at = 0, lines = int(n["asks"].toArray().size() + want.size() + barred + (st == "member" ? qMax(all, barred ? 0 : 1) : 1));
+            int barred = int(n["blocked"].toArray().size() + far_.size()), at = 0, lines = int(n["asks"].toArray().size() + want.size() + barred + (st == "member" ? qMax(all, barred ? 0 : 1) : 1));
             auto line = [&](int kind, const QJsonObject &d) {
                 auto *c = again ? new QTreeWidgetItem(t) : t->child(at);
                 at++;
@@ -2839,7 +2849,7 @@ public:
                 for (const auto &m : n["members"].toArray()) {
                     QJsonObject p = peers[m.toString()];
                     if (rules(n, m.toString())) p["owner"] = true;
-                    p["manages"] = post_of(n, m.toString()) > 0, p["waits"] = n["waits"].toArray().contains(m);
+                    p["manages"] = post_of(n, m.toString()) > 0, p["waits"] = n["waits"].toArray().contains(m), own_person(n, p);
                     l << p;
                 }
                 std::stable_sort(l.begin(), l.end(), [](const QJsonObject &a, const QJsonObject &b) {
@@ -2857,6 +2867,12 @@ public:
                     QJsonObject p = b.toObject();
                     p["hint"] = "barred"; // in the list only so that it can be undone
                     line(KPeer, p);
+                }
+                for (QJsonObject p : far_) { // in the network, and this PC does not connect with them
+                    p["text"] = p["name"], p["wish"] = T("Not connected with you", "Sem conexão com você") + let_in_by(p);
+                    if (!again) p["room"] = t->child(at)->data(0, Data).toJsonObject()["room"];
+                    auto *c = line(KAsk, p);
+                    if (again) buttons(c, {{T("Allow", "Permitir"), [this, id, who = p["id"].toString()] { order("organic let " + id + " " + who + " 1"); }}});
                 }
                 if (l.isEmpty() && !barred && again) {
                     auto *c = line(KNote, {{"text", T("Nobody here yet", "Ninguém aqui ainda")}});

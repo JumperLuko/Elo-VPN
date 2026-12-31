@@ -116,7 +116,7 @@ static int org_add(struct organic *o, const uint8_t *l, int n, int sure)
     int len = rust_tree_line(l, (size_t)n);
     if (len < 0 || !o->began_n) return -1;
     if (line_no(l) > 3 && !(line_no(l) & 1) && !org_line(o, l + len - 96)) /* let in again by somebody that is not known yet, and that */
-        memcpy(cut, l, (size_t)(len -= 96)), cut[32] = (uint8_t)(line_no(l) - 1 >> 8), cut[33] = (uint8_t)(line_no(l) - 1), l = cut; /* may stand on this one: for now it is where it was before, out */
+        memcpy(cut, l, (size_t)(len -= 96)), cut[32] = (uint8_t)((line_no(l) - 1) >> 8), cut[33] = (uint8_t)(line_no(l) - 1), l = cut; /* may stand on this one: for now it is where it was before, out */
     const uint8_t *had = org_line(o, l), *by;
     int hl = had ? line_len(had) : 0, jl = len;
     memcpy(j, l, (size_t)len);
@@ -144,11 +144,12 @@ static int org_add(struct organic *o, const uint8_t *l, int n, int sure)
 }
 
 /* ---- who I connect with, and who my friends do */
-static int org_lets(const struct organic *o, const uint8_t who[32])
+static int org_named(const struct organic *o, const uint8_t who[32])
 {
     for (int i = 0; i < o->nlet; i++) if (!memcmp(o->let[i], who, 32)) return 1;
-    return !o->some;
+    return 0;
 }
+static int org_lets(const struct organic *o, const uint8_t who[32]) { return !o->some || org_named(o, who); }
 static int org_let(struct organic *o, const uint8_t who[32], int yes)
 {
     int i = 0;
@@ -622,7 +623,7 @@ static int org_load(const char *l)
     org_read = o, o->next = org_now();
     return 1;
 }
-static size_t org_room(const struct net *t) { const struct organic *o = org_of(t); return o ? 60 + (size_t)t->n * (70 + 4 * NAME_MAX_LEN) : 0; }
+static size_t org_room(const struct net *t) { const struct organic *o = org_of(t); return o ? 60 + (size_t)t->n * (80 + 4 * NAME_MAX_LEN) : 0; }
 static void org_json(const struct net *t, char *b, size_t cap, size_t *at)
 {
     const struct organic *o = org_of(t);
@@ -635,9 +636,11 @@ static void org_json(const struct net *t, char *b, size_t cap, size_t *at)
         uint8_t h[32];
         if (!l) continue;
         crypto_blake2b(h, 32, t->m[i], 32), org_name(o, t->m[i], nm);
-        if (l[34]) org_name(o, line_no(l) > 2 ? l + 132 + l[35] + 64 : l + 36, by);
+        if (l[34] || line_no(l) > 2) org_name(o, line_no(l) > 2 ? l + 132 + l[35] + 64 : l + 36, by);
         ADD("%s{\"id\":\"%02x%02x%02x%02x\",\"name\":\"", f ? "" : ",", h[0], h[1], h[2], h[3]), f = 0;
-        jstr(b, cap, &n, nm), ADD("\",\"by\":\""), jstr(b, cap, &n, by), ADD("\"%s}", org_lets(o, t->m[i]) ? "" : ",\"far\":true");
+        jstr(b, cap, &n, nm), ADD("\",\"by\":\""), jstr(b, cap, &n, by);
+        const struct peer *p = by_pub(t->m[i]); /* let: allowed by name; far: not connected, by my choice; dark: nobody gave me its address, for some time */
+        ADD("\"%s%s}", org_named(o, t->m[i]) ? ",\"let\":true" : "", !org_lets(o, t->m[i]) ? ",\"far\":true" : p && !p->card.n && !online(p) && now - p->begun > 8000 ? ",\"dark\":true" : "");
     }
     ADD("]}"), *at = n;
 }

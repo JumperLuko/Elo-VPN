@@ -204,6 +204,13 @@ def part_invite_window():
     topo({}, {'pcfw': 1}); start('a', name='Ana'); start('b', name='Bob'); ready('a'); ready('b'); lets_in('a'); elo('a', 'create', 'Casa')
     r = sp.run(['ip', 'netns', 'exec', 'pa', f'{os.path.dirname(ELOD)}/t_invite', f'{T}/a.sock', f'{T}/b.sock'], env={**os.environ, 'QT_QPA_PLATFORM': SCREEN, 'LANG': 'en_US.UTF-8', 'ASAN_OPTIONS': 'detect_leaks=0'}, text=True, capture_output=True)
     print(r.stdout + r.stderr[-3000:], end=''); result('invite: the windows end well', r.returncode == 0)
+def part_organic_window():
+    topo({}, {}, {'pcfw': 1})
+    for s, n in (('a', 'Ana'), ('b', 'Bob'), ('c', 'Cid')): start(s, name=n)
+    for s in 'abc': ready(s)
+    lets_in('a'); lets_in('b')
+    r = sp.run(['ip', 'netns', 'exec', 'pa', f'{os.path.dirname(ELOD)}/t_organic', *(f'{T}/{s}.sock' for s in 'abc')], env={**os.environ, 'QT_QPA_PLATFORM': SCREEN, 'LANG': 'en_US.UTF-8', 'ASAN_OPTIONS': 'detect_leaks=0'}, text=True, capture_output=True)
+    print(r.stdout + r.stderr[-3000:], end=''); result('organic: the windows end well', r.returncode == 0)
 def part_access_file():
     # a file takes longer than its door is open, and a game longer than the search
     a, b = up(); open(f'{T}/echo2.py', 'w').write(ECHO); open(f'{T}/talk.py', 'w').write(TALK); bg('pb', f'python3 {T}/echo2.py 7001', 'e.log'); time.sleep(.5); A, B = Win('a'), Win('b')
@@ -238,7 +245,7 @@ def part_cli(): # enlace-cli: the menus from start to end, and then the commands
         return r.stdout.strip() if not ok or not r.returncode else f'ERROR {r.returncode} {r.stdout}{r.stderr}'
     a, b = term('a'), term('b')
     result('cli: opens and says what to do first', bool(a.see('Create a network, or join')) and bool(b.see('Enlace .* Bob')))
-    a.go('New network'); a.see('Name of the network'); a.write('Casa da Ana'); result('cli: a new network goes on to the invitation', bool(a.see('Invite to Casa da Ana')) and [n['name'] for n in st('a')['nets']] == ['Casa da Ana'])
+    a.go('New network'); a.see('Name of the network'); a.write('Casa da Ana'); a.go('Private'); result('cli: a new network goes on to the invitation', bool(a.see('Invite to Casa da Ana')) and [n['name'] for n in st('a')['nets']] == ['Casa da Ana'])
     b.go('Join a network'); code = b.see(r'elo-[a-z0-9]{40,}'); result('cli: joining shows my code', bool(code))
     a.go('Paste the code'); a.see('Code of your friend'); a.write('elo-nonsense'); result('cli: a bad code is explained', bool(a.see('not a complete code|not the code of your friend')))
     a.go('Paste the code'); a.see('Code of your friend'); a.write(code.group(0) if code else ''); inv = a.see(r'elo-[a-z0-9]{100,}'); result('cli: the invitation is whole on the screen', bool(inv))
@@ -287,6 +294,14 @@ def part_cli(): # enlace-cli: the menus from start to end, and then the commands
     result('cli: a manager is asked for by name', 'only leaves alone' in cli('a', 'manager', 'Casa da Ana', 'Bob do servidor', 'both'), cli('a', 'manager', 'Casa da Ana', 'Bob do servidor', 'both'))
     until(lambda: st('a')['nets'][0]['heirs'] == 1, 9); cli('a', 'leave', 'Casa da Ana'); result('cli: she leaves, and it goes on', until(lambda: not st('a')['nets'], 9) is not None and st('b')['nets'][0]['state'] == 'member')
     a.end(), b.end()
+    # a network that belongs to nobody: begun as a command, joined and looked after in the menus
+    r = cli('a', 'organic', 'Praia'); text, pin = (cli('a', 'invite', 'Praia', 'pin') + ' ? ?').split()[:2]; n = lambda s: next((x for x in st(s)['nets'] if x['name'] == 'Praia'), None)
+    b = term('b'); b.go('Join a network'); b.go('Paste the invitation'); b.see('Paste it here'); b.write(text); b.see('The PIN'); b.write(pin); b.go('Only with who invited me'); result('cli: an organic network, and the menu asks who connects', r == '' and bool(b.see('Praia: waiting for who invited you', 10)) and n('b')['organic']['some'] is True, f'{r} {b.screen()}')
+    if not until(lambda: n('a')['asks'], 8) is not None: cli('a', 'join', n('b')['code'])
+    cli('a', 'accept'); r = until(lambda: n('b')['state'] == 'member', 20); result('cli: in it', r is not None and 'Bob do servidor' in cli('a', 'people', 'Praia'), f'{r}s ' + cli('a', 'people', 'Praia'))
+    b.end(); b = term('b'); b.go('Networks and friends'); b.go('.*Praia'); w = b.see('nobody owns it'); b.go('People, and who connects'); result('cli: its page, and who is in it', bool(w) and bool(b.see('✓ Ana +began the network')), b.screen())
+    b.go('.*✓ Ana'); r = b.see('○ Ana +began the network', 6); cli('b', 'let', 'praia', 'ana'); q = b.see('✓ Ana', 6); b.go('Connect with everybody'); result('cli: allowed, not, and everybody', bool(r) and bool(q) and until(lambda: n('b')['organic']['some'] is False, 5) is not None); b.end()
+    result('cli: leaving it', cli('b', 'leave', 'Praia') == '' and until(lambda: not n('b'), 9) is not None and cli('a', 'leave', 'Praia') == '' and until(lambda: not n('a'), 9) is not None)
     q = term('a'); q.see('Enlace'); q.key('q'); time.sleep(.5); q.read(); result('cli: q leaves, and gives the terminal back', q.dead and q.raw.endswith('\x1b[?1049l')); q.end()
 def lets_in(s): # the router of this home lets calls to the port of Elo in, as when it was asked to
     nft('r' + s, f"add rule inet r dn iifname wan ip daddr {WAN[s]} udp dport {st(s)['port']} dnat ip to 192.168.1.10")
@@ -314,3 +329,30 @@ def part_tickets():
     elo('a', 'pause', n, '1'); result('tickets: not of a network that is off', ticket('new', n, 60, 0) == 'err paused'); elo('a', 'pause', n, '0'); meet('ab', 20); elo('a', 'create', 'Outra'); m = net('a', 1)['id']; elo('c', 'paste', ticket('new', m, 60, 0)); until(lambda: asks(1), 10); elo('a', 'admit', m, net('a', 1)['asks'][0]['id']); meet('ac', 20)
     elo('a', 'leave', m); elo('c', 'quit'); time.sleep(.6); start('c', name='Cid', elod=old); ready('c'); elo('c', 'paste', ticket('new', n, 60, 0, s='b')); # another key and port: the routers never saw it
     time.sleep(4); quiet = not net('b')['asks']; r = elo('b', 'paste', net('c')['code'], ok=False).strip(); result('tickets: of a manager, and with the reply code', quiet and r == 'ok' and [x['name'] for x in net('b')['asks']] == ['Cid'], f'{quiet} {r}')
+def part_organic():
+    # a network that belongs to nobody: Ana begins it, lets Bob in, and Bob lets Cid in, who only connects with who he allows
+    topo({}, {}, {'pcfw': 1}); ticket = lambda *x, s='a': elo(s, 'ticket', *map(str, x), ok=False).strip(); org = lambda s, *x: elo(s, 'organic', *map(str, x), ok=False).strip()
+    for s, x in (('a', 'Ana'), ('b', 'Bob'), ('c', 'Cid')): start(s, name=x)
+    for s in 'abc': ready(s)
+    lets_in('a'); lets_in('b'); people = lambda s: {x['name']: x for x in net(s)['organic']['people']}; ids = lambda s, x: people(s)[x]['id']; asks = lambda s: [x['name'] for x in net(s)['asks']]
+    r = org('a', 'new', 'Praia'); n = net('a')['id']; result('organic: begun, and nobody owns it', r == 'ok' and not net('a')['mine'] and net('a')['mute'] and net('a')['organic'] == {'some': False, 'people': []} and net('a')['access']['everybody'] is False, f'{r} {net("a")}')
+    text = ticket('new', n, 60, 0); r = [text.startswith('enlace-b'), org('b', 'join', 0, '-', text[:-3]), org('b', 'join', 2, '-', text), ticket('use', '1234', text, s='b'), elo('b', 'paste', text, ok=False).strip(), elo('b', 'paste', 'elo-' + text[7:], ok=False).strip()]
+    result('organic: the text is only for this', r == [True, 'err text', 'err command', 'err text', 'err code', 'err code'] and not st('b')['nets'], f'{len(text)} letters {r}')
+    r = org('b', 'join', 0, '-', text); r = r == 'ok' and until(lambda: asks('a') == ['Bob'], 12); elo('a', 'admit', n, net('a')['asks'][0]['id']); t = until(lambda: net('b')['state'] == 'member' and pr('b', 'Ana')['up'] and pr('a', 'Bob')['up'], 25)
+    result('organic: Ana lets Bob in', isinstance(r, float) and t is not None and net('b')['name'] == 'Praia' and people('b')['Ana']['by'] == '' and people('a')['Bob']['by'] == 'Ana', f'{r}s, {t}s')
+    text, pin = ticket('new', n, 60, 2, s='b').split(); r = [org('c', 'join', 1, '-', text), org('c', 'join', 1, f'{(int(pin) + 1) % 10000:04d}', text)]; r += [until(lambda: net('c').get('pin') == 'wrong', 10) is not None, ticket('pin', n, pin, s='c')]
+    result('organic: Bob, who is no owner, invites too, with a PIN', r == ['err pin', 'ok', True, 'ok'] and until(lambda: asks('b') == ['Cid'], 12) is not None and not asks('a'), f'{r}')
+    elo('b', 'admit', n, net('b')['asks'][0]['id']); t = until(lambda: net('c')['state'] == 'member' and pr('c', 'Bob')['up'] and 'Cid' in people('a'), 25); time.sleep(9); has = lambda s, x: x in [q['name'] for q in st(s)['peers']]
+    keys = lambda s: [l for l in open(f'{T}/{s}.state', errors='replace').read().split('\n') if l.startswith('card ')] # whose addresses this PC has
+    result('organic: Cid only connects with who he allows', t is not None and people('c')['Ana'].get('far') and not has('c', 'Ana') and people('a')['Cid']['by'] == 'Bob' and people('a')['Cid'].get('dark') and not pr('a', 'Cid')['up'], f'{t}s {people("a")} {people("c")}')
+    result('organic: and nobody tells Ana his address, or him hers', len(keys('a')) == 1 and len(keys('c')) == 1 and len(keys('b')) == 2, f'{len(keys("a"))} {len(keys("b"))} {len(keys("c"))} {[q for q in st("a")["peers"] if q["name"] == "Cid"]}')
+    r = org('c', 'let', n, ids('c', 'Ana'), 1); t = until(lambda: has('c', 'Ana') and pr('c', 'Ana')['up'] and pr('a', 'Cid')['up'], 30); result('organic: until he allows her', r == 'ok' and t is not None and ping_to('a', 'c') == 2, f'{t}s')
+    r = [elo('a', x, n, *y, ok=False).strip() for x, y in (('kick', (ids('a', 'Bob'),)), ('rename', ('Rua',)), ('confirm', (ids('a', 'Bob'),)))]; result('organic: Ana cannot take anybody out', r == ['err organic'] * 3 and net('b')['state'] == 'member', f'{r}')
+    elo('b', 'quit'); time.sleep(.8); start('b', keep=True); ready('b'); t = until(lambda: pr('b', 'Ana')['up'] and pr('b', 'Cid')['up'], 25); result('organic: after a restart it is all there', t is not None and set(people('b')) == {'Ana', 'Cid'}, f'{t}s')
+    f = open(f'{T}/b.state').read(); result('organic: and Elo does not see it', '\nnet ' not in f and '\norganic ' in f and f.count('\nbranch ') == 3)
+    # who began it leaves while Bob is away, and comes back by Cid
+    r = elo('a', 'leave', n, ok=False).strip(); t = until(lambda: not st('a')['nets'], 6); q = until(lambda: 'Ana' not in people('b') and 'Ana' not in people('c'), 8); result('organic: Ana leaves, and it goes on', r == 'ok' and None not in (t, q) and pr('b', 'Cid')['up'], f'{t}s {q}s')
+    text = ticket('new', n, 60, 0, s='b'); org('a', 'join', 0, '-', text); until(lambda: asks('b') == ['Ana'], 12); elo('b', 'admit', n, net('b')['asks'][0]['id']); t = until(lambda: st('a')['nets'] and net('a')['state'] == 'member' and pr('a', 'Bob')['up'], 25); v = until(lambda: people('c').get('Ana', {}).get('by') == 'Bob', 8); result('organic: and comes back by Bob', t is not None and set(people('a')) == {'Bob', 'Cid'} and v is not None, f'{t}s {v}s {people("a")} {people("c")}')
+    elo('c', 'leave', n); until(lambda: not st('c')['nets'], 6); r = elo('a', 'invite', n, st('c')['code'], ok=False).strip(); q = [r.startswith('enlace-b'), org('b', 'join', 0, '-', r), org('c', 'join', 0, '-', r)]
+    result('organic: with the code of a friend, for nobody else', q == [True, 'err other_code', 'ok'] and until(lambda: asks('a') == ['Cid'], 12) is not None, f'{len(r)} letters {q}'); elo('a', 'refuse', n, net('a')['asks'][0]['id']); elo('c', 'leave', n)
+    elo('b', 'quit'); time.sleep(3); r = elo('a', 'leave', n, ok=False).strip(); result('organic: leaving with nobody to hear it is asked again', r == 'err alone' and len(st('a')['nets']) == 1 and elo('a', 'leave', n, 'now', ok=False).strip() == 'ok' and not st('a')['nets'], r)

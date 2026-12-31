@@ -291,5 +291,5 @@ template <class W> static void access_menu(W *w, QMenu &m, QTreeWidgetItem *i)
         const auto at = l.indexOf(block);
         put(at > 0 && l[at - 1]->text() == T("Properties…", "Propriedades…") ? l[at - 1] : block, ports, open);
     }
-    admins_menu(w, m, i);
+    admins_menu(w, m, i), organic_menu(w, m, i);
 }

@@ -77,7 +77,7 @@ template <class W> static void admins_menu(W *w, QMenu &m, QTreeWidgetItem *i)
             if (sub->isEmpty()) delete sub;
             else m.insertMenu(end, sub);
         }
-    } else if (i->data(0, Kind) == KNet && hosts(d) && d["state"] == "member") { // a manager
+    } else if (i->data(0, Kind) == KNet && hosts(d) && !organic(d) && d["state"] == "member") { // a manager
         QAction *end = find(T("Leave network…", "Sair da rede…"));
         put(end, T("Invite friends…", "Convidar amigos…"), [=] { w->show_dialog(new InviteDialog(w->s, w, id)); });
         put(end, T("Cancel sent invitations", "Cancelar convites enviados"), [=] { w->order("reinvite " + id), w->toast->say(T("Invitations sent before no longer work", "Os convites já enviados não valem mais")); });

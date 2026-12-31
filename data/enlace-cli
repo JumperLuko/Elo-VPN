@@ -77,6 +77,8 @@ problem() {
     pin) t "The PIN has four digits." "O PIN tem quatro números." ;;
     pin_wrong) t "This PIN is not right. Ask your friend for it, and try again." "Este PIN não está certo. Confira com seu amigo e tente de novo." ;;
     pin_shut) t "The PIN was wrong too many times, and this invitation no longer works. Ask for another one." "O PIN foi errado vezes demais, e este convite não vale mais. Peça outro." ;;
+    organic) t "This network belongs to nobody: each member only leaves alone, and the name stays." "Esta rede não tem dono: cada um só sai por conta própria, e o nome não muda." ;;
+    yours) t "You let 32 people into this network already. Another member can invite." "Você já colocou 32 pessoas nesta rede. Outro membro pode convidar." ;;
     no_manager) t "Your friend needs Enlace 1.4.0 for this." "Para isso, seu amigo precisa do Enlace 1.4.0." ;;
     no_chat) t "Your friend has a version without chat." "Seu amigo tem uma versão sem conversa." ;;
     not_up) t "This friend is not connected now." "Este amigo não está conectado agora." ;;
@@ -246,29 +248,34 @@ networks() {
   while IFS=$US read -r k id name x1 x2 x3 x4 x5 x6; do
     if [ "$k" = N ]; then
       case $x1 in joining) x5=$(t "waiting to get in" "esperando entrar") ;; paused) x5=$(t "off on this PC" "desligada neste PC") ;; out) x5=$(t "you are no longer in it" "você não está mais nela") ;; *) x5="$x3/$x4" ;; esac
-      [ "$x2" = true ] && x5+="  ·  $(t yours sua)"
+      [ "$x2" = true ] && x5+="  ·  $(t yours sua)"; [ "$x2" = organic ] && x5+="  ·  $(t organic orgânica)"
       add "$B$name$N  $D$x5$N" page network "$id"
+    elif [ "$k" = F ]; then add "  $D○ $name  $(t "not connected with you" "sem conexão com você")$N" page people "$id"
     elif [ "$x1" = true ]; then add "  $GRN●$N $name  $D$x2  ·  $(via "$x4" "$x5")  ${x3:+·  $x3 ms}$N" page friend "$id"
     else add "  $D○ $name  $x2  ·  $(why "$x6")$N" page friend "$id"; fi
   done < <(rows '(.peers | map({key: .id, value: .}) | from_entries) as $p | .nets[] | . as $n | [$n.members[] | $p[.] | select(. != null)] as $m
-    | (["N", .id, .name, .state, .mine, ([$m[] | select(.up)] | length) + 1, ($m | length) + 1], ($m | sort_by(.up | not)[] | ["P", .id, .name, .up, .ip, (.ms | select(. >= 0) // ""), .via, .bridge, .hint]), (.blocked[]? | ["P", .id, .name, false, "", "", "", "", "barred"]))')
+    | ([.organic.people[]? | select(.far and (.id as $i | $n.members | index($i) | not))]) as $f
+    | (["N", .id, .name, .state, (if .organic then "organic" else .mine end), ([$m[] | select(.up)] | length) + 1, ($m | length) + ($f | length) + 1], ($m | sort_by(.up | not)[] | ["P", .id, .name, .up, .ip, (.ms | select(. >= 0) // ""), .via, .bridge, .hint]), (.blocked[]? | ["P", .id, .name, false, "", "", "", "", "barred"]), ($f[] | ["F", $n.id, .name]))')
   [ ${#ITEMS[@]} -gt 0 ]
 }
 network() {
-  local id=$1 name state mine mute m k with post
-  IFS=$US read -r name state mine mute m k with post < <(rows '. as $s | .nets[] | select(.id == $i) | [.name, .state, .mine, .mute, (.members | length), (.asks | length), ([.admins[]? as $a | $s.peers[] | select(.id == $a) | .name] | join(", ")), (.post // 0)]' --arg i "$id")
+  local id=$1 name state mine mute m k with post org
+  IFS=$US read -r name state mine mute m k with post org < <(rows '. as $s | .nets[] | select(.id == $i) | [.name, .state, .mine, .mute, (.members | length), (.asks | length), ([.admins[]? as $a | $s.peers[] | select(.id == $a) | .name] | join(", ")), (.post // 0), (.organic | if . then (.people | length) else "" end)]' --arg i "$id")
   [ -n "$state" ] || return 1
-  TITLE=$name
+  TITLE=$name; [ -z "$org" ] || { m=$org; post=1; }
   case $state in
-    joining) head_ "$(t "Waiting for the owner to accept" "Esperando o dono aceitar")"; add "$(t "Give up" "Desistir")" leave_net "$id"; return 0 ;;
+    joining) head_ "$(t "Waiting to be accepted" "Esperando aceitarem")"; add "$(t "Give up" "Desistir")" leave_net "$id"; return 0 ;;
     out) head_ "$(t "You are no longer in this network" "Você não está mais nesta rede")"; add "$(t "Remove from the list" "Tirar da lista")" leave_net "$id"; return 0 ;;
   esac
-  if [ "$mine" = true ] && [ -n "$with" ]; then head_ "$(t "You are an administrator, with" "Você é administrador, com") $with. $((m + 1)) $(t "members" "membros")"
+  if [ -n "$org" ]; then head_ "$(t "An organic network: everybody invites, and nobody owns it." "Rede orgânica: todos convidam, e ela não tem dono.") $((m + 1)) $(t "members" "membros")"; post=0
+  elif [ "$mine" = true ] && [ -n "$with" ]; then head_ "$(t "You are an administrator, with" "Você é administrador, com") $with. $((m + 1)) $(t "members" "membros")"
   elif [ "$mine" = true ]; then head_ "$(t "This network is yours." "Esta rede é sua.") $((m + 1)) $(t "members" "membros")"; else head_ "$((m + 1)) $(t "members" "membros")${with:+. $(t "Administrators:" "Administradores:") $with}"; fi
   [ "${post:-0}" = 0 ] || head_ "$(t "You are a manager of this network." "Você é gerente desta rede.")"
+  [ -z "$org" ] || post=1
   if { [ "$mine" = true ] || ((post & 1)); } && [ "$state" = member ]; then
     [ "$k" = 0 ] || add "$B$YEL$(t "Requests" "Pedidos") ($k)$N" page requests
     add "$(t "Invite a friend" "Convidar um amigo")" page invite "$id"
+    [ -z "$org" ] || add "$(t "People, and who connects with me" "Pessoas, e quem se conecta comigo")" page people "$id"
   fi
   add "$(t "Ports only for this network" "Portas só para esta rede")" page access "$id"
   if [ "$state" = paused ]; then add "$(t "Turn on, on this PC" "Ligar neste PC")" flag pause "$id" 0; else add "$(t "Turn off, only on this PC" "Desligar só neste PC")" flag pause "$id" 1; fi
@@ -285,18 +292,38 @@ network() {
   if [ "$mine" = true ] && [ -z "$with" ]; then
     add "$(t "Hand over the network and leave" "Passar a rede e sair")" page chairs "$id" pass
     add "$(t "Delete the network" "Apagar a rede")" leave_net "$id" all
-  else add "$(t "Leave the network" "Sair da rede")" leave_net "$id"; fi
+  else add "$(t "Leave the network" "Sair da rede")" leave_net "$id" ${org:+organic}; fi
+}
+# of an organic network, see src/organic.h: who is in it, who let them in, and who this PC connects with
+people() {
+  local id=$1 some p name by far let
+  IFS=$US read -r name some < <(rows '.nets[] | select(.id == $i and .organic) | [.name, .organic.some]' --arg i "$id"); [ -n "$name" ] || return 1
+  TITLE="$(t "People of" "Pessoas de") $name"
+  if [ "$some" = true ]; then head_ "$(t "You connect only with who you allow. Choose somebody to change it." "Você só se conecta com quem permitir. Escolha alguém para mudar.")"; add "$(t "Connect with everybody" "Conectar com todos")" flag organic who "$id" 0
+  else head_ "$(t "You connect with everybody in it, and whoever you connect with knows your IP address." "Você se conecta com todos, e quem se conecta com você sabe o seu IP.")"; add "$(t "Connect only with who I allow" "Conectar só com quem eu permitir")" flag organic who "$id" 1; fi
+  while IFS=$US read -r p name by far let; do
+    if [ -n "$by" ]; then by="$(t "invited by" "convite de") $by"; else by=$(t "began the network" "começou a rede"); fi
+    if [ "$some" != true ]; then add "$name  $D$by$N" ''
+    elif [ "$far" = true ]; then add "$D○$N $name  $D$by$N" flag organic let "$id" "$p" 1
+    else add "$GRN✓$N $name  $D$by$N" flag organic let "$id" "$p" 0; fi
+  done < <(rows '.nets[] | select(.id == $i) | .organic.people[] | [.id, .name, .by, .far, .let]' --arg i "$id")
 }
 flag() { order "$@"; }
 new_net() {
   local had
   ask "$(t "Name of the network, your friends see it" "Nome da rede, seus amigos veem")" || return
-  had=$(q '[.nets[].id]'); order create "$R" || return
+  local nm=$R
+  choose "$(t "Type of network" "Tipo de rede")" "$(t "Private: it is yours. You invite and remove people" "Privada: ela é sua. Você convida e tira pessoas")" "$(t "Organic: everybody invites, and nobody removes anybody, not even you. Needs Enlace 1.5.0 in all" "Orgânica: todos convidam, e ninguém tira ninguém, nem você. Precisa do Enlace 1.5.0 em todos")" || return
+  had=$(q '[.nets[].id]'); if [ "$PICK" = 2 ]; then order organic new "$nm" || return; else order create "$nm" || return; fi
   get && R=$(q --argjson h "$had" '[.nets[].id] - $h | .[0] // empty') && [ -n "$R" ] && page invite "$R"
 }
 rename_net() { ask "$(t "New name" "Nome novo")" "$(q --arg i "$1" '.nets[] | select(.id == $i).name')" && order rename "$1" "$R"; }
 reinvite() { sure "$(t "Cancel every invitation that was not used yet?" "Cancelar todos os convites que ainda não foram usados?")" && order reinvite "$1" && good "$(t "The invitations sent before no longer work" "Os convites já enviados não valem mais")"; }
 leave_net() {
+  if [ "${2-}" = organic ]; then
+    sure "$(t "Leave this network? It goes on with the others. To come back you need an invitation of any member." "Sair desta rede? Ela continua com os outros. Para voltar é preciso o convite de qualquer membro.")" || return
+    order leave "$1" || { [[ $OUT = *alone* ]] && MSG='' && sure "$(t "Nobody of this network is connected to hear that you left. The others will go on seeing you in the list, and nobody can take you out. Leave anyway?" "Ninguém desta rede está conectado para saber que você saiu. Os outros vão continuar vendo você na lista, e ninguém consegue tirar. Sair mesmo assim?")" && order leave "$1" now; }; return
+  fi
   if [ -n "${2-}" ]; then sure "$(t "Delete this network? It ends for all members." "Apagar esta rede? Ela acaba para todos os membros.")" && order leave "$1"; return; fi
   sure "$(t "Leave this network? To come back you need a new invitation." "Sair desta rede? Para voltar é preciso um convite novo.")" || return
   order leave "$1" || { [[ $OUT = *alone* ]] && MSG='' && sure "$(t "Nobody with Enlace is online in this network to hear that you left. The others may go on seeing you as an administrator, that nobody can take out. Leave anyway?" "Ninguém com Enlace está online nesta rede para saber que você saiu. Os outros podem continuar vendo você como administrador, e ninguém consegue tirar. Sair mesmo assim?")" && order leave "$1" now; }
@@ -352,8 +379,8 @@ back() { END=1; }
 answer() { order "$@" && good "$(t "Done" "Feito")"; }
 INVITE='' PIN=''
 invite() {
-  local id=$1 name a who many pin until shut
-  name=$(rows '.nets[] | select(.id == $i and (.mine or (.post // 0) % 2 == 1)) | [.name]' --arg i "$id"); [ -n "$name" ] || return 1
+  local id=$1 name a who many pin until shut org
+  IFS=$US read -r name org < <(rows '.nets[] | select(.id == $i and (.mine or (.post // 0) % 2 == 1 or .organic)) | [.name, (.organic | if . then 1 else "" end)]' --arg i "$id"); [ -n "$name" ] || return 1
   TITLE="$(t "Invite to" "Convidar para") $name"
   if [ "${INVITE%% *}" = "$id" ]; then
     if [ -z "$PIN" ]; then head_ "$(t "Send this invitation to your friend. Only that friend can use it:" "Mande este convite para o seu amigo. Só ele consegue usar:")"
@@ -363,7 +390,7 @@ invite() {
     head_ "$(t "Then wait here. When the invitation is pasted, the request shows up below." "Depois espere aqui. Quando ele colar o convite, o pedido aparece embaixo.")"
   else
     head_ "$(t "Send one text to your friend. The request to join shows up here, and you accept." "Mande um texto para o seu amigo. O pedido para entrar aparece aqui, e você aceita.")"
-    head_ "$(t "It works with Enlace and with Elo. With a PIN it needs Enlace 1.4.0 there." "Serve para o Enlace e para o Elo. Com PIN, precisa do Enlace 1.4.0 lá.")"
+    if [ -n "$org" ]; then head_ "$(t "Your friend needs Enlace 1.5.0." "Seu amigo precisa do Enlace 1.5.0.")"; else head_ "$(t "It works with Enlace and with Elo. With a PIN it needs Enlace 1.4.0 there." "Serve para o Enlace e para o Elo. Com PIN, precisa do Enlace 1.4.0 lá.")"; fi
   fi
   while IFS=$US read -r a who; do
     add "$B$YEL$(t "Accept" "Aceitar") $who$N" answer admit "$id" "$a"; add "$(t "Refuse" "Recusar") $who" answer refuse "$id" "$a"
@@ -393,23 +420,23 @@ pin_again() { ask PIN && order ticket pin "$1" "${R//[[:space:]]/}"; }
 invite_code() { PIN=''; ask "$(t "Code of your friend" "Código do seu amigo")" || return; if order invite "$1" "${R//[[:space:]]/}"; then INVITE="$1 $OUT"; fi; }
 paste_reply() { ask "$(t "Reply code" "Código de resposta")" && order paste "${R//[[:space:]]/}" && good "$(t "Now accept the request" "Agora aceite o pedido")"; }
 join() {
-  local code id name state reply s pin
+  local code id name state reply s pin org
   code=$(q .code)
   TITLE=$(t "Join a network" "Entrar numa rede")
-  while IFS=$US read -r id name reply s pin; do
+  while IFS=$US read -r id name reply s pin org; do
     if [ -n "$pin" ]; then
       head_ "$B$name$N: $(problem "pin_$pin")"
       [ "$pin" != wrong ] || add "$(t "Write the PIN again" "Escrever o PIN de novo")" pin_again "$id"
       add "$(t "Give up joining" "Desistir de entrar em") $name" leave_net "$id"; continue
     fi
-    head_ "$B$name$N: $(t "waiting for the owner to accept" "esperando o dono aceitar")"
+    if [ -n "$org" ]; then head_ "$B$name$N: $(t "waiting for who invited you to accept" "esperando quem convidou você aceitar")"; else head_ "$B$name$N: $(t "waiting for the owner to accept" "esperando o dono aceitar")"; fi
     if [ "${s:-0}" -ge 15 ] && [ -n "$reply" ]; then
-      head_ "$(t "The PC of the owner did not hear this one. Send this reply code to the owner:" "O PC do dono não ouviu este. Mande este código de resposta para o dono:")"; head_ ''; head_ "$CYA$reply$N"; head_ ''
+      head_ "$(t "The PC that invited you did not hear this one. Send this reply code to your friend:" "O PC que convidou você não ouviu este. Mande este código de resposta para o seu amigo:")"; head_ ''; head_ "$CYA$reply$N"; head_ ''
       add "$(t "Copy the reply code" "Copiar o código de resposta")" clip "$reply"
-      add "$(t "Paste the confirmation of the owner" "Colar a confirmação do dono")" paste_invite
+      [ -n "$org" ] || add "$(t "Paste the confirmation of the owner" "Colar a confirmação do dono")" paste_invite
     fi
     add "$(t "Give up joining" "Desistir de entrar em") $name" leave_net "$id"
-  done < <(rows '.nets[] | select(.state == "joining") | [.id, .name, .code, .asked, .pin]')
+  done < <(rows '.nets[] | select(.state == "joining") | [.id, .name, .code, .asked, .pin, (.organic | if . then 1 else "" end)]')
   if [ ${#HEAD[@]} = 0 ]; then
     [ -n "$JOINED" ] && { state=$(q '[.nets[] | select(.state == "member")] | length'); [ "$state" -gt "$JOINED" ] && { JOINED=''; good "$(t "You are in. The friends show up in Networks and friends." "Você entrou. Os amigos aparecem em Redes e amigos.")"; return 1; }; }
     head_ "$(t "Did your friend send an invitation? Choose the first line." "Seu amigo mandou um convite? Escolha a primeira linha.")"
@@ -424,7 +451,12 @@ paste_invite() {
   local text
   ask "$(t "Paste it here" "Cole aqui")" || return
   text=$R JOINED=$(q '[.nets[] | select(.state == "member")] | length')
-  if [[ ${text,,} == *enlace-* ]]; then ask "$(t "The PIN" "O PIN")" && order ticket use "${R//[[:space:]]/}" "${text//[[:space:]]/}"
+  if [[ ${text,,} == *enlace-b* ]]; then
+    local pin=-
+    if [[ ${text,,} == *enlace-b[m-p]* ]]; then ask "$(t "The PIN" "O PIN")" || return; pin=${R//[[:space:]]/}; fi
+    choose "$(t "This network is organic: you will be with people that you may not know" "Esta rede é orgânica: você vai estar com pessoas que talvez não conheça")" "$(t "Connect with everybody. They will know my IP address" "Conectar com todos. Eles vão saber o meu IP")" "$(t "Only with who invited me and who I allow" "Só com quem me convidou e quem eu permitir")" || return
+    order organic join $((PICK - 1)) "$pin" "${text//[[:space:]]/}"
+  elif [[ ${text,,} == *enlace-* ]]; then ask "$(t "The PIN" "O PIN")" && order ticket use "${R//[[:space:]]/}" "${text//[[:space:]]/}"
   else order paste "${text//[[:space:]]/}"; fi
 }
 
@@ -592,12 +624,16 @@ usage() {
 enlace-cli status                  networks and friends
 enlace-cli on, off                 connect, disconnect
 enlace-cli name TEXT               the name that friends see
-enlace-cli new NAME                a new network
+enlace-cli new NAME                a new network, that is yours
+enlace-cli organic NAME            a new network that belongs to nobody: everybody invites
 enlace-cli code                    my code, for who invites me
 enlace-cli invite NET [many] [pin] an invitation. many: many people, 24 hours; pin: it asks for a PIN
 enlace-cli invite NET CODE         an invitation for the code of a friend
 enlace-cli uninvite NET            the invitations sent before no longer work
-enlace-cli join INVITATION [PIN]   use an invitation, or paste a reply code
+enlace-cli join INVITATION [PIN] [only]  use an invitation, or paste a reply code.
+                                   only: in an organic network, connect only with who I allow
+enlace-cli people NET [all|only]   who is in an organic network; connect with all, or only with who I allow
+enlace-cli let NET NAME, unlet NET NAME
 enlace-cli requests                who wants to get in, or wants a port
 enlace-cli accept [NAME]           let in, or allow the port. Without a name, all
 enlace-cli refuse [NAME]
@@ -618,12 +654,16 @@ elod --help has everything that the service understands.
 enlace-cli status                  redes e amigos
 enlace-cli on, off                 conectar, desconectar
 enlace-cli name TEXTO              o nome que os amigos veem
-enlace-cli new NOME                uma rede nova
+enlace-cli new NOME                uma rede nova, que é sua
+enlace-cli organic NOME            uma rede nova que não tem dono: todos convidam
 enlace-cli code                    meu código, para quem vai me convidar
 enlace-cli invite REDE [many] [pin]  um convite. many: várias pessoas, 24 horas; pin: pede um PIN
 enlace-cli invite REDE CODIGO      um convite para o código de um amigo
 enlace-cli uninvite REDE           os convites já enviados não valem mais
-enlace-cli join CONVITE [PIN]      usar um convite, ou colar um código de resposta
+enlace-cli join CONVITE [PIN] [only]  usar um convite, ou colar um código de resposta.
+                                   only: numa rede orgânica, conectar só com quem eu permitir
+enlace-cli people REDE [all|only]  quem está numa rede orgânica; conectar com todos, ou só com quem eu permitir
+enlace-cli let REDE NOME, unlet REDE NOME
 enlace-cli requests                quem quer entrar, ou quer uma porta
 enlace-cli accept [NOME]           deixar entrar, ou liberar a porta. Sem nome, todos
 enlace-cli refuse [NOME]
@@ -681,6 +721,10 @@ run() {
     on|off) do_ "$c" ;;
     name) need "$*"; do_ name "$*" ;;
     new) need "$*"; do_ create "$*" ;;
+    organic) need "$*"; do_ organic new "$*" ;;
+    people) need "${1-}"; find_ '.nets[] | select(.organic)' "$1"
+      case ${2-} in all) do_ organic who "$R" 0 ;; only) do_ organic who "$R" 1 ;; '') list people "$R"; for p in "${ITEMS[@]:1}"; do echo "$p"; done ;; *) usage >&2; exit 2 ;; esac ;;
+    let|unlet) need "${2-}"; find_ '.nets[] | select(.organic)' "$1"; p=$R; shift; find_ ".nets[] | select(.id == \"$p\") | .organic.people[]" "$*"; do_ organic let "$p" "$R" $([ $c = let ] && echo 1 || echo 0) ;;
     code) for id in 1 2 3 4 5 6 7 8 9; do p=$(q .code); [ -n "$p" ] && break; sleep .5; get; done; echo "$p" ;;
     invite) need "${1-}"; find_ '.nets[]' "$1"; shift
       case "$*" in *elo-*) do_ invite "$R" "$1"; return ;; '') p=0 ;; many) p=1 ;; pin) p=2 ;; 'many pin'|'pin many') p=3 ;; *) usage >&2; exit 2 ;; esac
@@ -688,7 +732,10 @@ run() {
     uninvite) need "$*"; find_ '.nets[]' "$*"; do_ reinvite "$R" ;;
     join) need "${1-}"; p=$*
       if [[ ${p,,} != *enlace-* ]]; then do_ paste "${p//[[:space:]]/}"; return; fi
-      do_ ticket use "${2-}" "$1"
+      if [[ ${1,,} == *enlace-b* ]]; then
+        id=0; [ "${*: -1}" != only ] || { id=1; set -- "${@:1:$#-1}"; }
+        do_ organic join $id "${2:--}" "$1"
+      else do_ ticket use "${2-}" "$1"; fi
       for id in 1 2 3 4 5 6 7 8; do # the other PC says whether the PIN is right
         sleep .5; get; p=$(q '[.nets[].pin // empty][0] // empty'); [ -z "$p" ] || die "$(problem "pin_$p")"
         [ "$(q '[.nets[] | select(.state == "joining" and (.heard | not))] | length')" != 0 ] || break

@@ -25,9 +25,22 @@ static int post_of(const QJsonObject &n, const QString &who)
     for (const auto &x : n["managers"].toArray()) if (x.toObject()["id"] == who) return x.toObject()["can"].toInt();
     return 0;
 }
-static bool hosts(const QJsonObject &n) { return n["mine"].toBool() || n["post"].toInt() & 1; } // this PC can invite to it
+// a network that belongs to nobody, see src/organic.h: each member can invite
+static bool organic(const QJsonObject &n) { return n["organic"].isObject(); }
+static bool hosts(const QJsonObject &n) { return n["mine"].toBool() || n["post"].toInt() & 1 || (organic(n) && (n["state"] == "member" || n["state"] == "paused")); } // this PC can invite to it
 // who owns a network, or is one of its administrators
 static bool rules(const QJsonObject &n, const QString &who) { return n["admins"].isArray() ? n["admins"].toArray().contains(who) : n["owner"] == who; }
+// who let this friend into it, after the line below the name
+static QString let_in_by(const QJsonObject &d) { return d["by"].toString().isEmpty() ? QString() : T("  ·  invited by ", "  ·  por ") + d["by"].toString(); }
+static void draw_nobody(QPainter *g, const QPointF &c) // three friends and no crown
+{
+    g->save(), g->translate(c), g->setPen(QPen(QColor(0x8f, 0xc0, 0x9a), 1.2, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin)), g->setBrush(Qt::NoBrush);
+    const QPointF at[] = {{0, -4.4}, {-4.8, 3.4}, {4.8, 3.4}};
+    for (int i = 0; i < 3; i++) g->drawLine(at[i] + (at[(i + 1) % 3] - at[i]) * .3, at[i] + (at[(i + 1) % 3] - at[i]) * .7);
+    g->setBrush(g->pen().color());
+    for (const QPointF &p : at) g->drawEllipse(p, 1.7, 1.7);
+    g->restore();
+}
 static void draw_crown(QPainter *g, const QPointF &c, bool full = true) // not full: a manager
 {
     g->save(), g->translate(c), g->setPen(QPen(QColor(0xd8, 0xb4, 0x62), 1, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin)), g->setBrush(full ? QBrush(g->pen().color()) : QBrush(Qt::NoBrush));
