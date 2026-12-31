@@ -2,6 +2,11 @@
 
 What Enlace changes. It has everything of Elo up to the version that each entry says, and [the changes of Elo](docs/elo-changelog.md) are in another list.
 
+## Next
+
+- A new network can be [organic](README.md#organic-networks): it belongs to nobody. Every member invites, nobody removes anybody, and it goes on when the one who began it leaves. All of its members need Enlace 1.5.0.
+- In an organic network you choose whether your PC connects with everybody or only with who you allow. Who you did not allow does not get your IP address.
+
 ## 1.4.0
 
 - You can [invite with one text](README.md#invitations): your friend pastes it, and you accept the request. Nobody has to send a code first. It works with friends who have Enlace or Elo, for one person or for many, for the time that you choose, and can be cancelled.

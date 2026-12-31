@@ -59,6 +59,7 @@ You need a 64 bit x86 PC, systemd, and a kernel with WireGuard and VXLAN, which 
 | [Block a friend](#block) on this PC | No | Yes |
 | [Invite with one text](#invitations), without a code from the friend first | No | Yes |
 | [Several administrators](#several-administrators) in a network, and [managers](#managers) | No, only who made it | Yes |
+| [Organic networks](#organic-networks), that belong to nobody | No | Yes |
 | [Voice messages](#voice-messages) in the chat | Taken out in 0.24.0 | Yes |
 | [Menus in the terminal](#in-the-terminal) | No | Yes |
 | [On a server](#on-a-server), without a window and always on | No | Yes |
@@ -124,6 +125,23 @@ What a manager decides counts at once when an administrator is online: the PC of
 
 A manager needs Enlace 1.4.0, and so does the administrator who makes one. A manager has a crown that is only drawn as a line.
 
+### Organic networks
+
+In **New network** you choose the type. A **private** network is yours, as in Elo. An **organic** one belongs to everybody in it, for friends of friends:
+
+- **Every member invites and accepts** new people, as in [Invitations](#invitations).
+- **Nobody removes anybody or changes the name**, not even who began it. Each one only leaves alone. It ends when the last one leaves.
+- The list says who invited each friend. Three dots in a circle mark the network, in the place of the crown.
+
+You may not know everybody in it, so you choose who your PC connects with, when you join and later in **Who connects with me…**:
+
+- **Everybody**, when you change nothing. They get your IP address, as in the other networks.
+- **Only who I allow**. You connect with who invited you, and the others are in the list with a button, **Allow**. Your friends do not pass your IP address to who you did not allow. The two sides have to want the connection.
+
+The ports that you opened for everybody do not count for an organic network, until you turn them on in **Ports for this network…**, and its notices begin turned off. Somebody that bothers you can be [blocked](#block).
+
+There is no list with an owner that signs it. Each PC keeps a line for every member, signed by who let that person in, so two groups that did not see each other for a while put theirs together, and nobody can write that another one left. It holds up to 255 people, and each one lets in up to 32. All of them need Enlace 1.5.0.
+
 ### Voice messages
 
 With nothing written in the chat, the microphone takes the place of the arrow. Click it, speak, and press `Enter` or the arrow. `Esc` throws it away, and the pause button lets you hear it before it goes. Up to 5 minutes, about 150 kB for each one, for a friend or for a group.
@@ -143,6 +161,7 @@ Everybody can be in the same network. Enlace speaks the language of Elo, and wha
 | Ask for a port, and see what is open there | No, and the window says so | Yes |
 | Be one of the administrators of a network | No, but all that they decide counts | Yes, from 1.3.0 on |
 | Be a manager of a network | No, and what one decides counts when an administrator is online | Yes, from 1.4.0 on |
+| Be in an organic network | No | Yes, from 1.5.0 on |
 | Voice messages | With Elo 0.23.0 yes. With the others it is a sound file to accept and play | Yes |
 
 [A test](tests/compat.sh) puts the official Elo on one of the PCs, first as a member and then as the owner of the network, before each release.
@@ -158,7 +177,7 @@ Every PC gets a fixed address that starts with `10.66`. Use it in games and prog
 
 [The manual of Elo](docs/elo.md#how-to-use) explains the rest, and it is all valid here: what each sign in the list means, [how the connection is found](docs/elo.md#connection-methods), [the help of a friend](docs/elo.md#help-from-a-friend), [calls](docs/elo.md#voice-calls), [screens](docs/elo.md#screen-sharing), [groups](docs/elo.md#groups), [plugins](docs/elo.md#plugins), [encryption](docs/elo.md#encryption) and [what leaves your PC](docs/elo.md#what-leaves-your-pc).
 
-A crown marks the owner of each network, or all of its administrators, and an empty one its managers. The sign before the kind of connection is a house for the same local network, **6** or **4** for IPv6 or IPv4, **T** for TCP, and a bridge when a friend lends the Internet.
+A crown marks the owner of each network, or all of its administrators, and an empty one its managers. Three dots in a circle are an [organic network](#organic-networks). The sign before the kind of connection is a house for the same local network, **6** or **4** for IPv6 or IPv4, **T** for TCP, and a bridge when a friend lends the Internet.
 
 ## In the terminal
 
@@ -191,6 +210,7 @@ The same as commands, for scripts. They end with 0 when it worked, and `enlace-c
 | `enlace-cli status` | Networks and friends |
 | `enlace-cli new NAME`, `enlace-cli invite NET` | A network, and an invitation. `many` at the end is for more than one person, and `pin` asks for a PIN |
 | `enlace-cli join INVITATION`, or with the PIN after it | Use one |
+| `enlace-cli organic NAME`, `enlace-cli people NET` | A network that belongs to nobody, and who is in one. `only` after it: connect only with who I allow, with `let` and `unlet` |
 | `enlace-cli code`, `enlace-cli invite NET CODE` | My code, and an invitation only for the code of a friend |
 | `enlace-cli requests`, `enlace-cli accept` | Who wants to get in or wants a port, and yes to them |
 | `enlace-cli allow tcp/22`, `enlace-cli allow tcp/22 WHO 60` | A port for everybody, or for one friend or network, here for 60 minutes |
@@ -226,8 +246,9 @@ Enlace looks only in this repository. The list of the files of each version is s
 
 - **Nobody outside the project has audited it**, and the same is true for Elo.
 - **Your friend finds out your IP address**, as in every direct connection. Use it with people you know.
+- **An organic network has nobody to clean it.** Who disappears without leaving stays in the list, a member can let in whoever it wants, and that your address is not passed on depends on the program of your friends. Who allows only the one that invited them stays alone when that one leaves.
 - **Some pairs of networks cannot connect directly.** [A friend who accepts can carry the traffic](docs/elo.md#help-from-a-friend).
-- **Going back to Elo** forgets the ports of each friend: who was held back has the general list again, and who was blocked is back.
+- **Going back to Elo** forgets the organic networks and the ports of each friend: who was held back has the general list again, and who was blocked is back.
 - **It is not a VPN to hide on the Internet.** Your browsing keeps going out through your own provider.
 
 ## Build and test
