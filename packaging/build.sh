@@ -127,6 +127,7 @@ depend = libpulse
 depend = zlib
 optdepend = jq: enlace-cli, the menus in the terminal
 optdepend = libva: the graphics card compresses the screen that you share
+optdepend = tor: friends find each other again, and invitations without your IP address
 optdepend = qt6-svg: the icon of the window on X11
 optdepend = xdg-desktop-portal-impl: share the screen
 optdepend = noto-fonts-emoji: emoji in the chat
@@ -142,7 +143,7 @@ post_upgrade() { elo_renew; }
 pre_remove() { elo_stop; }
 post_remove() { elo_gone; }'; } > "$s/.INSTALL"
 { sed -n '/^pkgname\|^pkgbase/s/enlace-vpn/enlace-server/p; /^xdata\|^pkgver/p; /^url\|^builddate\|^packager/p; /^arch\|^license/p' "$a/.PKGINFO"
-  echo "pkgdesc = $summary_server"; echo "size = $((size_server * 1024))"; printf 'conflict = %s\n' elo-vpn enlace-vpn; printf 'depend = %s\n' glibc systemd nftables iproute2 curl jq bash; } > "$s/.PKGINFO"
+  echo "pkgdesc = $summary_server"; echo "size = $((size_server * 1024))"; printf 'conflict = %s\n' elo-vpn enlace-vpn; printf 'depend = %s\n' glibc systemd nftables iproute2 curl jq bash; echo 'optdepend = tor: friends find each other again, and invitations without your IP address'; } > "$s/.PKGINFO"
 pack "$s" enlace-server
 
 # ---- deb
@@ -159,7 +160,7 @@ Priority: optional
 Architecture: amd64
 Depends: libopus0, libpulse0, libpipewire-0.3-0t64 | libpipewire-0.3-0, libqt6dbus6t64 (>= 6.2) | libqt6dbus6 (>= 6.2), libc6 (>= $libc), libstdc++6, libqt6widgets6t64 (>= 6.2) | libqt6widgets6 (>= 6.2), qt6-qpa-plugins, zlib1g, systemd, nftables, iproute2, curl, pkexec | policykit-1
 Recommends: qt6-wayland, qt6-svg-plugins | libqt6svg6, jq, libva-drm2
-Suggests: fonts-noto-color-emoji, xdg-desktop-portal
+Suggests: fonts-noto-color-emoji, xdg-desktop-portal, tor
 Maintainer: $who
 Installed-Size: $size
 Homepage: $url
@@ -189,6 +190,7 @@ Replaces: elo-vpn, enlace-vpn
 Priority: optional
 Architecture: amd64
 Depends: libc6 (>= $libc), systemd, nftables, iproute2, curl, jq, bash (>= 4.4)
+Suggests: tor
 Maintainer: $who
 Installed-Size: $size_server
 Homepage: $url

@@ -16,6 +16,7 @@ Requires:       nftables
 Requires:       (iproute or iproute2)
 Requires:       curl
 Requires:       jq
+Suggests:       tor
 
 %description
 The same private network between friends as enlace-vpn, for a PC without a

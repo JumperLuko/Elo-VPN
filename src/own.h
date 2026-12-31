@@ -10,7 +10,7 @@
  * network with several administrators is in council.h, and its
  * managers in manager.h. The invitations that are one text are in ticket.h. A
  * network that belongs to nobody is in organic.h. A name of the Internet as a
- * place to meet is in domain.h. */
+ * place to meet is in domain.h, and the network of Tor as one in onion.h. */
 #ifndef OWN_H
 #define OWN_H
 #include <stdio.h>
@@ -21,12 +21,15 @@ struct peer; struct net; struct ask; struct card; struct client; struct ep;
 static void own_save(FILE *f);                       /* the state is written: lines that Elo skips */
 static int own_load(const char *l);                  /* one of these lines */
 static int own_order(const char *what, char *arg, const char **err); /* an order of the window; err = 0 when it went well */
+static const char *own_paste(char *arg);              /* what the person pasted, before the service of Elo reads it */
 static int64_t own_tick(void);                       /* when to be called again */
 static size_t own_room(void);                        /* how much status the next two write, at most */
 static int own_text(struct client *c);                /* the answer of that order was not "ok" */
 static void own_net_json(const struct net *t, char *b, size_t cap, size_t *at);
 static void own_json(char *b, size_t cap, size_t *at); /* of this PC */
 static void own_peer_json(const struct peer *p, char *b, size_t cap, size_t *at);
+static int own_send(const struct ep *to, const void *data, size_t n), own_seen(struct peer *p, const struct ep *e); /* onion.h: a packet for who is at the other end of a stream of Tor; 1 = this address is one */
+static const struct card *own_face(const struct net *t); /* the card that goes with a request to get in there */
 static int own_option(const char *o);                /* of the command line */
 static void kin_in(struct peer *p, const uint8_t *b, int n), kin_up(struct peer *p); /* compat.h: a message that Elo does not know; the friend connected */
 static void own_signing(struct net *t), own_signed(struct net *t); /* council.h: this PC signs a list of members */
@@ -42,13 +45,15 @@ static void own_let_in(struct net *t, const struct ask *k), own_reinvite(const s
 #define OWN_USAGE \
     "            admin add NET ID | admin pass NET ID   one more administrator, for good; pass: and leave when it has the key\n" \
     "            manager NET ID 0..3                    a manager: 1 may invite and accept, 2 may remove, 3 both, 0 not any more\n" \
-    "            ticket new NET MINUTES 0..3 | ticket text NET ID | ticket end NET ID\n" \
-    "                an invitation for whoever has the text: 1 for many, 2 with a PIN, that comes after it\n" \
+    "            ticket new NET MINUTES HOW | ticket text NET ID | ticket end NET ID\n" \
+    "                an invitation for whoever has the text: 1 for many, 2 with a PIN, that comes after it,\n" \
+    "                16 over Tor, without the address of this PC, or the sum of them\n" \
     "            ticket use PIN INVITATION | ticket pin NET PIN     join with one that has a PIN; try another PIN\n" \
     "            organic new NAME                       a network that belongs to nobody: each member lets others in\n" \
     "            organic join 0|1 PIN|- INVITATION      0: connect with everybody in it; 1: only with who invited me and who I allow\n" \
     "            organic who NET 0|1 | organic let NET ID 0|1     change that; allow a member, or not any more\n" \
     "            domain set NAME | domain off | domain check     where friends find this PC when its address changed\n" \
+    "            tor on | tor off                       friends that have it on too are found there when both addresses changed\n" \
     "            access allow tcp/22 WHO | access allow tcp/22@60 WHO | access deny tcp/22 WHO | access everybody 0|1 WHO\n" \
     "                ports of a friend or a network, here for 60 minutes; everybody: the ports that are for all\n" \
     "            access block 0|1 WHO\n" \

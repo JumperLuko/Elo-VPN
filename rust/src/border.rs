@@ -5,7 +5,7 @@
 #![allow(unsafe_code)]
 use crate::{
     book::{Book, MAX},
-    council, desk, names, tree,
+    council, desk, names, onion, tree,
 };
 use core::{ffi::c_int, slice};
 
@@ -108,6 +108,34 @@ pub unsafe extern "C" fn rust_name_good(b: *const u8, n: usize) -> c_int {
     }
     // SAFETY: not null and not longer than MOST, looked at above; the rest is what C promises
     c_int::from(names::good(unsafe { slice::from_raw_parts(b, n) }))
+}
+
+/// See src/rust.h. How long the frame is that b begins with, 0 when it is not
+/// whole yet, or -1.
+///
+/// # Safety
+/// `b` can be read for `n` bytes.
+#[no_mangle]
+pub unsafe extern "C" fn rust_onion_frame(b: *const u8, n: usize) -> c_int {
+    if b.is_null() {
+        return -1;
+    }
+    // SAFETY: not null, looked at above; the rest is what C promises
+    let b = unsafe { slice::from_raw_parts(b, n.min(onion::FRAME + 2)) };
+    onion::frame(b).and_then(|n| c_int::try_from(n).ok()).unwrap_or(-1)
+}
+
+/// See src/rust.h. How to use this invitation, or -1.
+///
+/// # Safety
+/// `b` can be read for `n` bytes.
+#[no_mangle]
+pub unsafe extern "C" fn rust_onion_text(b: *const u8, n: usize) -> c_int {
+    if b.is_null() {
+        return -1;
+    }
+    // SAFETY: not null, looked at above; the rest is what C promises
+    onion::text(unsafe { slice::from_raw_parts(b, n.min(onion::FRAME)) }).map_or(-1, c_int::from)
 }
 
 /// The compiler wants one. Nothing gets here: tests/rust.sh looks that no code

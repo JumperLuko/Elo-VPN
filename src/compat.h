@@ -11,7 +11,7 @@
  *   '~' and a message of access_ask.h, council.h, manager.h, organic.h or
  *   domain.h
  * A friend that never says the first gets nothing else. */
-enum { KIN_ASK = 1, KIN_OPENS = 1, KIN_COUNCIL = 2, KIN_MANAGE = 4, KIN_ORGANIC = 8, KIN_DOMAIN = 16, KIN_TRIES = 7, KIN_HEARD = 80 /* messages of one friend in 10 seconds */ };
+enum { KIN_ASK = 1, KIN_OPENS = 1, KIN_COUNCIL = 2, KIN_MANAGE = 4, KIN_ORGANIC = 8, KIN_DOMAIN = 16, KIN_ONION = 32 /* it is on there: see onion.h */, KIN_TRIES = 7, KIN_HEARD = 80 /* messages of one friend in 10 seconds */ };
 #ifdef _WIN32
 enum { KIN_ALL = KIN_OPENS };
 #else
@@ -30,6 +30,8 @@ static void council_in(struct peer *p, const uint8_t *b, int n), councils_up(str
 static void org_in(struct peer *p, const uint8_t *b, int n), orgs_up(struct peer *p); /* organic.h */
 static void domain_in(struct peer *p, const uint8_t *b, int n), domain_up(struct peer *p), domains_again(void); /* domain.h */
 static int org_host(const struct net *t);
+static int onion_on;
+static void onion_knows(const struct peer *p, int on); /* onion.h */
 static const uint8_t *my_seal(uint8_t open[32]);
 static struct kin *kin_of(const struct peer *p)
 {
@@ -46,7 +48,7 @@ static void kin_send(struct peer *p, const uint8_t *b, size_t n)
 static void kin_hello(struct peer *p, int how)
 {
     uint8_t b[] = "V??" ENLACE_VERSION;
-    b[1] = (uint8_t)how, b[2] = KIN_ALL;
+    b[1] = (uint8_t)how, b[2] = (uint8_t)(KIN_ALL | (onion_on ? KIN_ONION : 0));
     kin_send(p, b, sizeof b - 1);
 }
 /* a friend connected: it may have started again, as another version or as Elo */
@@ -56,6 +58,7 @@ static void kin_up(struct peer *p)
     if (*k->ver) dirty = 1;
     *k->ver = 0, k->knows = 0, k->signs = 0, k->tries = 0, k->next = now;
 }
+static void kins_again(void) { for (int i = 0; i < MAX_PEERS; i++) if (peers[i].used && online(&peers[i])) kin_of(&peers[i])->tries = 0, kins[i].next = now; } /* what this PC has changed */
 static int64_t kins_tick(void)
 {
     int64_t next = INT64_MAX;
@@ -86,6 +89,7 @@ static void kin_in(struct peer *p, const uint8_t *b, int n)
     }
     int opened = k->knows & KIN_OPENS, council = k->knows & KIN_COUNCIL, organic = k->knows & KIN_ORGANIC, domain = k->knows & KIN_DOMAIN;
     if (strcmp(k->ver, v) || k->knows != b[2]) strcpy(k->ver, v), k->knows = b[2], dirty = 1;
+    onion_knows(p, !!(k->knows & KIN_ONION));
     if (!opened && k->knows & KIN_OPENS) talk_up(p);
     if (!council && k->knows & KIN_COUNCIL) councils_up(p);
     if (!organic && k->knows & KIN_ALL & KIN_ORGANIC) orgs_up(p);

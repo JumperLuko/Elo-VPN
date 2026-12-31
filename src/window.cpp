@@ -2122,6 +2122,7 @@ public:
 
 #include "admins_ui.h"
 #include "organic_ui.h"
+#include "onion_ui.h"
 #include "invite_ui.h"
 #include "access_ui.h"
 #include "domain_ui.h"

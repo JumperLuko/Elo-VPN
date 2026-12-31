@@ -55,7 +55,7 @@ jobs:
         run: |
           sudo TMPDIR=/var/tmp PODMAN_ARGS='--security-opt apparmor=unconfined' tests/distros.sh fedora:44 arch debian:13 ubuntu:24.04 || { sudo sh -c 'tail -n 60 /var/tmp/elo-distros/out-* /var/tmp/elo-distros/image-*'; exit 1; }
 
-  # the official Elo on one of the PCs, with the WireGuard and nftables of the kernel
+  # the Enlace of before on one of the PCs, with the WireGuard and nftables of the kernel
   elo:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -63,15 +63,19 @@ jobs:
       - uses: actions/checkout@v4
       - name: Tools
         run: |
-          sudo apt-get -q update && sudo apt-get -yq install gcc make cargo pkg-config nftables iproute2 iputils-ping tcpdump jq
+          sudo apt-get -q update && sudo apt-get -yq install gcc make cargo pkg-config nftables iproute2 iputils-ping tcpdump jq tor
           sudo modprobe -a wireguard vxlan nf_tables || true
           sudo git config --global --add safe.directory '*'
       - name: The part in Rust, that cannot panic
         run: make check-rust && rm -r build
-      - name: Enlace with Elo
-        run: sudo AS_ROOT=1 tests/compat.sh
+      - name: With the Enlace of before
+        run: |
+          before=c43840c135e6e3eaef8584cc23f4adbfa9ed3d04 # 1.7.0
+          git init -q build/before && git -C build/before fetch -q --depth 1 https://github.com/JumperLuko/Enlace $before && git -C build/before checkout -q FETCH_HEAD
+          make -s -C build/before build/elod
+          sudo AS_ROOT=1 ELO=$PWD/build/before/build/elod PARTS="tor_old chat voice return again rejoin group net access_ask managers tickets organic domain" tests/compat.sh 1.7.0
       - name: Ports for one friend or one network
-        run: sudo AS_ROOT=1 LAB=lab2.py LIMIT=280 tests/run.sh "$PWD/build/elod" access access_time access_ask access_block block_remote access_file admins admins_elo managers tickets cli
+        run: sudo AS_ROOT=1 LAB=lab2.py LIMIT=280 tests/run.sh "$PWD/build/elod" access access_time access_ask access_block block_remote access_file admins admins_elo managers tickets cli tor_invite tor_back
 
   # every test of the project, with the windows. It informs, and holds nothing
   # back: the tests that measure how fast a screen arrives fail on these shared
@@ -84,7 +88,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Tools
         run: |
-          sudo apt-get -q update && sudo apt-get -yq install gcc g++ make cargo pkg-config nasm perl meson ninja-build qt6-base-dev libgl-dev libopus-dev libpipewire-0.3-dev zlib1g-dev patch libdrm-dev libavcodec-dev nftables iproute2 iputils-ping tcpdump ffmpeg bubblewrap openssl python3 python3-numpy fonts-noto-core
+          sudo apt-get -q update && sudo apt-get -yq install gcc g++ make cargo pkg-config nasm perl meson ninja-build qt6-base-dev libgl-dev libopus-dev libpipewire-0.3-dev zlib1g-dev patch libdrm-dev libavcodec-dev nftables iproute2 iputils-ping tcpdump tor ffmpeg bubblewrap openssl python3 python3-numpy fonts-noto-core
           sudo modprobe -a wireguard vxlan nf_tables || true
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
       - run: make -j4 all

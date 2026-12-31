@@ -18,7 +18,10 @@
  * It does not hide the address of this PC, which is in the text. */
 enum { TICKETS = 16, TICKETS_NET = 4, TICKET_ASKS = 4, TICKET_HOME = 2, TICKET_LATE = 3600, TICKET_MOST = 7 * 24 * 60, TICKET_TRIES = 10, TICKET_TRIES_MANY = 30 };
 enum { C_TREE = 10, C_TREE_PIN, C_TREE_CODE }; /* of a network of organic.h: as C_OPEN, as that with a PIN, and as C_INVITE. Always after "enlace-" */
-enum { TK_MANY = 1, TK_PIN = 2, TK_USED = 4, TK_SHUT = 8 }; /* for more than one person; with a PIN; who it was for is in; too many wrong PINs */
+enum { TK_MANY = 1, TK_PIN = 2, TK_USED = 4, TK_SHUT = 8, TICKET_TOR = 16 }; /* for more than one person; with a PIN; who it was for is in; too many wrong PINs; over Tor, see onion.h */
+struct ticket;
+static void onion_text(const struct net *t, const struct ticket *k, char out[CODE_MAX]);
+static int own_tor(void); /* there is a tor in this PC */
 static struct ticket { uint8_t net[8], secret[16]; int used, how, pin, nwrong; int64_t until; uint32_t wrong[TICKET_TRIES_MANY]; } tickets[TICKETS]; /* until: seconds since 1970 */
 
 /* The end of the secret says that an Enlace made it: that one can hear of my
@@ -165,6 +168,11 @@ static const char *ticket_text(const struct net *t, const struct ticket *k, char
     uint8_t b[50 + NAME_MAX_LEN + CARD_MAX] = {(uint8_t)(!own_saves(t) ? C_OPEN : k->how & TK_PIN ? C_TREE_PIN : C_TREE)};
     int nl = (int)strlen(t->name);
     if (!ready || !have_card) return "starting";
+    if (k->how & TICKET_TOR) {
+        onion_text(t, k, out), memmove(out + 7, out + 4, strlen(out) - 3), memcpy(out, "enlace-", 7);
+        if (k->how & TK_PIN) snprintf(out + strlen(out), 6, " %04d", k->pin);
+        return 0;
+    }
     memcpy(b + 1, t->npub, 32), memcpy(b + 33, k->secret, 16);
     b[49] = (uint8_t)nl, memcpy(b + 50, t->name, (size_t)nl);
     code_write(b, 50 + nl + card_pack(&me, b + 50 + nl), out);
@@ -199,7 +207,8 @@ static const char *ticket_order(char *l, char *out)
     }
     if (!own_host(t)) return "not_owner";
     if (!strcmp(what, "new")) {
-        if (sscanf(l, "%*s %*s %d %d", &minutes, &how) != 2 || minutes < 1 || minutes > TICKET_MOST || how < 0 || how > (TK_MANY | TK_PIN)) return "command";
+        if (sscanf(l, "%*s %*s %d %d", &minutes, &how) != 2 || minutes < 1 || minutes > TICKET_MOST || how & ~(TK_MANY | TK_PIN | TICKET_TOR)) return "command";
+        if (how & TICKET_TOR && !own_tor()) return "tor";
         if (t->state == N_PAUSED) return "paused";
         if (!ready || !have_card) return "starting";
         for (int i = 0; i < TICKETS; i++) if (!tickets[i].used) k = &tickets[i];
@@ -256,6 +265,7 @@ static void tickets_json(const struct net *t, char *b, size_t cap, size_t *at)
     for (int i = 0; i < TICKETS; i++) if (ticket_open(&tickets[i]) && !memcmp(tickets[i].net, t->id, 8)) {
         ticket_id(&tickets[i], id);
         ADD("%s{\"id\":\"%s\",\"many\":%s,\"until\":%lld", f ? ",\"tickets\":[" : ",", id, tickets[i].how & TK_MANY ? "true" : "false", (long long)tickets[i].until), f = 0;
+        if (tickets[i].how & TICKET_TOR) ADD(",\"tor\":true");
         if (tickets[i].how & TK_PIN) ADD(",\"pin\":\"%04d\"", tickets[i].pin);
         ADD(tickets[i].how & TK_SHUT ? ",\"shut\":true}" : "}");
     }

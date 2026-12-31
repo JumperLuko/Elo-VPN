@@ -87,6 +87,26 @@ int main(int argc, char **argv)
     ok("a fifth one is refused, and it says why", until([&] { return i->msg->isVisible() && i->msg->text() == problem("tickets"); }) && o->make->isEnabled());
     o->code->click();
     ok("the way with the code of the friend is there", i->one->isVisible() && !o->start->isVisible() && i->code->isVisible()), shot(i, "code");
+    // over Tor: Ana has one, that only this test calls so, and Bob does not
+    for (const auto &x : tickets()) order(a.s, "ticket end " + net + " " + x.toObject()["id"].toString());
+    o->code->click(), i->msg->hide(), o->hide->click();
+    ok("Tor: the note says what it hides", o->hide->isChecked() && o->note->text().contains("1.8.0")), shot(i, "tor");
+    o->make->click();
+    ok("Tor: a text for it", until([&] { return o->sent->isVisible(); }) && o->text->text().startsWith("enlace-bu") && o->how->text().contains("Tor") && !i->three->findChild<QLineEdit *>()->isVisible() && until([&] { return tickets().size() == 1 && tickets()[0].toObject()["tor"].toBool(); })), shot(i, "tor_sent");
+    j->close(), j = new JoinDialog(b.s, &b), w = static_cast<OwnJoin *>(j->own), j->show(), j->inv->setText(o->text->text());
+    ok("Tor: it asks for no PIN", !w->pin->isVisible() && !w->apart->isVisible() && j->join->isEnabled()), j->join->click();
+    ok("Tor: without the program it says what is missing", until([&] { return j->msg->isVisible() && j->msg->text() == tor_missing(); })), shot(j, "tor_join");
+    j->inv->setText("enlace-bw"), ok("Tor: and one with a PIN asks for it", w->pin->isVisible());
+    QJsonObject n{{"name", "Casa"}, {"tor", true}, {"heard", false}};
+    ok("Tor: who waits has no code to send", w->stopped(n) && !j->four->isVisible() && !j->approval->isVisible() && !j->how->text().isEmpty());
+    auto page = [&](Window &of) { auto *s = new Settings(of.s, of.u, &of); s->show(), s->tabs->setCurrentIndex(Settings::Direct), QTest::qWait(100); return s; };
+    auto *pa = page(a), *pb = page(b);
+    auto row = [](QWidget *w) { for (auto *x : w->findChildren<QWidget *>()) if (auto *r = dynamic_cast<TorRow *>(x)) return r; return (TorRow *)nullptr; };
+    auto *ta = row(pa), *tb = row(pb);
+    auto turn = [](TorRow *r) { r->on->click(); };
+    turn(ta), ok("Tor: turned on in Settings", until([&] { return a.s->now["tor"].toObject()["on"].toBool() && ta->says->isVisible(); })), shot(pa, "tor_on");
+    turn(tb), ok("Tor: or it says what to install", until([&] { return tb->says->text() == tor_missing(); }) && !tb->on->isChecked()), shot(pb, "tor_missing");
+    turn(ta), ok("Tor: and off", until([&] { return !a.s->now["tor"].toObject()["on"].toBool() && !ta->says->isVisible(); }));
     ok("small windows", i->width() == 400 && j->width() == 400);
     printf("%s\n", bad ? "FAILED" : "all right");
     return bad != 0;

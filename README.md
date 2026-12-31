@@ -61,6 +61,7 @@ You need a 64 bit x86 PC, systemd, and a kernel with WireGuard and VXLAN, which 
 | [Several administrators](#several-administrators) in a network, and [managers](#managers) | No, only who made it | Yes |
 | [Organic networks](#organic-networks), that belong to nobody | No | Yes |
 | A [domain](#a-domain-to-meet-again) to meet again when both addresses changed | No | Yes |
+| [Tor as a meeting point](#tor-as-a-meeting-point): the same without a domain, and invitations without your IP address | No | Yes |
 | [Voice messages](#voice-messages) in the chat | Taken out in 0.24.0 | Yes |
 | [Menus in the terminal](#in-the-terminal) | No | Yes |
 | [On a server](#on-a-server), without a window and always on | No | Yes |
@@ -103,7 +104,7 @@ You send one text, and your friend pastes it in **Join**. Nothing has to come ba
 - **With a PIN**, only who knows its four digits can ask. It is off until you turn on **Ask for a PIN**. Say it in another way than the text, as in a phone call. Your PC looks at it: a wrong one is not shown to you, and after 10 of them the invitation stops working (30 when it is for many people). It does not hide your IP address, because four digits are too few to close a text: a computer goes through all of them in no time. Your friend needs Enlace 1.4.0.
 - **For one person**, it works once and for one hour. **For many people**, it lasts 24 hours. You can choose 1 hour, 24 hours or 7 days for both. Up to four invitations can be open in each network, and you can see or cancel them in **Invite friends**.
 - **A text that got around lets nobody in by itself.** Whoever has it can only ask, at most four people of one invitation wait at a time, and only two from the same address.
-- **To hide your IP address too**, use the way of Elo, behind **My friend sent me a code…**. Your friend sends a code first, and the invitation that you send back can be opened only on that PC.
+- **To hide your IP address too**, turn on **Hide my IP address (Tor)**: [the text has a place inside Tor](#tor-as-a-meeting-point) in its stead. Or use the way of Elo, behind **My friend sent me a code…**: your friend sends a code first, and the invitation that you send back can be opened only on that PC.
 
 When the router of who invites lets nobody in, the request does not arrive by itself. After 15 seconds your friend sees a reply code to send you, as in Elo.
 
@@ -149,12 +150,25 @@ There is no list with an owner that signs it. Each PC keeps a line for every mem
 Friends find each other by the last address that each had, or by a friend who is connected to both. When two PCs were off and both addresses changed, there is nothing to begin with. A domain on one side is enough: the other one asks for it, and connects.
 
 1. Have a domain that follows the address of your PC, of [DuckDNS](https://www.duckdns.org) or any other. Your router or a small program keeps it up to date, not Enlace.
-2. Write it in **Settings, P2P, Domain for friends to find this PC**. Enlace says whether it gives the address of this PC.
+2. Write it in **Settings, P2P, Domain**. Enlace says whether it gives the address of this PC.
 3. That is all. Your friends get it over the tunnel the next time that you are connected, and look it up only while you are missing.
 
 It also needs a way in: a port open in the router, which Enlace asks for by itself, or IPv6. It does not help behind a provider that shares one IPv4 among its customers, when there is no IPv6 either.
 
 **Whoever has your domain can see your IP address at any time**, also after leaving the network. In an organic network it only goes to who invited you, who you let in and who you allowed. A friend with Elo, or with an Enlace before 1.6.0, does not get it.
+
+### Tor as a meeting point
+
+[Tor](https://www.torproject.org) carries a few kilobytes between two PCs that cannot reach each other yet, so that they find the direct way. **Your traffic never goes over it**: chat, calls, files and games are as fast as before. Both uses are off until you want them, and need the program `tor` of the system on both PCs (`sudo dnf install tor`, or `apt`) and Enlace 1.8.0. The service that the package brings does not have to be on: Enlace starts one for itself, and ends it.
+
+**Friends who lost each other.** Turn on **Settings, P2P, Find friends again over Tor**, and your friend does the same. When both addresses changed, each one tells the new one to the other inside Tor, and they connect. It needs no domain and no open port. Each pair of friends has a place of its own, that both work out from the key that they share: nobody else can find it, and it leads nowhere when you are no friends any more.
+
+**An invitation without your IP address.** In **Invite friends** turn on **Hide my IP address (Tor)**. The text has a place inside Tor in the stead of your address, only for that invitation. The request comes from there, also when no router lets anything in, and does not say where your friend is either. Who gets the text by accident learns the name of the network and yours, and not where you are. It can have a PIN, and works in organic networks.
+
+- When you **accept**, the two PCs tell each other their addresses, because they connect directly. This does not hide your IP address from your friends.
+- Your Internet provider can see that this PC uses Tor. In a network that blocks Tor it does not work.
+- It costs nothing while nobody is missing and no such invitation is open. Then `tor` takes some 50 MB of memory and almost no processor. For a friend who is missing it is open during the first hour, and after that for two minutes in each quarter of an hour, or in each hour after a day. For an invitation, while it is good.
+- An invitation takes from some seconds to a minute to get there. Keep your PC on.
 
 ### Screens by the graphics card
 
@@ -192,10 +206,11 @@ Everybody can be in the same network. Enlace speaks the language of Elo, and wha
 | Be one of the administrators of a network | No, but all that they decide counts | Yes, from 1.3.0 on |
 | Be a manager of a network | No, and what one decides counts when an administrator is online | Yes, from 1.4.0 on |
 | Be in an organic network | No | Yes, from 1.5.0 on |
+| Find each other again over Tor, or an invitation that hides the IP address | No | Yes, from 1.8.0 on |
 | A screen made by the graphics card | No, by the processor as before | Yes, from 1.7.0 on |
 | Voice messages | With Elo 0.23.0 yes. With the others it is a sound file to accept and play | Yes |
 
-[A test](tests/compat.sh) puts the official Elo on one of the PCs, first as a member and then as the owner of the network, before each release.
+[A test](tests/compat.sh) puts the official Elo, or the Enlace of before, on one of the PCs, first as a member and then as the owner of the network.
 
 ## How to use
 
@@ -239,9 +254,10 @@ The same as commands, for scripts. They end with 0 when it worked, and `enlace-c
 | Command | What it does |
 |---|---|
 | `enlace-cli status` | Networks and friends |
-| `enlace-cli new NAME`, `enlace-cli invite NET` | A network, and an invitation. `many` at the end is for more than one person, and `pin` asks for a PIN |
+| `enlace-cli new NAME`, `enlace-cli invite NET` | A network, and an invitation. `many` at the end is for more than one person, `pin` asks for a PIN, and `tor` hides your IP address |
 | `enlace-cli join INVITATION`, or with the PIN after it | Use one |
 | `enlace-cli domain NAME` | The [domain](#a-domain-to-meet-again) of this PC. Alone it says where it points, and `off` takes it away |
+| `enlace-cli tor on` | [Tor](#tor-as-a-meeting-point), to find friends again. Alone it says how it is, and `off` turns it off |
 | `enlace-cli organic NAME`, `enlace-cli people NET` | A network that belongs to nobody, and who is in one. `only` after it: connect only with who I allow, with `let` and `unlet` |
 | `enlace-cli code`, `enlace-cli invite NET CODE` | My code, and an invitation only for the code of a friend |
 | `enlace-cli requests`, `enlace-cli accept` | Who wants to get in or wants a port, and yes to them |

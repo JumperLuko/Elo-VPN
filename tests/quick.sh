@@ -16,7 +16,8 @@ tests_of() { case $1 in
   src/admins_ui.h) echo access_window ;;
   src/invite_ui.h) echo invite_window window ;;
   src/domain.h) echo domain organic net compat ;;
-  src/domain_ui.h) echo window ;;
+  src/domain_ui.h|src/onion_ui.h) echo window ;;
+  src/onion.h) echo fuzz_onion tor_invite tor_more tor_back tor_bad tickets net compat ;;
   src/organic.h|tests/sim_organic.c) echo sim_organic organic tickets net compat ;;
   src/organic_ui.h) echo organic_window window ;;
   src/ticket.h) echo tickets fuzz_ticket fuzz_join ;;

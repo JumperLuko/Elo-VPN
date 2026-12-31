@@ -2,6 +2,11 @@
 
 What Enlace changes. It has everything of Elo up to the version that each entry says, and [the changes of Elo](docs/elo-changelog.md) are in another list.
 
+## Next
+
+- Friends find each other again [over Tor](README.md#tor-as-a-meeting-point) when the addresses of both changed, without a domain or an open port. It is off until both turn it on in Settings, P2P, and only the new address goes over Tor, never your traffic.
+- An invitation can hide your IP address: the text has a place inside Tor in its stead, and the two PCs tell each other where they are only after you accept. Both uses need the program `tor` of the system, and Enlace 1.8.0 on both sides.
+
 ## 1.7.0
 
 - The [graphics card](README.md#screens-by-the-graphics-card) compresses the screen that you share, and opens the one that you watch: about twenty times less work for the processor of who shares, with the same Internet and a slightly better picture. It is AV1, or HEVC, between two Enlaces 1.7.0 with a card that VA-API reaches (AMD and Intel). With Elo and with older ones it goes on as it was, and by itself when the card fails. A card that stops answering stays off until you turn it on again.

@@ -78,6 +78,7 @@ problem() {
     pin_wrong) t "This PIN is not right. Ask your friend for it, and try again." "Este PIN não está certo. Confira com seu amigo e tente de novo." ;;
     pin_shut) t "The PIN was wrong too many times, and this invitation no longer works. Ask for another one." "O PIN foi errado vezes demais, e este convite não vale mais. Peça outro." ;;
     domain) t "Write the whole name, as in ana.duckdns.org." "Escreva o nome inteiro, como ana.duckdns.org." ;;
+    tor) tor_missing ;;
     organic) t "This network belongs to nobody: each member only leaves alone, and the name stays." "Esta rede não tem dono: cada um só sai por conta própria, e o nome não muda." ;;
     yours) t "You let 32 people into this network already. Another member can invite." "Você já colocou 32 pessoas nesta rede. Outro membro pode convidar." ;;
     no_manager) t "Your friend needs Enlace 1.4.0 for this." "Para isso, seu amigo precisa do Enlace 1.4.0." ;;
@@ -87,6 +88,27 @@ problem() {
     *) t "It did not work: $1" "Não deu certo: $1" ;;
   esac
 }
+# over Tor, see src/onion.h
+tor_missing() {
+  local how=''
+  if [ -e /run/ostree-booted ]; then how='sudo rpm-ostree install tor'
+  elif command -v dnf >/dev/null; then how='sudo dnf install tor'
+  elif command -v apt >/dev/null; then how='sudo apt install tor'
+  elif command -v pacman >/dev/null; then how='sudo pacman -S tor'
+  elif command -v zypper >/dev/null; then how='sudo zypper install tor'; fi
+  t "This needs the program tor of your system, and it is not installed." "Isto precisa do programa tor do seu sistema, e ele não está instalado."
+  [ -z "$how" ] || printf ' %s %s' "$(t "In a terminal:" "Num terminal:")" "$how"
+}
+tor_is() { # what it does when nobody needs it: for a friend, or for who asks to join
+  case $(q 'if .tor.have then .tor.is else "missing" end') in
+    missing) tor_missing ;;
+    failed) t "it does not open in this network, trying again" "não abre nesta rede, tentando de novo" ;;
+    ready) t "$1" "$2" ;;
+    off) if [ -n "${3-}" ]; then t "$3" "$4"; else t opening abrindo; fi ;;
+    *) printf '%s %s%%' "$(t opening abrindo)" "$(q .tor.pct)" ;;
+  esac
+}
+tor_friends() { tor_is "open now, to find who is missing" "aberto agora, para achar quem está faltando" "it opens when a friend who has this on too is missing" "abre quando falta um amigo que também ligou"; }
 # gives an order to the service. The answer stays in OUT, the reason in MSG.
 order() {
   OUT=$("${ELOD[@]}" "$@" 2>&1) && [[ $OUT != err* ]] && return 0
@@ -385,13 +407,15 @@ invite() {
   TITLE="$(t "Invite to" "Convidar para") $name"
   if [ "${INVITE%% *}" = "$id" ]; then
     if [ -z "$PIN" ]; then head_ "$(t "Send this invitation to your friend. Only that friend can use it:" "Mande este convite para o seu amigo. Só ele consegue usar:")"
+    elif [[ $INVITE == *enlace-b[u-x]* ]]; then head_ "$(t "Send this invitation. It has no IP address: the request comes over Tor, and can take a minute. Keep this PC on:" "Mande este convite. Ele não leva o seu IP: o pedido vem pelo Tor, e pode levar um minuto. Deixe este PC ligado:")"
     else head_ "$(t "Send this invitation. Whoever has it can see your IP address, and asks to join:" "Mande este convite. Quem tiver pode ver o seu IP, e pede para entrar:")"; fi
     head_ ''; head_ "$CYA${INVITE#* }$N"; head_ ''
     case $PIN in ''|-) ;; *) head_ "$(t "And say this PIN in another way, as in a phone call:" "E diga este PIN por outro caminho, como uma ligação:") $B$PIN$N"; head_ '' ;; esac
     head_ "$(t "Then wait here. When the invitation is pasted, the request shows up below." "Depois espere aqui. Quando ele colar o convite, o pedido aparece embaixo.")"
   else
     head_ "$(t "Send one text to your friend. The request to join shows up here, and you accept." "Mande um texto para o seu amigo. O pedido para entrar aparece aqui, e você aceita.")"
-    if [ -n "$org" ]; then head_ "$(t "Your friend needs Enlace 1.5.0." "Seu amigo precisa do Enlace 1.5.0.")"; else head_ "$(t "It works with Enlace and with Elo. With a PIN it needs Enlace 1.4.0 there." "Serve para o Enlace e para o Elo. Com PIN, precisa do Enlace 1.4.0 lá.")"; fi
+    if [ "$HIDE" != 0 ]; then head_ "$(t "The text has no IP address. The two PCs tell theirs only after you accept. Your friend needs Enlace 1.8.0 and the program tor." "O texto não leva o seu IP. Os dois PCs só contam o deles depois que você aceita. Seu amigo precisa do Enlace 1.8.0 e do programa tor.")"
+    elif [ -n "$org" ]; then head_ "$(t "Your friend needs Enlace 1.5.0." "Seu amigo precisa do Enlace 1.5.0.")"; else head_ "$(t "It works with Enlace and with Elo. With a PIN it needs Enlace 1.4.0 there." "Serve para o Enlace e para o Elo. Com PIN, precisa do Enlace 1.4.0 lá.")"; fi
   fi
   while IFS=$US read -r a who; do
     add "$B$YEL$(t "Accept" "Aceitar") $who$N" answer admit "$id" "$a"; add "$(t "Refuse" "Recusar") $who" answer refuse "$id" "$a"
@@ -401,9 +425,10 @@ invite() {
     add "$(t "The request did not come: paste the reply code of my friend" "O pedido não chegou: colar o código de resposta do meu amigo")" paste_reply
     add "$(t "Invite another friend" "Convidar outro amigo")" another
   else
-    add "$(t "Create an invitation: one person, 1 hour" "Criar convite: uma pessoa, 1 hora")" ticket "$id" 60 0
-    add "$(t "For many people, 24 hours" "Para várias pessoas, 24 horas")" ticket "$id" 1440 1
-    add "$(t "With a PIN: one person, 1 hour" "Com PIN: uma pessoa, 1 hora")" ticket "$id" 60 2
+    add "$(t "Create an invitation: one person, 1 hour" "Criar convite: uma pessoa, 1 hora")" ticket "$id" 60 "$HIDE"
+    add "$(t "For many people, 24 hours" "Para várias pessoas, 24 horas")" ticket "$id" 1440 $((HIDE | 1))
+    add "$(t "With a PIN: one person, 1 hour" "Com PIN: uma pessoa, 1 hora")" ticket "$id" 60 $((HIDE | 2))
+    if [ "$HIDE" = 0 ]; then add "$(t "Hide my IP address in the invitation (Tor)" "Esconder o meu IP no convite (Tor)")" hide 16; else add "$(t "Do not hide my IP address" "Não esconder o meu IP")" hide 0; fi
     add "$(t "Paste the code of my friend" "Colar o código do meu amigo")" invite_code "$id"
   fi
   if [ "${INVITE%% *}" != "$id" ] || [ -n "$PIN" ]; then
@@ -413,31 +438,34 @@ invite() {
     done < <(rows '.nets[] | select(.id == $i) | .tickets[]? | [.id, .many, .until, .pin, .shut]' --arg i "$id")
   fi
 }
+HIDE=0
+hide() { if [ "$1" = 0 ] || [ "$(q .tor.have)" = true ]; then HIDE=$1; else bad "$(tor_missing)"; fi; }
 another() { INVITE='' PIN=''; }
 untick() { order ticket end "$1" "$2" && INVITE='' && good "$(t "This invitation no longer works" "Este convite não vale mais")"; }
-# NET MINUTES 0..3: an invitation that is one text, in INVITE, and its PIN, or -. See src/ticket.h
+# NET MINUTES HOW: an invitation that is one text, in INVITE, and its PIN, or -. See src/ticket.h
 ticket() { order ticket new "$1" "$2" "$3" && INVITE="$1 ${OUT% *}" PIN=- && if (($3 & 2)); then PIN=${OUT#* }; fi; }
 pin_again() { ask PIN && order ticket pin "$1" "${R//[[:space:]]/}"; }
 invite_code() { PIN=''; ask "$(t "Code of your friend" "Código do seu amigo")" || return; if order invite "$1" "${R//[[:space:]]/}"; then INVITE="$1 $OUT"; fi; }
 paste_reply() { ask "$(t "Reply code" "Código de resposta")" && order paste "${R//[[:space:]]/}" && good "$(t "Now accept the request" "Agora aceite o pedido")"; }
 join() {
-  local code id name state reply s pin org
+  local code id name state reply s pin org tor
   code=$(q .code)
   TITLE=$(t "Join a network" "Entrar numa rede")
-  while IFS=$US read -r id name reply s pin org; do
+  while IFS=$US read -r id name reply s pin org tor; do
     if [ -n "$pin" ]; then
       head_ "$B$name$N: $(problem "pin_$pin")"
       [ "$pin" != wrong ] || add "$(t "Write the PIN again" "Escrever o PIN de novo")" pin_again "$id"
       add "$(t "Give up joining" "Desistir de entrar em") $name" leave_net "$id"; continue
     fi
     if [ -n "$org" ]; then head_ "$B$name$N: $(t "waiting for who invited you to accept" "esperando quem convidou você aceitar")"; else head_ "$B$name$N: $(t "waiting for the owner to accept" "esperando o dono aceitar")"; fi
-    if [ "${s:-0}" -ge 15 ] && [ -n "$reply" ]; then
+    if [ -n "$tor" ]; then head_ "Tor: $(tor_is "looking for that PC, it can take a minute" "procurando aquele PC, pode levar um minuto")"
+    elif [ "${s:-0}" -ge 15 ] && [ -n "$reply" ]; then
       head_ "$(t "The PC that invited you did not hear this one. Send this reply code to your friend:" "O PC que convidou você não ouviu este. Mande este código de resposta para o seu amigo:")"; head_ ''; head_ "$CYA$reply$N"; head_ ''
       add "$(t "Copy the reply code" "Copiar o código de resposta")" clip "$reply"
       [ -n "$org" ] || add "$(t "Paste the confirmation of the owner" "Colar a confirmação do dono")" paste_invite
     fi
     add "$(t "Give up joining" "Desistir de entrar em") $name" leave_net "$id"
-  done < <(rows '.nets[] | select(.state == "joining") | [.id, .name, .code, .asked, .pin, (.organic | if . then 1 else "" end)]')
+  done < <(rows '.nets[] | select(.state == "joining") | [.id, .name, .code, .asked, .pin, (.organic | if . then 1 else "" end), (if .tor then 1 else "" end)]')
   if [ ${#HEAD[@]} = 0 ]; then
     [ -n "$JOINED" ] && { state=$(q '[.nets[] | select(.state == "member")] | length'); [ "$state" -gt "$JOINED" ] && { JOINED=''; good "$(t "You are in. The friends show up in Networks and friends." "Você entrou. Os amigos aparecem em Redes e amigos.")"; return 1; }; }
     head_ "$(t "Did your friend send an invitation? Choose the first line." "Seu amigo mandou um convite? Escolha a primeira linha.")"
@@ -452,12 +480,12 @@ paste_invite() {
   local text
   ask "$(t "Paste it here" "Cole aqui")" || return
   text=$R JOINED=$(q '[.nets[] | select(.state == "member")] | length')
-  if [[ ${text,,} == *enlace-b* ]]; then
+  if [[ ${text,,} == *enlace-b[i-tvx]* ]]; then
     local pin=-
-    if [[ ${text,,} == *enlace-b[m-p]* ]]; then ask "$(t "The PIN" "O PIN")" || return; pin=${R//[[:space:]]/}; fi
+    if [[ ${text,,} == *enlace-b[m-px]* ]]; then ask "$(t "The PIN" "O PIN")" || return; pin=${R//[[:space:]]/}; fi
     choose "$(t "This network is organic: you will be with people that you may not know" "Esta rede é orgânica: você vai estar com pessoas que talvez não conheça")" "$(t "Connect with everybody. They will know my IP address" "Conectar com todos. Eles vão saber o meu IP")" "$(t "Only with who invited me and who I allow" "Só com quem me convidou e quem eu permitir")" || return
     order organic join $((PICK - 1)) "$pin" "${text//[[:space:]]/}"
-  elif [[ ${text,,} == *enlace-* ]]; then ask "$(t "The PIN" "O PIN")" && order ticket use "${R//[[:space:]]/}" "${text//[[:space:]]/}"
+  elif [[ ${text,,} == *enlace-* && ${text,,} != *enlace-bu* ]]; then ask "$(t "The PIN" "O PIN")" && order ticket use "${R//[[:space:]]/}" "${text//[[:space:]]/}"
   else order paste "${text//[[:space:]]/}"; fi
 }
 
@@ -548,6 +576,7 @@ this_pc() {
   head_ "$(t "Name" "Nome"): $name"
   head_ "$(t "Server mode" "Modo servidor"): $(onoff "$on")"
   [ -z "$dom" ] || head_ "$(t "Domain" "Domínio"): $dom, $(domain_is)"
+  [ "$(q .tor.on)" != true ] || head_ "Tor: $(tor_friends)"
   add "$(t "Change the name" "Mudar o nome")" rename_pc
   if [ "$on" ]; then add "$(t "Turn server mode off" "Desligar o modo servidor")" server_ask off; else add "$(t "Turn server mode on: starts with the PC and never turns off by itself" "Ligar o modo servidor: liga com o PC e nunca desliga sozinho")" server_ask on; fi
   add "$(t "Diagnosis" "Diagnóstico")" page diagnosis
@@ -555,6 +584,8 @@ this_pc() {
   if [ "$want" = true ]; then add "$(t "Do not ask the router for an open port" "Não pedir porta aberta ao roteador")" flag router 0; else add "$(t "Ask the router for an open port" "Pedir porta aberta ao roteador")" flag router 1; fi
   if [ -n "$dom" ]; then add "$(t "Take the domain away" "Tirar o domínio")" flag domain off; add "$(t "Look at the domain again" "Conferir o domínio de novo")" flag domain check
   else add "$(t "Domain of this PC, for friends to find it when its address changes" "Domínio deste PC, para os amigos o acharem quando o endereço muda")" domain_ask; fi
+  if [ "$(q .tor.on)" = true ]; then add "$(t "Stop finding friends over Tor" "Parar de reencontrar amigos pelo Tor")" flag tor off
+  else add "$(t "Find friends again over Tor, when the address of both PCs changed" "Reencontrar amigos pelo Tor, quando o endereço dos dois PCs mudou")" flag tor on; fi
   add "$(t "Look for the friends again" "Procurar os amigos de novo")" flag retry
 }
 # a name that somebody else keeps up to date, see src/domain.h
@@ -639,10 +670,12 @@ enlace-cli status                  networks and friends
 enlace-cli on, off                 connect, disconnect
 enlace-cli name TEXT               the name that friends see
 enlace-cli domain [NAME|off]       a domain that follows the address of this PC, for friends to find it
+enlace-cli tor [on|off]            find friends again over Tor, when the address of both PCs changed
 enlace-cli new NAME                a new network, that is yours
 enlace-cli organic NAME            a new network that belongs to nobody: everybody invites
 enlace-cli code                    my code, for who invites me
-enlace-cli invite NET [many] [pin] an invitation. many: many people, 24 hours; pin: it asks for a PIN
+enlace-cli invite NET [many] [pin] [tor]  an invitation. many: many people, 24 hours; pin: it asks for a PIN;
+                                   tor: it does not have the IP address of this PC
 enlace-cli invite NET CODE         an invitation for the code of a friend
 enlace-cli uninvite NET            the invitations sent before no longer work
 enlace-cli join INVITATION [PIN] [only]  use an invitation, or paste a reply code.
@@ -670,10 +703,12 @@ enlace-cli status                  redes e amigos
 enlace-cli on, off                 conectar, desconectar
 enlace-cli name TEXTO              o nome que os amigos veem
 enlace-cli domain [NOME|off]       um domínio que acompanha o endereço deste PC, para os amigos o acharem
+enlace-cli tor [on|off]            reencontrar amigos pelo Tor, quando o endereço dos dois PCs mudou
 enlace-cli new NOME                uma rede nova, que é sua
 enlace-cli organic NOME            uma rede nova que não tem dono: todos convidam
 enlace-cli code                    meu código, para quem vai me convidar
-enlace-cli invite REDE [many] [pin]  um convite. many: várias pessoas, 24 horas; pin: pede um PIN
+enlace-cli invite REDE [many] [pin] [tor]  um convite. many: várias pessoas, 24 horas; pin: pede um PIN;
+                                   tor: ele não leva o IP deste PC
 enlace-cli invite REDE CODIGO      um convite para o código de um amigo
 enlace-cli uninvite REDE           os convites já enviados não valem mais
 enlace-cli join CONVITE [PIN] [only]  usar um convite, ou colar um código de resposta.
@@ -740,6 +775,9 @@ run() {
       case ${1-} in off) do_ domain off; return ;; '') [ -z "$(q '.domain.name // empty')" ] || do_ domain check ;; *) do_ domain set "$1" ;; esac
       for id in 1 2 3 4 5 6 7 8 9 10; do get; [ "$(q .domain.is)" = asking ] || break; sleep .5; done
       p=$(q '.domain.name // empty'); if [ -n "$p" ]; then echo "$p, $(domain_is)"; else t "This PC has no domain" "Este PC não tem domínio"; echo; fi ;;
+    tor)
+      case ${1-} in on|off) do_ tor "$1"; get ;; '') ;; *) usage >&2; exit 2 ;; esac
+      if [ "$(q .tor.on)" = true ]; then echo "$(t "On" "Ligado"): $(tor_friends)"; else t "Off" "Desligado"; echo; fi ;;
     new) need "$*"; do_ create "$*" ;;
     organic) need "$*"; do_ organic new "$*" ;;
     people) need "${1-}"; find_ '.nets[] | select(.organic)' "$1"
@@ -747,12 +785,14 @@ run() {
     let|unlet) need "${2-}"; find_ '.nets[] | select(.organic)' "$1"; p=$R; shift; find_ ".nets[] | select(.id == \"$p\") | .organic.people[]" "$*"; do_ organic let "$p" "$R" $([ $c = let ] && echo 1 || echo 0) ;;
     code) for id in 1 2 3 4 5 6 7 8 9; do p=$(q .code); [ -n "$p" ] && break; sleep .5; get; done; echo "$p" ;;
     invite) need "${1-}"; find_ '.nets[]' "$1"; shift
-      case "$*" in *elo-*) do_ invite "$R" "$1"; return ;; '') p=0 ;; many) p=1 ;; pin) p=2 ;; 'many pin'|'pin many') p=3 ;; *) usage >&2; exit 2 ;; esac
+      case "$*" in *elo-*) do_ invite "$R" "$1"; return ;; esac
+      p=0; for id; do case $id in many) p=$((p | 1)) ;; pin) p=$((p | 2)) ;; tor) p=$((p | 16)) ;; *) usage >&2; exit 2 ;; esac; done
       ticket "$R" $((p & 1 ? 1440 : 60)) $p || die "$MSG"; echo "${INVITE#* }"; [ "$PIN" = - ] || echo "$PIN" ;;
     uninvite) need "$*"; find_ '.nets[]' "$*"; do_ reinvite "$R" ;;
     join) need "${1-}"; p=$*
       if [[ ${p,,} != *enlace-* ]]; then do_ paste "${p//[[:space:]]/}"; return; fi
-      if [[ ${1,,} == *enlace-b* ]]; then
+      if [[ ${1,,} == *enlace-bu* ]]; then do_ paste "$1"
+      elif [[ ${1,,} == *enlace-b[i-tvx]* ]]; then
         id=0; [ "${*: -1}" != only ] || { id=1; set -- "${@:1:$#-1}"; }
         do_ organic join $id "${2:--}" "$1"
       else do_ ticket use "${2-}" "$1"; fi

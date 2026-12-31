@@ -25,6 +25,7 @@ Recommends:     (qt6-qtwayland or qt6-wayland)
 Recommends:     jq
 Recommends:     libva
 Suggests:       xdg-desktop-portal
+Suggests:       tor
 Suggests:       (google-noto-color-emoji-fonts or google-noto-coloremoji-fonts)
 
 %description

@@ -187,7 +187,7 @@ def part_managers():
     elo('a', 'manager', n, bob, '1'); r = until(lambda: net('b').get('post') == 1, 10); result('managers: Bob is one, and only invites', r is not None and not net('b')['mine'] and net('a')['managers'] == [{'id': bob, 'can': 1}] and net('b')['admins'] == [pr('b', 'Ana')['id']], f'{r}s')
     tray.settimeout(2); r = tray.recv(9999).decode(); result('managers: and hears it', 'post ' in r and '\tAna\tCasa' in r, repr(r[-60:])); tray.close(); result('managers: no name, no confirmation', err('b', 'rename', n, 'Rua') == err('b', 'confirm', n, bob) == err('b', 'manager', n, bob, '3') == err('b', 'admin', 'add', n, bob) == 'err not_owner' and net('a')['name'] == 'Casa')
     elo('a', 'quit'); time.sleep(.8); join('c', 'b'); waits = lambda: net('b')['waits']
-    if old: time.sleep(9); result('managers: a friend with Elo waits for the administrator', net('c')['state'] == 'joining' and len(waits()) == 1, net('c')['state'])
+    if not st('c').get('enlace'): time.sleep(9); result('managers: a friend with Elo waits for the administrator', net('c')['state'] == 'joining' and len(waits()) == 1, net('c')['state'])
     else: r = until(lambda: net('c')['state'] == 'member' and pr('c', 'Bob')['up'], 20); result('managers: Cid is in, and the list waits for an administrator', r is not None and names('c')[-1:] == 'B' and len(net('c')['members']) == 2 and waits() == [pr('b', 'Cid')['id']] and ping_to('b', 'c') == 2, f'{r}s {net("c")["state"]}')
     elo('b', 'quit'); time.sleep(.8); start('b', keep=True); until(lambda: pr('b', 'Cid')['up'], 25); result('managers: it survives a restart', len(waits()) == 1 and net('b')['post'] == 1 and pr('b', 'Cid')['up'])
     start('a', keep=True); r = meet('abc', 30); result('managers: Ana comes back and writes it', r is not None and names('a') == 'BC' and waits() == [] and net('c')['state'] == 'member' and ping_to('a', 'c') == 2, f'{r}s {names("a")} {net("c")["state"]}')
@@ -199,11 +199,11 @@ def part_managers():
     elo('a', 'manager', n, bob, '0'); r = until(lambda: net('b')['post'] == 0, 8); result('managers: taken back', r is not None and net('a')['managers'] == [] and err('b', 'invite', n, st('c')['code']) == 'err not_owner' and names('b') == 'A')
 def part_access_window():
     up(); r = sp.run(['ip', 'netns', 'exec', 'pa', f'{os.path.dirname(ELOD)}/t_access', f'{T}/a.sock', f'{T}/b.sock'], env={**os.environ, 'QT_QPA_PLATFORM': SCREEN, 'LANG': 'en_US.UTF-8', 'ASAN_OPTIONS': 'detect_leaks=0'}, text=True, capture_output=True)
-    print(r.stdout + r.stderr[-3000:], end=''); result('access: the windows end well', r.returncode == 0)
+    print(r.stdout + r.stderr[-400000:], end=''); result('access: the windows end well', r.returncode == 0)
 def part_invite_window():
-    topo({}, {'pcfw': 1}); start('a', name='Ana'); start('b', name='Bob'); ready('a'); ready('b'); lets_in('a'); elo('a', 'create', 'Casa')
+    topo({}, {'pcfw': 1}); os.environ['ENLACE_TOR'] = '/bin/true'; start('a', name='Ana'); os.environ['ENLACE_TOR'] = '/nowhere'; start('b', name='Bob'); ready('a'); ready('b'); lets_in('a'); elo('a', 'create', 'Casa')
     r = sp.run(['ip', 'netns', 'exec', 'pa', f'{os.path.dirname(ELOD)}/t_invite', f'{T}/a.sock', f'{T}/b.sock'], env={**os.environ, 'QT_QPA_PLATFORM': SCREEN, 'LANG': 'en_US.UTF-8', 'ASAN_OPTIONS': 'detect_leaks=0'}, text=True, capture_output=True)
-    print(r.stdout + r.stderr[-3000:], end=''); result('invite: the windows end well', r.returncode == 0)
+    print(r.stdout + r.stderr[-400000:], end=''); result('invite: the windows end well', r.returncode == 0)
 def names_say(**ips): # what a name says from now on, for every PC of this part. 0 = nothing
     if not os.path.exists(f'{T}/hosts'): open(f'{T}/hosts', 'w').write('127.0.0.1 localhost\n'); sh(f'mount --bind {T}/hosts /etc/hosts')
     open(f'{T}/hosts', 'w').write('127.0.0.1 localhost\n' + ''.join(f'{ip} {n}.example.org\n' for n, l in ips.items() for ip in (l if isinstance(l, tuple) else (l,)) if ip))
@@ -236,7 +236,7 @@ def part_organic_window():
     for s in 'abc': ready(s)
     lets_in('a'); lets_in('b')
     r = sp.run(['ip', 'netns', 'exec', 'pa', f'{os.path.dirname(ELOD)}/t_organic', *(f'{T}/{s}.sock' for s in 'abc')], env={**os.environ, 'QT_QPA_PLATFORM': SCREEN, 'LANG': 'en_US.UTF-8', 'ASAN_OPTIONS': 'detect_leaks=0'}, text=True, capture_output=True)
-    print(r.stdout + r.stderr[-3000:], end=''); result('organic: the windows end well', r.returncode == 0)
+    print(r.stdout + r.stderr[-400000:], end=''); result('organic: the windows end well', r.returncode == 0)
 def part_access_file():
     # a file takes longer than its door is open, and a game longer than the search
     a, b = up(); open(f'{T}/echo2.py', 'w').write(ECHO); open(f'{T}/talk.py', 'w').write(TALK); bg('pb', f'python3 {T}/echo2.py 7001', 'e.log'); time.sleep(.5); A, B = Win('a'), Win('b')
@@ -262,7 +262,7 @@ def part_spoken():
 
 def part_cli(): # enlace-cli: the menus from start to end, and then the commands
     from term import Term
-    topo({'pcfw': 1}, {'pcfw': 1}); start('a', name='Ana'); start('b', name='Bob'); ready('a'); ready('b')
+    topo({'pcfw': 1}, {'pcfw': 1}); os.environ['ENLACE_TOR'] = '/bin/true'; start('a', name='Ana'); os.environ['ENLACE_TOR'] = '/nowhere'; start('b', name='Bob'); ready('a'); ready('b')
     prog = os.path.join(HERE, '../data/enlace-cli')
     env = lambda s, l='en_US.UTF-8': {'ELOD': f'{ELOD} --sock {T}/{s}.sock', 'LC_ALL': l}
     term = lambda s, **k: Term(['ip', 'netns', 'exec', 'p' + s, prog], env(s), **k)
@@ -300,6 +300,8 @@ def part_cli(): # enlace-cli: the menus from start to end, and then the commands
     got = [cli('b', 'join', x.group(1), *y) for y in ((), ('12a4',), (x.group(2),))] if x else ['']; result('cli: what is wrong with it is said', len(got) == 3 and 'four digits' in got[0] and 'four digits' in got[1] and 'already in this network' in got[2], str(got))
     a.go('Cancel the open one'); result('cli: cancelled there', bool(a.see('no longer works')) and 'tickets' not in st('a')['nets'][0])
     got = [cli('a', 'invite', 'Casa da Ana', *y) for y in ((), ('many', 'pin'))]; k = st('a')['nets'][0].get('tickets', []); cli('a', 'uninvite', 'Casa da Ana'); result('cli: the commands for it', got[0].startswith('elo-') and len(got[0].split()) == 1 and got[1].startswith('enlace-') and len(got[1].split()) == 2 and sorted((y['many'], 'pin' in y) for y in k) == [(False, False), (True, True)] and 'tickets' not in st('a')['nets'][0], str((got, k)))
+    a.go('Hide my IP address'); w = a.see('two PCs tell theirs only after you accept'); a.go('Create an invitation'); x = a.see(r'(?s)no IP address.*(enlace-bu[a-z2-7]{100,})', 10); got = [cli('a', 'invite', 'Casa da Ana', 'pin', 'tor'), cli('b', 'invite', 'Casa da Ana', 'tor'), cli('a', 'tor', 'on'), cli('a', 'tor'), cli('b', 'tor', 'on'), cli('b', 'tor'), cli('b', 'join', x.group(1) if x else '')]; cli('a', 'tor', 'off'); cli('a', 'uninvite', 'Casa da Ana')
+    result('cli: over Tor', bool(w) and bool(x) and got[0].startswith('enlace-bw') and len(got[0].split()) == 2 and got[1].startswith('ERROR') and got[2].startswith('On: ') and got[3].startswith('On: ') and 'not installed' in got[4] and got[5] == 'Off' and 'not installed' in got[6], str(got))
     # as commands
     result('cli: status', 'Casa da Ana' in cli('b', 'status') and '● Ana' in cli('b', 'status'), cli('b', 'status'))
     result('cli: and in Portuguese', 'amigos online' in cli('b', 'status', l='pt_BR.UTF-8'))
@@ -391,3 +393,84 @@ def with_card(part): os.environ['CARD_PRETEND'] = os.path.abspath(f'{HERE}/../bu
 def part_card(): with_card(part_screen)
 def part_card_groups(): with_card(part_groups)
 def part_card_remote(): with_card(part_remote)
+def tor_net(d=None): # a network of Tor of our own on the Internet of the lab: three that agree on it, and five more
+    d = d or f'{T}/tor'; os.makedirs(d); every = 'TestingTorNetwork 1\nTestingV3AuthInitialVotingInterval 10\nTestingV3AuthInitialVoteDelay 2\nTestingV3AuthInitialDistDelay 2\n'; none = '0123456789' * 4; auth = ''; n = 8
+    for i in range(n): os.makedirs(f'{d}/{i}/keys', 0o700); os.chmod(f'{d}/{i}', 0o700); ns('inet', f'ip addr replace 9.9.9.{11 + i}/32 dev lo')
+    for i in range(3):
+        sh(f'cd {d}/{i}/keys && echo x | tor-gencert --create-identity-key -m 12 --passphrase-fd 0 -i authority_identity_key -s authority_signing_key -c authority_certificate -a 9.9.9.{11 + i}:7000 2>/dev/null')
+        open(f'{d}/one', 'w').write(f'{every}DirAuthority a orport=1 v3ident={none} 9.9.9.9:1 {none}\nDataDirectory {d}/{i}\nORPort 5000\nNickname lab{i}\n')
+        mine = sh(f'tor --list-fingerprint -f {d}/one 2>/dev/null').strip().split('\n')[-1].split(' ', 1)[1]; v3 = open(f'{d}/{i}/keys/authority_certificate').read().split('fingerprint ')[1][:40]
+        auth += f'DirAuthority lab{i} orport=5000 no-v2 v3ident={v3} 9.9.9.{11 + i}:7000 {mine}\n'
+    open(f'{d}/conf', 'w').write(every + auth); os.environ['ENLACE_TOR_CONF'] = f'{d}/conf'
+    all_ = []
+    for i in range(n):
+        ip = f'9.9.9.{11 + i}'; a = f'DirPort {ip}:7000\nAuthoritativeDirectory 1\nV3AuthoritativeDirectory 1\nTestingDirAuthVoteGuard *\nTestingDirAuthVoteHSDir *\nTestingMinExitFlagThreshold 0\n' if i < 3 else ''
+        open(f'{d}/{i}/torrc', 'w').write(f'{every}{auth}DataDirectory {d}/{i}\nNickname lab{i}\nAddress {ip}\nORPort {ip}:5000\nSocksPort 0\nAssumeReachable 1\nExitRelay 0\nContactInfo none\n{a}'); all_.append(bg('inet', f'tor -f {d}/{i}/torrc', f'tor{i}.log'))
+    # such a small one does not always get going: then another one
+    if until(lambda: all('Bootstrapped 100%' in open(f'{T}/tor{i}.log').read() for i in range(n)), 60) is None and len(d) < 60: [p.kill() for p in all_]; tor_net(d + '+')
+def tor_up(s, t=100): return until(lambda: st(s)['tor']['is'] == 'ready', t)
+def tors(): return sum(len(sp.run(['pgrep', '-P', str(p.pid)], capture_output=True).stdout.split()) for p in procs if '.sock ' in p.args) # the ones of this run
+def tor_told(): print(*(open(f'{T}/tor{i}.log').read()[-1500:] for i in range(4)), sep='\n---\n'); print(*(f'{s}: ' + open(f'{T}/{s}.log').read()[-2500:] for s in 'ab'), sep='\n')
+def spy(): bg('inet', f"tcpdump -Z root -lnni any 'host {WAN['a']} and host {WAN['b']}'", 'spy.log'); time.sleep(1)
+def spied(): return [l for l in open(f'{T}/spy.log') if WAN['a'] in l and WAN['b'] in l]
+def inside(text): # the bytes of an invitation
+    import base64; x = text.split()[0].split('-', 1)[1].upper(); return base64.b32decode(x + '=' * (-len(x) % 8))
+def part_tor_invite():
+    # nobody tells where it is before the yes of Ana, and no router lets anything in
+    topo({}, {'pcfw': 1}); tor_net(); start('a', name='Ana'); start('b', name='Bob'); ready('a'); ready('b'); spy(); elo('a', 'create', 'Casa'); n = net('a')['id']; ticket = lambda how, *x: elo('a', 'ticket', 'new', n, '60', str(how), ok=False).strip()
+    where = lambda b, s: bytes(map(int, WAN[s].split('.'))) in b or bytes([192, 168, 1, 10]) in b
+    off = st('a')['tor']; t = ticket(16); plain = ticket(0); result('tor: the invitation has no address of this PC', off['have'] and off['is'] == 'off' and re.match('enlace-b[u-x]', t) and not where(inside(t), 'a') and where(inside(plain), 'a'), f'{t[:24]} {len(t)} {off}')
+    k = next(k['id'] for k in net('a')['tickets'] if k.get('tor')); result('tor: and says so', elo('a', 'ticket', 'text', n, k).strip() == t and 'enlace-' in t)
+    w = tor_up('a'); result('tor: it opens for the invitation', w is not None, f'{w}s')
+    if w is None: return tor_told()
+    elo('b', 'paste', t); w = until(lambda: [a for a in net('a')['asks'] if a['name'] == 'Bob'], 60); h = until(lambda: net('b').get('heard'), 10)
+    result('tor: the request arrives by itself', w is not None and h is not None and net('b').get('tor'), f'{w}s {net("a")["asks"]}'); time.sleep(3)
+    result('tor: until the yes neither PC knows where the other is', not spied() and WAN['a'] not in open(f'{T}/b.log').read() + elo('b', 'status').replace(WAN['b'], '') and WAN['b'] not in open(f'{T}/a.log').read() and not pr('b', 'Ana')['up'], str(spied()[:2]))
+    if w is None: return tor_told()
+    elo('a', 'admit', n, net('a')['asks'][0]['id']); r = wait_up(40); result('tor: after it they connect, and not over Tor', bool(r) and ping_to('b', 'a') == 2 and net('b')['state'] == 'member' and bool(spied()), f'{r and round(r[0], 1)}s {r and r[1]["via"]} {net("b")["state"]} {len(spied())}')
+    if not r: return tor_told()
+    w = until(lambda: st('a')['tor']['is'] == st('b')['tor']['is'] == 'off' and tors() == 0, 40); result('tor: then it ends in both', w is not None, f'{w}s {tors()}')
+def part_tor_more():
+    # a PIN, a network that belongs to nobody, and one that was cancelled
+    topo({}, {'pcfw': 1}); tor_net(); start('a', name='Ana'); start('b', name='Bob'); ready('a'); ready('b'); elo('a', 'create', 'Casa'); n = net('a')['id']
+    t, pin = elo('a', 'ticket', 'new', n, '60', '18').split(); gone = elo('a', 'ticket', 'new', n, '60', '17').strip(); tor_up('a')
+    err = lambda s, *x: elo(s, *x, ok=False).strip(); r = err("b", "paste", t); elo("b", "ticket", "use", '%04d' % ((int(pin) + 1) % 10000), t); w = until(lambda: net('b').get('pin') == 'wrong', 60); result('tor: a wrong PIN is told, and shown to nobody', r != 'ok' and w is not None and not net('a')['asks'], f'{r} {w}s')
+    elo('b', 'ticket', 'pin', n, pin); w = until(lambda: net('a')['asks'], 40); result('tor: and the right one gets there', w is not None, f'{w}s')
+    elo('b', 'leave', n); elo('a', 'ticket', 'end', n, next(k['id'] for k in net('a')['tickets'] if k['many'])); elo('b', 'paste', gone); time.sleep(25); result('tor: a cancelled invitation leads nowhere', not [a for a in net('a')['asks'] if a.get('tor')] and not net('b').get('heard')); elo('b', 'leave', n)
+    elo('a', 'organic', 'new', 'Praça'); o = next(x['id'] for x in st('a')['nets'] if x['name'] == 'Praça'); t = elo('a', 'ticket', 'new', o, '60', '16').strip(); elo('b', 'organic', 'join', '0', '-', t)
+    ask = lambda: next(x for x in st('a')['nets'] if x['id'] == o)['asks']; w = until(ask, 60); w is not None and elo('a', 'admit', o, ask()[0]['id']); r = wait_up(40); result('tor: a network that belongs to nobody too', w is not None and bool(r), f'{w}s {r and round(r[0], 1)}s')
+def part_tor_back():
+    # the address of both changed while they were off, no port is open, and there is no friend of both
+    topo({}, {'pcfw': 1}); tor_net(); start('a', name='Ana'); start('b', name='Bob'); pair(); result('connected', bool(wait_up(20))); told = lambda s, n: pr(s, n).get('tor')
+    r = elo('a', 'tor', 'on', ok=False).strip(); time.sleep(3); one = told('b', 'Ana'), told('a', 'Bob'); elo('b', 'tor', 'on'); w = until(lambda: told('a', 'Bob') and told('b', 'Ana'), 8); result('tor: each friend hears that it is on', r == 'ok' and one == (True, None) and w is not None and st('a')['tor']['is'] == 'off', f'{one} {w}s')
+    for s in 'ab': elo(s, 'quit')
+    time.sleep(.6); moves('a', '198.51.99.7'); moves('b', '198.51.98.7')
+    for s in 'ab': start(s, keep=True)
+    r = wait_up(110); result('tor: they find each other there, and connect without it', bool(r) and ping_to('b', 'a') == 2, f'{r and round(r[0], 1)}s {r and r[1]["via"]} {st("a")["tor"]}')
+    if not r: return tor_told()
+    w = until(lambda: st('a')['tor']['is'] == st('b')['tor']['is'] == 'off', 40); result('tor: and then it ends', w is not None, f'{w}s')
+    elo('a', 'tor', 'off'); w = until(lambda: not told('b', 'Ana') and 'onion_kin' not in open(f'{T}/b.state').read(), 8); result('tor: turned off, the friend does not look there', w is not None, f'{w}s')
+def part_tor_bad():
+    # no tor, a tor that dies, who gets to the place and says anything, and a friend with an Enlace that knows nothing of it
+    topo({}, {'pcfw': 1}); os.environ['ENLACE_TOR'] = '/nowhere'; start('b', name='Bob'); del os.environ['ENLACE_TOR']; tor_net(); start('a', name='Ana'); pair(); result('connected', bool(wait_up(20)))
+    n = net('a')['id']; t = elo('a', 'ticket', 'new', n, '60', '17').strip(); said = lambda *x: elo('b', *x, ok=False).strip()
+    r = said('tor', 'on'), said('ticket', 'new', net('b')['id'], '60', '16'), said('paste', t); result('tor: without it nothing is offered', r[0] == r[2] == 'err tor' and r[1].startswith('err') and st('b')['tor'] == {'on': False, 'have': False, 'is': 'off', 'pct': 0}, str(r))
+    w = tor_up('a'); place = f'{T}/a.state.tor/in'; mode = os.stat(os.path.dirname(place)).st_mode & 0o777; result('tor: its folder is only of the service', w is not None and mode == 0o700, oct(mode))
+    def knock_(*b):
+        s = socket.socket(socket.AF_UNIX); s.settimeout(3); s.connect(place)
+        try:
+            for x in b: s.sendall(x); time.sleep(.05)
+            return s.recv(2000)
+        except (ConnectionError, TimeoutError) as e: return type(e).__name__
+        finally: s.close()
+    head = lambda k, n: (n + 8).to_bytes(2) + bytes.fromhex('e10e10a1') + bytes([k, 0, 0, 0])
+    bad = [knock_(*x) for x in ((b'GET / HTTP/1.1\r\n\r\n',), (b'\xff\xff' + b'x' * 3000,), (head(3, 100) + os.urandom(100),), (head(4, 100) + os.urandom(100),), (head(5, 100) + os.urandom(100),), (head(6, 100) + os.urandom(100),), (head(6, 100), os.urandom(50), os.urandom(50)))]
+    result('tor: who says anything else is sent away', set(bad) <= {b'', 'ConnectionResetError', 'BrokenPipeError'} and st('a')['tor']['is'] == 'ready' and not net('a')['asks'], str(bad))
+    held = [socket.socket(socket.AF_UNIX) for _ in range(30)]; [s.connect(place) for s in held[:8]]; time.sleep(.5); more = knock_(b''); result('tor: a crowd does not take all the places', more in (b'', 'ConnectionResetError', 'BrokenPipeError') and pr('a', 'Bob')['up'], str(more)); [s.close() for s in held]
+    pid = lambda: sp.run(['pgrep', '-P', str(next(p.pid for p in procs if 'a.sock ' in p.args))], capture_output=True, text=True).stdout.split(); one = pid(); sh('kill -9 ' + one[0]); w = until(lambda: st('a')['tor']['is'] == 'ready' and pid() not in ([], one), 60); result('tor: one that died is started again', w is not None and pr('a', 'Bob')['up'], f'{w}s {one} {pid()}')
+    two = pid(); hit('a', 9); w = until(lambda: not os.path.exists(f'/proc/{two[0]}') or open(f'/proc/{two[0]}/stat').read().split()[2] == 'Z', 5); result('tor: and it does not stay without its service', w is not None, f'{w}s')
+def part_tor_old():
+    # Bob has an Enlace from before this: ELO and ELO_AT=b
+    if os.environ.get('ELO_AT') != 'b': return result('tor: with an Enlace before 1.8.0, needs one in ELO', True)
+    os.environ['ENLACE_TOR'] = '/bin/true'; topo({}, {'pcfw': 1}); start('a', name='Ana'); start('b', name='Bob'); pair(); result('connected', bool(wait_up(20))); elo('a', 'tor', 'on'); time.sleep(4); n = net('a')['id']; t = elo('a', 'ticket', 'new', n, '60', '16').strip()
+    r = elo('b', 'paste', t, ok=False).strip(); result('tor: a friend without it goes on as before, and says that it does not know the invitation', pr('b', 'Ana')['up'] and ping_to('b', 'a') == 2 and not pr('a', 'Bob').get('tor') and r == 'err code', r)

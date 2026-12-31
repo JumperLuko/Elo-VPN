@@ -734,7 +734,7 @@ static void gate_hold(uint32_t *mine, uint32_t ip)
     if (ip && (gate_held(ip) || !gate_set(&house, ip, port, 1))) *mine = ip, held++, dbg("%s: through the router now", ip4s(ip));
 }
 #ifdef USER_NET
-static int raw_send(const struct ep *to, const void *data, size_t len) { return tun_send(to, data, (int)len); }
+static int raw_send(const struct ep *to, const void *data, size_t len) { return to->v6 > 1 ? own_send(to, data, len) : tun_send(to, data, (int)len); }
 #else
 /* Sends a datagram from the port of WireGuard, which the kernel holds: that
  * needs a raw socket, and the UDP header written here. */
@@ -744,6 +744,7 @@ static int raw_send(const struct ep *to, const void *data, size_t len)
     struct sockaddr_storage d;
     uint32_t mark = !to->v6 && gate_held(ip_of(to)) ? GATE_MARK : 0, none = 0;
     if (len > 1400) return -1;
+    if (to->v6 > 1) return own_send(to, data, len);
     b[0] = (uint8_t)(port >> 8), b[1] = (uint8_t)port, b[2] = (uint8_t)(to->port >> 8), b[3] = (uint8_t)to->port;
     b[4] = (uint8_t)((len + 8) >> 8), b[5] = (uint8_t)(len + 8), b[6] = b[7] = 0;
     memcpy(b + 8, data, len);
@@ -840,6 +841,7 @@ static void gate_tick(struct peer *p)
 static void cand_add(struct peer *p, int kind, const struct ep *e)
 {
     int at = p->nc;
+    if (own_seen(p, e)) return;
     for (int i = 0; i < p->nc; i++) if (ep_eq(&p->cand[i].e, e)) return;
     if (at >= MAX_CAND) { /* the oldest address that was only seen gives its place */
         for (at = 0; at < MAX_CAND && p->cand[at].kind != K_SEEN; at++) {}
@@ -2267,7 +2269,7 @@ static int seal(const struct net *t, uint8_t *o)
         memcpy(o + 8, t->tag, 32), h = 40, n = 16;
         if (mine_photo) memcpy(c, mine_photo->id, 16);
     }
-    n += card_pack(&me, c + n);
+    n += card_pack(own_face(t), c + n);
     seal_key(t->secret, t, k);
     crypto_blake2b_keyed(o + h, 24, k, 32, c, (size_t)n); /* same card, same code */
     crypto_aead_lock(o + h + 40, o + h + 24, k, o + h, o, (size_t)h, c, (size_t)n);
@@ -3775,6 +3777,7 @@ static struct net *net_by_id(const char *h);
 #include "ticket.h"
 #include "organic.h"
 #include "domain.h"
+#include "onion.h"
 #include "access_ask.h"
 #include "own_svc.h"
 #include "group.h"
@@ -3925,7 +3928,7 @@ static void command(struct client *c, char *l)
     } else if (!strcmp(l, "create")) {
         err = net_create(arg);
     } else if (!strcmp(l, "paste")) {
-        err = paste(arg);
+        err = own_paste(arg);
     } else if (!strcmp(l, "finish")) {
         struct net *t = net_by_id(arg);
         char *text = strchr(arg, ' ');

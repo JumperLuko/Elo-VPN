@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Enlace: a name of the Internet where friends find this PC again, in Settings, P2P. The service does it, see domain.h.
+// Enlace: how friends find this PC again, in Settings, P2P: a name of the Internet, and Tor below it. The service does it, see domain.h.
 #pragma once
 
 class DomainCard : public Card {
@@ -11,12 +11,13 @@ public:
     std::function<void()> grew; // the text below is there now, or not any more
     DomainCard(Service *sv, std::function<void()> f) : s(sv), grew(f)
     {
-        auto *h = new QHBoxLayout, *e = new QHBoxLayout;
-        const QString t = T("Domain for friends to find this PC", "Domínio para os amigos acharem este PC"); // no line below it: the page has to fit a small notebook
-        auto *l = label(t, look::text, 1, true);
-        l->setWordWrap(false), h->setSpacing(5), h->addWidget(l), h->addWidget(new Hint(T("What is it for?", "Para que serve?"), why()), 0, Qt::AlignVCenter), h->addStretch();
+        auto *e = new QHBoxLayout; // in one line: the page has to fit a small notebook
+        const QString t = T("Domain for friends to find this PC", "Domínio para os amigos acharem este PC");
+        auto *l = label(T("Domain", "Domínio"), look::text, 1, true);
+        l->setWordWrap(false);
         name->setPlaceholderText("ana.duckdns.org"), name->setMaxLength(300), name->setAccessibleName(t);
-        e->setSpacing(8), e->addWidget(name, 1), e->addWidget(act), in->addLayout(h), in->addLayout(e), in->addWidget(says);
+        e->setSpacing(5), e->addWidget(l), e->addWidget(new Hint(T("What is it for?", "Para que serve?"), why()), 0, Qt::AlignVCenter), e->addSpacing(4), e->addWidget(name, 1), e->addSpacing(3), e->addWidget(act), in->addLayout(e), in->addWidget(says);
+        in->addWidget(new TorRow(sv, f)); // onion_ui.h: the other way to find each other again
         name->setText(now()["name"].toString());
         connect(name, &QLineEdit::textChanged, this, [this] { wrong.clear(), fill(); });
         connect(name, &QLineEdit::returnPressed, this, [this] { if (act->isEnabled() && clean(name->text()) != now()["name"].toString()) go(); });
