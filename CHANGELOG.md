@@ -2,9 +2,10 @@
 
 What Enlace changes. It has everything of Elo up to the version that each entry says, and [the changes of Elo](docs/elo-changelog.md) are in another list.
 
-## Next
+## 1.4.0
 
-- You can [invite with one text](README.md#invitations): your friend pastes it, and you accept the request. Nobody has to send a code first. The text is closed with four words that you say in another way, so that who finds it does not see your IP address. For friends with Elo there is one without words. It is for one person or for many, for the time that you choose, and can be cancelled.
+- You can [invite with one text](README.md#invitations): your friend pastes it, and you accept the request. Nobody has to send a code first. It works with friends who have Enlace or Elo, for one person or for many, for the time that you choose, and can be cancelled.
+- An invitation can ask for a PIN of four digits, that you say in another way. It is off until you want it, and the friend needs Enlace 1.4.0.
 - Join has the invitation that you copied already there.
 - A network can have [managers](README.md#managers), who invite or remove people for you while you are away, without the key of the network. You choose what each one may do, and can take it back.
 
