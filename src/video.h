@@ -15,6 +15,7 @@ struct Picture {
     const uint8_t *data = nullptr; // rows from top to bottom, 4 bytes for each point
     int w = 0, h = 0, stride = 0;
     bool rgb = false;              // red first in memory; otherwise blue first
+    const struct CardPicture *card = nullptr; // it is on the graphics card and data is null: see card_picture.h
 };
 class VideoEncoder {
 public:

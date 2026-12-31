@@ -18,6 +18,9 @@
 // shades go from 0 to 255 (BT.601), and not from 16 to 235 as those of VP9:
 // the grays of a desktop come out closer.
 //
+// The picture may be on the card from the start (card_picture.h). Then elo-card
+// takes it from there, and nothing of it passes through this program.
+//
 // The card is worked by elo-card, a program of its own. When it fails, VP9 goes
 // on from the same picture; when the other side cannot open what came, it says
 // so. Nothing of this is ever a reason to end the connection.
@@ -41,6 +44,10 @@ public:
     bool encode(const Picture &p, int64_t ms, std::vector<uint8_t> &out, bool &full);
     bool again(int64_t ms, std::vector<uint8_t> &out, bool &full);
     int width() const, height() const;
+    // A picture that is on the card, read by it into memory and made w x h: for
+    // VP9, and for the small one that who shows sees. It lasts until the next
+    // call of anything here. False: it could not, and the desktop was told so
+    bool bring(Picture &p, int w, int h);
 private:
     struct State;
     std::unique_ptr<State> s;

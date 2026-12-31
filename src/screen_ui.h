@@ -164,14 +164,14 @@ class Mirror {
     qint64 last = 0;
     QImage spare;
 public:
-    void show(const std::shared_ptr<ScreenJob> &j, const Picture &p)
+    void show(const std::shared_ptr<ScreenJob> &j, Picture p, ScreenEncoder &enc)
     {
         qint64 now = ticks();
         if (!j->shown || now - last < 100 || p.w < 2 || p.h < 2) return;
         last = now;
         int w, h;
         fit_picture(p.w, p.h, qMin(j->view_w.load(), 960), qMin(j->view_h.load(), 540), w, h);
-        if (w < 2 || h < 2) return;
+        if (w < 2 || h < 2 || !enc.bring(p, qMax(16, w + w % 2), qMax(16, h + h % 2))) return;
         if (spare.size() != QSize(w, h)) spare = QImage(w, h, QImage::Format_RGB32);
         if (spare.isNull()) return;
         std::vector<int> xs(size_t(w) * 2);
@@ -398,7 +398,7 @@ static Job::End screen_out(const std::shared_ptr<ScreenJob> &job, int fd) // unt
         }
         qint64 now = ticks() - start;
         if (double(now) < due) { QThread::usleep(ulong(qMin(due - double(now), 8.) * 1000)); continue; }
-        if (j.next(frame, have && !fresh ? 40 : fresh ? 0 : 100)) have = fresh = true, polish = 0, moved = ticks(), j.w_native = frame.p.w, mirror.show(job, frame.p);
+        if (j.next(frame, have && !fresh ? 40 : fresh ? 0 : 100)) have = fresh = true, polish = 0, moved = ticks(), j.w_native = frame.p.w, mirror.show(job, frame.p, enc);
         now = ticks();
         if (now - judged >= 500) {
             j.kbit = int(sum * 8 / (now - judged)), j.rate = int(count * 1000 / (now - judged));
@@ -626,7 +626,7 @@ static Job::End send_crowd(const std::shared_ptr<ScreenJob> &job, Crowd &crowd)
         double due = light ? qMin(full.due, light->due) : full.due;
         if (!ready || double(now) >= due) {
             if (j.next(frame, ready ? 0 : 100)) {
-                have = full.fresh = true, full.polish = 0, moved = ticks(), mirror.show(job, frame.p);
+                have = full.fresh = true, full.polish = 0, moved = ticks(), mirror.show(job, frame.p, full.enc);
                 if (light) light->fresh = true, light->polish = 0;
             }
         }

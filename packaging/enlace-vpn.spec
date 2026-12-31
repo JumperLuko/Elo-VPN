@@ -2,8 +2,8 @@
 # No %%{?dist} in the release: one package for Fedora, openSUSE and the others.
 %global debug_package %{nil}
 %global _build_id_links none
-# elo-card uses the libva of the system; without it, the processor does its work
-%global __requires_exclude ^libva(-drm)?\\.so
+# elo-card uses the libva and the libdrm of the system; without them, the processor does its work
+%global __requires_exclude ^lib(va|va-drm|drm)\\.so
 Name:           enlace-vpn
 Version:        %{elo_version}
 Release:        1
