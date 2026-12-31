@@ -365,8 +365,10 @@ private:
     }
 };
 
+static QString own_problem(const QString &e); // invite_ui.h
 static QString problem(const QString &e)
 {
+    if (const QString o = own_problem(e); !o.isEmpty()) return o;
     if (e == "code") return T("This is not a complete Elo code. Copy it again, from “elo-” to the end.", "Isso não é um código completo do Elo. Copie de novo, de “elo-” até o fim.");
     if (e == "no_bridge") return T("No friend in this network is online and able to help yet.", "Ainda não há nenhum amigo online nessa rede que possa servir de ponte.");
     if (e == "expired") return T("The confirmation expired. Ask for a new one.", "A confirmação venceu. Peça uma nova.");
@@ -1015,12 +1017,17 @@ static void copy_confirmation(Service *s, const QString &net, const QString &who
 }
 
 static QJsonObject friend_of(const Service *s, const QString &id);
+class InviteDialog;
+class JoinDialog;
+static void own_invite(InviteDialog *d), own_invite_at(InviteDialog *d), own_join(JoinDialog *d); // invite_ui.h
+static bool own_unlock(JoinDialog *d);
 static constexpr int HelpAfter = 15; // seconds until a code is offered, for when nothing gets through
 // For the owner: the code of the friend goes in, the invitation that only
 // that Elo opens comes out, and then who asks to get in, with name and photo.
 class InviteDialog : public CodeDialog {
 public:
     enum Step { Code, Send, Who, Done };
+    QObject *own = nullptr;
     QString id, who, acceptedPeer, acceptedName;
     bool entered = false; // the accepted friend connected, at least once
     QTimer slow;          // runs while it is too soon to offer the confirmation code
@@ -1076,7 +1083,7 @@ public:
         slow.setSingleShot(true), connect(&slow, &QTimer::timeout, this, &InviteDialog::fill);
         connect(s, &Service::changed, this, &InviteDialog::fill);
         connect(s, &Service::photoReady, this, &InviteDialog::fill);
-        resize(400, 10), go(Code), fill();
+        own_invite(this), resize(400, 10), go(Code), fill();
     }
     void answer(const QString &how)
     {
@@ -1122,6 +1129,7 @@ public:
         fit();
         if (to == Code) code->setFocus();
         else (to == Send ? copy : to == Who ? yes : more)->setFocus();
+        own_invite_at(this);
     }
     void fill()
     {
@@ -1146,6 +1154,7 @@ public:
 // and wait. The reply code only appears when the request did not get there.
 class JoinDialog : public CodeDialog {
 public:
+    QObject *own = nullptr;
     Card *approval = new Card;
     QLineEdit *confirmation = field(false);
     QPushButton *finish = button(T("Confirm membership", "Confirmar entrada"), true);
@@ -1180,7 +1189,9 @@ public:
         approval->hide();
         for (auto *c : {one, two, three, four, approval}) v->addWidget(c);
         v->addStretch(), three->hide(), four->hide();
+        own_join(this);
         connect(join, &QPushButton::clicked, this, [this] {
+            if (own_unlock(this)) return;
             QSet<QString> had;
             for (const auto &x : s->now["nets"].toArray()) if (x.toObject()["state"] == "joining") had << x.toObject()["id"].toString();
             s->send("paste " + inv->text().left(3000), [w = QPointer<JoinDialog>(this), had](const QString &e) {
@@ -2102,6 +2113,7 @@ public:
 };
 
 #include "admins_ui.h"
+#include "invite_ui.h"
 #include "access_ui.h"
 class Settings : public QDialog {
 public:

@@ -41,6 +41,7 @@ int main(int argc, char **argv)
     auto *n = dialog<NameDialog>(a);
     n->e->setText("  Noite do Zé \"2\" "), n->go->click();
     auto *i = dialog<InviteDialog>(a);
+    if (i) static_cast<OwnInvite *>(i->own)->code->click(); // Enlace: the way of Elo is one click away
     ok("invitation opens by itself, and asks for the code", i && i->one->isVisible() && !i->two->isVisible() && !i->make->isEnabled());
     if (!i) return 1;
     i->code->setText("elo-nonsense"), i->make->click();

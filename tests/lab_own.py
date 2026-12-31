@@ -200,6 +200,10 @@ def part_managers():
 def part_access_window():
     up(); r = sp.run(['ip', 'netns', 'exec', 'pa', f'{os.path.dirname(ELOD)}/t_access', f'{T}/a.sock', f'{T}/b.sock'], env={**os.environ, 'QT_QPA_PLATFORM': SCREEN, 'LANG': 'en_US.UTF-8', 'ASAN_OPTIONS': 'detect_leaks=0'}, text=True, capture_output=True)
     print(r.stdout + r.stderr[-3000:], end=''); result('access: the windows end well', r.returncode == 0)
+def part_invite_window():
+    topo({}, {'pcfw': 1}); start('a', name='Ana'); start('b', name='Bob'); ready('a'); ready('b'); opened('a'); elo('a', 'create', 'Casa')
+    r = sp.run(['ip', 'netns', 'exec', 'pa', f'{os.path.dirname(ELOD)}/t_invite', f'{T}/a.sock', f'{T}/b.sock'], env={**os.environ, 'QT_QPA_PLATFORM': SCREEN, 'LANG': 'en_US.UTF-8', 'ASAN_OPTIONS': 'detect_leaks=0'}, text=True, capture_output=True)
+    print(r.stdout + r.stderr[-3000:], end=''); result('invite: the windows end well', r.returncode == 0)
 def part_access_file():
     # a file takes longer than its door is open, and a game longer than the search
     a, b = up(); open(f'{T}/echo2.py', 'w').write(ECHO); open(f'{T}/talk.py', 'w').write(TALK); bg('pb', f'python3 {T}/echo2.py 7001', 'e.log'); time.sleep(.5); A, B = Win('a'), Win('b')
@@ -258,6 +262,12 @@ def part_cli(): # enlace-cli: the menus from start to end, and then the commands
         a.end(); a = term('a'); a.go(r'Requests \(1\)', 15); result('cli: the request is in the first page', bool(a.see('Bob asks for the ports both/5900, for good')))
         a.go('Allow'); result('cli: allowed with one key', bool(b.see('5900  TCP \\+ UDP', 10)) and 'both/5900' in st('a')['peers'][0]['access']['ports'])
     small = term('b', cols=40, rows=12); small.go('This PC'); result('cli: fits in a small terminal', bool(small.see('Name: Bob')) and all(len(x) <= 40 for x in small.screen().split('\n') if 'elo-' not in x and '·' not in x), small.screen()); small.end()
+    # an invitation that is one text, with its words: in the menu, and as a command
+    a.end(); a = term('a'); a.go('Networks and friends'); a.go('.*Casa da Ana'); a.go('Invite a friend'); a.go('Create an invitation'); x = a.see(r'(?s)(enlace-[a-z2-7]{100,}).*phone call:\s+([a-z]+ [a-z]+ [a-z]+ [a-z]+)\s', 15); result('cli: an invitation and four words', bool(x) and len(st('a')['nets'][0]['tickets']) == 1, a.screen())
+    got = cli('b', 'join', x.group(1), 'zoo zoo zoo') if x else ''; result('cli: what is wrong with them is said', 'There are four words' in got and 'do not open' in cli('b', 'join', x.group(1), 'zoo', 'zoo', 'zoo', 'zoo') and 'Word 2 is not' in cli('b', 'join', x.group(1), 'zoo zzz zoo zoo'), got)
+    got = cli('b', 'join', x.group(1), *x.group(2).split()) if x else ''; result('cli: the right ones open it', 'already in this network' in got, got)
+    a.key('q'); a.go('Invite a friend'); a.go('Cancel the open one'); result('cli: cancelled there', bool(a.see('no longer works')) and 'tickets' not in st('a')['nets'][0])
+    got = [cli('a', 'invite', 'Casa da Ana', *y) for y in ((), ('many', 'elo'))]; k = st('a')['nets'][0].get('tickets', []); cli('a', 'uninvite', 'Casa da Ana'); result('cli: the commands for it', got[0].startswith('enlace-') and len(got[0].split()) == 5 and got[1].startswith('elo-') and sorted((y['many'], y['elo']) for y in k) == [(False, False), (True, True)] and 'tickets' not in st('a')['nets'][0], str((got, k)))
     # as commands
     result('cli: status', 'Casa da Ana' in cli('b', 'status') and '● Ana' in cli('b', 'status'), cli('b', 'status'))
     result('cli: and in Portuguese', 'amigos online' in cli('b', 'status', l='pt_BR.UTF-8'))
@@ -279,3 +289,28 @@ def part_cli(): # enlace-cli: the menus from start to end, and then the commands
     until(lambda: st('a')['nets'][0]['heirs'] == 1, 9); cli('a', 'leave', 'Casa da Ana'); result('cli: she leaves, and it goes on', until(lambda: not st('a')['nets'], 9) is not None and st('b')['nets'][0]['state'] == 'member')
     a.end(), b.end()
     q = term('a'); q.see('Enlace'); q.key('q'); time.sleep(.5); q.read(); result('cli: q leaves, and gives the terminal back', q.dead and q.raw.endswith('\x1b[?1049l')); q.end()
+def opened(s): # the router of this home lets calls to the port of Elo in, as when it was asked to
+    nft('r' + s, f"add rule inet r dn iifname wan ip daddr {WAN[s]} udp dport {st(s)['port']} dnat ip to 192.168.1.10")
+def part_tickets():
+    # an invitation that is one text. Cid has Elo when there is an ELO=...
+    old = os.environ.get('ELO') or None; topo({}, {'pcfw': 1}, {'pcfw': 1}); ticket = lambda *x, s='a': elo(s, 'ticket', *map(str, x), ok=False).strip()
+    for s, x, e in (('a', 'Ana', None), ('b', 'Bob', None), ('c', 'Cid', old)): start(s, name=x, elod=e)
+    for s in 'abc': ready(s)
+    opened('a'); elo('a', 'create', 'Casa'); n = net('a')['id']; asks = lambda i=0: [x['name'] for x in net('a', i)['asks']]
+    text = ticket('new', n, 60, 2); k = net('a')['tickets']; result('tickets: one text, for one person, for an hour', text.startswith('elo-') and len(k) == 1 and not k[0]['many'] and k[0]['elo'] and 3500 < k[0]['until'] - time.time() < 3601, f'{len(text)} letters {k}')
+    elo('c', 'paste', text); r = until(lambda: asks() == ['Cid'], 12); result('tickets: the request comes by itself', r is not None, f'{r}s, {st("c")["version"]} {"Elo" if old else "Enlace"}')
+    time.sleep(1); result('tickets: and nobody is in yet', net('c')['state'] == 'joining' and not st('a')['peers'])
+    elo('a', 'admit', n, net('a')['asks'][0]['id']); r = until(lambda: net('c')['state'] == 'member' and pr('c', 'Ana')['up'], 20); result('tickets: accepted, and they are connected', r is not None and ping_to('a', 'c') == 2, f'{r}s')
+    result('tickets: it was for one person', net('a').get('tickets') is None and ticket('text', n, k[0]['id']) == 'err unknown')
+    # closed with words, for many, and Bob has a photo
+    lock = lambda *x, inp: sp.run([ELOD, *map(str, x)], input=inp, text=True, capture_output=True).stdout.strip()
+    text = ticket('new', n, 1440, 1); shut = lock('lock', 'pt', int(time.time()) + 86400, inp=text).split('\n'); result('tickets: closed with four words', shut[0].startswith('enlace-') and len(shut[1].split()) == 4 and lock('unlock', inp='\n'.join(shut)) == text and lock('unlock', inp=shut[0] + '\nabacate abacate abacate abacate') == 'err wrong_words', f'{len(shut[0])} letters, {shut[1]}')
+    photo_command('b', 'photo set ' + '2255ee' * 96**2); elo('a', 'quit'); time.sleep(.8); start('a', keep=True); ready('a'); elo('b', 'paste', text); r = until(lambda: asks() == ['Bob'] and net('a')['asks'][0]['photo'] == st('b')['photo'] and net('b')['heard'], 15)
+    result('tickets: after a restart it is still good, and shows the photo', r is not None, f'{r}s'); elo('a', 'refuse', n, net('a')['asks'][0]['id']); time.sleep(2.5); result('tickets: a no is a no', not asks() and net('b')['state'] == 'joining')
+    elo('b', 'leave', n); elo('a', 'reinvite', n); elo('b', 'paste', text); time.sleep(3); result('tickets: cancelled with the others', not asks() and not net('b')['heard'] and 'tickets' not in net('a')); elo('b', 'leave', n)
+    # Bob is a manager now, and his router lets nobody in: the reply code
+    text = ticket('new', n, 60, 0); elo('b', 'paste', text); until(asks, 10); elo('a', 'admit', n, net('a')['asks'][0]['id']); meet('abc', 25); until(lambda: pr('a', 'Bob').get('manager'), 10); elo('a', 'manager', n, pr('a', 'Bob')['id'], '1'); until(lambda: net('b').get('post') == 1, 10)
+    result('tickets: only who may invite makes one', ticket('new', n, 60, 0, s='c') in ('err not_owner', 'err command') and ticket('new', 'ffffffff', 60, 0) == 'err unknown'); elo('a', 'kick', n, pr('a', 'Cid')['id']); until(lambda: net('c')['state'] == 'out', 8); elo('c', 'leave', n)
+    elo('a', 'pause', n, '1'); result('tickets: not of a network that is off', ticket('new', n, 60, 0) == 'err paused'); elo('a', 'pause', n, '0'); meet('ab', 20); elo('a', 'create', 'Outra'); m = net('a', 1)['id']; elo('c', 'paste', ticket('new', m, 60, 2)); until(lambda: asks(1), 10); elo('a', 'admit', m, net('a', 1)['asks'][0]['id']); meet('ac', 20)
+    elo('a', 'leave', m); elo('c', 'quit'); time.sleep(.6); start('c', name='Cid', elod=old); ready('c'); elo('c', 'paste', ticket('new', n, 60, 2, s='b')); # another key and port: the routers never saw it
+    time.sleep(4); quiet = not net('b')['asks']; r = elo('b', 'paste', net('c')['code'], ok=False).strip(); result('tickets: of a manager, and with the reply code', quiet and r == 'ok' and [x['name'] for x in net('b')['asks']] == ['Cid'], f'{quiet} {r}')
