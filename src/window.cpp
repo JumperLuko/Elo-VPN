@@ -1457,7 +1457,7 @@ public:
         row(b, "ports", T("Ports", "Portas"));
         row(b, "inet", T("Internet", "Internet"), false, inet), row(b, "carry", T("Lends Internet", "Empresta internet")), row(b, "ms", T("Delay", "Atraso"));
         row(b, "speed", T("Right now", "Agora")), row(b, "total", T("Total", "Total"));
-        row(c, "ver", T("Version", "Versão")), row(c, "mac", T("MAC address", "Endereço MAC"), true), row(c, "key", T("Public key", "Chave pública"), true), row(c, "shake", T("Keys renewed", "Chaves trocadas"));
+        row(c, "domain", T("Domain", "Domínio"), true), row(c, "ver", T("Version", "Versão")), row(c, "mac", T("MAC address", "Endereço MAC"), true), row(c, "key", T("Public key", "Chave pública"), true), row(c, "shake", T("Keys renewed", "Chaves trocadas"));
         connect(ping, &QPushButton::clicked, this, [this] {
             auto *q = new PingDialog(s, this, id);
             q->setAttribute(Qt::WA_DeleteOnClose), q->setModal(true), q->open();
@@ -1587,6 +1587,7 @@ public:
         put("speed", speed);
         put("total", "↓ " + l.formattedDataSize(qint64(r)) + "   ↑ " + l.formattedDataSize(qint64(t)));
         put("ver", p["enlace"].isString() ? QString(ENLACE_NAME " %1  ·  Elo %2").arg(p["enlace"].toString(), ver) : !ver.isEmpty() ? "Elo " + ver : up ? T("older than 0.5.0", "anterior à 0.5.0") : none);
+        put("domain", p["domain"].toString(none), p["domain"].toString());
         put("mac", p["mac"].toString(), p["mac"].toString());
         QString key = QString::fromLatin1(QByteArray::fromHex(p["key"].toString().toLatin1()).toBase64()); // as wg shows it
         put("key", key.left(20) + "…", key);
@@ -2123,6 +2124,7 @@ public:
 #include "organic_ui.h"
 #include "invite_ui.h"
 #include "access_ui.h"
+#include "domain_ui.h"
 class Settings : public QDialog {
 public:
     enum { General, Alerts, Network, Direct, Extra, About, Pages };
@@ -2335,7 +2337,7 @@ public:
         for (QWidget *w : std::initializer_list<QWidget *>{r, k, net}) v[Direct]->addWidget(w);
         for (QWidget *w : {f, f2, f3}) v[Alerts]->addWidget(w);
         for (QWidget *w : std::initializer_list<QWidget *>{b, c}) v[Network]->addWidget(w);
-        v[Network]->insertWidget(1, apart);
+        v[Network]->insertWidget(1, apart), v[Direct]->insertWidget(1, new DomainCard(s, [this] { fit(); }));
         for (QWidget *w : std::initializer_list<QWidget *>{g, h, d, more}) v[About]->addWidget(w);
         if (PluginRun::can()) v[Extra]->addWidget(new PluginsPage(u, s->findChild<VoiceCall *>()), 1);
         else tabs->setTabVisible(Extra, false);

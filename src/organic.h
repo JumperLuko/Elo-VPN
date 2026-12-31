@@ -496,7 +496,7 @@ static const char *org_leave(struct organic *o, struct net *t, int anyway)
     o->leaving = now + 4000, org_change(o);
     return 0;
 }
-static void org_wishes(struct organic *o) { o->tries = 0, o->next = org_now(), peers_sync(), save_state(); }
+static void org_wishes(struct organic *o) { o->tries = 0, o->next = org_now(), peers_sync(), domains_again(), save_state(); }
 /* organic new NAME | join 0|1 PIN|- INVITATION | who NET 0|1 | let NET ID 0|1 */
 static const char *org_order(char *l)
 {

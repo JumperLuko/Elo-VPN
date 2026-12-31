@@ -5,7 +5,7 @@
 #![allow(unsafe_code)]
 use crate::{
     book::{Book, MAX},
-    council, desk, tree,
+    council, desk, names, tree,
 };
 use core::{ffi::c_int, slice};
 
@@ -95,6 +95,19 @@ pub unsafe extern "C" fn rust_tree_join(a: *const u8, an: usize, b: *const u8, b
     // SAFETY: not null, looked at above; the rest is what C promises
     let (a, b, out) = unsafe { (slice::from_raw_parts(a, an.min(tree::LINE_MAX)), slice::from_raw_parts(b, bn.min(tree::LINE_MAX)), slice::from_raw_parts_mut(out, cap.min(tree::LINE_MAX))) };
     tree::join(a, b, out).and_then(|n| c_int::try_from(n).ok()).unwrap_or(-1)
+}
+
+/// See src/rust.h. 1 for a name that is as it should be.
+///
+/// # Safety
+/// `b` can be read for `n` bytes.
+#[no_mangle]
+pub unsafe extern "C" fn rust_name_good(b: *const u8, n: usize) -> c_int {
+    if b.is_null() || n > names::MOST {
+        return 0;
+    }
+    // SAFETY: not null and not longer than MOST, looked at above; the rest is what C promises
+    c_int::from(names::good(unsafe { slice::from_raw_parts(b, n) }))
 }
 
 /// The compiler wants one. Nothing gets here: tests/rust.sh looks that no code

@@ -9,7 +9,8 @@
  * friend, and there it is not one line: look for "blocked" and "guest". A
  * network with several administrators is in council.h, and its
  * managers in manager.h. The invitations that are one text are in ticket.h. A
- * network that belongs to nobody is in organic.h. */
+ * network that belongs to nobody is in organic.h. A name of the Internet as a
+ * place to meet is in domain.h. */
 #ifndef OWN_H
 #define OWN_H
 #include <stdio.h>
@@ -24,6 +25,7 @@ static int64_t own_tick(void);                       /* when to be called again 
 static size_t own_room(void);                        /* how much status the next two write, at most */
 static int own_text(struct client *c);                /* the answer of that order was not "ok" */
 static void own_net_json(const struct net *t, char *b, size_t cap, size_t *at);
+static void own_json(char *b, size_t cap, size_t *at); /* of this PC */
 static void own_peer_json(const struct peer *p, char *b, size_t cap, size_t *at);
 static int own_option(const char *o);                /* of the command line */
 static void kin_in(struct peer *p, const uint8_t *b, int n), kin_up(struct peer *p); /* compat.h: a message that Elo does not know; the friend connected */
@@ -46,6 +48,7 @@ static void own_let_in(struct net *t, const struct ask *k), own_reinvite(const s
     "            organic new NAME                       a network that belongs to nobody: each member lets others in\n" \
     "            organic join 0|1 PIN|- INVITATION      0: connect with everybody in it; 1: only with who invited me and who I allow\n" \
     "            organic who NET 0|1 | organic let NET ID 0|1     change that; allow a member, or not any more\n" \
+    "            domain set NAME | domain off | domain check     where friends find this PC when its address changed\n" \
     "            access allow tcp/22 WHO | access allow tcp/22@60 WHO | access deny tcp/22 WHO | access everybody 0|1 WHO\n" \
     "                ports of a friend or a network, here for 60 minutes; everybody: the ports that are for all\n" \
     "            access block 0|1 WHO\n" \

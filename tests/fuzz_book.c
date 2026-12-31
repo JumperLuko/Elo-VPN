@@ -154,8 +154,26 @@ int main(void)
         if (is > (int)at || (is > 0 && (is < 132 || l[0][35] > 32 || is != 132 + l[0][35] + 64 * ((l[0][32] << 8 | l[0][33]) > 2) + 96 * ((l[0][32] << 8 | l[0][33]) > 3 && l[0][33] % 2 == 0)))) DIE("a damaged line, round %d: %d", r, is);
     }
     if (rust_tree_line(0, 0) != -1 || rust_tree_join(0, 0, b, 0, x, 1) != -1) DIE("no line");
+    /* a name of the Internet, against the same rules written in another way */
+    int names = 0;
+    for (int r = 0; r < 200000; r++) {
+        char nm[300];
+        size_t len = rnd(20) ? rnd(12) : 240 + rnd(20), run = 0;
+        int dots = 0, ok = 1;
+        for (size_t i = 0; i < len; i++) nm[i] = "ab.0-_zA /\xc3"[rnd(rnd(4) ? 7 : 11)];
+        if (len > 200) memset(nm, 'x', len), nm[60] = nm[120] = nm[180] = '.', nm[rnd((uint32_t)len)] = '.';
+        for (size_t i = 0; i <= len; i++) {
+            if (i < len && nm[i] != '.') { run++, ok &= (nm[i] >= 'a' && nm[i] <= 'z') || (nm[i] >= '0' && nm[i] <= '9') || nm[i] == '-' || nm[i] == '_'; continue; }
+            ok &= run > 0 && run < 64 && nm[i - 1] != '-' && nm[i - run] != '-', dots += i < len, run = 0;
+            if (!ok) break;
+        }
+        ok &= dots > 0 && len < 254;
+        if (rust_name_good(put(0, nm, len), len) != ok) DIE("a name, round %d: %.*s", r, (int)len, nm);
+        names += ok;
+    }
+    if (rust_name_good(0, 0) || !names) DIE("names");
     if (rust_desk_slips(0, 0) != -1 || rust_desk_slips(put(0, a, DESK_MAX + 1), DESK_MAX + 1) != -1 || rust_posts_join(0, 0, b, 0, x, 1) != -1) DIE("a desk too long");
     if (rust_council_book(0, 0) != -1 || rust_council_book(put(0, a, COUNCIL_MAX + 1), COUNCIL_MAX + 1) != -1) DIE("too long");
     if (rust_book_join(0, 0, b, 0, x, 1) != -1 || !rust_check()) DIE("the check");
-    printf("PASS book: 20000 rounds, %d too full, %d refused; decisions: 200000, %d read; managers: 60000, %d read; of nobody: 200000, %d read\n", full, bad, read, desks, lines);
+    printf("PASS book: 20000 rounds, %d too full, %d refused; decisions: 200000, %d read; managers: 60000, %d read; of nobody: 200000, %d read; names: 200000, %d good\n", full, bad, read, desks, lines, names);
 }

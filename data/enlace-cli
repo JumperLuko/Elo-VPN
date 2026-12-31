@@ -77,6 +77,7 @@ problem() {
     pin) t "The PIN has four digits." "O PIN tem quatro números." ;;
     pin_wrong) t "This PIN is not right. Ask your friend for it, and try again." "Este PIN não está certo. Confira com seu amigo e tente de novo." ;;
     pin_shut) t "The PIN was wrong too many times, and this invitation no longer works. Ask for another one." "O PIN foi errado vezes demais, e este convite não vale mais. Peça outro." ;;
+    domain) t "Write the whole name, as in ana.duckdns.org." "Escreva o nome inteiro, como ana.duckdns.org." ;;
     organic) t "This network belongs to nobody: each member only leaves alone, and the name stays." "Esta rede não tem dono: cada um só sai por conta própria, e o nome não muda." ;;
     yours) t "You let 32 people into this network already. Another member can invite." "Você já colocou 32 pessoas nesta rede. Outro membro pode convidar." ;;
     no_manager) t "Your friend needs Enlace 1.4.0 for this." "Para isso, seu amigo precisa do Enlace 1.4.0." ;;
@@ -541,17 +542,29 @@ helping() {
 }
 limit() { ask "$(t "Mbit/s at most, 0 for no limit" "Mbit/s no máximo, 0 para não ter limite")" "$1" && order relay_max "${R//[[:space:]]/}"; }
 this_pc() {
-  local name want on=
-  IFS=$US read -r name want < <(rows '[.name, .router.want]'); stays && on=true
+  local name want dom on=
+  IFS=$US read -r name want dom < <(rows '[.name, .router.want, .domain.name]'); stays && on=true
   TITLE=$(t "This PC" "Este PC")
   head_ "$(t "Name" "Nome"): $name"
   head_ "$(t "Server mode" "Modo servidor"): $(onoff "$on")"
+  [ -z "$dom" ] || head_ "$(t "Domain" "Domínio"): $dom, $(domain_is)"
   add "$(t "Change the name" "Mudar o nome")" rename_pc
   if [ "$on" ]; then add "$(t "Turn server mode off" "Desligar o modo servidor")" server_ask off; else add "$(t "Turn server mode on: starts with the PC and never turns off by itself" "Ligar o modo servidor: liga com o PC e nunca desliga sozinho")" server_ask on; fi
   add "$(t "Diagnosis" "Diagnóstico")" page diagnosis
   add "$(t "Look for a new version" "Procurar versão nova")" update_ask
   if [ "$want" = true ]; then add "$(t "Do not ask the router for an open port" "Não pedir porta aberta ao roteador")" flag router 0; else add "$(t "Ask the router for an open port" "Pedir porta aberta ao roteador")" flag router 1; fi
+  if [ -n "$dom" ]; then add "$(t "Take the domain away" "Tirar o domínio")" flag domain off; add "$(t "Look at the domain again" "Conferir o domínio de novo")" flag domain check
+  else add "$(t "Domain of this PC, for friends to find it when its address changes" "Domínio deste PC, para os amigos o acharem quando o endereço muda")" domain_ask; fi
   add "$(t "Look for the friends again" "Procurar os amigos de novo")" flag retry
+}
+# a name that somebody else keeps up to date, see src/domain.h
+domain_is() {
+  local is ip
+  IFS=$US read -r is ip < <(rows '[.domain.is, .domain.ip]')
+  case $is in here) t "it says the address of this PC" "aponta para este PC" ;; other) t "it says $ip, which is not this PC" "aponta para $ip, que não é este PC" ;; none) t "it gives no address of the Internet" "não dá nenhum endereço da internet" ;; *) t "asking for it" "consultando" ;; esac
+}
+domain_ask() {
+  ask "$(t "A domain that already follows the address of this PC, as in ana.duckdns.org. Your friends get it, and can see your IP by it" "Um domínio que já acompanha o endereço deste PC, como ana.duckdns.org. Seus amigos o recebem, e conseguem ver o seu IP por ele")" && order domain set "${R//[[:space:]]/}"
 }
 rename_pc() { ask "$(t "Your name, or the one of this PC. Friends see it" "Seu nome, ou o deste PC. Os amigos veem")" "$(q .name)" && order name "$R"; }
 server_ask() { printf '\e[2J\e[H\n\e[?25h'; if server "$1"; then good "$(t "Done" "Feito")"; fi; printf '\e[?25l\e[2J'; }
@@ -587,6 +600,7 @@ checks() { # LEVEL TEXT: ok, warn or bad
       hard) echo "warn $(t "This router changes ports each time. Friends with an easy one still connect." "Este roteador muda as portas a cada vez. Amigos com um mais simples ainda conectam.")" ;;
       easy) echo "ok $(t "The router lets friends find this PC" "O roteador deixa os amigos acharem este PC")" ;; esac; fi
     case $door in open) echo "ok $(t "The router opened a port" "O roteador abriu uma porta")" ;; inside) echo "warn $(t "The router opened a port, but there is another router before it" "O roteador abriu uma porta, mas há outro roteador antes dele")" ;; esac
+    case $(q .domain.is) in here) echo "ok $(t "The domain of this PC is right" "O domínio deste PC está certo")" ;; other|none) echo "warn $(t "The domain of this PC:" "O domínio deste PC:") $(domain_is)" ;; esac
     [ "$n" != 0 ] || echo "warn $(t "No network yet" "Nenhuma rede ainda")"
   else echo "bad $MSG"; MSG=''; fi
   if stays; then echo "ok $(t "Server mode is on" "O modo servidor está ligado")"; else echo "warn $(t "Server mode is off: the network turns off 1 minute after the last use" "O modo servidor está desligado: a rede desliga 1 minuto depois do último uso")"; fi
@@ -624,6 +638,7 @@ usage() {
 enlace-cli status                  networks and friends
 enlace-cli on, off                 connect, disconnect
 enlace-cli name TEXT               the name that friends see
+enlace-cli domain [NAME|off]       a domain that follows the address of this PC, for friends to find it
 enlace-cli new NAME                a new network, that is yours
 enlace-cli organic NAME            a new network that belongs to nobody: everybody invites
 enlace-cli code                    my code, for who invites me
@@ -654,6 +669,7 @@ elod --help has everything that the service understands.
 enlace-cli status                  redes e amigos
 enlace-cli on, off                 conectar, desconectar
 enlace-cli name TEXTO              o nome que os amigos veem
+enlace-cli domain [NOME|off]       um domínio que acompanha o endereço deste PC, para os amigos o acharem
 enlace-cli new NOME                uma rede nova, que é sua
 enlace-cli organic NOME            uma rede nova que não tem dono: todos convidam
 enlace-cli code                    meu código, para quem vai me convidar
@@ -720,6 +736,10 @@ run() {
     status) list main; ITEMS=() ACTS=(); networks || :; for p in "${ITEMS[@]}"; do echo "$p"; done ;;
     on|off) do_ "$c" ;;
     name) need "$*"; do_ name "$*" ;;
+    domain)
+      case ${1-} in off) do_ domain off; return ;; '') [ -z "$(q '.domain.name // empty')" ] || do_ domain check ;; *) do_ domain set "$1" ;; esac
+      for id in 1 2 3 4 5 6 7 8 9 10; do get; [ "$(q .domain.is)" = asking ] || break; sleep .5; done
+      p=$(q '.domain.name // empty'); if [ -n "$p" ]; then echo "$p, $(domain_is)"; else t "This PC has no domain" "Este PC não tem domínio"; echo; fi ;;
     new) need "$*"; do_ create "$*" ;;
     organic) need "$*"; do_ organic new "$*" ;;
     people) need "${1-}"; find_ '.nets[] | select(.organic)' "$1"

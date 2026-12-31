@@ -160,6 +160,20 @@ int main(int argc, char **argv)
         ok("and open the window of each", q && q->id == bob);
         if (q) q->reject(), delete q;
     }
+    { // the domain of this PC, see domain_ui.h
+        Settings st(a.s, a.u, &a);
+        DomainCard *k = nullptr;
+        for (auto *w : st.findChildren<QWidget *>()) if (auto *is = dynamic_cast<DomainCard *>(w)) k = is;
+        st.show(), st.tabs->setCurrentIndex(Settings::Direct), QCoreApplication::processEvents();
+        ok("a domain: there is none, and nothing to press", k && !k->act->isEnabled() && k->says->isHidden() && st.height() <= 560), shot(&st, "domain_none");
+        k->name->setText("ana"), k->act->click();
+        ok("half a name is refused, and it says why", until([&] { return k->says->text().contains("ana.duckdns.org"); }));
+        k->name->setText(" https://Nobody.Example.invalid/update?x "), k->act->click();
+        ok("the address of a page is good enough", until([&] { return a.s->now["domain"].toObject()["name"] == "nobody.example.invalid" && k->name->text() == "nobody.example.invalid"; }) && k->act->text() == T("Remove", "Tirar"));
+        ok("and it says that nobody answers there", until([&] { return a.s->now["domain"].toObject()["is"] == "none" && k->says->isVisible() && !k->says->text().isEmpty(); }, 30000)), shot(&st, "domain");
+        ok("the friend has it", until([&] { return friend_of(b.s, ana)["domain"] == "nobody.example.invalid"; }));
+        k->act->click(), ok("and not any more", until([&] { return !friend_of(b.s, ana).contains("domain") && k->name->text().isEmpty() && k->says->isHidden(); }));
+    }
     // Bob becomes an administrator too, and Ana leaves the network to him: see admins_ui.h
     t = a.tree->topLevelItem(0);
     const QString MAKE = T("Make administrator…", "Tornar administrador…"), OUT = T("Remove from the network…", "Tirar da rede…"), END = T("Delete network…", "Apagar rede…"), LEAVE = T("Leave network…", "Sair da rede…");

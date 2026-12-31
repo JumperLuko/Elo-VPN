@@ -25,11 +25,14 @@ int rust_posts_join(const uint8_t *a, size_t an, const uint8_t *b, size_t bn, ui
  * the line is that b begins with, and two lines of the same person as one. */
 int rust_tree_line(const uint8_t *b, size_t n);
 int rust_tree_join(const uint8_t *a, size_t an, const uint8_t *b, size_t bn, uint8_t *out, size_t cap);
+/* A name of the Internet, see rust/src/names.rs: 1 when it can be one. */
+int rust_name_good(const uint8_t *b, size_t n);
 #else /* no Rust there: a network has one administrator */
 static inline int rust_book_join(const uint8_t *a, size_t an, const uint8_t *b, size_t bn, uint8_t *out, size_t cap) { return (void)a, (void)an, (void)b, (void)bn, (void)out, (void)cap, -1; }
 static inline int rust_council_book(const uint8_t *b, size_t n) { return (void)b, (void)n, -1; }
 static inline int rust_desk_slips(const uint8_t *b, size_t n) { return (void)b, (void)n, -1; }
 static inline int rust_posts_join(const uint8_t *a, size_t an, const uint8_t *b, size_t bn, uint8_t *out, size_t cap) { return rust_book_join(a, an, b, bn, out, cap); }
+static inline int rust_name_good(const uint8_t *b, size_t n) { return (void)b, (void)n, 0; }
 static inline int rust_tree_line(const uint8_t *b, size_t n) { return (void)b, (void)n, -1; }
 static inline int rust_tree_join(const uint8_t *a, size_t an, const uint8_t *b, size_t bn, uint8_t *out, size_t cap) { return rust_book_join(a, an, b, bn, out, cap); }
 #endif
@@ -39,6 +42,6 @@ static inline int rust_check(void)
 {
     uint8_t a[BOOK_LINE] = {[33] = 2, [35] = 1}, b[2 * BOOK_LINE] = {[33] = 3, [36] = 1, [69] = 2}, out[3 * BOOK_LINE];
     return rust_book_join(a, sizeof a, b, sizeof b, out, sizeof out) == sizeof b && out[33] == 3 && out[35] == 1 && out[36] == 1 && out[69] == 2 && rust_book_join(b, 40, a, 36, out, sizeof out) == -1
-        && rust_council_book(b, sizeof b) == -1 && rust_desk_slips(b, sizeof b) == -1 && rust_tree_line(b, sizeof b) == -1;
+        && rust_council_book(b, sizeof b) == -1 && rust_desk_slips(b, sizeof b) == -1 && rust_tree_line(b, sizeof b) == -1 && rust_name_good((const uint8_t *)"a.b", 3) && !rust_name_good((const uint8_t *)"a..b", 4);
 }
 #endif

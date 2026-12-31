@@ -204,6 +204,32 @@ def part_invite_window():
     topo({}, {'pcfw': 1}); start('a', name='Ana'); start('b', name='Bob'); ready('a'); ready('b'); lets_in('a'); elo('a', 'create', 'Casa')
     r = sp.run(['ip', 'netns', 'exec', 'pa', f'{os.path.dirname(ELOD)}/t_invite', f'{T}/a.sock', f'{T}/b.sock'], env={**os.environ, 'QT_QPA_PLATFORM': SCREEN, 'LANG': 'en_US.UTF-8', 'ASAN_OPTIONS': 'detect_leaks=0'}, text=True, capture_output=True)
     print(r.stdout + r.stderr[-3000:], end=''); result('invite: the windows end well', r.returncode == 0)
+def names_say(**ips): # what a name says from now on, for every PC of this part. 0 = nothing
+    if not os.path.exists(f'{T}/hosts'): open(f'{T}/hosts', 'w').write('127.0.0.1 localhost\n'); sh(f'mount --bind {T}/hosts /etc/hosts')
+    open(f'{T}/hosts', 'w').write('127.0.0.1 localhost\n' + ''.join(f'{ip} {n}.example.org\n' for n, l in ips.items() for ip in (l if isinstance(l, tuple) else (l,)) if ip))
+def moves(s, new): # the provider gives this home another address
+    r = 'r' + s; ns(r, f'ip addr add {new}/32 dev lo'); ns(r, f'ip addr del {WAN[s]}/32 dev lo'); ns('inet', f'ip route del {WAN[s]}/32'); ns('inet', f'ip route add {new}/32 via 100.70.0.{GW[s] + 1}')
+    rules = ns(r, 'nft list ruleset').replace(WAN[s], new); ns(r, 'nft flush ruleset'); nft(r, rules); ns(r, 'conntrack -F 2>/dev/null', ok=False)
+def part_domain():
+    # the address of both changed while they were off, and there is no friend of both: one name is enough
+    topo({}, {'pcfw': 1}); names_say(ana=WAN['a']); start('a', name='Ana'); start('b', name='Bob'); pair(); result('connected', bool(wait_up(20)))
+    me_ = lambda s='a': st(s)['domain']; dom = lambda *x, s='a': elo(s, 'domain', *x, ok=False).strip(); told = lambda: pr('b', 'Ana').get('domain'); port = st('a')['port']
+    r = [dom('set', x) for x in ('ana', 'ana..org', '-ana.example.org', 'ana.example.org;ls', 'a' * 64 + '.org', '.'.join(['abcdefg'] * 32), 'aná.example.org', '')]; result('domain: what is not a name is refused', set(r) == {'err domain'} and me_() == {'name': ''} and 'domain' not in open(f'{T}/a.state').read(), str(r))
+    r = dom('set', 'Ana.Example.org.'); t = until(lambda: told() == 'ana.example.org', 6); result('domain: the friend hears it', r == 'ok' and t is not None and 'domain' not in pr('a', 'Bob'), f'{t}s')
+    t = until(lambda: me_().get('is') == 'here', 8); result('domain: and this PC sees that it says its address', t is not None and me_()['ip'] == WAN['a'], f'{t}s {me_()}')
+    names_say(ana='192.0.2.77'); dom('check'); r = until(lambda: me_().get('is') == 'other', 8); names_say(ana='192.168.1.10'); dom('check'); q = until(lambda: me_().get('is') == 'none', 8); result('domain: or another one, or none of the Internet', None not in (r, q), f'{r}s {q}s {me_()}')
+    for s in 'ab': elo(s, 'quit')
+    # the port is open in the router, as with UPnP; the name still says where Ana was
+    names_say(ana=WAN['a']); moves('a', '198.51.99.7'); moves('b', '198.51.98.7'); nft('ra', f'table inet open {{ chain d {{ type nat hook prerouting priority -101; iifname wan udp dport {port} dnat ip to 192.168.1.10\n}}\n}}'); time.sleep(.6)
+    for s in 'ba': start(s, keep=True)
+    r = wait_up(25); result('domain: without it they do not meet again', not r and told() == 'ana.example.org' and me_()['name'] == 'ana.example.org' and st('a')['port'] == port, f'{r and r[0]}')
+    names_say(ana='198.51.99.7'); r = wait_up(45); result('domain: the name says the new address, and they do', bool(r) and ping_to('b', 'a') == 2, f'{r and round(r[0], 1)}s {r and r[2]["via"]}')
+    for s in 'ab': elo(s, 'quit')
+    time.sleep(.6); moves_back = WAN.copy(); WAN['a'], WAN['b'] = '198.51.99.7', '198.51.98.7'; moves('a', '198.51.99.8'); moves('b', '198.51.98.8'); names_say(ana='198.51.99.8')
+    for s in 'ab': start(s, keep=True)
+    r = wait_up(30); result('domain: when it is right from the start, in a moment', bool(r) and r[0] < 20, f'{r and round(r[0], 1)}s'); WAN.update(moves_back)
+    r = dom('off'); t = until(lambda: told() is None, 6); result('domain: taken away, the friend forgets it', r == 'ok' and t is not None and me_() == {'name': ''} and 'example.org' not in open(f'{T}/a.state').read(), f'{t}s')
+    dom('set', 'ana.example.org'); until(told, 6); elo('b', 'leave', net('b')['id']); time.sleep(.5); result('domain: who is no friend any more is not looked for', 'example.org' not in open(f'{T}/b.state').read())
 def part_organic_window():
     topo({}, {}, {'pcfw': 1})
     for s, n in (('a', 'Ana'), ('b', 'Bob'), ('c', 'Cid')): start(s, name=n)
@@ -302,6 +328,8 @@ def part_cli(): # enlace-cli: the menus from start to end, and then the commands
     b.end(); b = term('b'); b.go('Networks and friends'); b.go('.*Praia'); w = b.see('nobody owns it'); b.go('People, and who connects'); result('cli: its page, and who is in it', bool(w) and bool(b.see('✓ Ana +began the network')), b.screen())
     b.go('.*✓ Ana'); r = b.see('○ Ana +began the network', 6); cli('b', 'let', 'praia', 'ana'); q = b.see('✓ Ana', 6); b.go('Connect with everybody'); result('cli: allowed, not, and everybody', bool(r) and bool(q) and until(lambda: n('b')['organic']['some'] is False, 5) is not None); b.end()
     result('cli: leaving it', cli('b', 'leave', 'Praia') == '' and until(lambda: not n('b'), 9) is not None and cli('a', 'leave', 'Praia') == '' and until(lambda: not n('a'), 9) is not None)
+    r = [cli('b', 'domain'), cli('b', 'domain', 'bob'), cli('b', 'domain', 'Bob.example.invalid')]; b = term('b'); b.go('This PC'); w = b.see('Domain: bob.example.invalid, it gives no address'); b.go('Take the domain away'); q = b.see('Domain of this PC, for friends'); b.end()
+    result('cli: a domain', r[0] == 'This PC has no domain' and 'whole name' in r[1] and r[2].startswith('bob.example.invalid, ') and bool(w) and bool(q), f'{r}')
     q = term('a'); q.see('Enlace'); q.key('q'); time.sleep(.5); q.read(); result('cli: q leaves, and gives the terminal back', q.dead and q.raw.endswith('\x1b[?1049l')); q.end()
 def lets_in(s): # the router of this home lets calls to the port of Elo in, as when it was asked to
     nft('r' + s, f"add rule inet r dn iifname wan ip daddr {WAN[s]} udp dport {st(s)['port']} dnat ip to 192.168.1.10")
@@ -346,7 +374,9 @@ def part_organic():
     keys = lambda s: [l for l in open(f'{T}/{s}.state', errors='replace').read().split('\n') if l.startswith('card ')] # whose addresses this PC has
     result('organic: Cid only connects with who he allows', t is not None and people('c')['Ana'].get('far') and not has('c', 'Ana') and people('a')['Cid']['by'] == 'Bob' and people('a')['Cid'].get('dark') and not pr('a', 'Cid')['up'], f'{t}s {people("a")} {people("c")}')
     result('organic: and nobody tells Ana his address, or him hers', len(keys('a')) == 1 and len(keys('c')) == 1 and len(keys('b')) == 2, f'{len(keys("a"))} {len(keys("b"))} {len(keys("c"))} {[q for q in st("a")["peers"] if q["name"] == "Cid"]}')
+    elo('b', 'domain', 'set', 'bob.example.org'); elo('a', 'domain', 'set', 'ana.example.org'); elo('c', 'domain', 'set', 'cid.example.org')
     r = org('c', 'let', n, ids('c', 'Ana'), 1); t = until(lambda: has('c', 'Ana') and pr('c', 'Ana')['up'] and pr('a', 'Cid')['up'], 30); result('organic: until he allows her', r == 'ok' and t is not None and ping_to('a', 'c') == 2, f'{t}s')
+    says = lambda s: {q['name']: q.get('domain') for q in st(s)['peers']}; r = until(lambda: says('a') == {'Bob': 'bob.example.org', 'Cid': 'cid.example.org'} and says('b') == {'Ana': 'ana.example.org', 'Cid': 'cid.example.org'}, 8); time.sleep(3); result('organic: a name goes to who the person let in or allowed, and to nobody else', r is not None and says('c') == {'Bob': 'bob.example.org', 'Ana': None}, f'{r}s {says("c")}')
     r = [elo('a', x, n, *y, ok=False).strip() for x, y in (('kick', (ids('a', 'Bob'),)), ('rename', ('Rua',)), ('confirm', (ids('a', 'Bob'),)))]; result('organic: Ana cannot take anybody out', r == ['err organic'] * 3 and net('b')['state'] == 'member', f'{r}')
     elo('b', 'quit'); time.sleep(.8); start('b', keep=True); ready('b'); t = until(lambda: pr('b', 'Ana')['up'] and pr('b', 'Cid')['up'], 25); result('organic: after a restart it is all there', t is not None and set(people('b')) == {'Ana', 'Cid'}, f'{t}s')
     f = open(f'{T}/b.state').read(); result('organic: and Elo does not see it', '\nnet ' not in f and '\norganic ' in f and f.count('\nbranch ') == 3)

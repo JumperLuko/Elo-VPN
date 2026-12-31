@@ -13,12 +13,12 @@ build/librust.a: rust/Cargo.toml rust/Cargo.lock $(wildcard rust/src/*.rs)
 	cp build/rust/release/libenlace.a $@
 build/elod: LDFLAGS += -Wl,-z,shstk # its functions return as they should, but the compiler does not write it
 build/elod-user: USER += build/librust.a
-OWN_SVC = src/own.h src/own_svc.h src/enlace.h src/rust.h src/guest.h src/access.h src/access_ask.h src/compat.h src/council.h src/manager.h src/ticket.h src/organic.h
+OWN_SVC = src/own.h src/own_svc.h src/enlace.h src/rust.h src/guest.h src/access.h src/access_ask.h src/compat.h src/council.h src/manager.h src/ticket.h src/organic.h src/domain.h
 build/elod build/elod-user build/fuzz_group build/fuzz_join build/fuzz_plug build/fuzz_access build/fuzz_ticket build/sim_council build/sim_organic build/t_online: $(OWN_SVC) build/librust.a
 build/elo: src/own_tray.h src/enlace.h
 
 # ---- the window
-UI += src/enlace.h src/signs.h src/spoken_ui.h src/access_ui.h src/admins_ui.h src/invite_ui.h src/organic_ui.h src/voice_note.h
+UI += src/enlace.h src/signs.h src/spoken_ui.h src/access_ui.h src/admins_ui.h src/invite_ui.h src/organic_ui.h src/domain_ui.h src/voice_note.h
 AUDIO += build/voice_note.o
 build/voice_note.o: src/voice_note.cpp src/voice_note.h src/audio.h
 	@mkdir -p build
@@ -60,7 +60,7 @@ check-own: check-rust build/elod build/elod-user build/fuzz_access build/fuzz_ti
 	build/fuzz_ticket
 	build/sim_council
 	build/sim_organic
-	LAB=lab2.py tests/run.sh $(CURDIR)/build/elod spoken access access_time access_ask access_block block_remote access_window access_file admins admins_elo managers tickets invite_window organic organic_window
+	LAB=lab2.py tests/run.sh $(CURDIR)/build/elod spoken access access_time access_ask access_block block_remote access_window access_file admins admins_elo managers tickets invite_window organic organic_window domain
 # only what this change can break, in a minute or two: see tests/quick.sh
 quick:
 	tests/quick.sh

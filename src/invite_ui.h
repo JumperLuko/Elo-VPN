@@ -12,6 +12,7 @@ static QString own_problem(const QString &e)
     if (e == "pin_shut") return T("The PIN was wrong too many times, and this invitation no longer works. Ask for another one.", "O PIN foi errado vezes demais, e este convite não vale mais. Peça outro.");
     if (e == "text") return T("This is not the whole invitation. Copy it again, from “enlace-” to the end.", "Isso não é o convite inteiro. Copie de novo, de “enlace-” até o fim.");
     if (e == "organic") return T("This network belongs to nobody: each member only leaves alone, and the name stays.", "Esta rede não tem dono: cada um só sai por conta própria, e o nome não muda.");
+    if (e == "domain") return T("Write the whole name, as in ana.duckdns.org.", "Escreva o nome inteiro, como ana.duckdns.org.");
     if (e == "yours") return T("You let 32 people into this network already. Another member can invite.", "Você já colocou 32 pessoas nesta rede. Outro membro pode convidar.");
     if (e == "tickets") return T("This network has four open invitations already. Cancel one of them.", "Esta rede já tem quatro convites abertos. Cancele um deles.");
     return {};

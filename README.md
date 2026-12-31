@@ -60,6 +60,7 @@ You need a 64 bit x86 PC, systemd, and a kernel with WireGuard and VXLAN, which 
 | [Invite with one text](#invitations), without a code from the friend first | No | Yes |
 | [Several administrators](#several-administrators) in a network, and [managers](#managers) | No, only who made it | Yes |
 | [Organic networks](#organic-networks), that belong to nobody | No | Yes |
+| A [domain](#a-domain-to-meet-again) to meet again when both addresses changed | No | Yes |
 | [Voice messages](#voice-messages) in the chat | Taken out in 0.24.0 | Yes |
 | [Menus in the terminal](#in-the-terminal) | No | Yes |
 | [On a server](#on-a-server), without a window and always on | No | Yes |
@@ -142,6 +143,18 @@ The ports that you opened for everybody do not count for an organic network, unt
 
 There is no list with an owner that signs it. Each PC keeps a line for every member, signed by who let that person in, so two groups that did not see each other for a while put theirs together, and nobody can write that another one left. It holds up to 255 people, and each one lets in up to 32. All of them need Enlace 1.5.0.
 
+### A domain to meet again
+
+Friends find each other by the last address that each had, or by a friend who is connected to both. When two PCs were off and both addresses changed, there is nothing to begin with. A domain on one side is enough: the other one asks for it, and connects.
+
+1. Have a domain that follows the address of your PC, of [DuckDNS](https://www.duckdns.org) or any other. Your router or a small program keeps it up to date, not Enlace.
+2. Write it in **Settings, P2P, Domain of this PC**. Enlace says whether it gives the address of this PC.
+3. That is all. Your friends get it over the tunnel the next time that you are connected, and look it up only while you are missing.
+
+It also needs a way in: a port open in the router, which Enlace asks for by itself, or IPv6. It does not help behind a provider that shares one IPv4 among its customers, when there is no IPv6 either.
+
+**Whoever has your domain can see your IP address at any time**, also after leaving the network. In an organic network it only goes to who invited you, who you let in and who you allowed. A friend with Elo, or with an Enlace before 1.6.0, does not get it.
+
 ### Voice messages
 
 With nothing written in the chat, the microphone takes the place of the arrow. Click it, speak, and press `Enter` or the arrow. `Esc` throws it away, and the pause button lets you hear it before it goes. Up to 5 minutes, about 150 kB for each one, for a friend or for a group.
@@ -184,7 +197,7 @@ A crown marks the owner of each network, or all of its administrators, and an em
 `enlace-cli` opens menus. Move with the arrows or press the number, `Enter` chooses and `q` goes back. The list of friends is alive while you look at it.
 
 ```
- Enlace 1.5.0  ·  server  ·  10.66.241.214
+ Enlace 1.6.0  ·  server  ·  10.66.241.214
 
  Connected, 2 of 3 friends online
 
@@ -210,6 +223,7 @@ The same as commands, for scripts. They end with 0 when it worked, and `enlace-c
 | `enlace-cli status` | Networks and friends |
 | `enlace-cli new NAME`, `enlace-cli invite NET` | A network, and an invitation. `many` at the end is for more than one person, and `pin` asks for a PIN |
 | `enlace-cli join INVITATION`, or with the PIN after it | Use one |
+| `enlace-cli domain NAME` | The [domain](#a-domain-to-meet-again) of this PC. Alone it says where it points, and `off` takes it away |
 | `enlace-cli organic NAME`, `enlace-cli people NET` | A network that belongs to nobody, and who is in one. `only` after it: connect only with who I allow, with `let` and `unlet` |
 | `enlace-cli code`, `enlace-cli invite NET CODE` | My code, and an invitation only for the code of a friend |
 | `enlace-cli requests`, `enlace-cli accept` | Who wants to get in or wants a port, and yes to them |

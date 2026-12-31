@@ -2,6 +2,10 @@
 
 What Enlace changes. It has everything of Elo up to the version that each entry says, and [the changes of Elo](docs/elo-changelog.md) are in another list.
 
+## 1.6.0
+
+- Friends find each other again by a [domain](README.md#a-domain-to-meet-again), as the ones of DuckDNS, also when the addresses of both changed while they were off. One of the two needs a domain that already follows its address, and both need Enlace 1.6.0. It is in Settings, P2P.
+
 ## 1.5.0
 
 - A new network can be [organic](README.md#organic-networks): it belongs to nobody. Every member invites, nobody removes anybody, and it goes on when the one who began it leaves. All of its members need Enlace 1.5.0.

@@ -3569,7 +3569,7 @@ static char *status(void)
     for (int i = 0; i < nrules; i++)
         ADD("%s\"%s/%d%s%.0d\"", i ? "," : "", rules[i].proto == R_BOTH ? "both" : rules[i].proto == R_TCP ? "tcp" : "udp", rules[i].lo, rules[i].hi > rules[i].lo ? "-" : "",
             rules[i].hi > rules[i].lo ? rules[i].hi : 0);
-    ADD("],\"nets\":[");
+    ADD("]"), own_json(b, cap, &n), ADD(",\"nets\":[");
     int first = 1;
     for (int i = 0; i < MAX_NETS; i++) if (nets[i].used) {
         struct net *t = &nets[i];
@@ -3774,6 +3774,7 @@ static struct net *net_by_id(const char *h);
 #include "manager.h"
 #include "ticket.h"
 #include "organic.h"
+#include "domain.h"
 #include "access_ask.h"
 #include "own_svc.h"
 #include "group.h"
