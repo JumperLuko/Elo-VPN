@@ -1033,7 +1033,7 @@ def part_plugins():
     result('plugins: and nobody else does', not heard(C.hear(.3)))
     (P, ip, Q, iq, q) = (A, ia, B, ib, 'b') if ia < ib else (B, ib, A, ia, 'a')
     result('plugins: a door for that friend', P.ask(f'plugin {x} {iq} 7001 {tok}') == 'ok' and Q.until(lambda w: f'door {x} {ip} 7001 {tok}' in w.said, 5), str(heard(Q)))
-    bg('p' + ('a' if P is A else 'b'), 'python3 -m http.server 7001', 'g.log'); time.sleep(.6); to = st('a' if P is A else 'b')['ip']
+    bg('p' + ('a' if P is A else 'b'), 'python3 -m http.server 7001', 'g.log'); until(lambda: ':7001' in ns('p' + ('a' if P is A else 'b'), 'ss -ltn'), 9); to = st('a' if P is A else 'b')['ip']
     result('plugins: which only that friend can call', tcp_try(to, 7001) == 'open' if q == 'b' else sp.run(f"ip netns exec pa curl -s -m3 -o /dev/null http://{to}:7001/", shell=True).returncode == 0)
     result('plugins: and not another one', sp.run(f"ip netns exec pc curl -s -m3 -o /dev/null http://{to}:7001/", shell=True).returncode != 0)
     result('plugins: the other side opens none', Q.ask(f'plugin {x} {ip} 7001 {tok}') == 'ok' and not any(l.startswith('door') for l in P.hear(1).said))
