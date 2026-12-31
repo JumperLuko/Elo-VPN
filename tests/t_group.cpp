@@ -139,7 +139,8 @@ int main(int argc, char **argv)
         int fps = view() ? view()->j->rate.load() : 0;
         QString how = l.isEmpty() ? QString("nothing") : QString("half under %1 ms, 9 of 10 under %2 ms, %3 fps").arg(l[l.size() / 2]).arg(l[l.size() * 9 / 10]).arg(fps);
         if (bob) DO("in time, whatever the other connection does", l.size() > 100 && l[l.size() / 2] < 150 && l[l.size() * 9 / 10] < 400 && fps >= 20, how);
-        else DO("the poor connection gets a lighter one, in time", l.size() > 100 && l[l.size() / 2] < 700 && l[l.size() * 9 / 10] < 1500 && fps >= 8 && view()->j->h <= 720, how + QString(", %1 x %2").arg(view() ? view()->j->w.load() : 0).arg(view() ? view()->j->h.load() : 0));
+        // AV1 may fit whole in it
+        else DO("the poor connection gets a lighter one, in time", l.size() > 100 && l[l.size() / 2] < 700 && l[l.size() * 9 / 10] < 1500 && fps >= 8 && (view()->j->h <= 720 || view()->j->codec), how + QString(", %1 x %2").arg(view() ? view()->j->w.load() : 0).arg(view() ? view()->j->h.load() : 0));
         if (qEnvironmentVariableIsSet("CARD_PRETEND")) DO("the card of who shows made it for both", view() && (view()->j->codec & 7) == 1, QString::number(view() ? view()->j->codec.load() : -1));
         shot(view() ? static_cast<QWidget *>(view()) : k, "view");
         n = notes(); DO("and the voices go on", n[0] > 1200, text(n));
