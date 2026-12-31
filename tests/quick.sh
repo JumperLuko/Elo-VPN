@@ -32,7 +32,7 @@ tests_of() { case $1 in
   src/spoken_ui.h|src/voice_note.*) echo spoken ;;
   src/screen_ui.h|src/room_ui.h|src/capture*|src/video.*) echo screen ;;
   src/media*) echo files ;;
-  src/screen_codec.*|src/card*|src/live.h|packaging/card*) echo t_card card card_groups card_remote ;;
+  src/shades.*|src/screen_codec.*|src/card*|src/live.h|packaging/card*) echo t_card card card_groups card_remote ;;
   src/window.cpp|src/signs.h|src/photo_ui.h) echo window ;;
   rust/*|src/rust.h|tests/fuzz_book.c) echo rust sim_council sim_organic ;;
   src/talk_apps.h) echo t_talk ;;

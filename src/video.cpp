@@ -3,6 +3,7 @@
 
 #include "capture.h"
 #include "video.h"
+#include "shades.h"
 #include <algorithm>
 #include <cstring>
 #include <thread>
@@ -124,8 +125,7 @@ bool VideoEncoder::encode(const Picture &p, int64_t ms, std::vector<uint8_t> &ou
     bool scale = nw != w || nh != h;
     if (scale) s->whole.size(w, h);
     Planes &a = scale ? s->whole : s->small;
-    auto *to = p.rgb ? libyuv::ABGRToI420 : libyuv::ARGBToI420;
-    if (to(p.data, p.stride, a.y(), w, a.u(), w / 2, a.v(), w / 2, w, h)) return false;
+    exact_shades(p, w, h, a.y(), w, a.u(), a.v(), w / 2, 1, false);
     if (scale) {
         Planes &b = s->small;
         libyuv::I420Scale(a.y(), w, a.u(), w / 2, a.v(), w / 2, w, h, b.y(), nw, b.u(), nw / 2, b.v(), nw / 2, nw, nh, libyuv::kFilterBox);

@@ -136,7 +136,7 @@ static int make(const char *name, AVBufferRef *card, const struct card_ask *q, c
     enc->width = (int)q->w, enc->height = (int)q->h, enc->time_base = (AVRational){1, (int)q->fps}, enc->framerate = (AVRational){(int)q->fps, 1};
     enc->gop_size = 36000, enc->max_b_frames = 0, enc->flags |= AV_CODEC_FLAG_LOW_DELAY; /* a full picture only when it is asked for */
     enc->bit_rate = enc->rc_max_rate = (int64_t)q->kbit * 1000, enc->rc_buffer_size = (int)(enc->bit_rate / 5 * 4), enc->rc_initial_buffer_occupancy = enc->rc_buffer_size / 2;
-    enc->color_range = AVCOL_RANGE_MPEG, enc->colorspace = AVCOL_SPC_SMPTE170M; /* as libyuv makes it, and as the VP9 of Elo is */
+    enc->color_range = AVCOL_RANGE_JPEG, enc->colorspace = AVCOL_SPC_SMPTE170M; /* see shades.h */
 #ifndef CARD_PRETEND
     AVBufferRef *pool = av_hwframe_ctx_alloc(card);
     if (!pool) return 0;

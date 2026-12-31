@@ -14,7 +14,9 @@
 // and without a codec in it that one is not used any more. A picture of the
 // card comes with a head of five bytes, which no VP9 begins with:
 //   codec, with CARD_FULL when it is a full picture   width[2]   height[2]
-// The size is there because some cards only make AV1 with a few rows more.
+// The size is there because some cards only make AV1 with a few rows more. Its
+// shades go from 0 to 255 (BT.601), and not from 16 to 235 as those of VP9:
+// the grays of a desktop come out closer.
 //
 // The card is worked by elo-card, a program of its own. When it fails, VP9 goes
 // on from the same picture; when the other side cannot open what came, it says

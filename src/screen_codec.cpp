@@ -2,6 +2,7 @@
 
 #include "screen_codec.h"
 #include "card.h"
+#include "shades.h"
 #include <algorithm>
 #include <atomic>
 #include <cerrno>
@@ -12,7 +13,6 @@
 #include <libyuv/convert.h>
 #include <libyuv/convert_argb.h>
 #include <libyuv/convert_from.h>
-#include <libyuv/convert_from_argb.h>
 #include <libyuv/scale.h>
 #include <poll.h>
 #include <spawn.h>
@@ -178,15 +178,12 @@ struct ScreenEncoder::State {
     {
         const int pw = p.w & ~1, ph = p.h & ~1;
         uint8_t *y = card->picture(), *uv = y + size_t(w) * size_t(h);
-        if (pw == w && ph == h && !p.rgb) { libyuv::ARGBToNV12(p.data, p.stride, y, w, uv, w, w, h); return; }
+        if (pw == w && ph == h) return exact_shades(p, w, h, y, w, uv, uv + 1, w, 2, true);
         whole.size(pw, ph);
-        (p.rgb ? libyuv::ABGRToI420 : libyuv::ARGBToI420)(p.data, p.stride, whole.y(), pw, whole.u(), pw / 2, whole.v(), pw / 2, pw, ph);
-        Lines *from = &whole;
-        if (pw != w || ph != h) {
-            small.size(w, h), from = &small;
-            libyuv::I420Scale(whole.y(), pw, whole.u(), pw / 2, whole.v(), pw / 2, pw, ph, small.y(), w, small.u(), w / 2, small.v(), w / 2, w, h, libyuv::kFilterBox);
-        }
-        libyuv::I420ToNV12(from->y(), w, from->u(), w / 2, from->v(), w / 2, y, w, uv, w, w, h);
+        exact_shades(p, pw, ph, whole.y(), pw, whole.u(), whole.v(), pw / 2, 1, true);
+        small.size(w, h);
+        libyuv::I420Scale(whole.y(), pw, whole.u(), pw / 2, whole.v(), pw / 2, pw, ph, small.y(), w, small.u(), w / 2, small.v(), w / 2, w, h, libyuv::kFilterBox);
+        libyuv::I420ToNV12(small.y(), w, small.u(), w / 2, small.v(), w / 2, y, w, uv, w, w, h);
     }
     bool press(std::vector<uint8_t> &out, bool &key) // false: the card failed
     {
@@ -347,7 +344,6 @@ bool ScreenDecoder::draw(uint8_t *out, int stride, int w, int h) const
     const uint8_t *y = s->beside->picture(), *u = y + size_t(s->row) * size_t(s->high), *v = u + size_t(s->row / 2) * size_t((s->high + 1) / 2);
     int sy = s->row, su = sy / 2, sv = su;
     if (s->nv12) {
-        if (w == s->w && h == s->h) return !libyuv::NV12ToARGB(y, sy, u, sy, out, stride, w, h);
         const int cw = (s->w + 1) / 2, ch = (s->h + 1) / 2;
         s->planes.size(cw * 2, ch * 2);
         if (libyuv::NV12ToI420(y, sy, u, sy, s->planes.y(), cw * 2, s->planes.u(), cw, s->planes.v(), cw, s->w, s->h)) return false;
@@ -359,5 +355,5 @@ bool ScreenDecoder::draw(uint8_t *out, int stride, int w, int h) const
         if (libyuv::I420Scale(y, sy, u, su, v, sv, s->w, s->h, s->small.y(), cw * 2, s->small.u(), cw, s->small.v(), cw, w, h, w < s->w ? libyuv::kFilterBox : libyuv::kFilterBilinear)) return false;
         y = s->small.y(), u = s->small.u(), v = s->small.v(), sy = cw * 2, su = sv = cw;
     }
-    return !libyuv::I420ToARGB(y, sy, u, su, v, sv, out, stride, w, h);
+    return !libyuv::J420ToARGB(y, sy, u, su, v, sv, out, stride, w, h);
 }

@@ -28,7 +28,7 @@ struct Scene {
         for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
             uint8_t *p = &px[(size_t(y) * w + x) * 4];
             p[0] = uint8_t(255 * x / w), p[1] = uint8_t(255 * y / h), p[2] = uint8_t(((x + n * 4) / 40 + y / 40) % 2 ? 200 : 40), p[3] = 255;
-            if (noise) p[1] = uint8_t((x * 7919 + y * 104729 + n * 31) * 2654435761u >> 24);
+            if (noise) p[1] = uint8_t(90 + ((x * 7919 + y * 104729 + n * 31) * 2654435761u >> 26)); // not more, or the encoder cannot make it small enough
         }
         return {px.data(), w, h, w * 4, false};
     }
@@ -107,6 +107,26 @@ int main()
             ok("and left: the card again", in && t.looks() > 25);
         }
     });
+    apart("shades", [] { // what is almost gray, as most of a desktop is, must not come back green
+        for (int codec : {0, int(CARD_AV1)}) for (bool rgb : {false, true}) {
+            Two t(640, 360, true);
+            for (int i = 0; i < 640 * 360; i++) {
+                const int c = i / 640 / 30 * 12 + i % 640 / 80 % 4 * 28, of[3] = {c + i % 640 / 40 % 2, c, c + i % 640 / 160 % 2}; // squares of 40 x 30
+                for (int k = 0; k < 3; k++) t.scene.px[size_t(i) * 4 + size_t(k)] = uint8_t(std::min(255, of[k]));
+            }
+            Picture p{t.scene.px.data(), 640, 360, 640 * 4, rgb};
+            if (codec) t.enc.opens(codec);
+            t.enc.goal(1080, 30, 30000);
+            for (int i = 0; i < 200 && (i < 20 || t.enc.codec() != codec || i % 20); i++) if (t.enc.encode(p, i * 33, t.bytes, t.full) && !t.bytes.empty()) t.dec.decode(t.bytes.data(), t.bytes.size()), std::this_thread::sleep_for(std::chrono::milliseconds(codec ? 5 : 0));
+            t.seen.assign(640 * 360 * 4, 0), t.dec.draw(t.seen.data(), 640 * 4, 640, 360);
+            double off[3] = {};
+            for (size_t i = 0; i < t.seen.size(); i++) if (i % 4 < 3) off[i % 4] += double(t.seen[i]) - t.scene.px[rgb ? i / 4 * 4 + 2 - i % 4 : i];
+            std::string how;
+            double most = 0;
+            for (double &x : off) x /= 640 * 360, most = std::max(most, std::abs(x)), how += num(x * 10) + " ";
+            ok((std::string("grays stay gray, ") + codec_name(codec) + (rgb ? ", red first" : "")).c_str(), t.dec.codec() == codec && most < .4, how + "tenths of a step (blue green red)");
+        }
+    });
     apart("sizes", [] {
         Two t(1080, 1922); // on its side, and not a size that a codec likes
         t.hello(), t.until(CARD_AV1);
@@ -135,7 +155,7 @@ int main()
         for (int i = 0; i < 120; i++) t.step();
         t.all = 0;
         for (int i = 0; i < 120; i++) t.step();
-        ok("less connection, without a full picture", in && t.last == CARD_H264 && t.all < before * 2 / 3, std::to_string(before / 1024) + " kB, then " + std::to_string(t.all / 1024));
+        ok("less connection, without a full picture", in && t.last == CARD_H264 && t.all < before * 2 / 3, std::to_string(before / 1024) + " kB, then " + std::to_string(t.all / 1024) + ", " + codec_name(t.last));
     });
     setenv("CARD_CRASH", "10", 1);
     apart("crash", [] {
