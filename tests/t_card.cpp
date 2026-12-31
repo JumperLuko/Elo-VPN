@@ -4,17 +4,14 @@
 // the card stops, and when what comes is not a picture at all. Each case runs
 // in a process of its own, because a card that failed is remembered.
 #include "../src/card.h"
-#include "../src/card_picture.h"
 #include "../src/screen_codec.h"
 #include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <fcntl.h>
 #include <functional>
 #include <string>
-#include <sys/mman.h>
 #include <sys/wait.h>
 #include <thread>
 #include <unistd.h>
@@ -36,27 +33,6 @@ struct Scene {
         return {px.data(), w, h, w * 4, false};
     }
 };
-// as the desktop leaves it on the card: in the middle of something larger, with
-// rows that have a gap at the end. The pretended card takes any file for one
-static int out, refused; // the buffers that did not come back yet
-static std::shared_ptr<CardPicture> on_card(Picture &p, bool rgb = false)
-{
-    auto c = std::make_shared<CardPicture>();
-    c->x = 24, c->y = 10, c->all_w = p.w + 50, c->all_h = p.h + 30, c->row = c->all_w * 4 + 96, c->offset = 4096;
-    const size_t all = size_t(c->offset) + size_t(c->row) * size_t(c->all_h);
-    c->fd = memfd_create("picture", MFD_CLOEXEC);
-    auto *m = ftruncate(c->fd, off_t(all)) ? MAP_FAILED : mmap(nullptr, all, PROT_READ | PROT_WRITE, MAP_SHARED, c->fd, 0);
-    if (m == MAP_FAILED) abort();
-    memset(m, 0xff, all);
-    for (int y = 0; y < p.h; y++) for (int x = 0; x < p.w; x++) {
-        uint8_t *o = static_cast<uint8_t *>(m) + c->offset + size_t(c->y + y) * size_t(c->row) + size_t(c->x + x) * 4;
-        const uint8_t *i = p.data + size_t(y) * size_t(p.stride) + size_t(x) * 4;
-        o[0] = i[rgb ? 2 : 0], o[1] = i[1], o[2] = i[rgb ? 0 : 2];
-    }
-    munmap(m, all);
-    out++, c->back = [] { out--; }, c->refuse = [] { refused++; };
-    return p.data = nullptr, p.stride = 0, p.rgb = rgb, p.card = c.get(), c;
-}
 static double alike(const std::vector<uint8_t> &a, const std::vector<uint8_t> &b)
 {
     double e = 0;
@@ -72,15 +48,13 @@ struct Two {
     std::vector<uint8_t> bytes, seen;
     int n = 0, last = 0, sent = 0;
     size_t all = 0;
-    bool full = false, answers = true, there = false; // there: the pictures are on the card
-    std::shared_ptr<CardPicture> card;
+    bool full = false, answers = true;
     Two(int w, int h, bool quick = false, int height = 1080, int fps = 30) : dec(quick), scene(w, h) { enc.goal(height, fps, 6000); }
     void hello() { dec.asked(); }
     bool step()
     {
         Picture p = scene.at(n++);
         if (char c = answers ? dec.says() : 0) enc.opens(c - '0'), enc.restart();
-        if (card = nullptr; there && !refused) card = on_card(p, n & 1); // a refused one comes in memory from then on
         if (!enc.encode(p, n * 33, bytes, full)) return false;
         if (bytes.empty()) return true;
         sent++, all += bytes.size(), last = enc.codec();
@@ -183,58 +157,14 @@ int main()
         for (int i = 0; i < 120; i++) t.step();
         ok("less connection, without a full picture", in && t.last == CARD_H264 && t.all < before * 2 / 3, std::to_string(before / 1024) + " kB, then " + std::to_string(t.all / 1024) + ", " + codec_name(t.last));
     });
-    apart("there", [] {
-        for (int codec : {0, int(CARD_AV1), int(CARD_HEVC)}) {
-            Two t(1278, 718);
-            t.there = true, t.hello(), t.step(), t.enc.opens(codec);
-            bool in = t.until(codec);
-            for (int i = 0; i < 15 && in; i++) in = t.step();
-            ok((std::string("a picture that is on the card, ") + codec_name(codec)).c_str(), in && t.last == codec && t.looks() > 28, num(t.looks()) + " dB");
-            t.enc.goal(360, 30, 4000);
-            for (int i = 0; i < 4; i++) t.step(); // see looks()
-            ok("and smaller", t.last == codec && t.dec.height() == 360 && t.dec.width() == 640, std::to_string(t.dec.width()) + " x " + std::to_string(t.dec.height()));
-            Picture p = t.scene.at(t.n);
-            const std::vector<uint8_t> was = t.scene.px;
-            t.card = on_card(p, true);
-            const bool got = t.enc.bring(p, 1278, 718);
-            size_t wrong = 0;
-            if (got) for (int y = 0; y < 718; y++) for (int x = 0; x < 1278 * 4; x++) wrong += x % 4 < 3 && p.data[y * p.stride + x] != was[size_t(y) * 1278 * 4 + size_t(x)];
-            ok("and read back, point by point", got && !wrong && !p.rgb && !p.card, std::to_string(wrong) + " wrong");
-            t.card = nullptr;
-            ok("the desktop got every buffer back", !out && !refused);
-        }
-        Two t(640, 360);
-        t.there = true, t.hello(), t.until(CARD_AV1), t.enc.opens(0), t.step();
-        ok("somebody with an Elo came: VP9 with what the card reads", !t.last && t.full && t.looks() > 25, num(t.looks()) + " dB");
-        t.enc.opens(CARD_CODECS);
-        ok("and left", t.until(CARD_AV1) && t.looks() > 25);
-        Picture p = t.scene.at(1);
-        auto c = on_card(p);
-        c->row = 640;
-        ok("one that is not as it says is refused, and nothing stops", t.enc.encode(p, 5000, t.bytes, t.full) && t.bytes.empty() && refused == 1 && t.step() && t.last == CARD_AV1 && ScreenEncoder::possible());
-        t.there = false, refused = 0, t.enc.opens(0), t.step(), t.step(), t.there = true;
-        ScreenEncoder::use(0), t.step();
-        ok("turned off in the middle: refused, and the next one is VP9", refused == 1 && t.bytes.empty() && t.step() && !t.last && t.looks() > 25);
-    });
-    setenv("CARD_REFUSE", "1", 1);
-    apart("refuse", [] {
-        for (int codec : {0, int(CARD_AV1)}) {
-            Two t(640, 360);
-            refused = 0, t.there = true, t.hello(), t.step(), t.enc.opens(codec);
-            bool in = t.until(codec);
-            for (int i = 0; i < 5 && in; i++) in = t.step();
-            ok((std::string("a card that cannot take it from there: in memory, ") + codec_name(codec)).c_str(), in && refused == 1 && !out && t.last == codec && t.looks() > 25 && ScreenEncoder::possible(), num(t.looks()) + " dB");
-        }
-    });
-    unsetenv("CARD_REFUSE");
     setenv("CARD_CRASH", "10", 1);
-    for (bool there : {false, true}) apart("crash", [there] {
+    apart("crash", [] {
         Two t(1280, 720);
-        t.there = there, t.hello();
+        t.hello();
         bool in = t.until(CARD_AV1), v = in;
         int left = 0;
-        for (int i = 0; i < 120 && v; i++) { int was = t.last; v = t.step() && (t.bytes.empty() || t.looks() > 22); if (was && !t.last) left++; std::this_thread::sleep_for(std::chrono::milliseconds(3)); }
-        ok("the driver crashes: VP9 from the same picture on, and after the second time for good", v && left == 2 && !t.last && !ScreenEncoder::possible() && refused == there, std::to_string(left) + (there ? " times, with pictures on the card" : " times"));
+        for (int i = 0; i < 120 && v; i++) { int was = t.last; v = t.step() && t.looks() > 22; if (was && !t.last) left++; std::this_thread::sleep_for(std::chrono::milliseconds(3)); }
+        ok("the driver crashes: VP9 from the same picture on, and after the second time for good", v && left == 2 && !t.last && !ScreenEncoder::possible(), std::to_string(left) + " times");
     });
     unsetenv("CARD_CRASH"), setenv("CARD_HANG", "10", 1);
     apart("hang", [] {

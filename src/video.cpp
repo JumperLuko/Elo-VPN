@@ -188,6 +188,6 @@ void Capture::put(const uint8_t *data, int w, int h, int stride, bool rgb, int t
     int ow = turn & 1 ? h : w, oh = turn & 1 ? w : h;
     newest.data.resize(size_t(ow) * 4 * size_t(oh));
     libyuv::ARGBRotate(data, stride, newest.data.data(), ow * 4, w, h, libyuv::RotationMode(turn * 90)); // without a turn it copies
-    newest.p = {newest.data.data(), ow, oh, ow * 4, rgb}, newest.card = nullptr;
+    newest.p = {newest.data.data(), ow, oh, ow * 4, rgb};
     fresh = true, news.notify_one();
 }

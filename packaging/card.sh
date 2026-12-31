@@ -3,7 +3,7 @@
 #
 # card.sh: the part of FFmpeg that talks to the graphics card (VA-API), as
 # build/card/lib and its headers, for elo-card. AV1, HEVC and H.264, to make
-# and to open, what brings a picture in and makes it smaller, and nothing else: no file, no network, nothing under the GPL.
+# and to open, and nothing else: no file, no network, nothing under the GPL.
 # FFmpeg is the same source that media.sh fetches, with one change of ours,
 # card-rate.patch. libva is only compiled to link against it: the program uses
 # the one of the system, which belongs to the driver, and it is this old so
@@ -37,7 +37,7 @@ jobs=$(nproc 2>/dev/null || echo 4); pre=$w/pre
     { tail -n 30 "$w/log" >&2; exit 1; }
 codecs=av1_vaapi,hevc_vaapi,h264_vaapi
 (cd "$w/f" && PKG_CONFIG_PATH=$pre/lib/pkgconfig ../ff/configure --prefix="$pre" --disable-everything --disable-autodetect --disable-programs --disable-doc --disable-debug --disable-network --disable-iconv \
-    --disable-avdevice --disable-avformat --disable-swscale --disable-swresample --enable-static --disable-shared --enable-pic --enable-vaapi --enable-libdrm --enable-filter=scale_vaapi \
+    --disable-avdevice --disable-avfilter --disable-avformat --disable-swscale --disable-swresample --enable-static --disable-shared --enable-pic --enable-vaapi \
     --enable-encoder=$codecs --enable-hwaccel=$codecs --enable-decoder=av1,hevc,h264 --extra-cflags='-ffunction-sections -fdata-sections' && make -s -j"$jobs" install) >"$w/log" 2>&1 ||
     { tail -n 30 "$w/log" >&2; tail -n 20 "$w/f/ffbuild/config.log" >&2; exit 1; }
 ! grep -q '^#define CONFIG_GPL 1' "$w/f/config.h" || { echo "card.sh: GPL parts came in" >&2; exit 1; }

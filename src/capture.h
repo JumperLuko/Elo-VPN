@@ -4,7 +4,6 @@
 #pragma once
 #include "control.h"
 #include "video.h"
-#include "card_picture.h"
 #include <QPoint>
 #include <QSize>
 #include <QStringList>
@@ -32,7 +31,6 @@ public:
     struct Frame {
         std::vector<uint8_t> data;
         Picture p;
-        std::shared_ptr<CardPicture> card; // instead of data
     };
     // called in the thread of the interface
     std::function<void(bool window)> ready;
@@ -48,7 +46,6 @@ public:
         std::unique_lock<std::mutex> l(lock);
         if (!news.wait_for(l, std::chrono::milliseconds(ms), [this] { return fresh; })) return false;
         fresh = false, std::swap(f, newest);
-        if (f.card || newest.card) return newest = {}, true; // the desktop gets the one before back
         // some systems bring a still screen again and again: that is no news
         const Picture &a = f.p, &b = newest.p;
         return a.w != b.w || a.h != b.h || a.rgb != b.rgb || f.data != newest.data;
@@ -96,13 +93,6 @@ protected:
     }
     // rows from top to bottom; turn: quarter turns clockwise that make it upright
     void put(const uint8_t *data, int w, int h, int stride, bool rgb, int turn = 0);
-    void put(std::shared_ptr<CardPicture> c, int w, int h, bool rgb)
-    {
-        std::lock_guard<std::mutex> g(lock);
-        Picture p;
-        p.w = w, p.h = h, p.rgb = rgb, p.card = c.get();
-        newest = {{}, p, std::move(c)}, fresh = true, news.notify_one();
-    }
     std::mutex lock;
     std::condition_variable news;
     Frame newest;

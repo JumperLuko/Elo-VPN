@@ -5,9 +5,8 @@
 // without a card cannot: another rate in the middle, odd sizes, and the end of
 // the program that talks to the driver. The text is in Portuguese: it is for
 // the person whose PC it is. Built by hand: make build/card_try.
-//   card_try [SECONDS [PARTS]]     PARTS: d show what is on the card already, m show, a watch, c rate, t sizes, e accidents
+//   card_try [SECONDS [PARTS]]     PARTS: m show, a watch, c rate, t sizes, e accidents
 #include "../src/card.h"
-#include "../src/card_picture.h"
 #include "../src/screen_codec.h"
 #include <algorithm>
 #include <chrono>
@@ -17,12 +16,9 @@
 #include <cstdlib>
 #include <cstring>
 #include <dirent.h>
-#include <fcntl.h>
 #include <fstream>
 #include <functional>
-#include <gbm.h>
 #include <string>
-#include <sys/mman.h>
 #include <sys/resource.h>
 #include <sys/wait.h>
 #include <thread>
@@ -180,75 +176,6 @@ static void sending(int w, int h, int fps, int kbit)
         });
     }
 }
-// The same, with pictures that are on the card from the start, as GNOME leaves them
-static bool leave_there(gbm_device *g, const Picture &p, CardPicture &c) // without g: with the card that is only pretended
-{
-    c.all_w = p.w, c.all_h = p.h, c.row = p.stride;
-    if (!g) {
-        const size_t all = size_t(p.stride) * size_t(p.h);
-        void *m = (c.fd = memfd_create("picture", MFD_CLOEXEC)) < 0 || ftruncate(c.fd, off_t(all)) ? MAP_FAILED : mmap(nullptr, all, PROT_READ | PROT_WRITE, MAP_SHARED, c.fd, 0);
-        return m != MAP_FAILED && (memcpy(m, p.data, all), !munmap(m, all));
-    }
-    gbm_bo *b = gbm_bo_create(g, uint32_t(p.w), uint32_t(p.h), GBM_FORMAT_XRGB8888, GBM_BO_USE_LINEAR | GBM_BO_USE_RENDERING);
-    uint32_t row = 0;
-    void *of = nullptr, *m = b ? gbm_bo_map(b, 0, 0, uint32_t(p.w), uint32_t(p.h), GBM_BO_TRANSFER_WRITE, &row, &of) : nullptr;
-    if (!m) return false;
-    for (int y = 0; y < p.h; y++) memcpy(static_cast<uint8_t *>(m) + size_t(y) * row, p.data + size_t(y) * size_t(p.stride), size_t(p.w) * 4);
-    gbm_bo_unmap(b, of), c.row = int(gbm_bo_get_stride(b)), c.fd = gbm_bo_get_fd(b);
-    return c.fd >= 0;
-}
-static void on_the_card(int w, int h, int fps, int kbit)
-{
-    printf("\nMostrar o que já está na placa, %d x %d a %d fps, %d Mbit/s\n  %-30s %17s  %11s  %6s  %s\n", w, h, fps, kbit / 1000, "", "ms: média 95% pior", "processador", "Mbit/s", "qualidade e desvio da cor (azul verde vermelho, de 255)");
-    for (int codec : {0, int(CARD_AV1), int(CARD_HEVC), int(CARD_H264)}) {
-        const char *name = codec ? codec_name(codec) : "VP9, lido da placa";
-        apart(name, [&] {
-            gbm_device *g = nullptr;
-            for (int i = 128, f; !getenv("CARD_PRETEND") && !g && i < 136; i++) if ((f = ::open(("/dev/dri/renderD" + std::to_string(i)).c_str(), O_RDWR | O_CLOEXEC)) >= 0) g = gbm_create_device(f);
-            Scene s(w, h);
-            CardPicture there[8];
-            std::vector<std::vector<uint32_t>> was;
-            bool refused = false;
-            for (int i = 0; i < 8; i++) {
-                if (!leave_there(g, s.at(i), there[i])) { printf("  %-30s não consegui pôr uma imagem na placa\n", name); return; }
-                there[i].refuse = [&] { refused = true; }, was.push_back(s.px);
-            }
-            auto pic = [&](int n) { Picture p; p.w = w, p.h = h, p.card = &there[n % 8]; return p; };
-            ScreenEncoder e;
-            ScreenDecoder d(true);
-            std::vector<uint8_t> b;
-            std::vector<uint32_t> seen(s.px.size());
-            std::vector<double> took;
-            bool full;
-            e.goal(4320, codec == CARD_H264 ? 1000 : fps, kbit), e.opens(codec);
-            const double open = ms_now();
-            for (int i = 0; i < 40 && (!i || e.codec() != codec) && !refused; i++) e.encode(pic(i), i, b, full); // see until()
-            const double begun = ms_now() - open;
-            if (refused) { printf("  %-30s A PLACA RECUSOU\n", name); return; }
-            e.goal(4320, fps, kbit), e.encode(pic(1), 1, b, full);
-            if (e.codec() != codec) { printf("  %-30s a placa não faz\n", name); return; }
-            size_t all = 0;
-            const int most = int(seconds * fps);
-            const double start = ms_now(), cpu = cpu_all();
-            for (int i = 0; i < most && !refused; i++) {
-                double due = start + i * 1000. / fps, now = ms_now();
-                if (now < due) std::this_thread::sleep_for(std::chrono::duration<double, std::milli>(due - now));
-                const double a = ms_now();
-                if (!e.encode(pic(i), i * 1000 / fps, b, full)) { printf("  %-30s NÃO DEU no quadro %d\n", name, i); return; }
-                if (i) took.push_back(ms_now() - a);
-                all += b.size();
-            }
-            const double wall = ms_now() - start, used = cpu_all() - cpu;
-            e.restart();
-            double off[3] = {};
-            for (int i = 0; i < 40; i++) if ((i ? e.again(100000 + i * 16, b, full) : e.encode(pic(5), 100000, b, full)) && !b.empty()) d.decode(b.data(), b.size());
-            const bool got = d.width() == w && d.height() == h && d.draw(reinterpret_cast<uint8_t *>(seen.data()), w * 4, w, h);
-            for (size_t i = 0; got && i < seen.size(); i++) for (int k = 0; k < 3; k++) off[k] += int(seen[i] >> (8 * k) & 255) - int(was[5][i] >> (8 * k) & 255);
-            printf("  %-30s %17s  %10.0f%%  %6.1f  %.1f dB  %+.1f %+.1f %+.1f  começou em %.0f ms%s%s\n", name, line(took).c_str(), used * 100 / wall, double(all) * 8 / wall / 1000, got ? alike(was[5], seen) : 0,
-                off[0] / double(seen.size()), off[1] / double(seen.size()), off[2] / double(seen.size()), begun, refused ? "  A PLACA RECUSOU no caminho" : "", e.codec() == codec ? "" : "  VOLTOU AO VP9");
-        });
-    }
-}
 static void watching(int w, int h, int fps, int kbit)
 {
     printf("\nAssistir, %d x %d a %d fps, já com a pintura na janela\n  %-30s %17s  %11s\n", w, h, fps, "", "ms: média 95% pior", "processador");
@@ -371,9 +298,8 @@ int main(int argc, char **argv)
     setvbuf(stdout, nullptr, _IOLBF, 0);
     if (!ScreenEncoder::here()) return puts("Este PC não tem uma placa que o Enlace possa usar, ou falta o elo-card."), 1;
     Scene::world();
-    const std::string parts = argc > 2 ? argv[2] : "dmacte";
+    const std::string parts = argc > 2 ? argv[2] : "macte";
     auto has = [&](char c) { return parts.find(c) != std::string::npos; };
-    if (has('d')) on_the_card(1920, 1080, 60, 14000), on_the_card(2560, 1440, 60, 20000), on_the_card(1920, 1080, 120, 20000);
     if (has('m')) sending(1920, 1080, 60, 14000), sending(2560, 1440, 60, 20000), sending(1920, 1080, 120, 20000);
     if (has('a')) watching(1920, 1080, 60, 14000), watching(2560, 1440, 60, 20000), watching(1920, 1080, 120, 20000);
     if (has('c')) rates();

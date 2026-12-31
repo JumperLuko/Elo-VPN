@@ -27,9 +27,7 @@ build/shades.o: src/shades.cpp src/shades.h src/video.h
 	@mkdir -p build
 	$(PART) $(WARN) -c $< -o $@
 build/video.o: src/shades.h
-build/capture.o: src/capture_card.h src/card_picture.h src/screen_codec.h
-build/video.o: src/card_picture.h
-build/screen_codec.o: src/screen_codec.cpp src/screen_codec.h src/card.h src/card_picture.h src/shades.h src/video.h build/video/libelovideo.a
+build/screen_codec.o: src/screen_codec.cpp src/screen_codec.h src/card.h src/shades.h src/video.h build/video/libelovideo.a
 	$(PART) $(WARN) -c $< -o $@
 # the graphics card, for the screens: see src/card.c. Without the development
 # files of libdrm it is left out, and the processor does it all
@@ -40,17 +38,17 @@ build/card/lib/libavcodec.a: packaging/card.sh packaging/card-rate.patch
 	packaging/card.sh
 	@touch $@
 build/elo-card: src/card.c src/card.h src/live.h build/card/lib/libavcodec.a
-	$(CARD) -Ibuild/card/include -o $@ $< $(LDFLAGS) -Lbuild/card/lib -Wl,-rpath-link,build/card/lib -lavfilter -lavcodec -lavutil -lva-drm -lva -ldrm -lm -lpthread -Wl,--gc-sections -Wl,-z,relro,-z,now -s
+	$(CARD) -Ibuild/card/include -o $@ $< $(LDFLAGS) -Lbuild/card/lib -Wl,-rpath-link,build/card/lib -lavcodec -lavutil -lva-drm -lva -lm -lpthread -Wl,--gc-sections -Wl,-z,relro,-z,now -s
 # the same with the processor in the place of the card, for the tests: with the FFmpeg of the system
 build/pretend/elo-card: src/card.c src/card.h src/live.h build/elo-media
 	@mkdir -p build/pretend
 	ln -sfn ../elo-media build/pretend/elo-media
 	$(CARD) -DCARD_PRETEND -Wno-deprecated-declarations -o $@ $< $(shell pkg-config --cflags --libs libavcodec libavutil)
-build/pretend/t_card: tests/t_card.cpp src/screen_codec.cpp src/screen_codec.h src/card.h src/card_picture.h build/shades.o build/video.o build/pretend/elo-card
+build/pretend/t_card: tests/t_card.cpp src/screen_codec.cpp src/screen_codec.h src/card.h build/shades.o build/video.o build/pretend/elo-card
 	$(CXX) -O1 -g -fsanitize=address,undefined -std=c++17 -fPIC $(WARN) -Ibuild -Ibuild/video/include -o $@ $< src/screen_codec.cpp build/shades.o build/video.o build/video/libelovideo.a $(QT_LIBS) -lpthread
 # for a PC with a card: what it does, and what it takes off the processor
-build/card_try: tests/card_try.cpp src/screen_codec.cpp src/screen_codec.h src/card.h src/card_picture.h build/shades.o build/video.o build/elo-card build/elo-media
-	$(CXX) -O2 -std=c++17 -fPIC $(WARN) -Ibuild -Ibuild/video/include -o $@ $< src/screen_codec.cpp build/shades.o build/video.o build/video/libelovideo.a $(QT_LIBS) -lgbm -lpthread -Wl,--gc-sections -s
+build/card_try: tests/card_try.cpp src/screen_codec.cpp src/screen_codec.h src/card.h build/shades.o build/video.o build/elo-card build/elo-media
+	$(CXX) -O2 -std=c++17 -fPIC $(WARN) -Ibuild -Ibuild/video/include -o $@ $< src/screen_codec.cpp build/shades.o build/video.o build/video/libelovideo.a $(QT_LIBS) -lpthread -Wl,--gc-sections -s
 
 # ---- the tests. "make check" runs these too
 QT_TEST = $(CXX) -O1 -g -fsanitize=address,undefined -std=c++17 -fPIC -Ibuild $(QT_CFLAGS) -o $@ $< $(QT_LIBS) $(AUDIO) $(SOUND_LIBS) $(shell pkg-config --cflags --libs Qt6Test)

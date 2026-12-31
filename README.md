@@ -170,8 +170,6 @@ It uses as much of the Internet as before, and looks a little better with it. H.
 
 Nothing has to be chosen. It needs a driver with VA-API, which Mesa has for AMD and Intel; some systems, such as Fedora, only bring AV1 in it, and HEVC and H.264 come from another package. The driver of NVIDIA does not make pictures that way, and there it goes on with VP9, as with a friend who has Elo or an older Enlace, and in a group with one of them. The line over the screen says which one is in use, and the switch is in **Settings → General**.
 
-In GNOME the picture does not even leave the card: the desktop hands over the buffer, and `elo-card` changes its size and its colours and compresses it there. Only the small picture of your own screen, and VP9, are read back. GNOME then has less work too, and windows that an extension bends, as the ones of Compiz, look right for your friend. A card that cannot take the buffer, or that would make other colours of it, gets the picture through memory, as other desktops give it.
-
 `elo-card`, a program of its own, talks to the driver, and runs only while a screen needs it. If the driver fails, the processor takes over in the same picture. What a friend sends is opened there without your files and without the network, or in `elo-media`, which may do even less.
 
 ### Voice messages

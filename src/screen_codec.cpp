@@ -2,14 +2,12 @@
 
 #include "screen_codec.h"
 #include "card.h"
-#include "card_picture.h"
 #include "shades.h"
 #include <algorithm>
 #include <atomic>
 #include <cerrno>
 #include <chrono>
 #include <csignal>
-#include <cstdio>
 #include <cstring>
 #include <fcntl.h>
 #include <libyuv/convert.h>
@@ -72,7 +70,7 @@ public:
         posix_spawnattr_setflags(&a, POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF), posix_spawnattr_setsigmask(&a, &none), posix_spawnattr_setsigdefault(&a, &every);
         // of the environment only what chooses the driver. Nothing is kept on the disk
         std::vector<std::string> keep{"MESA_SHADER_CACHE_DISABLE=true"};
-        for (const char *k : {"LIBVA_DRIVER_NAME", "LIBVA_DRIVERS_PATH", "CARD_CRASH", "CARD_HANG", "CARD_REFUSE"}) if (const char *v = ::getenv(k)) keep.push_back(std::string(k) + "=" + v);
+        for (const char *k : {"LIBVA_DRIVER_NAME", "LIBVA_DRIVERS_PATH", "CARD_CRASH", "CARD_HANG"}) if (const char *v = ::getenv(k)) keep.push_back(std::string(k) + "=" + v);
         std::vector<char *> env;
         for (auto &k : keep) env.push_back(k.data());
         env.push_back(nullptr);
@@ -84,19 +82,7 @@ public:
         if (e) pid = 0, close();
         return !e;
     }
-    bool ask(const card_ask &q, int with = -1) // with: a buffer of the card, for CARD_THERE
-    {
-        alignas(cmsghdr) char room[CMSG_SPACE(sizeof(int))] = {};
-        iovec v{const_cast<card_ask *>(&q), sizeof q};
-        msghdr m{};
-        m.msg_iov = &v, m.msg_iovlen = 1;
-        if (with >= 0) {
-            m.msg_control = room, m.msg_controllen = sizeof room;
-            cmsghdr *c = CMSG_FIRSTHDR(&m);
-            c->cmsg_level = SOL_SOCKET, c->cmsg_type = SCM_RIGHTS, c->cmsg_len = CMSG_LEN(sizeof(int)), memcpy(CMSG_DATA(c), &with, sizeof with);
-        }
-        return on() && ::sendmsg(fd, &m, MSG_NOSIGNAL) == ssize_t(sizeof q);
-    }
+    bool ask(const card_ask &q) { return on() && ::send(fd, &q, sizeof q, MSG_NOSIGNAL) == ssize_t(sizeof q); }
     // 1: it answered, 0: not yet, -1: it is gone
     int hear(card_say &s, int ms)
     {
@@ -112,7 +98,7 @@ public:
         }
         return close(), -1;
     }
-    bool does(const card_ask &q, card_say &s, int ms, int with = -1) { return ask(q, with) && hear(s, ms) == 1 && s.what == q.what; }
+    bool does(const card_ask &q, card_say &s, int ms) { return ask(q) && hear(s, ms) == 1 && s.what == q.what; }
 };
 // three planes, with room for what the SIMD code reads past the end
 struct Lines {
@@ -139,7 +125,6 @@ struct ScreenEncoder::State {
     int codec = 0, w = 0, h = 0;            // of the card, while it is in use
     int asked = 0, aw = 0, ah = 0, af = 0;  // it was asked to begin, with these
     bool full = true;
-    bool by_card = false;                   // the pictures come on the card: see card_picture.h
     int none = 0, nw_none = 0, nh_none = 0;  // what it does not make in this size
     double slow = 0, asked_at = 0;          // how long VP9 takes, in the middle
     double since = 0; int64_t bytes = 0; int opened_at = 0; // whether the card keeps to the rate
@@ -149,43 +134,11 @@ struct ScreenEncoder::State {
     int best(int nw, int nh)
     {
         if (nw != nw_none || nh != nh_none) none = 0;
-        int k = may() ? others & ~without & ~none : 0;
+        int k = wanted && failed < Failures ? others & ~without & ~none : 0;
         return k & (CARD_AV1 | CARD_HEVC) ? k & (CARD_AV1 | CARD_HEVC) : slow > 700. / fps ? k & CARD_H264 : 0;
     }
-    static bool may() { return wanted && failed < Failures; }
-    // VP9 from now on. The program stays while it has to read what is on the card
-    void leave() { codec = asked = 0, w = h = 0, full = true; if (!by_card) card.reset(); }
-    void broke(int n = 1) { failed += n, leave(), card.reset(); }
-    static card_ask about(uint32_t what, const Picture *p, int w, int h) // nothing: the last one again
-    {
-        card_ask q{};
-        q.what = what, q.w = uint32_t(w), q.h = uint32_t(h), q.from = p ? p->card ? CARD_THERE : CARD_HERE : CARD_SAME;
-        if (q.from != CARD_THERE) return q;
-        const CardPicture &c = *p->card;
-        q.rgb = p->rgb, q.all_w = uint32_t(c.all_w), q.all_h = uint32_t(c.all_h), q.row = uint32_t(c.row), q.offset = uint32_t(c.offset);
-        return q.x = uint32_t(c.x), q.y = uint32_t(c.y), q.cut_w = uint32_t(p->w), q.cut_h = uint32_t(p->h), q;
-    }
-    static bool refuse(const Picture &p, uint32_t step = 0) // step: see card.c
-    {
-        if (step) fprintf(stderr, "elo: the card cannot take the picture of the desktop (%u): from now on it comes in memory\n", step);
-        if (p.card->refuse) p.card->refuse();
-        return false;
-    }
-    bool bring(Picture &p, int gw, int gh)
-    {
-        by_card = true;
-        if (asked) look(aw, ah, true); // one question at a time
-        if (!may()) return refuse(p);
-        if (!card) card = std::make_unique<Beside>();
-        if (!card->on() && !card->open("elo-card", "send")) return broke(), refuse(p);
-        card_say r{};
-        if (!card->does(about('G', &p, gw, gh), r, codec ? PictureTime : OpenTime, p.card->fd)) {
-            if (r.what == 'Y') return refuse(p, r.size);
-            return broke(), refuse(p); // it is gone, or hangs
-        }
-        p.data = card->picture(), p.w = gw, p.h = gh, p.stride = gw * 4, p.rgb = false, p.card = nullptr;
-        return true;
-    }
+    void leave() { codec = asked = 0, w = h = 0, full = true, card.reset(); } // VP9 from now on
+    void broke(int n = 1) { failed += n, leave(); }
     // the size that goes out: the same as in VideoEncoder
     bool size_of(const Picture &p, int &nw, int &nh) const
     {
@@ -200,9 +153,7 @@ struct ScreenEncoder::State {
         if (int64_t(nw) * nh > CARD_POINTS) return;
         if (!card) card = std::make_unique<Beside>();
         if (!card->on() && !card->open("elo-card", "send")) return broke();
-        card_ask q{};
-        q.what = 'O', q.codec = uint32_t(codecs), q.w = uint32_t(nw), q.h = uint32_t(nh), q.fps = uint32_t(fps), q.kbit = uint32_t(kbit);
-        if (!card->ask(q)) return broke();
+        if (!card->ask({'O', uint32_t(codecs), uint32_t(nw), uint32_t(nh), uint32_t(fps), uint32_t(kbit), 0, 0})) return broke();
         asked = codecs, aw = nw, ah = nh, af = fps, asked_at = now_ms(), opened_at = kbit;
     }
     // VP9 goes on until the card is ready
@@ -234,17 +185,13 @@ struct ScreenEncoder::State {
         libyuv::I420Scale(whole.y(), pw, whole.u(), pw / 2, whole.v(), pw / 2, pw, ph, small.y(), w, small.u(), w / 2, small.v(), w / 2, w, h, libyuv::kFilterBox);
         libyuv::I420ToNV12(small.y(), w, small.u(), w / 2, small.v(), w / 2, y, w, uv, w, w, h);
     }
-    bool press(const Picture *p, std::vector<uint8_t> &out, bool &key) // nothing: the last one again. False: the card failed
+    bool press(std::vector<uint8_t> &out, bool &key) // false: the card failed
     {
         card_say r{};
-        card_ask q = about('E', p, w, h);
-        q.kbit = uint32_t(kbit), q.full = full;
         out.clear(), key = false;
         const double t = now_ms();
-        if (!card->does(q, r, PictureTime, p && p->card ? p->card->fd : -1) || r.size > CARD_BYTES) {
-            if (r.what == 'Y' && p && p->card) return refuse(*p, r.size), true; // the next one comes in memory
+        if (!card->does({'E', uint32_t(codec), uint32_t(w), uint32_t(h), uint32_t(fps), uint32_t(kbit), 0, full}, r, PictureTime) || r.size > CARD_BYTES)
             return broke(now_ms() - t < PictureTime ? 1 : Failures), false; // one that hangs holds everything up: it gets no second chance
-        }
         if (!r.size) return true;
         key = r.full, full = full && !key;
         const uint8_t head[5] = {uint8_t(codec | (key ? CARD_FULL : 0)), uint8_t(w >> 8), uint8_t(w), uint8_t(h >> 8), uint8_t(h)};
@@ -295,36 +242,29 @@ int ScreenEncoder::height() const { return s->codec ? s->h : s->vp9->height(); }
 bool ScreenEncoder::encode(const Picture &p, int64_t ms, std::vector<uint8_t> &out, bool &full)
 {
     int w, h;
-    out.clear(), full = false;
-    if (!s->size_of(p, w, h)) return false;
-    if (s->by_card = p.card; p.card && !s->may()) return s->leave(), s->refuse(p), true;
-    if (!p.card && !s->codec && !s->asked) s->card.reset(); // it was only there to read them
+    if (!s->size_of(p, w, h)) return out.clear(), false;
     if (!s->codec && !s->asked) if (int k = s->best(w, h)) s->begin(k, w, h);
     if (s->codec && (!wanted || w != s->w || h != s->h || s->fps != s->af)) { // another size, or the person turned it off
         const int k = s->codec;
         s->codec = 0;
         if (wanted) s->begin(k, w, h), s->look(w, h, true);
         else s->leave();
-    } else s->look(w, h, s->by_card);
+    } else s->look(w, h, false);
     if (s->codec) {
-        if (!p.card) s->put(p);
-        if (s->press(&p, out, full)) return true;
+        s->put(p);
+        if (s->press(out, full)) return true;
     }
-    Picture q = p;
-    if (p.card && !s->bring(q, w, h)) return true; // the next one comes in memory
     const double t = now_ms();
-    bool ok = s->vp9->encode(q, ms, out, full);
+    bool ok = s->vp9->encode(p, ms, out, full);
     if (!full) s->slow += (now_ms() - t - s->slow) / 60;
     return ok;
 }
 bool ScreenEncoder::again(int64_t ms, std::vector<uint8_t> &out, bool &full)
 {
     if (!s->codec) return s->vp9->again(ms, out, full);
-    s->press(nullptr, out, full); // when it failed, VP9 waits for a new picture: see width()
+    s->press(out, full); // when it failed, VP9 waits for a new picture: see width()
     return true;
 }
-
-bool ScreenEncoder::bring(Picture &p, int w, int h) { return p.card ? s->bring(p, w, h) : true; }
 
 // ---- who watches
 struct ScreenDecoder::State {
@@ -388,9 +328,7 @@ bool ScreenDecoder::decode(const uint8_t *data, size_t n)
     card_say r{};
     memcpy(s->beside->memory, data + 5, n - 5);
     const bool first = s->lost;
-    card_ask q{};
-    q.what = 'D', q.codec = uint32_t(k), q.size = uint32_t(n - 5);
-    if (!s->beside->does(q, r, first ? OpenTime : PictureTime) && r.what != 'N') return s->open = false, s->bad(k), true;
+    if (!s->beside->does({'D', uint32_t(k), 0, 0, 0, 0, uint32_t(n - 5), 0}, r, first ? OpenTime : PictureTime) && r.what != 'N') return s->open = false, s->bad(k), true;
     if (r.what == 'N') return s->lost = false, true;
     // nothing that the other program says is taken as it is
     if (r.w < uint32_t(w) || r.h < uint32_t(h) || r.w > 16384 || r.h > 16384 || r.row < r.w || r.row > 16384 || r.row % 2 || uint64_t(r.row) * (r.h + (r.h + 1) / 2) > uint64_t(CARD_POINTS) / 2 * 3)

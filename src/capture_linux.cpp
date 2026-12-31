@@ -384,7 +384,6 @@ public:
 Capture *wayland_capture(); // where there is no such portal: hands_linux.cpp
 
 // ---------------------------------------------------------------- the picture
-#include "capture_card.h"
 class LinuxCapture : public QObject, public Capture {
     Q_OBJECT
     enum { Create, Devices, Sources, Begin };
@@ -414,13 +413,10 @@ class LinuxCapture : public QObject, public Capture {
     pw_buffer *held = nullptr; // the newest one, until its time comes
     spa_source *alarm = nullptr;
     qint64 due = 0;
-    bool on_card = false; // capture_card.h: the pictures may stay on the graphics card
-    std::shared_ptr<CardBuffers> cards;
 public:
     ~LinuxCapture() override
     {
         if (loop) pw_thread_loop_stop(loop);
-        if (cards) cards->end();
         if (stream) pw_stream_destroy(stream);
         if (core) pw_core_disconnect(core);
         if (context) pw_context_destroy(context);
@@ -458,8 +454,9 @@ public:
     {
         if (n < 0 || n >= int(nodes.size()) || n == at || !loop) return;
         pw_thread_loop_lock(loop);
-        at = n, last() = name_of(nodes[size_t(n)]), drawn = {};
-        bool ok = renew();
+        at = n, last() = name_of(nodes[size_t(n)]), held = nullptr, drawn = {};
+        spa_hook_remove(&hook), pw_stream_destroy(stream), stream = nullptr;
+        bool ok = look(nodes[size_t(n)].id);
         pw_thread_loop_unlock(loop);
         if (!ok) return end();
         none_yet(), aim();
@@ -472,7 +469,7 @@ public:
         uint8_t b[2048];
         spa_pod_builder pod = SPA_POD_BUILDER_INIT(b, sizeof b);
         const spa_pod *params[] = {offer(pod)};
-        if (!on_card) pw_stream_update_params(stream, params, 1);
+        pw_stream_update_params(stream, params, 1);
         pw_thread_loop_unlock(loop);
     }
 private:
@@ -639,7 +636,6 @@ private:
         fixed = !(kde() || gnome()) || bus.interface()->isServiceRegistered("org.freedesktop.impl.portal.desktop.wlr").value();
         if (!(loop = pw_thread_loop_new("elo-screen", nullptr)) || !(context = pw_context_new(pw_thread_loop_get_loop(loop), nullptr, 0))) return ::close(fd), false;
         if (!(core = pw_context_connect_fd(context, fd, nullptr, 0))) return false; // it closes the descriptor itself
-        on_card = card_pictures();
         if (fixed) alarm = pw_loop_add_timer(pw_thread_loop_get_loop(loop), [](void *d, uint64_t) { static_cast<LinuxCapture *>(d)->picture(); }, this);
         return look(node) && !pw_thread_loop_start(loop);
     }
@@ -650,33 +646,15 @@ private:
                 if (now == PW_STREAM_STATE_ERROR || (now == PW_STREAM_STATE_UNCONNECTED && old > PW_STREAM_STATE_CONNECTING)) static_cast<LinuxCapture *>(d)->end();
             };
             e.param_changed = [](void *d, uint32_t id, const spa_pod *p) { static_cast<LinuxCapture *>(d)->agreed(id, p); };
-            e.remove_buffer = [](void *d, pw_buffer *b) { auto *c = static_cast<LinuxCapture *>(d); if (c->held == b) c->held = nullptr; if (c->cards) c->cards->gone(b); };
+            e.remove_buffer = [](void *d, pw_buffer *b) { auto *c = static_cast<LinuxCapture *>(d); if (c->held == b) c->held = nullptr; };
             e.process = [](void *d) { static_cast<LinuxCapture *>(d)->came(); }; return e; }();
         stream = pw_stream_new(core, "Elo screen", pw_properties_new(PW_KEY_MEDIA_TYPE, "Video", PW_KEY_MEDIA_CATEGORY, "Capture", PW_KEY_MEDIA_ROLE, "Screen", nullptr));
         if (!stream) return false;
         pw_stream_add_listener(stream, &hook, &events, this);
         uint8_t b[2048];
         spa_pod_builder pod = SPA_POD_BUILDER_INIT(b, sizeof b);
-        const spa_pod *params[2] = {};
-        uint32_t n = 0;
-        if (on_card) begin_cards(), params[n++] = card_offer(pod); // the first that both can is taken
-        params[n++] = offer(pod);
-        return !pw_stream_connect(stream, PW_DIRECTION_INPUT, node, pw_stream_flags(PW_STREAM_FLAG_AUTOCONNECT | PW_STREAM_FLAG_MAP_BUFFERS), params, n);
-    }
-    bool renew() // in the thread of PipeWire, or with it locked
-    {
-        spa_hook_remove(&hook), pw_stream_destroy(stream), stream = nullptr, held = nullptr;
-        if (cards) cards->end();
-        return look(nodes[size_t(at)].id);
-    }
-    void begin_cards()
-    {
-        cards = std::make_shared<CardBuffers>(), cards->begin(pw_thread_loop_get_loop(loop));
-        cards->queue = [this](pw_buffer *b) { if (stream) pw_stream_queue_buffer(stream, b); };
-        cards->refused = [this] {
-            on_card = false; // from the beginning, so that a screen that does not change is shown again
-            if (!renew()) end();
-        };
+        const spa_pod *params[] = {offer(pod)};
+        return !pw_stream_connect(stream, PW_DIRECTION_INPUT, node, pw_stream_flags(PW_STREAM_FLAG_AUTOCONNECT | PW_STREAM_FLAG_MAP_BUFFERS), params, 1);
     }
     void agreed(uint32_t id, const spa_pod *p)
     {
@@ -685,12 +663,10 @@ private:
         uint8_t b[1024];
         spa_pod_builder pod = SPA_POD_BUILDER_INIT(b, sizeof b);
         const int one = int(sizeof(spa_meta_cursor) + sizeof(spa_meta_bitmap)), usual = one + 64 * 64 * 4, least = one + 4, most = one + 512 * 512 * 4;
-        const bool there = on_card && spa_pod_find_prop(p, nullptr, SPA_FORMAT_VIDEO_modifier);
-        if (card_pictures()) fprintf(stderr, "elo: the desktop leaves its pictures %s, %u x %u\n", there ? "on the card" : "in memory", format.size.width, format.size.height);
         // plain memory: every desktop can write there, whatever the graphics card
         const spa_pod *params[] = {
-            static_cast<spa_pod *>(spa_pod_builder_add_object(&pod, SPA_TYPE_OBJECT_ParamBuffers, SPA_PARAM_Buffers, SPA_PARAM_BUFFERS_buffers, SPA_POD_CHOICE_RANGE_Int(there ? 8 : 4, there ? 4 : 2, there ? 16 : 8),
-                SPA_PARAM_BUFFERS_dataType, SPA_POD_CHOICE_FLAGS_Int(there ? 1 << SPA_DATA_DmaBuf : (1 << SPA_DATA_MemFd) | (1 << SPA_DATA_MemPtr)))),
+            static_cast<spa_pod *>(spa_pod_builder_add_object(&pod, SPA_TYPE_OBJECT_ParamBuffers, SPA_PARAM_Buffers, SPA_PARAM_BUFFERS_buffers, SPA_POD_CHOICE_RANGE_Int(4, 2, 8),
+                SPA_PARAM_BUFFERS_dataType, SPA_POD_CHOICE_FLAGS_Int((1 << SPA_DATA_MemFd) | (1 << SPA_DATA_MemPtr)))),
             static_cast<spa_pod *>(spa_pod_builder_add_object(&pod, SPA_TYPE_OBJECT_ParamMeta, SPA_PARAM_Meta, SPA_PARAM_META_type, SPA_POD_Id(SPA_META_Header), SPA_PARAM_META_size, SPA_POD_Int(sizeof(spa_meta_header)))),
             static_cast<spa_pod *>(spa_pod_builder_add_object(&pod, SPA_TYPE_OBJECT_ParamMeta, SPA_PARAM_Meta, SPA_PARAM_META_type, SPA_POD_Id(SPA_META_VideoCrop), SPA_PARAM_META_size, SPA_POD_Int(sizeof(spa_meta_region)))),
             static_cast<spa_pod *>(spa_pod_builder_add_object(&pod, SPA_TYPE_OBJECT_ParamMeta, SPA_PARAM_Meta, SPA_PARAM_META_type, SPA_POD_Id(MetaTurn), SPA_PARAM_META_size, SPA_POD_Int(sizeof(uint32_t)))),
@@ -759,20 +735,10 @@ private:
         if (crop && crop->region.size.width && crop->region.size.height && crop->region.position.x >= 0 && crop->region.position.y >= 0 &&
             crop->region.position.x + int64_t(crop->region.size.width) <= w && crop->region.position.y + int64_t(crop->region.size.height) <= h)
             x = crop->region.position.x, y = crop->region.position.y, w = int(crop->region.size.width), h = int(crop->region.size.height);
-        if (d.type == SPA_DATA_DmaBuf) return bad || !cards ? void(pw_stream_queue_buffer(stream, b)) : keep(b, x, y, w, h, turn && *turn & 3);
         if (d.data && !bad && stride >= int(format.size.width) * 4 && uint64_t(d.chunk->offset) + uint64_t(stride) * format.size.height <= d.maxsize)
             put(static_cast<uint8_t *>(d.data) + d.chunk->offset + size_t(y) * size_t(stride) + size_t(x) * 4, w, h, stride,
                 format.format == SPA_VIDEO_FORMAT_RGBx || format.format == SPA_VIDEO_FORMAT_RGBA, turn ? int(*turn & 3) : 0);
         pw_stream_queue_buffer(stream, b);
-    }
-    void keep(pw_buffer *b, int x, int y, int w, int h, bool turned) // it stays on the card until the encoder is done with it
-    {
-        auto c = cards->picture(b);
-        if (!c) return void(pw_stream_queue_buffer(stream, b));
-        c->all_w = int(format.size.width), c->all_h = int(format.size.height), c->x = x, c->y = y;
-        if (!c->row) c->row = c->all_w * 4;
-        if (turned) c->refuse(); // that only happens in plain memory
-        else put(std::move(c), w, h, format.format == SPA_VIDEO_FORMAT_RGBx || format.format == SPA_VIDEO_FORMAT_RGBA);
     }
 };
 Capture *Capture::make(bool away)
