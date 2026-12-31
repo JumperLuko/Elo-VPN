@@ -146,7 +146,7 @@ pack "$s" enlace-server
 
 # ---- deb
 d=$work/deb; cp -a "$stage" "$d"; mkdir -p "$d/DEBIAN" "$d/usr/share/doc/enlace-vpn"
-{ cat LICENSE; echo; echo "vendor/monocypher (the cryptography library):"; echo; cat vendor/LICENCE.md; echo; echo "Rust:"; echo; cat rust/LICENSE.core; echo; echo "libvpx (the VP9 codec):"; echo; cat "$work/$name/build/video/LICENSE.libvpx"; echo; echo "RNNoise (takes the noise out of the microphone):"; echo; cat "$work/$name/build/rnnoise/COPYING"; echo; echo "libyuv:"; echo; cat "$work/$name/build/video/LICENSE.libyuv"; echo; echo "FFmpeg (opens the pictures and videos of the chat, inside elo-media; built by packaging/media.sh):"; echo; cat "$work/$name/build/media/LICENSE.ffmpeg"; echo; echo "dav1d (AV1, inside elo-media):"; echo; cat "$work/$name/build/media/LICENSE.dav1d"; } > "$d/usr/share/doc/enlace-vpn/copyright"
+{ cat LICENSE; echo; echo "vendor/monocypher (the cryptography library):"; echo; cat vendor/LICENCE.md; echo; echo "Rust:"; echo; cat rust/LICENSE.core; echo; echo "The words of the invitations:"; echo; cat vendor/LICENSE.words; echo; echo "libvpx (the VP9 codec):"; echo; cat "$work/$name/build/video/LICENSE.libvpx"; echo; echo "RNNoise (takes the noise out of the microphone):"; echo; cat "$work/$name/build/rnnoise/COPYING"; echo; echo "libyuv:"; echo; cat "$work/$name/build/video/LICENSE.libyuv"; echo; echo "FFmpeg (opens the pictures and videos of the chat, inside elo-media; built by packaging/media.sh):"; echo; cat "$work/$name/build/media/LICENSE.ffmpeg"; echo; echo "dav1d (AV1, inside elo-media):"; echo; cat "$work/$name/build/media/LICENSE.dav1d"; } > "$d/usr/share/doc/enlace-vpn/copyright"
 rm -r "$d/usr/share/licenses"
 cat > "$d/DEBIAN/control" <<P
 Package: enlace-vpn
@@ -177,7 +177,7 @@ if [ "$1" = purge ] && [ ! -e /usr/bin/elod ]; then rm -rf /var/lib/private/elo 
 (cd "$d" && find usr -type f -print0 | sort -z | xargs -0 md5sum > DEBIAN/md5sums)
 dpkg-deb --root-owner-group -Zxz --build "$d" "$out/enlace-vpn_$version-1_amd64.deb" >/dev/null
 v=$d; d=$work/deb-server; cp -a "$stage-server" "$d"; mkdir -p "$d/DEBIAN" "$d/usr/share/doc/enlace-server"
-{ cat LICENSE; echo; echo "vendor/monocypher (the cryptography library):"; echo; cat vendor/LICENCE.md; echo; echo "Rust:"; echo; cat rust/LICENSE.core; } > "$d/usr/share/doc/enlace-server/copyright"
+{ cat LICENSE; echo; echo "vendor/monocypher (the cryptography library):"; echo; cat vendor/LICENCE.md; echo; echo "Rust:"; echo; cat rust/LICENSE.core; echo; echo "The words of the invitations:"; echo; cat vendor/LICENSE.words; } > "$d/usr/share/doc/enlace-server/copyright"
 rm -r "$d/usr/share/licenses"
 cat > "$d/DEBIAN/control" <<P
 Package: enlace-server

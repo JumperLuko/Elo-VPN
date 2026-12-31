@@ -2241,7 +2241,7 @@ static void expel(struct net *t, int at)
  *   C_CONFIRM after acceptance: the signed list and helpers or a fresh owner card
  * C_OPEN and C_OLD are the invitation and the reply of before 0.13.0. The
  * first could be read by anybody. It still works to join somebody that did
- * not update; nobody gets into a network of this PC with it. */
+ * not update; nobody gets into a network of this PC with it, but by a ticket. */
 enum { C_OPEN = 2, C_OLD, C_CODE, C_INVITE, C_REPLY, C_CONFIRM };
 /* The secret of one invitation comes from the code it was made for, the secret
  * of the network and the private key of the network. The owner keeps nothing
@@ -2278,6 +2278,7 @@ static int seal(const struct net *t, uint8_t *o)
 static int unseal(const struct net *t, struct card *c, uint8_t face[16], uint8_t k[32], const uint8_t *b, int n)
 {
     uint8_t g[16], o[16 + CARD_MAX];
+    if (own_unseal(t, c, face, k, b, n)) return 0;
     if (n <= 96 || n > SEAL_MAX || memcmp(b, t->id, 8)) return -1;
     guest_secret(t, b + 8, g), seal_key(g, t, k);
     crypto_wipe(g, 16);
@@ -2579,7 +2580,7 @@ static const char *admit(struct net *t, const struct card *c, const struct ep *f
     struct ask *k = ask_of(t, c->pub);
     if (k) {
         if (!k->missing) face = k->photo, k->photo = 0;
-        ask_clear(k);
+        own_let_in(t, k), ask_clear(k);
     }
     if (blocked(c->pub)) grant_block(c->pub, 0); /* let in by hand */
     peers_sync();
@@ -2610,6 +2611,7 @@ static void on_ask(const uint8_t *b, int n, const struct ep *from, int deaf)
             return;
         }
         int known = ask_of(t, c.pub) != 0;
+        if (!known && own_crowded(t, key_, from)) return;
         struct ask *k = ask_put(t, &c, face, key_, b + 8, from);
         if (!k) return;
         if (from && at_home(ip_of(from)) && (deaf || k->gate)) gate_hold(&k->gate, ip_of(from)), k->gate_at = now;
@@ -2728,7 +2730,7 @@ static const char *paste(const char *text)
             if (!own_host(t)) return "own_reply";
             if (t->state == N_PAUSED) return "paused";
             mine = 1;
-            if (b[0] == C_OLD || unseal(t, &c, face, k, b + 1, n - 1)) continue;
+            if (unseal(t, &c, face, k, b + 1, n - 1)) continue;
             if (!memcmp(c.pub, pub, 32)) return "own";
             if (member(t, c.pub) >= 0) return admit(t, &c, 0);
             struct ask *a = ask_put(t, &c, face, k, b + 9, 0);
@@ -2762,7 +2764,7 @@ static const char *paste(const char *text)
     memcpy(t->name, b + 50, (size_t)nl), name_clean(t->name);
     memcpy(t->owner, c.pub, 32);
     t->used = 1, t->state = N_JOIN, t->since = now, t->faces = 8 * PHOTO_PARTS;
-    if (tagged) t->tagged = 1, memcpy(t->tag, once_pub, 32);
+    if (tagged || own_ticket(t)) t->tagged = 1, memcpy(t->tag, once_pub, 32);
     net_ids(t), peers_sync();
     struct peer *p = by_pub(c.pub);
     if (!p) return t->used = 0, "clash";
@@ -3769,6 +3771,8 @@ static struct net *net_by_id(const char *h);
 #include "compat.h"
 #include "council.h"
 #include "manager.h"
+#include "ticket.h"
+#include "lock.h"
 #include "access_ask.h"
 #include "own_svc.h"
 #include "group.h"
@@ -3927,6 +3931,7 @@ static void command(struct client *c, char *l)
         int n = text ? code_read(b, text + 1) : -1;
         err = t && n > 0 && b[0] == C_CONFIRM ? confirm_join(b, n, t) : "code";
     } else if (own_order(l, arg, &err)) {
+        if (own_text(c)) return;
     } else if (!strcmp(l, "pause")) { /* NET 1, or NET 0 to go on */
         struct net *t = net_by_id(arg);
         char *on = strchr(arg, ' ');
@@ -3977,7 +3982,7 @@ static void command(struct client *c, char *l)
         } else {
             err = "unknown";
             for (int i = 1; *l == 'k' && i < t->n; i++) if (id_is(t->m[i], rest)) {
-                expel(t, i), err = 0;
+                expel(t, i), own_reinvite(t), err = 0;
                 break;
             }
             for (int i = 0; *l != 'k' && i < MAX_ASK; i++) if (t->ask[i].used && id_is(t->ask[i].card.pub, rest)) {
@@ -4408,6 +4413,8 @@ int main(int argc, char **argv)
         }
     }
     if (argc - i == 3 && !strcmp(argv[i], "verify")) return verify_main(argv[i + 1], argv[i + 2]);
+    int own = own_main(argc - i, argv + i);
+    if (own >= 0) return own;
     if (i < argc) return client_main(argc - i, argv + i);
 
     now = idle_since = mono();

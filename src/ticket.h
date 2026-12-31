@@ -1,0 +1,176 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Included by elod.c. Invitations that are one text, for whoever has it.
+ *
+ * Elo invites one code of one friend: the friend sends it, and gets the
+ * invitation back. Here the text goes first, and nothing comes back but the
+ * request to get in, which the person of this PC accepts or not, as always.
+ *
+ * The text is C_OPEN, the invitation of Elo before 0.13.0, that every Elo still
+ * takes. In that one was the secret of the network. In this one is a secret made
+ * for this invitation, that ends with it: a ticket. Only this PC knows its
+ * tickets, and who has one can ask, not get in.
+ *
+ * Whoever reads C_OPEN also reads the address of this PC. lock.h closes it with
+ * four words, and the service never hears of them. */
+enum { TICKETS = 16, TICKETS_NET = 4, TICKET_ASKS = 4, TICKET_HOME = 2, TICKET_LATE = 3600, TICKET_MOST = 7 * 24 * 60 };
+enum { TK_MANY = 1, TK_ELO = 2, TK_USED = 4 }; /* for more than one person; its text was for Elo; who it was for is in */
+static struct ticket { uint8_t net[8], secret[16]; int used, how; int64_t until; } tickets[TICKETS]; /* until: seconds since 1970 */
+
+/* The end of the secret says that an Enlace made it: that one can hear of my
+ * photo and answer, as with the other invitations. An old Elo cannot. */
+static void ticket_mark(const uint8_t secret[16], const struct net *t, uint8_t o[4]) { crypto_blake2b_keyed(o, 4, secret, 12, t->npub, 32); }
+static int own_ticket(const struct net *t)
+{
+    uint8_t o[4];
+    ticket_mark(t->secret, t, o);
+    return !memcmp(o, t->secret + 12, 4);
+}
+static int ticket_live(const struct ticket *k) { return k->used && !(k->how & TK_USED) && wall() / 1000 < k->until; }
+static struct net *ticket_net(const struct ticket *k)
+{
+    for (int i = 0; i < MAX_NETS; i++) if (nets[i].used && !memcmp(nets[i].id, k->net, 8)) return &nets[i];
+    return 0;
+}
+/* the one that this request came by: its messages are sealed with that secret */
+static struct ticket *ticket_of(const struct net *t, const uint8_t key_[32])
+{
+    uint8_t k[32];
+    for (int i = 0; i < TICKETS; i++) if (tickets[i].used && !memcmp(tickets[i].net, t->id, 8)) {
+        seal_key(tickets[i].secret, t, k);
+        if (!crypto_verify32(k, key_)) return &tickets[i];
+    }
+    return 0;
+}
+static void ticket_end(struct ticket *k)
+{
+    struct net *t = ticket_net(k);
+    for (int i = 0; t && i < MAX_ASK; i++) if (t->ask[i].used && ticket_of(t, t->ask[i].key) == k) ask_clear(&t->ask[i]);
+    crypto_wipe(k, sizeof *k), dirty = 1, save_soon();
+}
+static void own_reinvite(const struct net *t)
+{
+    for (int i = 0; i < TICKETS; i++) if (tickets[i].used && !memcmp(tickets[i].net, t->id, 8)) ticket_end(&tickets[i]);
+}
+/* A request to get in that came by a ticket. It is as the others, or as the
+ * ones before 0.13.0, without the code and the photo. After its time it only
+ * goes on for who asked before, so that the two PCs still find each other. */
+static int own_unseal(const struct net *t, struct card *c, uint8_t face[16], uint8_t k[32], const uint8_t *b, int n)
+{
+    uint8_t o[16 + CARD_MAX];
+    if (n < 49 || n > SEAL_MAX || memcmp(b, t->id, 8)) return 0;
+    for (int i = 0; i < TICKETS; i++) if (tickets[i].used && !memcmp(tickets[i].net, t->id, 8)) {
+        seal_key(tickets[i].secret, t, k);
+        for (int h = 40, face_n = 16; h >= 8; h -= 32, face_n -= 16) {
+            int m = n - h - 40;
+            if (m <= face_n || m > face_n + CARD_MAX || crypto_aead_unlock(o, b + h + 24, k, b + h, b, (size_t)h, b + h + 40, (size_t)m)) continue;
+            if (card_unpack(c, o + face_n, m - face_n)) return 0;
+            memcpy(face, face_n ? o : no_photo, 16);
+            return ticket_live(&tickets[i]) || member(t, c->pub) >= 0 || ask_of((struct net *)t, c->pub);
+        }
+    }
+    return 0;
+}
+/* The text can go from hand to hand, and each hand can make up as many people
+ * as it likes. A few of them wait at a time, and few from one address. */
+static int own_crowded(struct net *t, const uint8_t key_[32], const struct ep *from)
+{
+    const struct ticket *k = ticket_of(t, key_);
+    int all = 0, same = 0;
+    for (int i = 0; k && i < MAX_ASK; i++) if (t->ask[i].used && !t->ask[i].refused && ticket_of(t, t->ask[i].key) == k) all++, same += from && t->ask[i].from.port && ep_same_ip(&t->ask[i].from, from);
+    return all >= TICKET_ASKS || same >= TICKET_HOME;
+}
+/* accepted: a ticket for one person is used up, and the others that came by it go */
+static void own_let_in(struct net *t, const struct ask *a)
+{
+    struct ticket *k = ticket_of(t, a->key);
+    if (!k || k->how & TK_MANY) return;
+    k->how |= TK_USED;
+    for (int i = 0; i < MAX_ASK; i++) if (&t->ask[i] != a && t->ask[i].used && ticket_of(t, t->ask[i].key) == k) ask_clear(&t->ask[i]);
+}
+static const char *ticket_text(const struct net *t, const struct ticket *k, char out[CODE_MAX])
+{
+    uint8_t b[50 + NAME_MAX_LEN + CARD_MAX] = {C_OPEN};
+    int nl = (int)strlen(t->name);
+    if (!ready || !have_card) return "starting";
+    memcpy(b + 1, t->npub, 32), memcpy(b + 33, k->secret, 16);
+    b[49] = (uint8_t)nl, memcpy(b + 50, t->name, (size_t)nl);
+    code_write(b, 50 + nl + card_pack(&me, b + 50 + nl), out);
+    return 0;
+}
+static void ticket_id(const struct ticket *k, char o[9])
+{
+    uint8_t h[4];
+    crypto_blake2b(h, 4, k->secret, 16);
+    snprintf(o, 9, "%02x%02x%02x%02x", h[0], h[1], h[2], h[3]);
+}
+/* ticket new NET MINUTES 0..3 | ticket text NET ID | ticket end NET ID
+ * The first two answer with the text. */
+static const char *ticket_order(char *l, char *out)
+{
+    char what[8], net_[9], id[9], o[9];
+    int minutes, how, live = 0;
+    struct ticket *k = 0;
+    if (sscanf(l, "%7s %8s", what, net_) != 2) return "command";
+    struct net *t = net_by_id(net_);
+    if (!t) return "unknown";
+    if (!own_host(t)) return "not_owner";
+    if (!strcmp(what, "new")) {
+        if (sscanf(l, "%*s %*s %d %d", &minutes, &how) != 2 || minutes < 1 || minutes > TICKET_MOST || how < 0 || how > (TK_MANY | TK_ELO)) return "command";
+        if (t->state == N_PAUSED) return "paused";
+        if (!ready || !have_card) return "starting";
+        for (int i = 0; i < TICKETS; i++) if (!tickets[i].used) k = &tickets[i];
+        else live += ticket_live(&tickets[i]) && !memcmp(tickets[i].net, t->id, 8);
+        if (!k || live >= TICKETS_NET) return "tickets";
+        memcpy(k->net, t->id, 8), rnd(k->secret, 12), ticket_mark(k->secret, t, k->secret + 12);
+        k->used = 1, k->how = how, k->until = wall() / 1000 + minutes * 60;
+        save_soon();
+        return ticket_text(t, k, out);
+    }
+    if (sscanf(l, "%*s %*s %8s", id) != 1) return "command";
+    for (int i = 0; i < TICKETS; i++) if (tickets[i].used && !memcmp(tickets[i].net, t->id, 8) && (ticket_id(&tickets[i], o), !strcmp(id, o))) k = &tickets[i];
+    if (!k || !ticket_live(k)) return "unknown";
+    if (!strcmp(what, "text")) return ticket_text(t, k, out);
+    return strcmp(what, "end") ? "command" : (ticket_end(k), NULL);
+}
+static int64_t tickets_tick(void)
+{
+    int64_t next = INT64_MAX, w = wall() / 1000;
+    static int alive;
+    int n = 0;
+    for (int i = 0; i < TICKETS; i++) if (tickets[i].used) {
+        struct net *t = ticket_net(&tickets[i]);
+        if (!t || !own_host(t) || w >= tickets[i].until + TICKET_LATE || tickets[i].until > w + TICKET_MOST * 60) { ticket_end(&tickets[i]); continue; }
+        n += ticket_live(&tickets[i]);
+        int64_t left = (ticket_live(&tickets[i]) ? tickets[i].until : tickets[i].until + TICKET_LATE) - w;
+        if (now + left * 1000 < next) next = now + left * 1000;
+    }
+    if (n != alive) alive = n, dirty = 1;
+    return next;
+}
+static void tickets_save(FILE *f)
+{
+    for (int i = 0; i < TICKETS; i++) if (tickets[i].used) fputs("ticket ", f), hex(f, tickets[i].net, 8), hex(f, tickets[i].secret, 16), fprintf(f, "%d %lld\n", tickets[i].how, (long long)tickets[i].until);
+}
+static int ticket_load(const char *l)
+{
+    if (strncmp(l, "ticket ", 7)) return 0;
+    struct ticket k = {.used = 1};
+    long long until;
+    l += 7;
+    if (unhex(&l, k.net, 8) != 8 || unhex(&l, k.secret, 16) != 16 || sscanf(l, "%d %lld", &k.how, &until) != 2) return 1;
+    k.until = until;
+    for (int i = 0; i < TICKETS; i++) if (!tickets[i].used) return tickets[i] = k, 1;
+    return 1;
+}
+static void tickets_json(const struct net *t, char *b, size_t cap, size_t *at)
+{
+    size_t n = *at;
+    char id[9];
+    int f = 1;
+    for (int i = 0; i < TICKETS; i++) if (ticket_live(&tickets[i]) && !memcmp(tickets[i].net, t->id, 8)) {
+        ticket_id(&tickets[i], id);
+        ADD("%s{\"id\":\"%s\",\"many\":%s,\"elo\":%s,\"until\":%lld}", f ? ",\"tickets\":[" : ",", id, tickets[i].how & TK_MANY ? "true" : "false", tickets[i].how & TK_ELO ? "true" : "false", (long long)tickets[i].until), f = 0;
+    }
+    if (!f) ADD("]");
+    *at = n;
+}

@@ -8,19 +8,20 @@
  * The ports of each friend (access.h) also touch the firewall and who is a
  * friend, and there it is not one line: look for "blocked" and "guest". A
  * network with several administrators is in council.h, and its
- * managers in manager.h. */
+ * managers in manager.h. The invitations that are one text are in ticket.h. */
 #ifndef OWN_H
 #define OWN_H
 #include <stdio.h>
 #include "enlace.h"
 #include "rust.h"
-struct peer; struct net;
+struct peer; struct net; struct ask; struct card; struct client; struct ep;
 
 static void own_save(FILE *f);                       /* the state is written: lines that Elo skips */
 static int own_load(const char *l);                  /* one of these lines */
 static int own_order(const char *what, char *arg, const char **err); /* an order of the window; err = 0 when it went well */
 static int64_t own_tick(void);                       /* when to be called again */
 static size_t own_room(void);                        /* how much status the next two write, at most */
+static int own_text(struct client *c);                /* the answer of that order was not "ok" */
 static void own_net_json(const struct net *t, char *b, size_t cap, size_t *at);
 static void own_peer_json(const struct peer *p, char *b, size_t cap, size_t *at);
 static int own_option(const char *o);                /* of the command line */
@@ -31,9 +32,16 @@ static const struct net *own_first(const struct net *t);
 static const uint8_t *own_saved(const struct net *t);
 static int own_host(const struct net *t), own_secret(const struct net *t, const uint8_t tag[32], uint8_t out[16]), own_quiet(const struct peer *p, const struct net *t); /* manager.h: this PC may invite; the secret of its invitations; no list for this friend yet */
 static void own_extra(struct net *t);                /* a list was read: and what the managers decided */
+static int own_unseal(const struct net *t, struct card *c, uint8_t face[16], uint8_t k[32], const uint8_t *b, int n); /* ticket.h: 1 = a request that came by a ticket of mine */
+static int own_ticket(const struct net *t), own_crowded(struct net *t, const uint8_t key_[32], const struct ep *from); /* the invitation that I use is one; no more requests by this one for now */
+static void own_let_in(struct net *t, const struct ask *k), own_reinvite(const struct net *t); /* this one was accepted; no invitation is good any more */
+static int own_main(int argc, char **argv);         /* an order that needs no service, or -1 */
 #define OWN_USAGE \
     "            admin add NET ID | admin pass NET ID   one more administrator, for good; pass: and leave when it has the key\n" \
     "            manager NET ID 0..3                    a manager: 1 may invite and accept, 2 may remove, 3 both, 0 not any more\n" \
+    "            ticket new NET MINUTES 0..3 | ticket text NET ID | ticket end NET ID\n" \
+    "                an invitation for whoever has the text: 1 for many, 2 for friends with Elo\n" \
+    "            lock en|pt UNTIL < TEXT | unlock < TEXT, WORDS     the same text closed with four words, and back\n" \
     "            access allow tcp/22 WHO | access allow tcp/22@60 WHO | access deny tcp/22 WHO | access everybody 0|1 WHO\n" \
     "                ports of a friend or a network, here for 60 minutes; everybody: the ports that are for all\n" \
     "            access block 0|1 WHO\n" \
