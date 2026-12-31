@@ -993,7 +993,7 @@ public:
         const auto &j = *c->mine->job;
         QString what = c->mine->window ? T("Your window", "Sua janela") : T("Your screen", "Sua tela");
         live_text->setText(t < 0 ? what + "  ·  " + T("waiting", "esperando") : what + "  ·  " + minutes(t));
-        live->setToolTip(t < 0 || !j.w ? QString() : QString("%1 × %2  ·  %3 fps  ·  %4 Mbit/s").arg(j.w.load()).arg(j.h.load()).arg(j.rate.load()).arg(j.kbit / 1000., 0, 'f', 1));
+        live->setToolTip(t < 0 || !j.w ? QString() : QString("%1 × %2  ·  %3 fps  ·  %4 Mbit/s").arg(j.w.load()).arg(j.h.load()).arg(j.rate.load()).arg(j.kbit / 1000., 0, 'f', 1) + card_note(j));
     }
 };
 

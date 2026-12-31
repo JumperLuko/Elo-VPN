@@ -309,6 +309,7 @@ int main(int argc, char **argv)
     }
     auto l = measure(3000);
     OK("it is live", l.size() > 50 && l[l.size() / 2] < 150, l.isEmpty() ? QString() : QString("half under %1 ms, 9 of 10 under %2 ms, %3 fps").arg(l[l.size() / 2]).arg(l[l.size() * 9 / 10]).arg(view()->j->rate.load()));
+    if (qEnvironmentVariableIsSet("CARD_PRETEND")) OK("AV1, made by the card there and opened by the one here", view()->j->codec == 9, QString::number(view()->j->codec));
     double loud = 0;
     int zero = 0;
     int16_t pcm[960];

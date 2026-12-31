@@ -140,7 +140,7 @@ public:
     void look() override
     {
         QString t;
-        if (j->w) t = QString("%1 × %2").arg(j->w.load()).arg(j->h.load()) + (j->rate ? QString("  ·  %1 fps").arg(j->rate.load()) : QString()) + (j->kbit >= 100 ? QString("  ·  %1 Mbit/s").arg(j->kbit / 1000., 0, 'f', 1) : QString());
+        if (j->w) t = QString("%1 × %2").arg(j->w.load()).arg(j->h.load()) + (j->rate ? QString("  ·  %1 fps").arg(j->rate.load()) : QString()) + (j->kbit >= 100 ? QString("  ·  %1 Mbit/s").arg(j->kbit / 1000., 0, 'f', 1) : QString()) + card_note(*j);
         info->setText(t), place();
     }
     void over() // it ended on the other side

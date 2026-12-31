@@ -18,11 +18,33 @@ build/elod build/elod-user build/fuzz_group build/fuzz_join build/fuzz_plug buil
 build/elo: src/own_tray.h src/enlace.h
 
 # ---- the window
-UI += src/enlace.h src/signs.h src/spoken_ui.h src/access_ui.h src/admins_ui.h src/invite_ui.h src/organic_ui.h src/domain_ui.h src/voice_note.h
-AUDIO += build/voice_note.o
+UI += src/enlace.h src/signs.h src/spoken_ui.h src/access_ui.h src/admins_ui.h src/invite_ui.h src/organic_ui.h src/domain_ui.h src/voice_note.h src/card_ui.h src/screen_codec.h
+AUDIO := build/voice_note.o build/screen_codec.o $(AUDIO)
 build/voice_note.o: src/voice_note.cpp src/voice_note.h src/audio.h
 	@mkdir -p build
 	$(PART) $(WARN) -c $< -o $@
+build/screen_codec.o: src/screen_codec.cpp src/screen_codec.h src/card.h src/video.h build/video/libelovideo.a
+	$(PART) $(WARN) -c $< -o $@
+# the graphics card, for the screens: see src/card.c. Without the development
+# files of libdrm it is left out, and the processor does it all
+CARD = $(CC) -D_GNU_SOURCE $(CPPFLAGS) -O2 $(CFLAGS) -std=gnu11 $(WARN) -fPIE -pie -fstack-protector-strong -ffunction-sections
+all: $(if $(QT_LIBS),$(shell pkg-config --exists libdrm && echo build/elo-card))
+build/elo-media: src/live.h src/card.h
+build/card/lib/libavcodec.a: packaging/card.sh packaging/card-rate.patch
+	packaging/card.sh
+	@touch $@
+build/elo-card: src/card.c src/card.h src/live.h build/card/lib/libavcodec.a
+	$(CARD) -Ibuild/card/include -o $@ $< $(LDFLAGS) -Lbuild/card/lib -Wl,-rpath-link,build/card/lib -lavcodec -lavutil -lva-drm -lva -lm -lpthread -Wl,--gc-sections -Wl,-z,relro,-z,now -s
+# the same with the processor in the place of the card, for the tests: with the FFmpeg of the system
+build/pretend/elo-card: src/card.c src/card.h src/live.h build/elo-media
+	@mkdir -p build/pretend
+	ln -sfn ../elo-media build/pretend/elo-media
+	$(CARD) -DCARD_PRETEND -Wno-deprecated-declarations -o $@ $< $(shell pkg-config --cflags --libs libavcodec libavutil)
+build/pretend/t_card: tests/t_card.cpp src/screen_codec.cpp src/screen_codec.h src/card.h build/video.o build/pretend/elo-card
+	$(CXX) -O1 -g -fsanitize=address,undefined -std=c++17 -fPIC $(WARN) -Ibuild -Ibuild/video/include -o $@ $< src/screen_codec.cpp build/video.o build/video/libelovideo.a $(QT_LIBS) -lpthread
+# for a PC with a card: what it does, and what it takes off the processor
+build/card_try: tests/card_try.cpp src/screen_codec.cpp src/screen_codec.h src/card.h build/video.o build/elo-card build/elo-media
+	$(CXX) -O2 -std=c++17 -fPIC $(WARN) -Ibuild -Ibuild/video/include -o $@ $< src/screen_codec.cpp build/video.o build/video/libelovideo.a $(QT_LIBS) -lpthread -Wl,--gc-sections -s
 
 # ---- the tests. "make check" runs these too
 QT_TEST = $(CXX) -O1 -g -fsanitize=address,undefined -std=c++17 -fPIC -Ibuild $(QT_CFLAGS) -o $@ $< $(QT_LIBS) $(AUDIO) $(SOUND_LIBS) $(shell pkg-config --cflags --libs Qt6Test)
@@ -55,12 +77,13 @@ check-rust: build/fuzz_book
 	! nm build/rust/own.o | grep -i panic
 	build/fuzz_book
 check: check-own
-check-own: check-rust build/elod build/elod-user build/fuzz_access build/fuzz_ticket build/sim_council build/sim_organic build/t_access build/t_invite build/t_organic build/t_spoken | build/t_window build/t_chat build/t_voice build/t_screen build/t_group
+check-own: check-rust build/elod build/elod-user build/fuzz_access build/fuzz_ticket build/sim_council build/sim_organic build/t_access build/t_invite build/t_organic build/t_spoken build/pretend/t_card | build/t_window build/t_chat build/t_voice build/t_screen build/t_group
 	build/fuzz_access
 	build/fuzz_ticket
 	build/sim_council
 	build/sim_organic
-	LAB=lab2.py tests/run.sh $(CURDIR)/build/elod spoken access access_time access_ask access_block block_remote access_window access_file admins admins_elo managers tickets invite_window organic organic_window domain
+	build/pretend/t_card
+	LAB=lab2.py tests/run.sh $(CURDIR)/build/elod spoken access access_time access_ask access_block block_remote access_window access_file admins admins_elo managers tickets invite_window organic organic_window domain card card_groups card_remote
 # only what this change can break, in a minute or two: see tests/quick.sh
 quick:
 	tests/quick.sh
@@ -68,7 +91,8 @@ quick:
 
 # ---- the files that Elo does not have. An icon with the old name: who let 1.1.0 start with the PC has it written there
 define INSTALL_OWN
-install -Dm755 data/enlace-cli $(DESTDIR)$(PREFIX)/bin/enlace-cli
+if [ -f build/elo-card ]; then install -Dm755 build/elo-card $(LIBDIR)/elo/elo-card; fi
+	install -Dm755 data/enlace-cli $(DESTDIR)$(PREFIX)/bin/enlace-cli
 	install -Dm644 assets/icons/elo-vpn.svg $(SHARE)/icons/hicolor/scalable/apps/enlace-vpn.svg
 	install -Dm644 rust/LICENSE.core $(SHARE)/licenses/elo/LICENSE.rust
 endef

@@ -29,6 +29,7 @@ namespace control {
 enum { Mouse = 1, Keys = 2, Pad = 4, All = 7, PadsMost = 4 }; // the same bits as in chat.h
 inline int size_of(uint8_t kind) // without the letter; -1: not one of these
 {
+    if (kind >= '0' && kind <= '7') return 0; // which codecs open there, see screen_codec.h
     switch (kind) {
     case 'a': case 'p': case 'r': case 'z': return 0;
     case 's': return 1;
@@ -187,7 +188,7 @@ public:
             memcpy(body + at, b, k), at += int(k), b += k, n -= k;
             if (at < need) return true;
             have = false;
-            if (kind == 'a' || kind == 'p' || kind == 'r') other(char(kind));
+            if (kind == 'a' || kind == 'p' || kind == 'r' || kind <= '7') other(char(kind));
             else order();
         }
         return true;

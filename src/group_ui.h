@@ -252,7 +252,7 @@ public:
         const auto &j = *c->mine->job;
         int n = c->mine->crowd ? c->mine->crowd->watching.load() : 0;
         live_text->setText((c->mine->window ? T("Your window", "Sua janela") : T("Your screen", "Sua tela")) + "  ·  " + watchers());
-        live->setToolTip(!n || !j.w ? QString() : QString("%1 × %2  ·  %3 fps  ·  %4 Mbit/s").arg(j.w.load()).arg(j.h.load()).arg(j.rate.load()).arg(j.kbit * n / 1000., 0, 'f', 1));
+        live->setToolTip(!n || !j.w ? QString() : QString("%1 × %2  ·  %3 fps  ·  %4 Mbit/s").arg(j.w.load()).arg(j.h.load()).arg(j.rate.load()).arg(j.kbit * n / 1000., 0, 'f', 1) + card_note(j));
     }
 };
 

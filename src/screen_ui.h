@@ -26,6 +26,8 @@
 #include <netinet/tcp.h>
 #endif
 
+#include "card_ui.h"
+
 // How much of the connection a screen may take. Full goes up to the most that
 // the picture can use. The other two stay well under it and step back as soon
 // as packets start to wait somewhere, so that a game, a call and the Wi-Fi of
@@ -111,7 +113,7 @@ struct ScreenJob : Job {
     std::atomic<bool> away{false};     // who watches: it is out of sight there
     std::atomic<bool> heard{false};    // some sound came
     std::function<void()> first_sound; // and what to do then, in the thread of the interface
-    std::atomic<int> kbit{0}, w{0}, h{0}, rate{0}, w_native{0}; // what is going on, for the person
+    std::atomic<int> kbit{0}, w{0}, h{0}, rate{0}, w_native{0}, codec{0}; // what is going on, for the person
     // who watches: the newest picture, as large as its window
     std::mutex lock;
     QImage image;
@@ -351,6 +353,9 @@ static Job::End screen_out(const std::shared_ptr<ScreenJob> &job, int fd) // unt
     if (j.puppet) pace.patience = 90;
     bool left = false; // the friend closed the window
     std::atomic<bool> away{false};
+    Opens opens;
+    card_choice();
+    if (ScreenEncoder::possible()) opens.ask(out);
     j.sound.send_to([&out](const uint8_t *b, int n) { out.sound(b, n); });
     if (j.puppet) j.puppet->shakes([&out](int n, uint8_t a, uint8_t b) { const char s[3] = {char(n), char(a), char(b)}; out.tell('B', QByteArray(s, 3)); });
     std::thread writer([&] { out.run(fd, j); }), reader([&] {
@@ -359,8 +364,8 @@ static Job::End screen_out(const std::shared_ptr<ScreenJob> &job, int fd) // unt
             qint64 n = take(fd, b, sizeof b);
             if (n < 0 && later()) continue;
             if (n <= 0) left = true, out.dead = true;
-            else if (!j.puppet) { for (qint64 i = 0; i < n; i++) if (b[i] == 'a') pace.answered(); }
-            else if (!j.puppet->feed(reinterpret_cast<const uint8_t *>(b), size_t(n), [&](char k) { if (k == 'a') pace.answered(); else away = k == 'p'; })) out.dead = true;
+            else if (!j.puppet) { for (qint64 i = 0; i < n; i++) if (b[i] == 'a') pace.answered(); else opens.hears(b[i]); }
+            else if (!j.puppet->feed(reinterpret_cast<const uint8_t *>(b), size_t(n), [&](char k) { if (k == 'a') pace.answered(); else if (!opens.hears(k)) away = k == 'p'; })) out.dead = true;
         }
         if (j.puppet) j.puppet->release(); // nothing stays pressed here
     });
@@ -374,7 +379,7 @@ static Job::End screen_out(const std::shared_ptr<ScreenJob> &job, int fd) // unt
         }
         if (int n = j.facts_n; n != told) { std::lock_guard<std::mutex> g(j.lock); told = n, out.tell('C', j.facts); }
     };
-    VideoEncoder enc;
+    ScreenEncoder enc;
     Capture::Frame frame;
     std::vector<uint8_t> bytes;
     double gap = 1000. / fps, due = 0;
@@ -384,6 +389,7 @@ static Job::End screen_out(const std::shared_ptr<ScreenJob> &job, int fd) // unt
     enc.goal(height, fps, pace.kbit);
     while (!j.stop && !out.dead && ok) {
         if (j.puppet) follow();
+        if (opens.news.exchange(false)) enc.opens(opens.said), enc.restart(), fresh = have, polish = 0;
         if (bool same = height == j.height && fps == j.fps; !same || !(budget == j.budget())) { // chosen meanwhile
             height = j.height, fps = j.fps, budget = j.budget();
             pace.change(budget.most(height, fps), budget.take != Full);
@@ -406,11 +412,11 @@ static Job::End screen_out(const std::shared_ptr<ScreenJob> &job, int fd) // unt
         if (!fresh && !again) continue;
         if (away || !out.idle() || pace.late()) { QThread::msleep(3); continue; }
         bool full;
-        ok = fresh ? enc.encode(frame.p, now - start, bytes, full) : enc.again(now - start, bytes, full);
+        ok = fresh || !enc.width() ? enc.encode(frame.p, now - start, bytes, full) : enc.again(now - start, bytes, full);
         if (again) polish++;
         fresh = false, due = qMax(due + gap, double(now - start) - gap);
         if (bytes.empty()) continue;
-        j.w = enc.width(), j.h = enc.height(), sum += qint64(bytes.size()), count++;
+        j.w = enc.width(), j.h = enc.height(), j.codec = enc.codec(), sum += qint64(bytes.size()), count++;
         pace.sent(), out.picture(bytes);
     }
     out.dead = true;
@@ -452,6 +458,7 @@ class Seat {
 public:
     Outlet out;
     Pace pace;
+    Opens opens;
     std::atomic<bool> ready{false}, away{false}; // away: out of sight there, it gets nothing
     bool lost = true;               // needs a full picture before anything else
     int lane = 0, falls = 0;
@@ -471,7 +478,7 @@ public:
                     qint64 n = take(fd, b, sizeof b);
                     if (n < 0 && later()) continue;
                     if (n <= 0) out.dead = true; // closed the window
-                    for (qint64 i = 0; i < n; i++) if (b[i] == 'a') pace.answered(); else if (b[i] == 'p' || b[i] == 'r') away = b[i] == 'p';
+                    for (qint64 i = 0; i < n; i++) if (b[i] == 'a') pace.answered(); else if (b[i] == 'p' || b[i] == 'r') away = b[i] == 'p'; else opens.hears(b[i]);
                 }
                 out.dead = true, writer.join();
             }
@@ -485,7 +492,7 @@ private:
 };
 // One of the two pictures: the full one, and the light one.
 struct Lane {
-    VideoEncoder enc;
+    ScreenEncoder enc;
     int which, height, fps, kbit, polish = 0, count = 0;
     Budget budget;
     double due = 0;
@@ -508,10 +515,13 @@ struct Lane {
     bool step(std::vector<std::unique_ptr<Seat>> &seats, const Capture::Frame &frame, qint64 now, qint64 still, bool &ok)
     {
         if (double(now) < due) return false;
-        int can = 0, wait = 0, all = 0;
+        int can = 0, wait = 0, all = 0, open = 7; // open: what all of them open, see card_ui.h
         bool full = false;
         for (auto &s : seats) if (s->ready && s->lane == which) {
             if (s->away) { s->lost = true, s->at = 0; continue; } // back with a full picture
+            if (s->opens.news.exchange(false)) s->lost = true, s->at = now;
+            if (s->opens.wait(enc.codec(), now)) { s->at = now + 1; continue; }
+            open &= qMax(0, s->opens.said.load());
             bool free = s->free();
             all++;
             if (s->lost) { if (free && now >= s->at) full = true; continue; }
@@ -522,6 +532,7 @@ struct Lane {
         }
         bool again = !fresh && (full || (polish < 10 && still > 120));
         if (!all || (!fresh && !again) || wait || (!can && !full)) return false;
+        enc.opens(open);
         if (full) enc.restart();
         bool key;
         // one that only starts now has nothing to do again
@@ -556,7 +567,7 @@ struct Lane {
             std::sort(all.begin(), all.end(), std::greater<int>());
             if (int k = which ? all.back() : all[(all.size() - 1) / 2]; k != kbit) enc.rate(kbit = k);
             if (!which || std::none_of(seats.begin(), seats.end(), [](auto &s) { return s->ready && !s->lane; }))
-                j.kbit = used, j.rate = int(count * 1000 / ms), j.w = enc.width(), j.h = enc.height();
+                j.kbit = used, j.rate = int(count * 1000 / ms), j.w = enc.width(), j.h = enc.height(), j.codec = enc.codec();
         }
         sum = count = 0;
     }
@@ -576,6 +587,8 @@ static Job::End send_crowd(const std::shared_ptr<ScreenJob> &job, Crowd &crowd)
     std::mutex lock; // of the list, for the thread of the sound
     std::vector<std::unique_ptr<Seat>> seats;
     j.sound.send_to([&](const uint8_t *b, int n) { std::lock_guard<std::mutex> g(lock); for (auto &s : seats) if (s->ready && !s->away) s->out.sound(b, n); });
+    card_choice();
+    const bool card = ScreenEncoder::possible();
     Lane full(0, j);
     std::unique_ptr<Lane> light;
     Capture::Frame frame;
@@ -604,7 +617,7 @@ static Job::End send_crowd(const std::shared_ptr<ScreenJob> &job, Crowd &crowd)
         }
         int ready = 0;
         bool slow = false, away = false;
-        for (auto &s : seats) if (s->ready) away |= s->away, ready += !s->away, slow |= s->lane && !s->away;
+        for (auto &s : seats) if (s->ready) { away |= s->away, ready += !s->away, slow |= s->lane && !s->away; if (card) s->opens.ask(s->out); }
         crowd.watching = ready;
         if (slow && !light) light = std::make_unique<Lane>(1, j);
         else if (!slow) light.reset();
@@ -639,7 +652,8 @@ static Job::End send_crowd(const std::shared_ptr<ScreenJob> &job, Crowd &crowd)
 static Job::End screen_in(const std::shared_ptr<ScreenJob> &job, int fd)
 {
     ScreenJob &j = *job;
-    VideoDecoder dec;
+    card_choice();
+    ScreenDecoder dec(!!j.wire);
     std::thread wire;
     if (j.wire) j.wire->begin(), wire = std::thread([&j, fd] { j.wire->run(fd, j); });
     auto say = [&](char c) { return j.wire ? (j.wire->say(c), true) : move_all(fd, &c, 1, true, j, Silence); };
@@ -658,7 +672,7 @@ static Job::End screen_in(const std::shared_ptr<ScreenJob> &job, int fd)
         if (w < 2 || h < 2) return;
         if (spare.size() != QSize(w, h)) spare = QImage(w, h, QImage::Format_RGB32);
         if (spare.isNull() || !dec.draw(spare.bits(), int(spare.bytesPerLine()), w, h)) return;
-        drawn = QSize(j.view_w, j.view_h), j.w = dec.width(), j.h = dec.height();
+        drawn = QSize(j.view_w, j.view_h), j.w = dec.width(), j.h = dec.height(), j.codec = dec.codec() | (dec.on_card() ? 8 : 0);
         { std::lock_guard<std::mutex> g(j.lock); j.image.swap(spare); }
         j.tell(job);
     };
@@ -693,7 +707,9 @@ static Job::End screen_in(const std::shared_ptr<ScreenJob> &job, int fd)
             j.state(body), ScreenJob::later(job, false);
         } else if (*head == 'B' && n >= 3) {
             if (j.shakes) j.shakes(uint8_t(body[0]), uint8_t(body[1]), uint8_t(body[2]));
-        } else if (*head == 'H' && !away && drawn != QSize(j.view_w, j.view_h)) draw(); // nothing moves there, but the window here changed
+        } else if (*head == 'E') dec.asked();
+        else if (*head == 'H' && !away && drawn != QSize(j.view_w, j.view_h)) draw(); // nothing moves there, but the window here changed
+        if (char c = dec.says(); c && !say(c)) break;
         if (away != j.away && (away = !away, !say(away ? 'p' : 'r'))) break;
         if (qint64 t = second.elapsed(); t >= 1000) j.rate = int(shown * 1000 / t), j.kbit = int(sum * 8 / t), shown = 0, sum = 0, second.restart();
     }

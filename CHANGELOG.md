@@ -2,6 +2,10 @@
 
 What Enlace changes. It has everything of Elo up to the version that each entry says, and [the changes of Elo](docs/elo-changelog.md) are in another list.
 
+## Next
+
+- The [graphics card](README.md#screens-by-the-graphics-card) compresses the screen that you share, and opens the one that you watch: about twenty times less work for the processor of who shares, with the same Internet and a slightly better picture. It is AV1, or HEVC, between two Enlaces 1.7.0 with a card that VA-API reaches (AMD and Intel). With Elo and with older ones it goes on as it was, and by itself when the card fails.
+
 ## 1.6.0
 
 - Friends find each other again by a [domain](README.md#a-domain-to-meet-again), as the ones of DuckDNS, also when the addresses of both changed while they were off. One of the two needs a domain that already follows its address, and both need Enlace 1.6.0. It is in Settings, P2P.

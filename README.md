@@ -65,6 +65,7 @@ You need a 64 bit x86 PC, systemd, and a kernel with WireGuard and VXLAN, which 
 | [Menus in the terminal](#in-the-terminal) | No | Yes |
 | [On a server](#on-a-server), without a window and always on | No | Yes |
 | Who owns a network, and how each friend is connected | In Properties | Also in the list, with small signs |
+| The picture of a shared screen is made by | The processor | [The graphics card](#screens-by-the-graphics-card), between two Enlaces |
 | A shared screen starts with | Full | Balanced, which leaves room for games and calls |
 | Windows | Yes | Frozen, use Elo |
 | Updates come from | Kxinha | JumperLuko, with another key |
@@ -155,6 +156,22 @@ It also needs a way in: a port open in the router, which Enlace asks for by itse
 
 **Whoever has your domain can see your IP address at any time**, also after leaving the network. In an organic network it only goes to who invited you, who you let in and who you allowed. A friend with Elo, or with an Enlace before 1.6.0, does not get it.
 
+### Screens by the graphics card
+
+VP9, which Elo uses for a shared screen, is made by the processor. Between two Enlaces 1.7.0 the graphics card makes the picture: AV1, or HEVC on a card without it. That is measured on one PC, a Ryzen 7 5700X3D with a Radeon RX 7600 XT, where 100% is one core:
+
+| Sharing | VP9, by the processor | AV1, by the card |
+|---|---|---|
+| 1080p at 60 fps | 183% | 9% |
+| 1440p at 60 fps | 317% | 13% |
+| 1080p at 120 fps | 360% | 17% |
+
+It uses as much of the Internet as before, and looks a little better with it. H.264 looks worse than VP9, so a card that only makes that one comes in when the processor cannot keep up.
+
+Nothing has to be chosen. It needs a driver with VA-API, which Mesa has for AMD and Intel; some systems, such as Fedora, only bring AV1 in it, and HEVC and H.264 come from another package. The driver of NVIDIA does not make pictures that way, and there it goes on with VP9, as with a friend who has Elo or an older Enlace, and in a group with one of them. The line over the screen says which one is in use, and the switch is in **Settings → General**.
+
+`elo-card`, a program of its own, talks to the driver, and runs only while a screen needs it. If the driver fails, the processor takes over in the same picture. What a friend sends is opened there without your files and without the network, or in `elo-media`, which may do even less.
+
 ### Voice messages
 
 With nothing written in the chat, the microphone takes the place of the arrow. Click it, speak, and press `Enter` or the arrow. `Esc` throws it away, and the pause button lets you hear it before it goes. Up to 5 minutes, about 150 kB for each one, for a friend or for a group.
@@ -175,6 +192,7 @@ Everybody can be in the same network. Enlace speaks the language of Elo, and wha
 | Be one of the administrators of a network | No, but all that they decide counts | Yes, from 1.3.0 on |
 | Be a manager of a network | No, and what one decides counts when an administrator is online | Yes, from 1.4.0 on |
 | Be in an organic network | No | Yes, from 1.5.0 on |
+| A screen made by the graphics card | No, by the processor as before | Yes, from 1.7.0 on |
 | Voice messages | With Elo 0.23.0 yes. With the others it is a sound file to accept and play | Yes |
 
 [A test](tests/compat.sh) puts the official Elo on one of the PCs, first as a member and then as the owner of the network, before each release.
@@ -267,7 +285,7 @@ Enlace looks only in this repository. The list of the files of each version is s
 
 ## Build and test
 
-You need a C and C++ compiler, Rust 1.75 or newer (`cargo`), `make`, `pkg-config`, `curl`, `sha256sum`, `nasm`, `perl`, `meson`, `ninja`, and the development files of Qt 6 (Widgets and DBus), libopus, libpipewire and zlib.
+You need a C and C++ compiler, Rust 1.75 or newer (`cargo`), `make`, `pkg-config`, `curl`, `sha256sum`, `nasm`, `perl`, `meson`, `ninja`, and the development files of Qt 6 (Widgets and DBus), libopus, libpipewire and zlib. With `patch` and the ones of libdrm it also builds `elo-card`, for [the graphics card](#screens-by-the-graphics-card).
 
 ```sh
 make
@@ -275,8 +293,8 @@ sudo make install
 sudo systemctl enable --now elo.socket
 ```
 
-A copy installed this way does not update itself. On Fedora the packages are `gcc gcc-c++ cargo make pkgconf curl nasm perl meson ninja-build qt6-qtbase-devel opus-devel pipewire-devel zlib-devel`.
-The tests also need `nftables iproute iputils python3 libasan libubsan`, those of the windows `ffmpeg`, and the lints of Rust `clippy`.
+A copy installed this way does not update itself. On Fedora the packages are `gcc gcc-c++ cargo make pkgconf curl nasm perl meson ninja-build qt6-qtbase-devel opus-devel pipewire-devel zlib-devel patch libdrm-devel`.
+The tests also need `nftables iproute iputils python3 libasan libubsan`, those of the windows `ffmpeg` and the development files of its libavcodec, and the lints of Rust `clippy`.
 
 | Test | What it checks |
 |---|---|
@@ -306,4 +324,4 @@ Enlace tells your friends the version of the Elo inside, so everybody knows whic
 
 You can use, change and share it. If you share it, changed or not, the source code has to stay open under the same license, and the credit to Kxinha with the link to his repository has to stay, in the source and in the About screen. That is an additional term under section 7(b) of the GPL, written at the end of [LICENSE](LICENSE).
 
-Monocypher has its [own license](vendor/LICENCE.md), and the library of Rust [too](rust/LICENSE.core). The window contains libvpx, libyuv and RNNoise (BSD 3 clause). `elo-media` contains FFmpeg (LGPL 2.1 or later) and dav1d (BSD 2 clause), both built from the unchanged source by [`packaging/media.sh`](packaging/media.sh). The sounds are made from the [Versilian Community Sample Library](https://github.com/sgossner/VCSL) (CC0).
+Monocypher has its [own license](vendor/LICENCE.md), and the library of Rust [too](rust/LICENSE.core). The window contains libvpx, libyuv and RNNoise (BSD 3 clause). `elo-media` contains FFmpeg (LGPL 2.1 or later) and dav1d (BSD 2 clause), both built from the unchanged source by [`packaging/media.sh`](packaging/media.sh). `elo-card` contains FFmpeg too, with [one small change](packaging/card-rate.patch), built by [`packaging/card.sh`](packaging/card.sh). The sounds are made from the [Versilian Community Sample Library](https://github.com/sgossner/VCSL) (CC0).

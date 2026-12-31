@@ -183,6 +183,7 @@ static int real_view(QApplication &app, const char *t_hands, const QString &fold
     auto tap = [&](int code) { order(QString("key %1 1").arg(code)), QTest::qWait(40), order(QString("key %1 0").arg(code)), QTest::qWait(40); };
     auto shot = [&](const char *f) { if (!qEnvironmentVariableIsEmpty("SHOT")) QTest::qWait(300), QProcess::execute("sh", {"-c", qEnvironmentVariable("SHOT") + " " + folder + "/" + f + ".png"}); };
     OK("the picture", until([&] { return v->can() == 7 && here->h > 0; }), QString("%1 x %2").arg(here->w.load()).arg(here->h.load()));
+    if (qEnvironmentVariableIsSet("CARD_PRETEND")) OK("AV1 of the card there, opened by the processor here", until([&] { return here->codec == 1; }, 8000), QString::number(here->codec));
     OK("the window is in front, with the hands in the other PC", until([&] { return v->hasFocus() && k->isActiveWindow(); }, 4000));
     if (qEnvironmentVariableIsSet("ANSWER")) { // the desktop has a question about the keys
         QProcess a;

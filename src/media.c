@@ -136,6 +136,8 @@ static int alone(void)
 }
 #endif
 
+#define LIVE_ALONE
+#include "live.h" /* of Enlace */
 enum { PIXELS = 1 << 27, HELD = 96 << 20 }; /* the largest picture, and how much one stream may wait for the other */
 struct line { AVPacket *p[4096]; unsigned first, n; int64_t bytes; };
 struct part {
@@ -374,6 +376,7 @@ static int seek(const struct media_ask *q)
 }
 int main(int argc, char **argv)
 {
+    if (argc == 3 && !strcmp(argv[1], "live")) return live_alone(argv[2]); /* the screen of a friend, see live.h */
     if (argc != 5) return 2;
     slot_bytes = strtoull(argv[3], 0, 10);
 #ifdef _WIN32

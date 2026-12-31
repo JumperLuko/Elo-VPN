@@ -1,0 +1,38 @@
+The encoders of VA-API only told the driver the bit rate with a full picture.
+A shared screen follows the connection: it changes up to twice a second.
+This part of FFmpeg stays under its own license, the LGPL 2.1 or later.
+
+--- a/libavcodec/vaapi_encode.c
++++ b/libavcodec/vaapi_encode.c
+@@ -276,8 +276,22 @@
+     int err = 0, i;
+     char data[MAX_PARAM_BUFFER_SIZE];
+     size_t bit_len;
++    int new_rate = 0;
+     av_unused AVFrameSideData *sd;
+ 
++    // Enlace: bit_rate may change between two pictures, without a new IDR.
++    if (ctx->rc_params.bits_per_second > 0 && avctx->bit_rate > 0 &&
++        ctx->rc_params.bits_per_second != avctx->bit_rate) {
++        ctx->hrd_params.buffer_size =
++            av_rescale(ctx->hrd_params.buffer_size, avctx->bit_rate,
++                       ctx->rc_params.bits_per_second);
++        ctx->hrd_params.initial_buffer_fullness =
++            av_rescale(ctx->hrd_params.initial_buffer_fullness, avctx->bit_rate,
++                       ctx->rc_params.bits_per_second);
++        ctx->rc_params.bits_per_second = avctx->bit_rate;
++        new_rate = 1;
++    }
++
+     av_log(avctx, AV_LOG_DEBUG, "Issuing encode for pic %"PRId64"/%"PRId64" "
+            "as type %s.\n", base_pic->display_order, base_pic->encode_order,
+            ff_hw_base_encode_get_pictype_name(base_pic->type));
+@@ -346,7 +360,7 @@
+             goto fail;
+     }
+ 
+-    if (base_pic->type == FF_HW_PICTURE_TYPE_IDR) {
++    if (base_pic->type == FF_HW_PICTURE_TYPE_IDR || new_rate) {
+         for (i = 0; i < ctx->nb_global_params; i++) {
+             err = vaapi_encode_make_misc_param_buffer(avctx, pic,
+                                                       ctx->global_params_type[i],

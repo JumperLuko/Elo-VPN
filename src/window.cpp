@@ -2286,6 +2286,7 @@ public:
         where->setWordWrap(false), where->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
         e->in->addSpacing(4), e->in->addLayout(option(T("Show media in the chat", "Mostrar mídia no chat"), T("Pictures, videos and sound of the files you accepted.", "Imagens, vídeos e sons dos arquivos que você aceitou."), embeds)), embeds->setAccessibleName(T("Show media in the chat", "Mostrar mídia no chat"));
         connect(embeds, &QAbstractButton::clicked, this, [this] { Chats::file().setValue("media/show", !embeds->isChecked()), embeds->set(show_media()), emit s->changed(); });
+        if (auto *x = card_switch()) e->in->addSpacing(4), e->in->addLayout(option(card_title(), card_text(), x));
         auto *r = new Card;
         door_says = asked(r->in, T("Open a port in the router", "Abrir uma porta no roteador"), doors(""), why_door, door);
         connect(door, &QAbstractButton::clicked, this, [this] { go(door->isChecked() ? "router 0" : "router 1"); });

@@ -386,3 +386,8 @@ def part_organic():
     elo('c', 'leave', n); until(lambda: not st('c')['nets'], 6); r = elo('a', 'invite', n, st('c')['code'], ok=False).strip(); q = [r.startswith('enlace-b'), org('b', 'join', 0, '-', r), org('c', 'join', 0, '-', r)]
     result('organic: with the code of a friend, for nobody else', q == [True, 'err other_code', 'ok'] and until(lambda: asks('a') == ['Cid'], 12) is not None, f'{len(r)} letters {q}'); elo('a', 'refuse', n, net('a')['asks'][0]['id']); elo('c', 'leave', n)
     elo('b', 'quit'); time.sleep(3); r = elo('a', 'leave', n, ok=False).strip(); result('organic: leaving with nobody to hear it is asked again', r == 'err alone' and len(st('a')['nets']) == 1 and elo('a', 'leave', n, 'now', ok=False).strip() == 'ok' and not st('a')['nets'], r)
+# the screen again, with a graphics card that is only pretended: see src/card.c
+def with_card(part): os.environ['CARD_PRETEND'] = os.path.abspath(f'{HERE}/../build/pretend/elo-card'); part()
+def part_card(): with_card(part_screen)
+def part_card_groups(): with_card(part_groups)
+def part_card_remote(): with_card(part_remote)

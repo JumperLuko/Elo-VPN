@@ -32,6 +32,7 @@ tests_of() { case $1 in
   src/spoken_ui.h|src/voice_note.*) echo spoken ;;
   src/screen_ui.h|src/room_ui.h|src/capture*|src/video.*) echo screen ;;
   src/media*) echo files ;;
+  src/screen_codec.*|src/card*|src/live.h|packaging/card*) echo t_card card card_groups card_remote ;;
   src/window.cpp|src/signs.h|src/photo_ui.h) echo window ;;
   rust/*|src/rust.h|tests/fuzz_book.c) echo rust sim_council sim_organic ;;
   src/talk_apps.h) echo t_talk ;;
@@ -44,7 +45,7 @@ tests_of() { case $1 in
   *) echo "quick: $1 is not in the table, so it gets the tests of the service" >&2; echo $service ;;
 esac; }
 # the parts of the lab that have a window, and the program that is their window
-declare -A window=([access_window]=t_access [invite_window]=t_invite [organic_window]=t_organic [voices]=t_voice [spoken]=t_spoken [groups]=t_group [talk]=t_chat [screen]=t_screen [remote]=t_remote [alone]=t_remote [files]=t_files [window]=t_window [plugin_windows]=t_link)
+declare -A window=([access_window]=t_access [invite_window]=t_invite [organic_window]=t_organic [voices]=t_voice [spoken]=t_spoken [groups]=t_group [talk]=t_chat [screen]=t_screen [card]=t_screen [card_groups]=t_group [card_remote]=t_remote [remote]=t_remote [alone]=t_remote [files]=t_files [window]=t_window [plugin_windows]=t_link)
 
 if [ $# = 0 ]; then
   remote=$(git remote -v | awk 'tolower($2) ~ /\/enlace(\.git)?$/ { print $1; exit }')
@@ -59,9 +60,9 @@ cmp -s $make.new $make && rm $make.new || mv $make.new $make
 need=$q/elod; ln -sfn ../elo-media $q/elo-media; ln -sfn ../samples $q/samples
 unshare -Urn ip link add w type wireguard 2>/dev/null || { export USER_NET=abc; need+=" $q/elod-user" note=' (no WireGuard in this kernel: its firewall was left out)'; }
 for t; do case $t in
-  plugins.sh) need+=" $q/t_plugins" ;; compat|rust) ;; t_*|fuzz_*|sim_*) need+=" $q/$t" ;;
+  plugins.sh) need+=" $q/t_plugins" ;; compat|rust) ;; t_card) need+=" build/pretend/t_card" ;; t_*|fuzz_*|sim_*) need+=" $q/$t" ;;
   *) grep -qs "^def part_$t(" tests/lab2.py tests/lab_own.py || { echo "quick: there is no test called $t"; exit 2; }
-     [ -z "${window[$t]}" ] || need+=" $q/${window[$t]}"; [ $t != files ] || need+=" build/samples.ok" ;;
+     [ -z "${window[$t]}" ] || need+=" $q/${window[$t]}"; [ $t != files ] || need+=" build/samples.ok"; [[ $t != card* ]] || need+=" build/pretend/elo-card" ;;
 esac; done
 make -s -j"$(nproc)" -f $make $need >"$out/make" 2>&1 || { grep -iE 'error|undefined|\*\*\*' "$out/make" | head -20; echo "quick: it does not compile"; exit 1; }
 built=$SECONDS
@@ -70,6 +71,7 @@ run() { case $1 in # its text goes to a file
   rust) make -s check-rust ;;
   compat) PARTS='chat return two_nets' tests/compat.sh ;;
   plugins.sh) T_PLUGINS=$q/t_plugins tests/plugins.sh ;;
+  t_card) build/pretend/t_card ;;
   t_*|fuzz_*|sim_*) $q/"$1" && echo "PASS $1" || echo "FAIL $1 ended with $?" ;;
   *) LAB=lab2.py LIMIT=200 tests/run.sh "$PWD/$q/elod" "$1" ;;
 esac >"$out/$1" 2>&1; ! grep -q '^FAIL' "$out/$1" && grep -q '^PASS' "$out/$1"; }
