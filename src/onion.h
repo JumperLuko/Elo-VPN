@@ -35,11 +35,11 @@ enum { ONION_HOUR = 3600000, ONION_DAY = 86400000, ONION_STAY = 120, ONION_IDLE 
 enum { TOR_OFF, TOR_OPENS, TOR_JOINS, TOR_READY };
 static int onion_on;                                             /* friends may be looked for there */
 static uint8_t (*okins)[32]; static int nokins;                  /* the friends that said so too */
-static struct ojoin { uint8_t net[8], at[32]; int64_t dial; } ojoins[MAX_NETS]; /* where I ask to get in */
+static struct ojoin { uint8_t net[8], at[32]; int64_t dial; int tries; } ojoins[MAX_NETS]; /* where I ask to get in */
 static uint8_t onion_next[32];                                   /* the place in the invitation that is being used now */
-static struct olost { uint8_t id[4]; int64_t since, dial, met; } olost[MAX_PEERS]; /* missing since; not again before; the cards went */
+static struct olost { uint8_t id[4]; int64_t since, dial, met; int tries; } olost[MAX_PEERS]; /* missing since; not again before; the cards went */
 static struct ohost { uint8_t id[17]; char name[57]; int on, want; } ohosts[ONION_HOSTS];
-static struct ostream { int fd, stage, in, len, told; uint8_t id[4], net[8]; uint16_t uid; int64_t since, heard, say; uint8_t b[ONION_FRAME + 2]; } ostreams[ONION_STREAMS]; /* stage: 0 none, 1 tor is calling, 2 open */
+static struct ostream { int fd, stage, in, len, told; uint8_t id[4], net[8]; uint16_t uid; int64_t since, heard, say, wait; uint8_t b[ONION_FRAME + 2]; } ostreams[ONION_STREAMS]; /* stage: 0 none, 1 tor is calling, 2 open */
 static struct { pid_t pid; int state, pct, ctl, srv, len, fails; int64_t at, plan, retry, idle, fresh; char b[2048]; } tor = {.ctl = -1, .srv = -1};
 
 /* ---- the name of a place: its key, a checksum and a version, in base32 */
@@ -303,7 +303,7 @@ static void onion_accept(void)
         watch_fd(fd, T_ONION, 0, 0);
     }
 }
-static struct ostream *onion_dial(const uint8_t at[32], const uint8_t id[4], const uint8_t net[8])
+static struct ostream *onion_dial(const uint8_t at[32], const uint8_t id[4], const uint8_t net[8], int64_t wait)
 {
     struct ostream *s = 0;
     uint8_t b[3 + 4 + 1 + 62 + 2] = {5, 1, 0, 5, 1, 0, 3, 62};
@@ -311,7 +311,7 @@ static struct ostream *onion_dial(const uint8_t at[32], const uint8_t id[4], con
     for (int i = 0; i < ONION_STREAMS && !s; i++) if (!ostreams[i].stage) s = &ostreams[i];
     int fd = s ? tor_socket("out", 0) : -1;
     if (fd < 0) return 0;
-    *s = (struct ostream){.fd = fd, .stage = 1, .uid = s->uid, .since = now, .heard = now};
+    *s = (struct ostream){.fd = fd, .stage = 1, .uid = s->uid, .since = now, .heard = now, .wait = wait};
     if (id) memcpy(s->id, id, 4);
     if (net) memcpy(s->net, net, 8);
     onion_name(at, name), memcpy(b + 8, name, 56), memcpy(b + 64, ".onion", 6), b[71] = 1;
@@ -324,13 +324,16 @@ static struct ostream *ostream_of(const uint8_t id[4], const uint8_t net[8])
     return 0;
 }
 /* A place that was not there is not asked for again by tor for a quarter of an
- * hour. Unless it forgets, and that one can have every ten seconds. */
-static void onion_call(int64_t *next, const uint8_t at[32], const uint8_t id[4], const uint8_t net[8])
+ * hour. Unless it forgets, and that one can have every ten seconds. And who came
+ * back a moment ago may still be known by the way of before, which is not there
+ * any more: tor would try that one for long, so the first calls are short. */
+static void onion_call(int64_t *next, int *tries, const uint8_t at[32], const uint8_t id[4], const uint8_t net[8])
 {
     if (now < *next) return;
     if (*next && now >= tor.fresh) tor_say("SIGNAL NEWNYM\r\n"), tor.fresh = now + ONION_AGAIN - 1000;
     *next = now + ONION_AGAIN + 45000; /* until it is known how it went: see onion_streams() */
-    if (!onion_dial(at, id, net)) *next = now + ONION_AGAIN;
+    if (!onion_dial(at, id, net, *tries < 2 ? 20000 + 10000 * *tries : 45000)) *next = now + ONION_AGAIN;
+    else ++*tries;
 }
 
 /* ---- what is needed now */
@@ -386,14 +389,14 @@ static int onion_plan(int64_t *next) /* 1: tor is needed */
         struct peer *p = by_pub(nets[i].owner);
         if ((p && online(p)) || !onion_hour(nets[i].since, next)) continue;
         need = 1;
-        if (tor.state == TOR_READY && !ostream_of(0, nets[i].id)) onion_call(&ojoins[k].dial, ojoins[k].at, p ? p->id : 0, nets[i].id);
+        if (tor.state == TOR_READY && !ostream_of(0, nets[i].id)) onion_call(&ojoins[k].dial, &ojoins[k].tries, ojoins[k].at, p ? p->id : 0, nets[i].id);
     }
     if (!onion_on || !is_on) return need;
     static const uint8_t none[8];
     for (int i = 0; i < MAX_PEERS; i++) if (peers[i].used) {
         struct olost *o = &olost[i];
         if (memcmp(o->id, peers[i].id, 4)) *o = (struct olost){0}, memcpy(o->id, peers[i].id, 4);
-        if (online(&peers[i]) || !peers[i].admitted || !onion_kin(&peers[i])) o->since = 0;
+        if (online(&peers[i]) || !peers[i].admitted || !onion_kin(&peers[i])) o->since = o->tries = 0;
         else lost++, o->since = o->since ? o->since : now;
     }
     /* A few at a time. Which ones goes by the hour and by the pair, so that both sides come to the same */
@@ -406,7 +409,7 @@ static int onion_plan(int64_t *next) /* 1: tor is needed */
         need = 1;
         if (tor.state != TOR_READY || !ready || !have_card || (o->met && now - o->met < 45000)) continue; /* they know where, and are trying */
         if (onion_waits(p)) { uint8_t id[17] = {2}; memcpy(id + 1, p->id, 4), ohost_want(id, p->kp, p); }
-        else if (!ostream_of(p->id, none)) { uint8_t k[64], at[32]; onion_pair(p, k, at), crypto_wipe(k, 64), onion_call(&o->dial, at, p->id, 0); }
+        else if (!ostream_of(p->id, none)) { uint8_t k[64], at[32]; onion_pair(p, k, at), crypto_wipe(k, 64), onion_call(&o->dial, &o->tries, at, p->id, 0); }
     }
     return need;
 }
@@ -416,7 +419,7 @@ static void onion_streams(int64_t *next)
         struct ostream *s = &ostreams[i];
         if (s->stage) ostream_read(s);
         if (s->stage == 2 && !s->in && s->say && now >= s->say) onion_ask(s);
-        if (s->stage && now - s->heard > (s->stage == 1 || (s->told && !s->say) ? 45000 : 90000)) ostream_close(s);
+        if (s->stage && now - s->heard > (s->stage == 1 ? s->wait : s->told && !s->say ? 45000 : 90000)) ostream_close(s);
         if (s->stage) { if (now + 5000 < *next) *next = now + 5000; }
         else if (s->since && !s->in) { /* it ended: how soon to call again */
             struct peer *p = by_id(s->id);

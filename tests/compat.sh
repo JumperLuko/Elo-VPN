@@ -31,7 +31,7 @@ for v; do
   for at in b a; do
     parts=${PARTS:-chat crowd voice return again rejoin two_nets group lossy secret}
     [ -n "${PARTS:-}" ] || [ ! -x build/t_voice ] || parts="$parts voices"   # with the windows, that need Qt
-    [ $at = a ] || parts="$parts mixed"
+    [ $at = a ] || [ -n "${PARTS:-}" ] || parts="$parts mixed"
     [ "$(printf '%s\n' 0.25.0 "$v" | sort -V | head -1)" != 0.25.0 ] || parts="$parts control"   # the use of the PC of a friend
     echo "== Elo $v on PC $at"
     lab() { ELO=$elod ELO_AT=$at LAB=lab2.py LIMIT=${LIMIT:-280} tests/run.sh "$PWD/build/elod" $parts; }
