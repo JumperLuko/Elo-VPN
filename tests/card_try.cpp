@@ -199,6 +199,7 @@ static void watching(int w, int h, int fps, int kbit)
             int bad = 0, moved = 0;
             const double start = ms_now(), cpu = cpu_all();
             double first = 0;
+            int changed = 0;
             for (size_t i = 0; i < all.size(); i++) {
                 double due = start + double(i) * 1000. / fps, now = ms_now();
                 if (now < due) std::this_thread::sleep_for(std::chrono::duration<double, std::milli>(due - now));
@@ -206,9 +207,11 @@ static void watching(int w, int h, int fps, int kbit)
                 bool good = d.decode(all[i].data(), all[i].size()) && d.width() == w && d.height() == h && d.draw(reinterpret_cast<uint8_t *>(seen.data()), w * 4, w, h);
                 a = ms_now() - a, bad += !good, moved += d.on_card() == quick && codec;
                 if (i) took.push_back(a); else first = a;
+                if (d.says()) { changed = int(i); break; } // it wants a full picture for the processor, and these were made before
             }
             printf("  %-30s %17s  %10.0f%%  a primeira em %.0f ms", name.c_str(), line(took).c_str(), (cpu_all() - cpu) * 100 / (ms_now() - start), first);
-            if (bad) printf("  %d SEM IMAGEM", bad);
+            if (changed) printf("  não acompanha: passou ao processador no quadro %d", changed);
+            else if (bad) printf("  %d SEM IMAGEM", bad);
             if (moved) printf("  %d não foram por onde deviam", moved);
             puts("");
         });
