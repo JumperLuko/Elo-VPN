@@ -15,7 +15,7 @@ tests_of() { case $1 in
   src/council.h|src/manager.h|tests/sim_council.c) echo sim_council admins admins_elo managers net compat ;;
   src/admins_ui.h) echo access_window ;;
   src/invite_ui.h) echo invite_window window ;;
-  src/ticket.h|src/lock.h|vendor/words.h) echo tickets fuzz_ticket fuzz_join ;;
+  src/ticket.h) echo tickets fuzz_ticket fuzz_join ;;
   src/chat.[ch]) echo chat crowd control fuzz_chat ;;
   src/remote_ui.h|src/control.h|src/hands*|src/wayland.h) echo remote alone control fuzz_remote ;;
   src/chat_ui.h) echo talk ;;

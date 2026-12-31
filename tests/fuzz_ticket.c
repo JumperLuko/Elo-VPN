@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* What can be done with an invitation that is one text: asked with after its
- * end, by a crowd that one person made up, with damaged requests, and the text
- * closed with words, changed. In one process, built with the sanitizers. */
+ * end, by a crowd that one person made up, with damaged requests, and with every
+ * PIN there is. In one process, built with the sanitizers. */
 #include <time.h>
 static long later; /* seconds that this PC is ahead */
 static int test_clock(clockid_t c, struct timespec *t);
@@ -25,13 +25,16 @@ static void who_am_i(int n)
 static struct net owner;
 static struct ticket mine[TICKETS];
 /* the request of PC n, that has this text, as it goes out; elo: as an Elo that knows nothing of tickets */
+static int pin_ = -1; /* the one that the guest writes */
 static int request(int n, const char *text, int elo, uint8_t o[SEAL_MAX])
 {
     static char b[4000];
     memcpy(&owner, &nets[0], sizeof owner), memcpy(mine, tickets, sizeof mine);
     memset(&nets[0], 0, sizeof *nets), memset(tickets, 0, sizeof tickets), peers_sync();
-    who_am_i(n), snprintf(b, sizeof b, "%s", text);
-    const char *e = paste(b);
+    who_am_i(n);
+    if (pin_ < 0) snprintf(b, sizeof b, "%s", text);
+    else snprintf(b, sizeof b, "%04d %s", pin_, text);
+    const char *e = pin_ < 0 ? paste(b) : ticket_use(b);
     assert(!e && nets[0].state == N_JOIN && nets[0].tagged);
     if (elo) nets[0].tagged = 0;
     int len = seal(&nets[0], o);
@@ -55,7 +58,7 @@ static struct ask *by_name(const char *n) { for (int i = 0; i < MAX_ASK; i++) if
 
 int main(void)
 {
-    static char one[CODE_MAX], many[CODE_MAX], x[CODE_MAX], y[CODE_MAX], locked[CODE_MAX], words[LOCK_TEXT], id[9];
+    static char one[CODE_MAX], many[CODE_MAX], x[CODE_MAX], y[CODE_MAX], id[9];
     static uint8_t r[SEAL_MAX], q[SEAL_MAX];
     struct ep e;
     srand(7);
@@ -121,40 +124,33 @@ int main(void)
     int back = 0;
     for (int i = 0; i < TICKETS; i++) for (int j = 0; j < TICKETS; j++) back += mine[i].used && !memcmp(&mine[i], &tickets[j], sizeof mine[i]);
     assert(back == TICKETS_NET);
-    for (const char *const *l = (const char *const[]){"ticket ", "ticket zz", "ticket 00 11 1 1", "ticket 0011223344556677 - 1 1", 0}; *l; l++) assert(ticket_load(*l));
+    for (const char *const *l = (const char *const[]){"ticket ", "ticket zz", "ticket 00 11 1 1", "ticket 0011223344556677 - 1 1", "ticket 0011223344556677 00112233445566778899aabbccddeeff 1 9999999999 5 30", 0}; *l; l++) assert(ticket_load(*l));
     own_reinvite(&nets[0]), on_ask(r, request(600, many, 0, r), &e, 0), assert(!asks());
     for (const char *const *l = (const char *const[]){"0 0", "60 4", "60", "x", "99999999 0", "-5 1", 0}; *l; l++) order("new", *l, x), assert(!strcmp(x, "err command"));
     free(t), puts("PASS ticket: cancelled, and saved");
 
-    /* the words */
-    order("new", "60 0", one);
-    uint32_t until = (uint32_t)(wall() / 1000 + 3600);
-    assert(!lock_close(1, until, one, x, words)), snprintf(locked, sizeof locked, "oi enlace-%s tchau", x + 4);
-    assert(!lock_open(locked, words, y) && !strcmp(y, one));
-    char w[LOCK_TEXT];
-    assert(lock_read(" Ábacate,SORVÉTE\n-aba\xcc\x81" "baixo- zoo", w) == -3 && lock_read("Ábacate,SORVÉTE\n-cine\xcc\x81" "ma- zoo", w) == 4 && !strcmp(w, "abacate sorvete cinema zoo"));
-    assert(!strcmp(lock_open(locked, "sorvete sorvete sorvete sorvete", y), "wrong_words"));
-    int bad_ = 0;
-    for (int i = 0; i < 20000; i++) { /* no text that was changed gets as far as the words */
-        char z[CODE_MAX];
-        strcpy(z, locked), z[10 + rand() % (strlen(x) - 4)] = "abcdefghijklmnopqrstuvwxyz234567 -\n"[rand() % 35];
-        const char *why = strcmp(z, locked) ? lock_open(z, "", y) : "code";
-        bad_ += !why || (strcmp(why, "code") && strcmp(why, "words"));
-    }
-    uint8_t b[BLOB_MAX];
-    int len = code_read(b, x);
-    for (int i = 0; i < 2; i++) { /* the sum is right, and the rest is not */
-        uint8_t g[BLOB_MAX];
-        memcpy(g, b, sizeof g), g[1 + rand() % (len - 1)] ^= 1, code_write(g, len, y), memmove(y + 3, y, strlen(y) + 1), memcpy(y, "enlace-", 7);
-        static char o[CODE_MAX]; const char *why = lock_open(y, words, o); bad_ += !why || strcmp(why, "wrong_words");
-    }
-    for (int i = 0; i < 20000; i++) { /* whatever somebody types */
-        char z[80], w[LOCK_TEXT];
-        int m = rand() % 79;
-        for (int j = 0; j < m; j++) z[j] = rand() % 4 ? "abcdeorst  "[rand() % 11] : (char)(1 + rand() % 255);
-        z[m] = 0, bad_ += lock_read(z, w) > LOCK_WORDS + 1;
-    }
-    later += 3600 + 301, assert(!bad_ && !strcmp(lock_open(locked, words, y), "late"));
-    puts("PASS ticket: four words, or nothing");
+    /* the PIN: only the right one is shown, a repeated one is one try, and then it is over */
+    nobody(), order("new", "60 2", one), assert(!strncmp(one, "enlace-", 7) && strlen(one) > 100);
+    struct ticket *w = 0;
+    for (int i = 0; i < TICKETS; i++) if (tickets[i].used && tickets[i].how & TK_PIN) w = &tickets[i];
+    char *sp = strchr(one, ' ');
+    assert(w && sp && strlen(sp) == 5 && atoi(sp + 1) == w->pin), *sp = 0;
+    snprintf(x, sizeof x, "%s", one), assert(!strcmp(paste(x), "code")); /* Elo does not take it */
+    pin_ = (w->pin + 1) % 10000, n = request(700, one, 0, r);
+    for (int i = 0; i < 50; i++) on_ask(r, n, &e, 0);
+    assert(!asks() && w->nwrong == 1);
+    request(701, one, 1, r); /* the same text in an Elo that was made to take it: it has no PIN to show */
+    on_ask(r, request(701, one, 1, r), &e, 0), assert(!asks() && w->nwrong == 2);
+    pin_ = w->pin, n = request(702, one, 0, r), on_ask(r, n, &e, 0), assert(asks() == 1 && w->nwrong == 2);
+    nobody(), memcpy(q, r, sizeof q), n = request(703, one, 0, r), memcpy(r + 8, q + 8, 32), on_ask(r, n, &e, 0), assert(!asks()); /* what another one showed */
+    pin_ = -1;
+    char *u = 0; f = open_memstream(&u, &tn), tickets_save(f), fclose(f), assert(strstr(u, " 2 ")), free(u);
+    int tries = 0, got = 0;
+    for (int i = 0; i < 10000; i += 97) if (i != w->pin) pin_ = i, tries++, on_ask(r, request(800 + i, one, 0, r), &e, 0), got += asks();
+    assert(!got && w->how & TK_SHUT && w->nwrong == TICKET_TRIES && tries > 90);
+    pin_ = w->pin, on_ask(r, request(702, one, 0, r), &e, 0), assert(!asks());
+    ticket_id(w, id), order("text", id, x), assert(!strcmp(x, "err pin_shut")), order("end", id, x), assert(!*x && !w->used);
+    for (const char *const *l = (const char *const[]){"use 123 enlace-a", "use 1234", "use 12345 enlace-", "use ", "pin 00000000", "pin 00000000 1", 0}; *l; l++) snprintf(y, sizeof y, "%s", *l), assert(ticket_order(y, x));
+    puts("PASS ticket: the right PIN, or nothing");
     return 0;
 }

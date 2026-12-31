@@ -2611,7 +2611,7 @@ static void on_ask(const uint8_t *b, int n, const struct ep *from, int deaf)
             return;
         }
         int known = ask_of(t, c.pub) != 0;
-        if (!known && own_crowded(t, key_, from)) return;
+        if (!known && own_shut_out(t, key_, b + 8, &c, from)) return;
         struct ask *k = ask_put(t, &c, face, key_, b + 8, from);
         if (!k) return;
         if (from && at_home(ip_of(from)) && (deaf || k->gate)) gate_hold(&k->gate, ip_of(from)), k->gate_at = now;
@@ -2633,6 +2633,7 @@ static void on_heard(const uint8_t *b, int n, const struct ep *from)
         if (!t->used || t->state != N_JOIN || !t->tagged || memcmp(t->id, b + 8, 8) || memcmp(t->tag, b + 16, 32)) continue;
         seal_key(t->secret, t, k);
         if (knock_open(k, b, n, d)) continue;
+        if (own_told(t, get32(d + 16))) return;
         if (!t->heard) t->heard = 1, dirty = 1;
         if (!from) return;
         struct peer *p = by_pub(t->owner);
@@ -3772,7 +3773,6 @@ static struct net *net_by_id(const char *h);
 #include "council.h"
 #include "manager.h"
 #include "ticket.h"
-#include "lock.h"
 #include "access_ask.h"
 #include "own_svc.h"
 #include "group.h"
@@ -4413,8 +4413,6 @@ int main(int argc, char **argv)
         }
     }
     if (argc - i == 3 && !strcmp(argv[i], "verify")) return verify_main(argv[i + 1], argv[i + 2]);
-    int own = own_main(argc - i, argv + i);
-    if (own >= 0) return own;
     if (i < argc) return client_main(argc - i, argv + i);
 
     now = idle_since = mono();

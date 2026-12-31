@@ -355,7 +355,7 @@ private:
             else if (l.startsWith("open ")) emit wanted(QString::fromUtf8(l.mid(5)));
             else if (l.startsWith("pong ")) emit pong(l.split(' ').value(1).toInt(), l.split(' ').value(2).toDouble() / 1000);
             else if (!waiting.empty()) {
-                if (l.startsWith("elo-")) made = QString::fromLatin1(l), l = "ok"; // an invitation or confirmation
+                if (l.startsWith("elo-") || l.startsWith("enlace-")) made = QString::fromLatin1(l), l = "ok"; // an invitation or confirmation
                 auto f = waiting.front();
                 waiting.pop_front();
                 if (f) f(l == "ok" ? QString() : QString::fromUtf8(l.mid(4)));
@@ -1020,7 +1020,7 @@ static QJsonObject friend_of(const Service *s, const QString &id);
 class InviteDialog;
 class JoinDialog;
 static void own_invite(InviteDialog *d), own_invite_at(InviteDialog *d), own_join(JoinDialog *d); // invite_ui.h
-static bool own_unlock(JoinDialog *d);
+static bool own_use(JoinDialog *d), own_stopped(JoinDialog *d, const QJsonObject &n);
 static constexpr int HelpAfter = 15; // seconds until a code is offered, for when nothing gets through
 // For the owner: the code of the friend goes in, the invitation that only
 // that Elo opens comes out, and then who asks to get in, with name and photo.
@@ -1191,7 +1191,7 @@ public:
         v->addStretch(), three->hide(), four->hide();
         own_join(this);
         connect(join, &QPushButton::clicked, this, [this] {
-            if (own_unlock(this)) return;
+            if (own_use(this)) return;
             QSet<QString> had;
             for (const auto &x : s->now["nets"].toArray()) if (x.toObject()["state"] == "joining") had << x.toObject()["id"].toString();
             s->send("paste " + inv->text().left(3000), [w = QPointer<JoinDialog>(this), had](const QString &e) {
@@ -1225,7 +1225,7 @@ public:
         if (id.isEmpty()) return put(mine, send, s->now["code"].toString());
         QJsonObject n = net(id);
         if (n["state"] == "member") return accept();
-        if (n.isEmpty()) return;
+        if (n.isEmpty() || own_stopped(this, n)) return;
         bool heard = n["heard"].toBool(), delayed = asked + since.elapsed() / 1000 >= HelpAfter, late = !heard && delayed;
         if (approval->isHidden() == delayed) approval->setVisible(delayed), fit();
         QString t = T("Asking to join ", "Pedindo para entrar em ") + n["name"].toString(),

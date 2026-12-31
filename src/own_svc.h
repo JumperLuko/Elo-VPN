@@ -33,7 +33,7 @@ static int64_t own_tick(void)
 static size_t own_room(void)
 {
     size_t n = 0;
-    for (int i = 0; i < MAX_NETS; i++) if (nets[i].used) n += 160 + MAX_LISTS * 110 + CHAIRS * 11 + (council_of(&nets[i]) ? POSTS * 25 + SLIPS * 11 : 0) + TICKETS_NET * 80;
+    for (int i = 0; i < MAX_NETS; i++) if (nets[i].used) n += 160 + MAX_LISTS * 110 + CHAIRS * 11 + (council_of(&nets[i]) ? POSTS * 25 + SLIPS * 11 : 0) + TICKETS_NET * 110 + 20;
     for (int i = 0; i < MAX_LISTS; i++) if (grants[i].used) n += 700;
     for (int i = 0; i < MAX_PEERS; i++) if (peers[i].used) n += (guest_of(&peers[i], &(struct guest){0}) ? 1500 : 0) + (talks_to(&peers[i]) ? 3000 : 0);
     return n;
@@ -59,7 +59,6 @@ static void own_peer_json(const struct peer *p, char *b, size_t cap, size_t *at)
     access_json(grant_of(p->card.pub, 0), b, cap, at), reach_json(p, b, cap, at), talk_json(p, b, cap, at);
     if (online(p) && kin_of(p)->knows & KIN_COUNCIL && *at + 40 < cap) *at += (size_t)snprintf(b + *at, cap - *at, ",\"council\":true%s", kin_of(p)->signs ? ",\"manager\":true" : "");
 }
-static int own_main(int argc, char **argv) { return argc && (!strcmp(*argv, "lock") || !strcmp(*argv, "unlock")) ? lock_main(argc, argv) : -1; }
 static int own_option(const char *o)
 {
     if (!strcmp(o, "--version")) return puts("enlace " ENLACE_VERSION), 1;

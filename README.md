@@ -96,11 +96,11 @@ To have nothing to do with somebody who is in a network of yours, right click th
 
 You send one text, and your friend pastes it in **Join**. Nothing has to come back: the request to get in shows up on your PC, with the name and the photo, and nobody is in before you press **Accept**.
 
-- **For friends with Enlace**, the text is closed with four words that the program picks. Say them in another way, as in a phone call. Whoever finds the text without the words does not read your IP address or the name of the network in it, and trying all the words would take a very large computer much longer than the invitation lasts. In the same conversation as the text, the words protect almost nothing. Your friend needs Enlace 1.4.0.
-- **For friends with Elo**, choose **Elo**. The text has no words, and whoever gets hold of it sees your IP address and the name of the network. It works with Enlace too.
+- **It works with Enlace and with Elo.** Your IP address and the name of the network are in the text, and somebody who knows how can read them. Send it only to who will join.
+- **With a PIN**, only who knows its four digits can ask. It is off until you turn on **Ask for a PIN**. Say it in another way than the text, as in a phone call. Your PC looks at it: a wrong one is not shown to you, and after 10 of them the invitation stops working (30 when it is for many people). It does not hide your IP address, because four digits are too few to close a text: a computer goes through all of them in no time. Your friend needs Enlace 1.4.0.
 - **For one person**, it works once and for one hour. **For many people**, it lasts 24 hours. You can choose 1 hour, 24 hours or 7 days for both. Up to four invitations can be open in each network, and you can see or cancel them in **Invite friends**.
-- **A text that got around does no harm by itself.** Whoever has it can only ask, at most four people of one invitation wait at a time, and only two from the same address.
-- **The way of Elo is still there**, behind **My friend sent me a code…**. Your friend sends a code first, and the invitation that you send back can be opened only on that PC.
+- **A text that got around lets nobody in by itself.** Whoever has it can only ask, at most four people of one invitation wait at a time, and only two from the same address.
+- **To hide your IP address too**, use the way of Elo, behind **My friend sent me a code…**. Your friend sends a code first, and the invitation that you send back can be opened only on that PC.
 
 When the router of who invites lets nobody in, the request does not arrive by itself. After 15 seconds your friend sees a reply code to send you, as in Elo.
 
@@ -137,7 +137,7 @@ Everybody can be in the same network. Enlace speaks the language of Elo, and wha
 | | A friend with Elo | A friend with Enlace |
 |---|---|---|
 | Networks, invitations, direct connection, relay | Yes | Yes |
-| Invitation closed with four words | No, choose Elo when you make it | Yes, from 1.4.0 on |
+| Invitation with a PIN | No, but without one it works | Yes, from 1.4.0 on |
 | Chat, files, calls, groups, shared screens | Yes | Yes |
 | Ports for that friend, for a time, and block | Yes, the rules are on your PC | Yes |
 | Ask for a port, and see what is open there | No, and the window says so | Yes |
@@ -150,7 +150,7 @@ Everybody can be in the same network. Enlace speaks the language of Elo, and wha
 ## How to use
 
 1. Press **New network** and give it a name.
-2. Press **Create invitation**, send the text to your friend, and say the four words in another way, as in a phone call. For a friend with Elo choose **Elo** first: there are no words then.
+2. Press **Create invitation** and send the text to your friend.
 3. Your friend presses **Join**, and pastes the text.
 4. You see the name and the photo of who asks to get in, and press **Accept**.
 
@@ -165,7 +165,7 @@ A crown marks the owner of each network, or all of its administrators, and an em
 `enlace-cli` opens menus. Move with the arrows or press the number, `Enter` chooses and `q` goes back. The list of friends is alive while you look at it.
 
 ```
- Enlace 1.3.0  ·  server  ·  10.66.241.214
+ Enlace 1.4.0  ·  server  ·  10.66.241.214
 
  Connected, 2 of 3 friends online
 
@@ -189,8 +189,8 @@ The same as commands, for scripts. They end with 0 when it worked, and `enlace-c
 | Command | What it does |
 |---|---|
 | `enlace-cli status` | Networks and friends |
-| `enlace-cli new NAME`, `enlace-cli invite NET` | A network, and an invitation with its four words. `many` at the end is for more than one person, and `elo` for a friend with Elo |
-| `enlace-cli join INVITATION WORDS` | Use one |
+| `enlace-cli new NAME`, `enlace-cli invite NET` | A network, and an invitation. `many` at the end is for more than one person, and `pin` asks for a PIN |
+| `enlace-cli join INVITATION`, or with the PIN after it | Use one |
 | `enlace-cli code`, `enlace-cli invite NET CODE` | My code, and an invitation only for the code of a friend |
 | `enlace-cli requests`, `enlace-cli accept` | Who wants to get in or wants a port, and yes to them |
 | `enlace-cli allow tcp/22`, `enlace-cli allow tcp/22 WHO 60` | A port for everybody, or for one friend or network, here for 60 minutes |
@@ -207,7 +207,7 @@ enlace-cli
 
 On a PC without a desktop the installer chooses `enlace-server`: only the service and `enlace-cli`, and nothing of Qt. It starts with the PC and stays on, also when nobody is logged in. To change from the version with the window, run the installer with `ENLACE_SERVER=1`. Networks and friends stay.
 
-- **To join the network of a friend**: `enlace-cli`, **Join a network**, paste the invitation, and write the four words.
+- **To join the network of a friend**: `enlace-cli`, **Join a network**, and paste the invitation.
 - **Ports**: friends reach nothing until you allow it. For SSH only to yourself, choose your other PC in **Networks and friends**, then **Ports only for this friend**, and `tcp/22`.
 - **Firewall**: with firewalld or ufw, Enlace opens its own port. If the provider has a firewall outside, `enlace-cli check` says which UDP port to let in. Without it a connection is still found, because Enlace also calls out.
 - **Who may give orders**: root, and whoever is logged in, also over SSH.

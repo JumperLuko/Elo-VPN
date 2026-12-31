@@ -74,12 +74,9 @@ problem() {
     many) t "Too many people wait for an administrator. Try again when one of them is online." "Há gente demais esperando um administrador. Tente de novo quando um deles estiver online." ;;
     tickets) t "This network has four open invitations already. Cancel one of them." "Esta rede já tem quatro convites abertos. Cancele um deles." ;;
     text) t "This is not the whole invitation. Copy it again, from enlace- to the end." "Isso não é o convite inteiro. Copie de novo, de enlace- até o fim." ;;
-    'word '*) t "Word ${1#word } is not one of those that the program picks. See how it is written." "A palavra ${1#word } não é das que o programa sorteia. Confira como ela foi escrita." ;;
-    words) t "There are four words." "São quatro palavras." ;;
-    wrong_words) t "These words do not open this invitation. See if they are in the same order." "Estas palavras não abrem este convite. Confira se estão na mesma ordem." ;;
-    late) t "This invitation is over. Ask for another one." "Este convite venceu. Peça outro." ;;
-    newer) t "This invitation needs a newer Enlace." "Este convite precisa de um Enlace mais novo." ;;
-    memory) t "There is not enough free memory for this." "Não há memória livre para isso." ;;
+    pin) t "The PIN has four digits." "O PIN tem quatro números." ;;
+    pin_wrong) t "This PIN is not right. Ask your friend for it, and try again." "Este PIN não está certo. Confira com seu amigo e tente de novo." ;;
+    pin_shut) t "The PIN was wrong too many times, and this invitation no longer works. Ask for another one." "O PIN foi errado vezes demais, e este convite não vale mais. Peça outro." ;;
     no_manager) t "Your friend needs Enlace 1.4.0 for this." "Para isso, seu amigo precisa do Enlace 1.4.0." ;;
     no_chat) t "Your friend has a version without chat." "Seu amigo tem uma versão sem conversa." ;;
     not_up) t "This friend is not connected now." "Este amigo não está conectado agora." ;;
@@ -353,23 +350,20 @@ requests() {
 }
 back() { END=1; }
 answer() { order "$@" && good "$(t "Done" "Feito")"; }
-INVITE='' WORDS=''
+INVITE='' PIN=''
 invite() {
-  local id=$1 name a who many elo until
+  local id=$1 name a who many pin until shut
   name=$(rows '.nets[] | select(.id == $i and (.mine or (.post // 0) % 2 == 1)) | [.name]' --arg i "$id"); [ -n "$name" ] || return 1
   TITLE="$(t "Invite to" "Convidar para") $name"
   if [ "${INVITE%% *}" = "$id" ]; then
-    case $WORDS in
-      '') head_ "$(t "Send this invitation to your friend. Only that friend can use it:" "Mande este convite para o seu amigo. Só ele consegue usar:")" ;;
-      -) head_ "$(t "Send this invitation. Whoever has it sees your IP address, and asks to join:" "Mande este convite. Quem tiver vê o seu IP, e pede para entrar:")" ;;
-      *) head_ "$(t "Send this invitation. Whoever has it and the words asks to join:" "Mande este convite. Quem tiver ele e as palavras pede para entrar:")" ;;
-    esac
+    if [ -z "$PIN" ]; then head_ "$(t "Send this invitation to your friend. Only that friend can use it:" "Mande este convite para o seu amigo. Só ele consegue usar:")"
+    else head_ "$(t "Send this invitation. Whoever has it can see your IP address, and asks to join:" "Mande este convite. Quem tiver pode ver o seu IP, e pede para entrar:")"; fi
     head_ ''; head_ "$CYA${INVITE#* }$N"; head_ ''
-    case $WORDS in ''|-) ;; *) head_ "$(t "Say these four words in another way, as in a phone call:" "Diga estas quatro palavras por outro caminho, como uma ligação:")"; head_ ''; head_ "$B$WORDS$N"; head_ '' ;; esac
+    case $PIN in ''|-) ;; *) head_ "$(t "And say this PIN in another way, as in a phone call:" "E diga este PIN por outro caminho, como uma ligação:") $B$PIN$N"; head_ '' ;; esac
     head_ "$(t "Then wait here. When the invitation is pasted, the request shows up below." "Depois espere aqui. Quando ele colar o convite, o pedido aparece embaixo.")"
   else
     head_ "$(t "Send one text to your friend. The request to join shows up here, and you accept." "Mande um texto para o seu amigo. O pedido para entrar aparece aqui, e você aceita.")"
-    head_ "$(t "The usual one is closed with four words, and needs Enlace 1.4.0 there." "O normal vai fechado com quatro palavras, e precisa do Enlace 1.4.0 lá.")"
+    head_ "$(t "It works with Enlace and with Elo. With a PIN it needs Enlace 1.4.0 there." "Serve para o Enlace e para o Elo. Com PIN, precisa do Enlace 1.4.0 lá.")"
   fi
   while IFS=$US read -r a who; do
     add "$B$YEL$(t "Accept" "Aceitar") $who$N" answer admit "$id" "$a"; add "$(t "Refuse" "Recusar") $who" answer refuse "$id" "$a"
@@ -381,38 +375,33 @@ invite() {
   else
     add "$(t "Create an invitation: one person, 1 hour" "Criar convite: uma pessoa, 1 hora")" ticket "$id" 60 0
     add "$(t "For many people, 24 hours" "Para várias pessoas, 24 horas")" ticket "$id" 1440 1
-    add "$(t "For a friend with Elo: one person, 1 hour" "Para um amigo com o Elo: uma pessoa, 1 hora")" ticket "$id" 60 2
+    add "$(t "With a PIN: one person, 1 hour" "Com PIN: uma pessoa, 1 hora")" ticket "$id" 60 2
     add "$(t "Paste the code of my friend" "Colar o código do meu amigo")" invite_code "$id"
   fi
-  if [ "${INVITE%% *}" != "$id" ] || [ -n "$WORDS" ]; then
-    while IFS=$US read -r a many elo until; do
-      [ "$many" = true ] && who=$(t "many people" "várias pessoas") || who=$(t "one person" "uma pessoa"); [ "$elo" = true ] && who+=", Elo"
+  if [ "${INVITE%% *}" != "$id" ] || [ -n "$PIN" ]; then
+    while IFS=$US read -r a many until pin shut; do
+      [ "$many" = true ] && who=$(t "many people" "várias pessoas") || who=$(t "one person" "uma pessoa"); [ -z "$pin" ] || who+=", PIN $pin"; [ -z "$shut" ] || who+=", $(t "closed: too many wrong PINs" "fechado: PIN errado demais")"
       add "$(t "Cancel the open one" "Cancelar o convite aberto") ($who, $(t "until" "até") $(date -d "@$until" +%H:%M))" untick "$id" "$a"
-    done < <(rows '.nets[] | select(.id == $i) | .tickets[]? | [.id, .many, .elo, .until]' --arg i "$id")
+    done < <(rows '.nets[] | select(.id == $i) | .tickets[]? | [.id, .many, .until, .pin, .shut]' --arg i "$id")
   fi
 }
-another() { INVITE='' WORDS=''; }
+another() { INVITE='' PIN=''; }
 untick() { order ticket end "$1" "$2" && INVITE='' && good "$(t "This invitation no longer works" "Este convite não vale mais")"; }
-# NET MINUTES 0..3: an invitation that is one text, in INVITE, and its words. See src/ticket.h and src/lock.h
-ticket() {
-  order ticket new "$1" "$2" "$3" || return 1
-  if (($3 & 2)); then INVITE="$1 $OUT" WORDS=-; return; fi
-  if ! OUT=$("${ELOD[@]}" lock "$([ "$PT" ] && echo pt || echo en)" $(($(date +%s) + $2 * 60)) <<<"$OUT"); then bad "$(problem "${OUT#err }")"; return 1; fi
-  INVITE="$1 ${OUT%%$'\n'*}" WORDS=${OUT#*$'\n'}
-}
-# an invitation closed with words becomes one that the service knows: TEXT WORDS, and the answer in OUT
-unlock_() {
-  OUT=$("${ELOD[@]}" unlock <<<"${1//[[:space:]]/}"$'\n'"$2") && return 0
-  OUT=${OUT#err }; [ "$OUT" != code ] || OUT=text
-  bad "$(problem "$OUT")"; return 1
-}
-invite_code() { WORDS=''; ask "$(t "Code of your friend" "Código do seu amigo")" || return; if order invite "$1" "${R//[[:space:]]/}"; then INVITE="$1 $OUT"; fi; }
+# NET MINUTES 0..3: an invitation that is one text, in INVITE, and its PIN, or -. See src/ticket.h
+ticket() { order ticket new "$1" "$2" "$3" && INVITE="$1 ${OUT% *}" PIN=- && if (($3 & 2)); then PIN=${OUT#* }; fi; }
+pin_again() { ask PIN && order ticket pin "$1" "${R//[[:space:]]/}"; }
+invite_code() { PIN=''; ask "$(t "Code of your friend" "Código do seu amigo")" || return; if order invite "$1" "${R//[[:space:]]/}"; then INVITE="$1 $OUT"; fi; }
 paste_reply() { ask "$(t "Reply code" "Código de resposta")" && order paste "${R//[[:space:]]/}" && good "$(t "Now accept the request" "Agora aceite o pedido")"; }
 join() {
-  local code id name state reply s
+  local code id name state reply s pin
   code=$(q .code)
   TITLE=$(t "Join a network" "Entrar numa rede")
-  while IFS=$US read -r id name reply s; do
+  while IFS=$US read -r id name reply s pin; do
+    if [ -n "$pin" ]; then
+      head_ "$B$name$N: $(problem "pin_$pin")"
+      [ "$pin" != wrong ] || add "$(t "Write the PIN again" "Escrever o PIN de novo")" pin_again "$id"
+      add "$(t "Give up joining" "Desistir de entrar em") $name" leave_net "$id"; continue
+    fi
     head_ "$B$name$N: $(t "waiting for the owner to accept" "esperando o dono aceitar")"
     if [ "${s:-0}" -ge 15 ] && [ -n "$reply" ]; then
       head_ "$(t "The PC of the owner did not hear this one. Send this reply code to the owner:" "O PC do dono não ouviu este. Mande este código de resposta para o dono:")"; head_ ''; head_ "$CYA$reply$N"; head_ ''
@@ -420,7 +409,7 @@ join() {
       add "$(t "Paste the confirmation of the owner" "Colar a confirmação do dono")" paste_invite
     fi
     add "$(t "Give up joining" "Desistir de entrar em") $name" leave_net "$id"
-  done < <(rows '.nets[] | select(.state == "joining") | [.id, .name, .code, .asked]')
+  done < <(rows '.nets[] | select(.state == "joining") | [.id, .name, .code, .asked, .pin]')
   if [ ${#HEAD[@]} = 0 ]; then
     [ -n "$JOINED" ] && { state=$(q '[.nets[] | select(.state == "member")] | length'); [ "$state" -gt "$JOINED" ] && { JOINED=''; good "$(t "You are in. The friends show up in Networks and friends." "Você entrou. Os amigos aparecem em Redes e amigos.")"; return 1; }; }
     head_ "$(t "Did your friend send an invitation? Choose the first line." "Seu amigo mandou um convite? Escolha a primeira linha.")"
@@ -435,8 +424,8 @@ paste_invite() {
   local text
   ask "$(t "Paste it here" "Cole aqui")" || return
   text=$R JOINED=$(q '[.nets[] | select(.state == "member")] | length')
-  if [[ ${text,,} == *enlace-* ]]; then ask "$(t "The four words" "As quatro palavras")" && unlock_ "$text" "$R" || return; text=$OUT; fi
-  order paste "${text//[[:space:]]/}"
+  if [[ ${text,,} == *enlace-* ]]; then ask "$(t "The PIN" "O PIN")" && order ticket use "${R//[[:space:]]/}" "${text//[[:space:]]/}"
+  else order paste "${text//[[:space:]]/}"; fi
 }
 
 friend() {
@@ -605,10 +594,10 @@ enlace-cli on, off                 connect, disconnect
 enlace-cli name TEXT               the name that friends see
 enlace-cli new NAME                a new network
 enlace-cli code                    my code, for who invites me
-enlace-cli invite NET [many] [elo] an invitation and its four words. many: for 24 hours; elo: for a friend with Elo
+enlace-cli invite NET [many] [pin] an invitation. many: many people, 24 hours; pin: it asks for a PIN
 enlace-cli invite NET CODE         an invitation for the code of a friend
 enlace-cli uninvite NET            the invitations sent before no longer work
-enlace-cli join INVITATION [WORDS] use an invitation, or paste a reply code
+enlace-cli join INVITATION [PIN]   use an invitation, or paste a reply code
 enlace-cli requests                who wants to get in, or wants a port
 enlace-cli accept [NAME]           let in, or allow the port. Without a name, all
 enlace-cli refuse [NAME]
@@ -631,10 +620,10 @@ enlace-cli on, off                 conectar, desconectar
 enlace-cli name TEXTO              o nome que os amigos veem
 enlace-cli new NOME                uma rede nova
 enlace-cli code                    meu código, para quem vai me convidar
-enlace-cli invite REDE [many] [elo]  um convite e as quatro palavras. many: várias pessoas, 24 horas; elo: para quem usa o Elo
+enlace-cli invite REDE [many] [pin]  um convite. many: várias pessoas, 24 horas; pin: pede um PIN
 enlace-cli invite REDE CODIGO      um convite para o código de um amigo
 enlace-cli uninvite REDE           os convites já enviados não valem mais
-enlace-cli join CONVITE [PALAVRAS] usar um convite, ou colar um código de resposta
+enlace-cli join CONVITE [PIN]      usar um convite, ou colar um código de resposta
 enlace-cli requests                quem quer entrar, ou quer uma porta
 enlace-cli accept [NOME]           deixar entrar, ou liberar a porta. Sem nome, todos
 enlace-cli refuse [NOME]
@@ -694,12 +683,16 @@ run() {
     new) need "$*"; do_ create "$*" ;;
     code) for id in 1 2 3 4 5 6 7 8 9; do p=$(q .code); [ -n "$p" ] && break; sleep .5; get; done; echo "$p" ;;
     invite) need "${1-}"; find_ '.nets[]' "$1"; shift
-      case "$*" in *elo-*) do_ invite "$R" "$1"; return ;; '') p=0 ;; many) p=1 ;; elo) p=2 ;; 'many elo'|'elo many') p=3 ;; *) usage >&2; exit 2 ;; esac
-      ticket "$R" $((p & 1 ? 1440 : 60)) $p || die "$MSG"; echo "${INVITE#* }"; [ "$WORDS" = - ] || echo "$WORDS" ;;
+      case "$*" in *elo-*) do_ invite "$R" "$1"; return ;; '') p=0 ;; many) p=1 ;; pin) p=2 ;; 'many pin'|'pin many') p=3 ;; *) usage >&2; exit 2 ;; esac
+      ticket "$R" $((p & 1 ? 1440 : 60)) $p || die "$MSG"; echo "${INVITE#* }"; [ "$PIN" = - ] || echo "$PIN" ;;
     uninvite) need "$*"; find_ '.nets[]' "$*"; do_ reinvite "$R" ;;
     join) need "${1-}"; p=$*
-      if [[ ${p,,} == *enlace-* ]]; then id=$1; shift; unlock_ "$id" "$*" || die "$MSG"; p=$OUT; fi
-      do_ paste "${p//[[:space:]]/}" ;;
+      if [[ ${p,,} != *enlace-* ]]; then do_ paste "${p//[[:space:]]/}"; return; fi
+      do_ ticket use "${2-}" "$1"
+      for id in 1 2 3 4 5 6 7 8; do # the other PC says whether the PIN is right
+        sleep .5; get; p=$(q '[.nets[].pin // empty][0] // empty'); [ -z "$p" ] || die "$(problem "pin_$p")"
+        [ "$(q '[.nets[] | select(.state == "joining" and (.heard | not))] | length')" != 0 ] || break
+      done ;;
     requests) rows '(.nets[] | . as $n | .asks[] | [.name, "->", $n.name]), (.peers[] | select(.wants) | [.name, (.wants.ports | join(",")), .wants.minutes])' | tr "$US" ' ' ;;
     accept) answers yes "$*" ;;
     refuse) answers no "$*" ;;
