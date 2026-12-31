@@ -14,7 +14,8 @@ n=0
 for c; do
   n=$((n + 1))
   { timeout "${LIMIT:-150}" $ns --propagation private sh -c 'mount -t tmpfs t /run && mkdir -p /run/netns && exec python3 "$@"' x "${LAB:-lab.py}" "$elod" "$c" >"$out/$n" 2>&1
-    r=$?; [ $r = 0 ] || grep -q '^FAIL' "$out/$n" || echo "FAIL $c ended early ($r)" >>"$out/$n"; } &
+    r=$?; [ $r = 0 ] || grep -q '^FAIL' "$out/$n" || echo "FAIL $c ended early ($r)" >>"$out/$n"
+    [ -z "$AGAIN" ] || ! grep '^FAIL' "$out/$n" >>"$AGAIN.lines" || echo "${LAB:-lab.py}|$USER_NET|$elod|$c" >>"$AGAIN"; } & # see again.sh
 done
 wait
 grep -hv '^failures' "$out"/*
