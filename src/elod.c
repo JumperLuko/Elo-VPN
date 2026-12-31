@@ -404,7 +404,7 @@ static int save_state(void)
     own_save(f);
     for (int i = 0; i < nrules; i++)
         for (int p = R_TCP; p <= R_UDP; p++) if (rules[i].proto & p) fprintf(f, "allow %s %d %d\n", p == R_TCP ? "tcp" : "udp", rules[i].lo, rules[i].hi);
-    for (int i = 0; i < MAX_NETS; i++) if (nets[i].used) {
+    for (int i = 0; i < MAX_NETS; i++) if (nets[i].used && !own_saves(&nets[i])) {
         struct net *t = &nets[i];
         fprintf(f, "net %d ", t->state == N_PAUSED ? N_MEMBER : t->state);
         hex(f, t->npub, 32), hex(f, t->secret, 16), hex(f, t->owner, 32), hex(f, t->nsec, t->mine && !own_keeps(t) ? 64 : 0);
@@ -1629,9 +1629,9 @@ static int together(const struct peer *a, const struct peer *b)
         if (nets[i].used && nets[i].state == N_MEMBER && member(&nets[i], a->card.pub) >= 0 && member(&nets[i], b->card.pub) >= 0) return 1;
     return 0;
 }
-static int only_paused(const uint8_t k[32]) /* or blocked: its addresses are kept too */
+static int only_paused(const uint8_t k[32]) /* or blocked, or apart: its addresses are kept too */
 {
-    for (int i = 0; i < MAX_NETS; i++) if (nets[i].used && (nets[i].state == N_PAUSED || (nets[i].state == N_MEMBER && blocked(k))) && member(&nets[i], k) >= 0) return 1;
+    for (int i = 0; i < MAX_NETS; i++) if (nets[i].used && (nets[i].state == N_PAUSED || (nets[i].state == N_MEMBER && (blocked(k) || own_apart(&nets[i], k)))) && member(&nets[i], k) >= 0) return 1;
     return 0;
 }
 /* the newest card of each */
@@ -1711,7 +1711,7 @@ static void send_roster(struct peer *p, const struct net *t)
 static void send_card(struct peer *to, const struct peer *x)
 {
     uint8_t b[1 + CARD_MAX] = {'M'};
-    if (x->card.n && x->card.stamp) ctl_send(to, b, 1 + (size_t)card_pack(&x->card, b + 1));
+    if (x->card.n && x->card.stamp && !own_hush(to, x)) ctl_send(to, b, 1 + (size_t)card_pack(&x->card, b + 1));
 }
 static void photo_forget(struct peer *p)
 {
@@ -2041,7 +2041,7 @@ static void on_about(struct peer *p, const uint8_t *b, int n)
     for (int k = at; k + 8 <= n; k += 8) if (!memcmp(b + k, my_id, 4) && have_card && me.stamp > get32(b + k + 4)) { hello(p), sent = 1; break; }
     for (; at + 8 <= n; at += 8) for (int i = 0; i < MAX_PEERS; i++) {
         struct peer *x = &peers[i];
-        if (!x->used || x == p || memcmp(x->id, b + at, 4) || !x->card.n || x->card.stamp <= (int64_t)get32(b + at + 4) || seen[i / 8] >> i % 8 & 1 || !together(p, x)) continue;
+        if (!x->used || x == p || memcmp(x->id, b + at, 4) || !x->card.n || x->card.stamp <= (int64_t)get32(b + at + 4) || seen[i / 8] >> i % 8 & 1 || !together(p, x) || own_hush(p, x)) continue;
         send_card(p, x), seen[i / 8] |= (uint8_t)(1 << i % 8), sent = 1;
     }
     if (b[1] & ASK) {
@@ -2146,7 +2146,7 @@ static void peers_sync(void)
         int joining = 0;
         p->admitted = 0;
         for (int k = 0; k < MAX_NETS; k++) if (nets[k].used) {
-            if (nets[k].state == N_MEMBER && member(&nets[k], p->card.pub) >= 0 && !blocked(p->card.pub)) p->admitted = 1;
+            if (nets[k].state == N_MEMBER && member(&nets[k], p->card.pub) >= 0 && !blocked(p->card.pub) && !own_apart(&nets[k], p->card.pub)) p->admitted = 1;
             if (nets[k].state == N_JOIN && !memcmp(nets[k].owner, p->card.pub, 32)) joining = 1;
         }
         if (!p->admitted && !joining) peer_drop(p);
@@ -2166,7 +2166,7 @@ static void peers_sync(void)
         struct net *t = &nets[k];
         if (t->state == N_JOIN && !by_pub(t->owner)) peer_new(t->owner, 0);
         for (int i = 0; t->state == N_MEMBER && i < t->n; i++)
-            if (memcmp(t->m[i], pub, 32) && !by_pub(t->m[i]) && !blocked(t->m[i])) peer_new(t->m[i], 1);
+            if (memcmp(t->m[i], pub, 32) && !by_pub(t->m[i]) && !blocked(t->m[i]) && !own_apart(t, t->m[i])) peer_new(t->m[i], 1);
     }
     grants_sync();
     dirty = 1;
@@ -3773,6 +3773,7 @@ static struct net *net_by_id(const char *h);
 #include "council.h"
 #include "manager.h"
 #include "ticket.h"
+#include "organic.h"
 #include "access_ask.h"
 #include "own_svc.h"
 #include "group.h"

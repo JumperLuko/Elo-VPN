@@ -17,6 +17,7 @@
  * and after some wrong ones the invitation is over. So the PIN says who can ask.
  * It does not hide the address of this PC, which is in the text. */
 enum { TICKETS = 16, TICKETS_NET = 4, TICKET_ASKS = 4, TICKET_HOME = 2, TICKET_LATE = 3600, TICKET_MOST = 7 * 24 * 60, TICKET_TRIES = 10, TICKET_TRIES_MANY = 30 };
+enum { C_TREE = 10, C_TREE_PIN, C_TREE_CODE }; /* of a network of organic.h: as C_OPEN, as that with a PIN, and as C_INVITE. Always after "enlace-" */
 enum { TK_MANY = 1, TK_PIN = 2, TK_USED = 4, TK_SHUT = 8 }; /* for more than one person; with a PIN; who it was for is in; too many wrong PINs */
 static struct ticket { uint8_t net[8], secret[16]; int used, how, pin, nwrong; int64_t until; uint32_t wrong[TICKET_TRIES_MANY]; } tickets[TICKETS]; /* until: seconds since 1970 */
 
@@ -161,15 +162,16 @@ static void own_let_in(struct net *t, const struct ask *a)
 }
 static const char *ticket_text(const struct net *t, const struct ticket *k, char out[CODE_MAX])
 {
-    uint8_t b[50 + NAME_MAX_LEN + CARD_MAX] = {C_OPEN};
+    uint8_t b[50 + NAME_MAX_LEN + CARD_MAX] = {(uint8_t)(!own_saves(t) ? C_OPEN : k->how & TK_PIN ? C_TREE_PIN : C_TREE)};
     int nl = (int)strlen(t->name);
     if (!ready || !have_card) return "starting";
     memcpy(b + 1, t->npub, 32), memcpy(b + 33, k->secret, 16);
     b[49] = (uint8_t)nl, memcpy(b + 50, t->name, (size_t)nl);
     code_write(b, 50 + nl + card_pack(&me, b + 50 + nl), out);
-    if (k->how & TK_PIN) { /* another beginning, so that Elo says that it does not know this */
+    if (k->how & TK_PIN || own_saves(t)) { /* another beginning, so that Elo says that it does not know this */
         size_t n = strlen(out);
-        memmove(out + 7, out + 4, n - 3), memcpy(out, "enlace-", 7), snprintf(out + n + 3, 6, " %04d", k->pin);
+        memmove(out + 7, out + 4, n - 3), memcpy(out, "enlace-", 7);
+        if (k->how & TK_PIN) snprintf(out + n + 3, 6, " %04d", k->pin);
     }
     return 0;
 }

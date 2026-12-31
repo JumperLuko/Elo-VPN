@@ -15,6 +15,8 @@ tests_of() { case $1 in
   src/council.h|src/manager.h|tests/sim_council.c) echo sim_council admins admins_elo managers net compat ;;
   src/admins_ui.h) echo access_window ;;
   src/invite_ui.h) echo invite_window window ;;
+  src/organic.h|tests/sim_organic.c) echo sim_organic organic tickets net compat ;;
+  src/organic_ui.h) echo organic_window window ;;
   src/ticket.h) echo tickets fuzz_ticket fuzz_join ;;
   src/chat.[ch]) echo chat crowd control fuzz_chat ;;
   src/remote_ui.h|src/control.h|src/hands*|src/wayland.h) echo remote alone control fuzz_remote ;;
@@ -29,7 +31,7 @@ tests_of() { case $1 in
   src/screen_ui.h|src/room_ui.h|src/capture*|src/video.*) echo screen ;;
   src/media*) echo files ;;
   src/window.cpp|src/signs.h|src/photo_ui.h) echo window ;;
-  rust/*|src/rust.h|tests/fuzz_book.c) echo rust sim_council ;;
+  rust/*|src/rust.h|tests/fuzz_book.c) echo rust sim_council sim_organic ;;
   src/talk_apps.h) echo t_talk ;;
   src/elo.c|src/own_tray.h|src/rt.h|src/dbus.h) echo icon ;;
   data/enlace-cli|tests/term.py) echo cli ;;
@@ -40,7 +42,7 @@ tests_of() { case $1 in
   *) echo "quick: $1 is not in the table, so it gets the tests of the service" >&2; echo $service ;;
 esac; }
 # the parts of the lab that have a window, and the program that is their window
-declare -A window=([access_window]=t_access [invite_window]=t_invite [voices]=t_voice [spoken]=t_spoken [groups]=t_group [talk]=t_chat [screen]=t_screen [remote]=t_remote [alone]=t_remote [files]=t_files [window]=t_window [plugin_windows]=t_link)
+declare -A window=([access_window]=t_access [invite_window]=t_invite [organic_window]=t_organic [voices]=t_voice [spoken]=t_spoken [groups]=t_group [talk]=t_chat [screen]=t_screen [remote]=t_remote [alone]=t_remote [files]=t_files [window]=t_window [plugin_windows]=t_link)
 
 if [ $# = 0 ]; then
   remote=$(git remote -v | awk 'tolower($2) ~ /\/enlace(\.git)?$/ { print $1; exit }')

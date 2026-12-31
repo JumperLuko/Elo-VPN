@@ -5,7 +5,7 @@
 #![allow(unsafe_code)]
 use crate::{
     book::{Book, MAX},
-    council, desk,
+    council, desk, tree,
 };
 use core::{ffi::c_int, slice};
 
@@ -66,6 +66,35 @@ pub unsafe extern "C" fn rust_posts_join(a: *const u8, an: usize, b: *const u8, 
     // SAFETY: not null and not longer than POSTS_MAX, looked at above; the rest is what C promises
     let (a, b, out) = unsafe { (slice::from_raw_parts(a, an), slice::from_raw_parts(b, bn), slice::from_raw_parts_mut(out, cap.min(desk::POSTS_MAX))) };
     desk::join(a, b, out).and_then(|n| c_int::try_from(n).ok()).unwrap_or(-1)
+}
+
+/// See src/rust.h. The length of the first line, or -1.
+///
+/// # Safety
+/// `b` can be read for `n` bytes.
+#[no_mangle]
+pub unsafe extern "C" fn rust_tree_line(b: *const u8, n: usize) -> c_int {
+    if b.is_null() {
+        return -1;
+    }
+    // SAFETY: not null, looked at above; the rest is what C promises
+    let b = unsafe { slice::from_raw_parts(b, n.min(tree::LINE_MAX)) };
+    tree::length(b).and_then(|n| c_int::try_from(n).ok()).unwrap_or(-1)
+}
+
+/// See src/rust.h. The length of the joined line, or -1.
+///
+/// # Safety
+/// `a` and `b` can be read for `an` and `bn` bytes, `out` can be written for
+/// `cap`, and `out` is apart from both.
+#[no_mangle]
+pub unsafe extern "C" fn rust_tree_join(a: *const u8, an: usize, b: *const u8, bn: usize, out: *mut u8, cap: usize) -> c_int {
+    if a.is_null() || b.is_null() || out.is_null() {
+        return -1;
+    }
+    // SAFETY: not null, looked at above; the rest is what C promises
+    let (a, b, out) = unsafe { (slice::from_raw_parts(a, an.min(tree::LINE_MAX)), slice::from_raw_parts(b, bn.min(tree::LINE_MAX)), slice::from_raw_parts_mut(out, cap.min(tree::LINE_MAX))) };
+    tree::join(a, b, out).and_then(|n| c_int::try_from(n).ok()).unwrap_or(-1)
 }
 
 /// The compiler wants one. Nothing gets here: tests/rust.sh looks that no code

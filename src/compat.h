@@ -8,13 +8,13 @@
  *   '~' 'V' how knows "1.0.0"    this is an Enlace; how: 1 = say yours too;
  *                                knows: what it has that Elo does not, below
  *   '~' 's' key[32]              the key that this PC signs with, see manager.h
- *   '~' and a message of access_ask.h, council.h or manager.h
+ *   '~' and a message of access_ask.h, council.h, manager.h or organic.h
  * A friend that never says the first gets nothing else. */
-enum { KIN_ASK = 1, KIN_OPENS = 1, KIN_COUNCIL = 2, KIN_MANAGE = 4, KIN_TRIES = 7, KIN_HEARD = 80 /* messages of one friend in 10 seconds */ };
+enum { KIN_ASK = 1, KIN_OPENS = 1, KIN_COUNCIL = 2, KIN_MANAGE = 4, KIN_ORGANIC = 8, KIN_TRIES = 7, KIN_HEARD = 80 /* messages of one friend in 10 seconds */ };
 #ifdef _WIN32
 enum { KIN_ALL = KIN_OPENS };
 #else
-enum { KIN_ALL = KIN_OPENS | KIN_COUNCIL | KIN_MANAGE };
+enum { KIN_ALL = KIN_OPENS | KIN_COUNCIL | KIN_MANAGE | KIN_ORGANIC };
 #endif
 static struct kin {
     uint8_t id[4];
@@ -26,6 +26,8 @@ static struct kin {
 
 static void talk_in(struct peer *p, const uint8_t *b, int n), talk_up(struct peer *p); /* access_ask.h */
 static void council_in(struct peer *p, const uint8_t *b, int n), councils_up(struct peer *p); /* council.h */
+static void org_in(struct peer *p, const uint8_t *b, int n), orgs_up(struct peer *p); /* organic.h */
+static int org_host(const struct net *t);
 static const uint8_t *my_seal(uint8_t open[32]);
 static struct kin *kin_of(const struct peer *p)
 {
@@ -71,6 +73,7 @@ static void kin_in(struct peer *p, const uint8_t *b, int n)
     if (now - k->since > 10000) k->since = now, k->heard = 0;
     if (++k->heard > KIN_HEARD) return;
     if (b[0] == 'b' || b[0] == 'B' || b[0] == 'p' || b[0] == 'P' || b[0] == 'k') return council_in(p, b, n);
+    if (b[0] == 'n' || b[0] == 'N' || b[0] == 'f' || b[0] == 'w') return org_in(p, b, n);
     if (b[0] == 's' && n == 33) { k->signs = 1, memcpy(k->sign, b + 1, 32), dirty = 1; return; }
     if (b[0] != 'V') return talk_in(p, b, n);
     if (n < 4 || n - 3 >= (int)sizeof v) return;
@@ -78,10 +81,11 @@ static void kin_in(struct peer *p, const uint8_t *b, int n)
         if (!isdigit(b[i]) && b[i] != '.') return;
         v[i - 3] = (char)b[i];
     }
-    int opened = k->knows & KIN_OPENS, council = k->knows & KIN_COUNCIL;
+    int opened = k->knows & KIN_OPENS, council = k->knows & KIN_COUNCIL, organic = k->knows & KIN_ORGANIC;
     if (strcmp(k->ver, v) || k->knows != b[2]) strcpy(k->ver, v), k->knows = b[2], dirty = 1;
     if (!opened && k->knows & KIN_OPENS) talk_up(p);
     if (!council && k->knows & KIN_COUNCIL) councils_up(p);
+    if (!organic && k->knows & KIN_ALL & KIN_ORGANIC) orgs_up(p);
     if (k->knows & KIN_ALL & KIN_MANAGE) { uint8_t s[33] = {'s'}; my_seal(s + 1), kin_send(p, s, sizeof s); }
     if (b[1] & KIN_ASK) kin_hello(p, 0);
     else k->next = 0; /* that was the answer: it has mine */

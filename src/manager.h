@@ -50,6 +50,7 @@ static int may(const struct council *c, const uint8_t who[32])
 /* this PC can invite and accept in this network */
 static int own_host(const struct net *t)
 {
+    if (own_saves(t)) return org_host(t);
     const struct council *c = t->mine || t->state != N_MEMBER ? 0 : council_of(t);
     return t->mine || (c && may(c, pub) & MAY_INVITE);
 }
@@ -174,6 +175,7 @@ static int in_list_only(const struct net *t, const uint8_t who[32]) /* in the si
  * that it was taken out. With Enlace it gets it after the slip that says why. */
 static int own_quiet(const struct peer *p, const struct net *t)
 {
+    if (own_saves(t)) return 1; /* there is none */
     struct council *c = t->mine ? 0 : council_of(t);
     if (!c || !c->paper[DESK].b || member(t, p->card.pub) < 0 || in_list_only(t, p->card.pub)) return 0;
     const struct mate *a = mate_of(c, p);

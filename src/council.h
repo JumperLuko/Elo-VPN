@@ -292,6 +292,7 @@ static int own_list(struct net *t, const struct peer *p, const uint8_t *b, int n
     static struct minutes m;
     struct council *c = council_of(t);
     int lost = 0, extra = 0;
+    if (own_saves(t)) return 1;
     if (!c || (t->state != N_MEMBER && !t->mine)) return 0;
     if (c->leaving) return 1;
     memset(&x, 0, sizeof x), memcpy(x.npub, t->npub, 32);

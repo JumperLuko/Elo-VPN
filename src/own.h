@@ -8,7 +8,8 @@
  * The ports of each friend (access.h) also touch the firewall and who is a
  * friend, and there it is not one line: look for "blocked" and "guest". A
  * network with several administrators is in council.h, and its
- * managers in manager.h. The invitations that are one text are in ticket.h. */
+ * managers in manager.h. The invitations that are one text are in ticket.h. A
+ * network that belongs to nobody is in organic.h. */
 #ifndef OWN_H
 #define OWN_H
 #include <stdio.h>
@@ -33,6 +34,7 @@ static const uint8_t *own_saved(const struct net *t);
 static int own_host(const struct net *t), own_secret(const struct net *t, const uint8_t tag[32], uint8_t out[16]), own_quiet(const struct peer *p, const struct net *t); /* manager.h: this PC may invite; the secret of its invitations; no list for this friend yet */
 static void own_extra(struct net *t);                /* a list was read: and what the managers decided */
 static int own_unseal(const struct net *t, struct card *c, uint8_t face[16], uint8_t k[32], const uint8_t *b, int n); /* ticket.h: 1 = a request that came by a ticket of mine */
+static int own_saves(const struct net *t), own_apart(const struct net *t, const uint8_t who[32]), own_hush(const struct peer *to, const struct peer *x); /* organic.h: it is written with my lines; a member that this PC does not connect with; this friend does not get the address of that one */
 static int own_ticket(const struct net *t), own_shut_out(struct net *t, const uint8_t key_[32], const uint8_t tag[32], const struct card *c, const struct ep *from), own_told(struct net *t, uint32_t what); /* the invitation that I use is one; this request has the wrong PIN, or there are too many; the PIN that I gave is wrong */
 static void own_let_in(struct net *t, const struct ask *k), own_reinvite(const struct net *t); /* this one was accepted; no invitation is good any more */
 #define OWN_USAGE \
@@ -41,6 +43,9 @@ static void own_let_in(struct net *t, const struct ask *k), own_reinvite(const s
     "            ticket new NET MINUTES 0..3 | ticket text NET ID | ticket end NET ID\n" \
     "                an invitation for whoever has the text: 1 for many, 2 with a PIN, that comes after it\n" \
     "            ticket use PIN INVITATION | ticket pin NET PIN     join with one that has a PIN; try another PIN\n" \
+    "            organic new NAME                       a network that belongs to nobody: each member lets others in\n" \
+    "            organic join 0|1 PIN|- INVITATION      0: connect with everybody in it; 1: only with who invited me and who I allow\n" \
+    "            organic who NET 0|1 | organic let NET ID 0|1     change that; allow a member, or not any more\n" \
     "            access allow tcp/22 WHO | access allow tcp/22@60 WHO | access deny tcp/22 WHO | access everybody 0|1 WHO\n" \
     "                ports of a friend or a network, here for 60 minutes; everybody: the ports that are for all\n" \
     "            access block 0|1 WHO\n" \

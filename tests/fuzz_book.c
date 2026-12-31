@@ -25,6 +25,18 @@ static size_t a_book(uint8_t *b, uint32_t people)
     }
     return n;
 }
+/* one person of a network of nobody, few enough different ones that they meet */
+static size_t a_branch(uint8_t *b)
+{
+    uint32_t no = 2 + rnd(6), depth = rnd(4), nl = depth ? rnd(3) : 0, end = 132 + nl;
+    if (!rnd(50)) no = 65530 + rnd(6);
+    memset(b, 0, BRANCH_MAX), memset(b, 9, 32), b[32] = (uint8_t)(no >> 8), b[33] = (uint8_t)no, b[34] = (uint8_t)depth, b[35] = (uint8_t)nl;
+    memset(b + 36, depth ? 1 + (int)rnd(2) : 9, 32);
+    if (depth) memset(b + 68, (int)rnd(2), 64), memset(b + 132, 'a', nl);
+    if (no > 2) memset(b + end, (int)rnd(2), 64), end += 64;
+    if (no > 3 && no % 2 == 0) memset(b + end, 1 + (int)rnd(2), 32), memset(b + end + 32, (int)rnd(2), 64), end += 96;
+    return end;
+}
 static int slow_join(const uint8_t *a, size_t an, const uint8_t *b, size_t bn, uint8_t *o)
 {
     size_t n = 0, i = 0, k = 0;
@@ -125,8 +137,25 @@ int main(void)
         n = rust_desk_slips(put(0, c, at), at), desks += n >= 0;
         if (whole ? n != (int)slips : n > 64) DIE("desk, round %d: %d", r, n);
     }
+    /* who is in a network of nobody: in any order it comes to the same, and what is damaged is not read past its end */
+    int lines = 0;
+    for (int r = 0; r < 200000; r++) {
+        uint8_t l[3][BRANCH_MAX], j[4][BRANCH_MAX];
+        int n[3], k[4];
+        for (int i = 0; i < 3; i++) if (n[i] = (int)a_branch(l[i]), rust_tree_line(put(i, l[i], (size_t)n[i]), (size_t)n[i]) != n[i] || rust_tree_line(put(i, l[i], (size_t)n[i] - 1), (size_t)n[i] - 1) != -1) DIE("line, round %d", r);
+#define JOIN(o, a_, an, b_, bn) (k[o] = rust_tree_join(put(0, a_, (size_t)(an)), (size_t)(an), put(1, b_, (size_t)(bn)), (size_t)(bn), j[o], BRANCH_MAX))
+        if (JOIN(0, l[0], n[0], l[1], n[1]) < 0 || JOIN(1, j[0], k[0], l[2], n[2]) < 0 || JOIN(2, l[2], n[2], l[1], n[1]) < 0 || JOIN(3, j[2], k[2], l[0], n[0]) < 0) DIE("lines, round %d", r);
+        if (k[1] != k[3] || memcmp(j[1], j[3], (size_t)k[1]) || rust_tree_line(j[1], (size_t)k[1]) != k[1] || JOIN(0, j[1], k[1], j[1], k[1]) != k[1] || memcmp(j[0], j[1], (size_t)k[1])) DIE("lines in another order, round %d", r);
+        if (rust_tree_join(l[0], (size_t)n[0], l[0], (size_t)n[0], room[2] + most - n[0] + 1, (size_t)n[0] - 1) != -1) DIE("a line without room");
+        for (uint32_t i = 1 + rnd(3); i; i--) l[0][rnd(3) ? 32 + rnd(4) : rnd(BRANCH_MAX)] = (uint8_t)rnd(256);
+        size_t at = rnd(3) ? BRANCH_MAX : rnd(BRANCH_MAX);
+        int is = rust_tree_line(put(0, l[0], at), at);
+        lines += is > 0;
+        if (is > (int)at || (is > 0 && (is < 132 || l[0][35] > 32 || is != 132 + l[0][35] + 64 * ((l[0][32] << 8 | l[0][33]) > 2) + 96 * ((l[0][32] << 8 | l[0][33]) > 3 && l[0][33] % 2 == 0)))) DIE("a damaged line, round %d: %d", r, is);
+    }
+    if (rust_tree_line(0, 0) != -1 || rust_tree_join(0, 0, b, 0, x, 1) != -1) DIE("no line");
     if (rust_desk_slips(0, 0) != -1 || rust_desk_slips(put(0, a, DESK_MAX + 1), DESK_MAX + 1) != -1 || rust_posts_join(0, 0, b, 0, x, 1) != -1) DIE("a desk too long");
     if (rust_council_book(0, 0) != -1 || rust_council_book(put(0, a, COUNCIL_MAX + 1), COUNCIL_MAX + 1) != -1) DIE("too long");
     if (rust_book_join(0, 0, b, 0, x, 1) != -1 || !rust_check()) DIE("the check");
-    printf("PASS book: 20000 rounds, %d too full, %d refused; decisions: 200000, %d read; managers: 60000, %d read\n", full, bad, read, desks);
+    printf("PASS book: 20000 rounds, %d too full, %d refused; decisions: 200000, %d read; managers: 60000, %d read; of nobody: 200000, %d read\n", full, bad, read, desks, lines);
 }
