@@ -34,7 +34,7 @@ static void lock_run(QObject *who, const QStringList &args, const QString &in, s
 }
 static void retitle(Card *c, const QString &t, const QString &sub)
 {
-    const auto l = c->findChildren<QLabel *>(Qt::FindDirectChildrenOnly);
+    const auto l = c->findChildren<QLabel *>(QString(), Qt::FindDirectChildrenOnly);
     if (l.size() > 1) l[0]->setText(t), l[1]->setText(sub);
 }
 static QString lasts(qint64 until)

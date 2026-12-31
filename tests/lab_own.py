@@ -201,7 +201,7 @@ def part_access_window():
     up(); r = sp.run(['ip', 'netns', 'exec', 'pa', f'{os.path.dirname(ELOD)}/t_access', f'{T}/a.sock', f'{T}/b.sock'], env={**os.environ, 'QT_QPA_PLATFORM': SCREEN, 'LANG': 'en_US.UTF-8', 'ASAN_OPTIONS': 'detect_leaks=0'}, text=True, capture_output=True)
     print(r.stdout + r.stderr[-3000:], end=''); result('access: the windows end well', r.returncode == 0)
 def part_invite_window():
-    topo({}, {'pcfw': 1}); start('a', name='Ana'); start('b', name='Bob'); ready('a'); ready('b'); opened('a'); elo('a', 'create', 'Casa')
+    topo({}, {'pcfw': 1}); start('a', name='Ana'); start('b', name='Bob'); ready('a'); ready('b'); lets_in('a'); elo('a', 'create', 'Casa')
     r = sp.run(['ip', 'netns', 'exec', 'pa', f'{os.path.dirname(ELOD)}/t_invite', f'{T}/a.sock', f'{T}/b.sock'], env={**os.environ, 'QT_QPA_PLATFORM': SCREEN, 'LANG': 'en_US.UTF-8', 'ASAN_OPTIONS': 'detect_leaks=0'}, text=True, capture_output=True)
     print(r.stdout + r.stderr[-3000:], end=''); result('invite: the windows end well', r.returncode == 0)
 def part_access_file():
@@ -289,14 +289,14 @@ def part_cli(): # enlace-cli: the menus from start to end, and then the commands
     until(lambda: st('a')['nets'][0]['heirs'] == 1, 9); cli('a', 'leave', 'Casa da Ana'); result('cli: she leaves, and it goes on', until(lambda: not st('a')['nets'], 9) is not None and st('b')['nets'][0]['state'] == 'member')
     a.end(), b.end()
     q = term('a'); q.see('Enlace'); q.key('q'); time.sleep(.5); q.read(); result('cli: q leaves, and gives the terminal back', q.dead and q.raw.endswith('\x1b[?1049l')); q.end()
-def opened(s): # the router of this home lets calls to the port of Elo in, as when it was asked to
+def lets_in(s): # the router of this home lets calls to the port of Elo in, as when it was asked to
     nft('r' + s, f"add rule inet r dn iifname wan ip daddr {WAN[s]} udp dport {st(s)['port']} dnat ip to 192.168.1.10")
 def part_tickets():
     # an invitation that is one text. Cid has Elo when there is an ELO=...
     old = os.environ.get('ELO') or None; topo({}, {'pcfw': 1}, {'pcfw': 1}); ticket = lambda *x, s='a': elo(s, 'ticket', *map(str, x), ok=False).strip()
     for s, x, e in (('a', 'Ana', None), ('b', 'Bob', None), ('c', 'Cid', old)): start(s, name=x, elod=e)
     for s in 'abc': ready(s)
-    opened('a'); elo('a', 'create', 'Casa'); n = net('a')['id']; asks = lambda i=0: [x['name'] for x in net('a', i)['asks']]
+    lets_in('a'); elo('a', 'create', 'Casa'); n = net('a')['id']; asks = lambda i=0: [x['name'] for x in net('a', i)['asks']]
     text = ticket('new', n, 60, 2); k = net('a')['tickets']; result('tickets: one text, for one person, for an hour', text.startswith('elo-') and len(k) == 1 and not k[0]['many'] and k[0]['elo'] and 3500 < k[0]['until'] - time.time() < 3601, f'{len(text)} letters {k}')
     elo('c', 'paste', text); r = until(lambda: asks() == ['Cid'], 12); result('tickets: the request comes by itself', r is not None, f'{r}s, {st("c")["version"]} {"Elo" if old else "Enlace"}')
     time.sleep(1); result('tickets: and nobody is in yet', net('c')['state'] == 'joining' and not st('a')['peers'])
