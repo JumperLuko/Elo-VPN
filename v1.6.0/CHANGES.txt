@@ -1,0 +1,1 @@
+Friends find each other again by a domain, as the ones of DuckDNS, also when the addresses of both changed while they were off. One of the two needs a domain that already follows its address, and both need Enlace 1.6.0. It is in Settings, P2P.
