@@ -230,7 +230,7 @@ A crown marks the owner of each network, or all of its administrators, and an em
 `enlace-cli` opens menus. Move with the arrows or press the number, `Enter` chooses and `q` goes back. The list of friends is alive while you look at it.
 
 ```
- Enlace 1.7.0  ·  server  ·  10.66.241.214
+ Enlace 1.8.0  ·  server  ·  10.66.241.214
 
  Connected, 2 of 3 friends online
 

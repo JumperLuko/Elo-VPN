@@ -6,6 +6,6 @@
  * things by that number. ENLACE_VERSION is of this project, for its packages
  * and updates. What one Enlace says only to another is in compat.h. */
 #define ENLACE_NAME "Enlace"
-#define ENLACE_VERSION "1.7.0"
+#define ENLACE_VERSION "1.8.0"
 #define ENLACE_SITE "github.com/JumperLuko/Enlace"
 #define ENLACE_RAW "https://raw.githubusercontent.com/JumperLuko/Enlace/"
