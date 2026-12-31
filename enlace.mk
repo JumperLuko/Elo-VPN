@@ -40,7 +40,10 @@ build/fuzz_access: tests/fuzz_access.c $(SVC) src/group.h src/plug.h src/voice.h
 build/fuzz_ticket: tests/fuzz_ticket.c $(SVC) src/group.h src/plug.h src/voice.h src/elo.h
 	@mkdir -p build
 	$(CC) -g -O1 -D_GNU_SOURCE -std=gnu11 -fsanitize=address,undefined -fno-sanitize-recover=all -o $@ $< $(filter-out src/elod.c,$(SVC))
-build/sim_council build/sim_organic: build/%: tests/%.c $(SVC) src/group.h src/plug.h src/voice.h src/elo.h
+build/sim_council: tests/sim_council.c $(SVC) src/group.h src/plug.h src/voice.h src/elo.h
+	@mkdir -p build
+	$(CC) -g -O1 -D_GNU_SOURCE -std=gnu11 -fsanitize=address,undefined -fno-sanitize-recover=all -o $@ $< $(filter-out src/elod.c,$(SVC))
+build/sim_organic: tests/sim_organic.c $(SVC) src/group.h src/plug.h src/voice.h src/elo.h
 	@mkdir -p build
 	$(CC) -g -O1 -D_GNU_SOURCE -std=gnu11 -fsanitize=address,undefined -fno-sanitize-recover=all -o $@ $< $(filter-out src/elod.c,$(SVC))
 build/fuzz_book: tests/fuzz_book.c src/rust.h build/librust.a
