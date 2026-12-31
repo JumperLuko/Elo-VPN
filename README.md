@@ -131,7 +131,7 @@ In **New network** you choose the type. A **private** network is yours, as in El
 
 - **Every member invites and accepts** new people, as in [Invitations](#invitations).
 - **Nobody removes anybody or changes the name**, not even who began it. Each one only leaves alone. It ends when the last one leaves.
-- The list says who invited each friend. Three dots in a circle mark the network, in the place of the crown.
+- The list says who invited each friend. Three linked dots mark the network, in the place of the crown.
 
 You may not know everybody in it, so you choose who your PC connects with, when you join and later in **Who connects with me…**:
 
@@ -177,7 +177,7 @@ Every PC gets a fixed address that starts with `10.66`. Use it in games and prog
 
 [The manual of Elo](docs/elo.md#how-to-use) explains the rest, and it is all valid here: what each sign in the list means, [how the connection is found](docs/elo.md#connection-methods), [the help of a friend](docs/elo.md#help-from-a-friend), [calls](docs/elo.md#voice-calls), [screens](docs/elo.md#screen-sharing), [groups](docs/elo.md#groups), [plugins](docs/elo.md#plugins), [encryption](docs/elo.md#encryption) and [what leaves your PC](docs/elo.md#what-leaves-your-pc).
 
-A crown marks the owner of each network, or all of its administrators, and an empty one its managers. Three dots in a circle are an [organic network](#organic-networks). The sign before the kind of connection is a house for the same local network, **6** or **4** for IPv6 or IPv4, **T** for TCP, and a bridge when a friend lends the Internet.
+A crown marks the owner of each network, or all of its administrators, and an empty one its managers. Three linked dots are an [organic network](#organic-networks). The sign before the kind of connection is a house for the same local network, **6** or **4** for IPv6 or IPv4, **T** for TCP, and a bridge when a friend lends the Internet.
 
 ## In the terminal
 
