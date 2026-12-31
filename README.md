@@ -148,7 +148,7 @@ There is no list with an owner that signs it. Each PC keeps a line for every mem
 Friends find each other by the last address that each had, or by a friend who is connected to both. When two PCs were off and both addresses changed, there is nothing to begin with. A domain on one side is enough: the other one asks for it, and connects.
 
 1. Have a domain that follows the address of your PC, of [DuckDNS](https://www.duckdns.org) or any other. Your router or a small program keeps it up to date, not Enlace.
-2. Write it in **Settings, P2P, Domain of this PC**. Enlace says whether it gives the address of this PC.
+2. Write it in **Settings, P2P, Domain for friends to find this PC**. Enlace says whether it gives the address of this PC.
 3. That is all. Your friends get it over the tunnel the next time that you are connected, and look it up only while you are missing.
 
 It also needs a way in: a port open in the router, which Enlace asks for by itself, or IPv6. It does not help behind a provider that shares one IPv4 among its customers, when there is no IPv6 either.

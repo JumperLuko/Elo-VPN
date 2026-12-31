@@ -12,13 +12,11 @@ public:
     DomainCard(Service *sv, std::function<void()> f) : s(sv), grew(f)
     {
         auto *h = new QHBoxLayout, *e = new QHBoxLayout;
-        const QString t = T("Domain of this PC", "Domínio deste PC");
+        const QString t = T("Domain for friends to find this PC", "Domínio para os amigos acharem este PC"); // no line below it: the page has to fit a small notebook
         auto *l = label(t, look::text, 1, true);
         l->setWordWrap(false), h->setSpacing(5), h->addWidget(l), h->addWidget(new Hint(T("What is it for?", "Para que serve?"), why()), 0, Qt::AlignVCenter), h->addStretch();
-        auto *v = new QVBoxLayout;
-        v->setSpacing(2), v->addLayout(h), v->addWidget(label(T("Friends find you by it when your address on the Internet changes.", "Os amigos acham você por ele quando o seu endereço na internet muda."), look::soft, .93));
         name->setPlaceholderText("ana.duckdns.org"), name->setMaxLength(300), name->setAccessibleName(t);
-        e->setSpacing(8), e->addWidget(name, 1), e->addWidget(act), in->addLayout(v), in->addLayout(e), in->addWidget(says);
+        e->setSpacing(8), e->addWidget(name, 1), e->addWidget(act), in->addLayout(h), in->addLayout(e), in->addWidget(says);
         name->setText(now()["name"].toString());
         connect(name, &QLineEdit::textChanged, this, [this] { wrong.clear(), fill(); });
         connect(name, &QLineEdit::returnPressed, this, [this] { if (act->isEnabled() && clean(name->text()) != now()["name"].toString()) go(); });
