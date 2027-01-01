@@ -303,7 +303,7 @@ static int fwd_load(const char *l)
     if (strncmp(l, "forward ", 8)) return 0;
     l += 8;
     if (sscanf(l, "%d %d %c %d %d %d %u %d %lld %d %d %n", &f.id, &f.on, &f.from, &proto, &lo, &hi, &f.ip, &port_, &until, &f.mins, &f.inside, &at) != 11 || f.mins < 0 || f.mins > 65535 || !at || proto < R_TCP || proto > R_BOTH || lo < 1 || hi < lo || hi > 65535 || port_ < 1 || port_ > 65535) return 1;
-    l += at, f.r = (struct rule){(uint8_t)proto, (uint16_t)lo, (uint16_t)hi}, f.port = (uint16_t)port_, f.until = until, f.on = f.on == 1;
+    l += at, f.r = (struct rule){(uint8_t)proto, (uint16_t)lo, (uint16_t)hi, 0}, f.port = (uint16_t)port_, f.until = until, f.on = f.on == 1;
     if (f.from == 'c' ? sscanf(l, "%u %u", &f.net, &f.mask) != 2 : f.from == 'p' || f.from == 'n' ? unhex(&l, f.who, 32) != 32 : f.from != 'a') return 1;
     if (!fwd_good(&f, &err)) return 1;
     struct fwd *x = fwd_new();

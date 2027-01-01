@@ -64,7 +64,7 @@ static uint8_t *rule_put(uint8_t *b, struct rule r)
 }
 static int rule_get(struct rule *r, const uint8_t *b)
 {
-    *r = (struct rule){b[0], (uint16_t)(b[1] << 8 | b[2]), (uint16_t)(b[3] << 8 | b[4])};
+    *r = (struct rule){b[0], (uint16_t)(b[1] << 8 | b[2]), (uint16_t)(b[3] << 8 | b[4]), 0};
     return r->proto >= R_TCP && r->proto <= R_BOTH && r->lo && r->hi >= r->lo;
 }
 static void talk_tell(struct peer *p, struct talk *a, int again)

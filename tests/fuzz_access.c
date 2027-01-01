@@ -112,7 +112,7 @@ int main(void)
             else {
                 int head = b[0] == 'O' ? 4 : 5, each = b[0] == 'O' ? 7 : 5;
                 len = head + each * k, b[head - 1] = (uint8_t)k;
-                for (int i = 0; i < k; i++) rule_put(b + head + each * i, (struct rule){(uint8_t)(1 + rand() % 3), (uint16_t)(1 + rand() % 40), (uint16_t)(41 + rand() % 9)});
+                for (int i = 0; i < k; i++) rule_put(b + head + each * i, (struct rule){(uint8_t)(1 + rand() % 3), (uint16_t)(1 + rand() % 40), (uint16_t)(41 + rand() % 9), 0});
             }
         }
         uint8_t *c = malloc((size_t)len + 1); /* a read past the end is seen */

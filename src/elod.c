@@ -368,7 +368,7 @@ static const char *photo_line(const struct photo *a)
 /* The same ports for TCP and UDP are one rule. Returns -1 when there is no room. */
 static int rule_add(struct rule r)
 {
-    for (int i = 0; i < nrules; i++) if (rules[i].lo == r.lo && rules[i].hi == r.hi) return rules[i].proto |= r.proto, 0;
+    for (int i = 0; i < nrules; i++) if (rules[i].lo == r.lo && rules[i].hi == r.hi) return rules[i].proto |= r.proto, rules[i].pass |= r.pass, 0;
     if (nrules == MAX_RULES) return -1;
     rules[nrules++] = r;
     return 0;
@@ -406,7 +406,7 @@ static int save_state(void)
     if (mine_photo) fputs(photo_line(mine_photo), f);
     own_save(f);
     for (int i = 0; i < nrules; i++)
-        for (int p = R_TCP; p <= R_UDP; p++) if (rules[i].proto & p) fprintf(f, "allow %s %d %d\n", p == R_TCP ? "tcp" : "udp", rules[i].lo, rules[i].hi);
+        for (int p = R_TCP; p <= R_UDP; p++) if (rules[i].proto & p) fprintf(f, "allow %s %d %d%s\n", p == R_TCP ? "tcp" : "udp", rules[i].lo, rules[i].hi, rules[i].pass ? " 1" : "");
     for (int i = 0; i < MAX_NETS; i++) if (nets[i].used && !own_saves(&nets[i])) {
         struct net *t = &nets[i];
         fprintf(f, "net %d ", t->state == N_PAUSED ? N_MEMBER : t->state);
@@ -462,9 +462,9 @@ static void load_state(void)
         else if (!strncmp(l, "name ", 5)) snprintf(my_name, sizeof my_name, "%.32s", l + 5), name_clean(my_name);
         else if (!strncmp(l, "pic ", 4) && !mine_photo) mine_photo = photo_read(l + 4);
         else if (!strncmp(l, "allow ", 6) && strlen(l) > 10) {
-            int lo, hi;
-            if (sscanf(l + 10, "%d %d", &lo, &hi) == 2 && lo > 0 && hi >= lo && hi < 65536)
-                rule_add((struct rule){l[6] == 't' ? R_TCP : R_UDP, (uint16_t)lo, (uint16_t)hi});
+            int lo, hi, pass = 0;
+            if (sscanf(l + 10, "%d %d %d", &lo, &hi, &pass) >= 2 && lo > 0 && hi >= lo && hi < 65536)
+                rule_add((struct rule){l[6] == 't' ? R_TCP : R_UDP, (uint16_t)lo, (uint16_t)hi, pass == 1});
         } else if (!strncmp(l, "net ", 4) && have) load_net(l + 4);
         else if (!strcmp(l, "paused")) load_paused();
         else if (!strcmp(l, "mute")) load_mute();
@@ -519,6 +519,7 @@ static void load_state(void)
 /* ------------------------------------------------------------ firewall */
 #define ADD(...) n += (size_t)snprintf(b + n, n < cap ? cap - n : 0, __VA_ARGS__)
 #include "access.h"
+#include "passage.h"
 #ifdef USER_NET
 /* The same protection as below: filter.c looks at every packet of a friend. */
 static int firewall(void)
@@ -578,7 +579,7 @@ static int door_open(const struct door *d) /* the kernel closes it again by itse
 }
 /* Friends are not strangers, but their PC can get hacked too: by default they
  * reach only the ports chosen here. Nothing passes through this PC to other
- * networks, and tunnel packets are only believed when they come out of the
+ * networks but what passage.h lets, and tunnel packets are only believed when they come out of the
  * tunnel. WireGuard proves whose tunnel it was, and "who" that the packet
  * inside also says so: nobody speaks with the address of another friend. That
  * one is at the same place in every packet: UDP 8, VXLAN 8, Ethernet 14 bytes.
@@ -596,6 +597,7 @@ static int firewall(void)
     int some = 0;
     for (int i = 0; i < ng; i++) cap += 80 * (size_t)(1 + __builtin_popcountll(g[i].lists));
     for (int i = 0; i < MAX_LISTS; i++) cap += 120 + 80 * (size_t)l[i].n;
+    cap += passage_room(g, ng, l);
     char *b = malloc(cap);
     if (!b) return -1;
     ADD("table inet enlace\ndelete table inet enlace\ntable inet enlace {\n"
@@ -651,8 +653,7 @@ static int firewall(void)
         if (lan_on) ADD("  meta pkttype { broadcast, multicast } meta l4proto udp udp dport 1024-65535 udp dport != { 1900, 3389, 3702, 5353, 5355 } accept\n"); /* not services of the system; filter.c has them too */
         ADD("  drop\n");
     }
-    ADD(" }\n chain forward { type filter hook forward priority filter - 10; policy accept;\n"
-        "  iifname { \"" IF_NET "\", \"" IF_WG "\" } drop\n  oifname { \"" IF_NET "\", \"" IF_WG "\" } drop\n }\n");
+    ADD(" }\n"), n = passage_nft(b, cap, n, mark, g, ng, l);
     /* a game that asked "who is there?" gets the answers on the port it asked
      * from; and only this process speaks for Elo to the friends */
     ADD(" chain output { type filter hook output priority filter; policy accept;\n"
@@ -3884,7 +3885,7 @@ static int parse_rules(const char *s, struct rule r[MAX_RULES])
         }
         if (k == 1) v[1] = v[0];
         if (v[0] < 1 || v[1] < v[0] || v[1] > 65535 || n == MAX_RULES) return -1;
-        r[n++] = (struct rule){proto, (uint16_t)v[0], (uint16_t)v[1]};
+        r[n++] = (struct rule){proto, (uint16_t)v[0], (uint16_t)v[1], 0};
         if (!*s) return n;
         if (*s != ',') return -1;
     }

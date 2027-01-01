@@ -31,7 +31,7 @@ struct ep { uint8_t v6, a[16], via; uint16_t port; };
 /* a port that friends may reach */
 enum { R_TCP = 1, R_UDP, R_BOTH };
 #define MAX_RULES 32
-struct rule { uint8_t proto; uint16_t lo, hi; };
+struct rule { uint8_t proto; uint16_t lo, hi; uint8_t pass; }; /* pass: it may be sent on, see passage.h */
 #include "guest.h"
 
 /* ---- the system: elod.c for Linux, win/port.c for Windows ---- */

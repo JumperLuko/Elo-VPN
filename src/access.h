@@ -34,6 +34,7 @@ static struct net *net_by_id(const char *h);
 static void peers_sync(void), councils_sync(void), orgs_sync(void), domains_sync(void), onion_sync(void), fwds_sync(void);
 static int rules_all(struct rule r[MAX_RULES + 16]); /* forward.h: the ports for everybody, with its own */
 static const char *talk_order(const char *what, char *v, const char *who); /* access_ask.h */
+static void passes_json(const char *name, const struct rule *r, int k, int all, char *b, size_t cap, size_t *at); /* passage.h */
 
 static const char *spare_name(const uint8_t k[32]) /* of somebody that is not a friend at the moment */
 {
@@ -77,6 +78,7 @@ static void lease_del(struct grant *g, struct rule r)
 /* what was given last is what counts; -1 when there is no room */
 static int lease_add(struct grant *g, struct rule r, int64_t until)
 {
+    for (int k = 0; k < g->l.n; k++) if (g->l.r[k].lo == r.lo && g->l.r[k].hi == r.hi) r.pass |= g->l.r[k].pass; /* only its end changes */
     lease_del(g, r);
     for (int k = 0; k < g->l.n; k++) if (g->l.r[k].lo == r.lo && g->l.r[k].hi == r.hi && g->until[k] == until) return g->l.r[k].proto |= r.proto, 0;
     if (g->l.n == LEASES) return -1;
@@ -154,7 +156,7 @@ static void grants_save(FILE *f)
     for (int i = 0; i < MAX_LISTS; i++) if (grants[i].used && (grants[i].l.n || grants[i].shut || grants[i].blocked)) {
         const struct grant *g = &grants[i];
         fprintf(f, "access %c %d ", g->net ? 'n' : 'p', g->shut | g->blocked << 1), hex(f, g->who, g->net ? 8 : 32), fputs("\n", f);
-        for (int k = 0; k < g->l.n; k++) fprintf(f, "lease %d %d %d %lld\n", g->l.r[k].proto, g->l.r[k].lo, g->l.r[k].hi, (long long)g->until[k]);
+        for (int k = 0; k < g->l.n; k++) fprintf(f, "lease %d %d %d %lld%s\n", g->l.r[k].proto, g->l.r[k].lo, g->l.r[k].hi, (long long)g->until[k], g->l.r[k].pass ? " 1" : "");
     }
 }
 static struct grant *grant_read;
@@ -168,10 +170,10 @@ static void grant_load(const char *l)
 }
 static void lease_load(const char *l)
 {
-    int p, lo, hi;
+    int p, lo, hi, pass = 0;
     long long until;
-    if (grant_read && sscanf(l, "%d %d %d %lld", &p, &lo, &hi, &until) == 4 && p >= R_TCP && p <= R_BOTH && lo > 0 && hi >= lo && hi < 65536 && (!until || until > wall()))
-        lease_add(grant_read, (struct rule){(uint8_t)p, (uint16_t)lo, (uint16_t)hi}, until);
+    if (grant_read && sscanf(l, "%d %d %d %lld %d", &p, &lo, &hi, &until, &pass) >= 4 && p >= R_TCP && p <= R_BOTH && lo > 0 && hi >= lo && hi < 65536 && (!until || until > wall()))
+        lease_add(grant_read, (struct rule){(uint8_t)p, (uint16_t)lo, (uint16_t)hi, pass == 1}, until);
 }
 static const char *access_to(const char *s, uint8_t who[32], int *net) /* an id, an address or a name */
 {
@@ -264,7 +266,9 @@ static void access_json(const struct grant *g, char *b, size_t cap, size_t *at)
         if (g->until[i]) ADD("@%lld", (long long)g->until[i] / 1000);
         ADD("\"");
     }
-    ADD("]}"), *at = n;
+    ADD("]");
+    for (int i = 0; i < g->l.n; i++) if (g->l.r[i].pass) { passes_json("passes", g->l.r, g->l.n, 0, b, cap, &n); break; }
+    ADD("}"), *at = n;
 }
 static void list_add(struct rule *l, int *n, int most, struct rule r) /* as rule_add(), to any list */
 {
@@ -304,6 +308,7 @@ static void guests_tell(void) /* filter.c looks at every packet of a friend */
         ADD(" ct mark set %u accept\n", mark); \
     }
 /* those of the guests that are wanted, as "ip saddr { ... } WHAT" and the same for IPv6 */
+static const char *guests_by = ""; /* or "ct original ": who began it, in passage.h */
 static size_t guests_in(char *b, size_t cap, size_t n, const struct guest *g, int ng, int list, const char *what)
 {
     for (int six = 0; six < 2; six++) {
@@ -311,7 +316,9 @@ static size_t guests_in(char *b, size_t cap, size_t n, const struct guest *g, in
         for (int i = 0; i < ng; i++) if (list < 0 ? g[i].shut : (int)(g[i].lists >> list & 1)) {
             uint8_t id[4];
             put32(id, g[i].id);
-            ADD("%s%s", some++ ? ", " : six ? "  ip6 saddr { " : "  ip saddr { ", six ? ip6s(id) : ip4s(g[i].ip));
+            if (some++) ADD(", ");
+            else ADD("  %s%s saddr { ", guests_by, six ? "ip6" : "ip");
+            ADD("%s", six ? ip6s(id) : ip4s(g[i].ip));
         }
         if (some) ADD(" } %s\n", what);
     }
