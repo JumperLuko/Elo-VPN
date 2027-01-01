@@ -46,7 +46,7 @@ def part_firewall():
     elo('b', 'open', '1'); result('open mode', tcp_try(b, 8000) == 'open')
     elo('b', 'open', '0'); result('protected again', tcp_try(b, 8000) == 'shut')
     if exe('b') == ELOD: # with tunnel.c there is no such address
-        under = re.search(r'198\.18\.\d+\.\d+', ns('pb', 'ip -4 -br addr show enlacewg0')).group()
+        under = re.search(r'198\.19\.\d+\.\d+', ns('pb', 'ip -4 -br addr show enlacewg0')).group()
         result('nothing else inside the tunnel', tcp_try(under, 8000) == 'shut')
     # the friend's PC is no way into the friend's home network
     ns('pb', 'sysctl -qw net.ipv4.ip_forward=1'); ns('pa', f'ip route add 192.168.77.0/24 via {b}'); ns('rb', 'ip addr add 192.168.77.1/24 dev lan')
@@ -478,7 +478,7 @@ def part_bridge_join():
     result('owner can deliver approval offline', code.startswith('enlace-'))
     if not code.startswith('enlace-'): return
     # Ana and Bob have equal length names and the same address families.
-    result('opt-out selects the direct form instead of a helper', direct.startswith('enlace-') and len(raw(direct)) == len(raw(code)) + 1)
+    result('opt-out selects the direct form instead of a helper', direct.startswith('enlace-') and len(raw(direct)) == len(raw(code)) + 1 - 64) # the card of a helper has its signature
     result('only the owner issues it', elo('b', 'confirm', n, cid, ok=False).startswith('err '))
     result('private to Cid', elo('b', 'paste', code, ok=False).startswith('err ') and b'Bob' not in raw(code))
     import hashlib, base64

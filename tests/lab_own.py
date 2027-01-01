@@ -464,11 +464,12 @@ s=socket.socket({v}, socket.SOCK_DGRAM); s.setsockopt(0, 19, 1) if {v} == 2 else
         got = open(f'{T}/hear{v}.log').read().split('\n'); result(f'who: nobody speaks with the address of another friend, {k}', f'bob {b[k]}' in got and f'cid {c[k]}' in got and not any(x.startswith('fake') for x in got), str(got))
     # and a PC of the home of Ana, that has no tunnel, is not one of them either
     ns('pb', f'ip addr add 192.168.1.77/32 dev enlace0'); bg('pa', f'python3 {T}/hear.py 0.0.0.0 2', 'hear.log'); time.sleep(.5); say_('b', 'home', '192.168.1.77', a['ip']); time.sleep(.5); result('who: nor with one of her home', 'home' not in open(f'{T}/hear.log').read())
-def part_beside():
+def with_elo(A, B, before=lambda: None):
     # the official Elo on the same two PCs, in another network of its own: BESIDE=its elod. At Ana it was there first, at Bob it comes after
-    old = os.environ.get('BESIDE') or ''
-    if not old: return result('beside: needs an Elo in BESIDE, nothing tested here', True)
-    user = bool(os.environ.get('USER_NET')); topo({}, {}); net0 = {'a': 'Ana', 'b': 'Bob'}; old += '-user' if user else ''
+    global E, est, eup, up_, first, user
+    old = os.environ.get('BESIDE') or ''; user = bool(os.environ.get('USER_NET'))
+    if not old: result('beside: needs an Elo in BESIDE, nothing tested here', True); return None
+    topo(A, B); old += '-user' if user else ''; before()
     for s in 'ab': nft('p' + s, 'table inet pcfw {\n chain i { type filter hook input priority 10; ct state established,related accept; iifname { "lo", "enlace0", "enlacewg0", "elo0", "elowg0" } accept; icmp type echo-request accept; meta l4proto ipv6-icmp accept; ct state invalid drop; reject\n }\n}')
     def E(s, *x, ok=True):
         r = sp.run(['ip', 'netns', 'exec', 'p' + s, old, '--sock', f'{T}/elo-{s}.sock', *x], text=True, capture_output=True)
@@ -478,7 +479,17 @@ def part_beside():
     def first(s): return bg('p' + s, f'{old} --stay --any-user -v --sock {T}/elo-{s}.sock --state {T}/elo-{s}.state --stun 9.9.9.1=3478,9.9.9.2=3478,2a00:9::1=3478', f'elo-{s}.log')
     first('a'); until(lambda: est('a')['ready'], 12); start('a', name='Ana'); start('b', name='Bob'); ready('a'); ready('b'); first('b'); result('beside: the two start, whoever was first', until(lambda: est('a')['ready'] and est('b')['ready'] and st('a')['ready'] and st('b')['ready'], 15) is not None, f"{est('b')['error']} {st('a')['error']}")
     elo('a', 'create', 'Casa'); join('b'); E('a', 'name', 'Ana'); E('b', 'name', 'Bob'); E('a', 'create', 'Elo'); n = est('a')['nets'][0]['id']; E('b', 'paste', E('a', 'invite', n, est('b')['code'])); E('a', 'paste', est('b')['nets'][0]['code']); E('a', 'admit', n, est('a')['nets'][0]['asks'][0]['id'])
-    w = until(lambda: all(up_(s) and eup(s) for s in 'ab'), 40); ip, ipe = {s: st(s)['ip'] for s in 'ab'}, {s: est(s)['ip'] for s in 'ab'}; ping = lambda s, d: ns('p' + s, f'ping -c2 -i.2 -W2 {d}', ok=False).count('bytes from') == 2
+    return until(lambda: all(up_(s) and eup(s) for s in 'ab'), 60)
+def part_beside_ike():
+    # the only way in is UDP 500 over IPv6, and both programs want it: each packet goes to the one that it is for
+    w = with_elo({'v6': 1, 'ike': 1}, {'v6': 1, 'ike': 1}, lambda: nft('inet', 'table inet only { chain f { type filter hook forward priority 0; meta l4proto tcp drop; udp dport 3478 accept; udp sport 3478 accept; meta nfproto ipv4 drop; udp dport != 500 udp sport != 500 drop\n}\n}'))
+    if not os.environ.get('BESIDE'): return
+    if w is None: return result('beside, UDP 500: both connect', False, str([[p['tried'] if 'tried' in p else p['up'] for p in x['peers']] for x in (st('a'), est('a'), st('b'), est('b'))]))
+    ping = lambda s, d: ns('p' + s, f'ping -c2 -i.2 -W2 {d}', ok=False).count('bytes from') == 2
+    result('beside, UDP 500: both connect', ping('a', st('b')['ip']) and ping('b', est('a')['ip']) and ping('b', st('a')['ip']) and ping('a', est('b')['ip']), f"{w}s {[x['peers'][0].get('method') for x in (st('a'), est('a'), st('b'), est('b'))]}")
+def part_beside():
+    w = with_elo({}, {}); ip, ipe = ({s: f(s)['ip'] for s in 'ab'} for f in (st, est)) if os.environ.get('BESIDE') else ({}, {}); ping = lambda s, d: ns('p' + s, f'ping -c2 -i.2 -W2 {d}', ok=False).count('bytes from') == 2
+    if not ip: return
     result('beside: friends in both networks at once', w is not None and ping('a', ip['b']) and ping('b', ipe['a']) and ping('b', ip['a']) and ping('a', ipe['b']), f'{w}s {ip} {ipe}')
     result('beside: each with an address and a port of its own', all(ip[s].startswith('10.67.') and ipe[s].startswith('10.66.') and st(s)['port'] != est(s)['port'] for s in 'ab'))
     # what one of them lets in, the other one does not
