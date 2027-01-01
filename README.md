@@ -32,7 +32,7 @@ Enlace is made for Linux and tested on Linux. That is where the work goes.
 | You want | Command |
 |---|---|
 | Install or update | `curl -fsSL https://raw.githubusercontent.com/JumperLuko/Enlace/main/install.sh \| sh` |
-| A certain version | `curl -fsSL https://raw.githubusercontent.com/JumperLuko/Enlace/main/install.sh \| ENLACE_VERSION=2.2.0 sh` |
+| A certain version | `curl -fsSL https://raw.githubusercontent.com/JumperLuko/Enlace/main/install.sh \| ENLACE_VERSION=2.3.0 sh` |
 | [For a server](#on-a-server), chosen by itself when there is no desktop | `curl -fsSL https://raw.githubusercontent.com/JumperLuko/Enlace/main/install.sh \| ENLACE_SERVER=1 sh` |
 | Remove, keep networks and keys | `curl -fsSL https://raw.githubusercontent.com/JumperLuko/Enlace/main/install.sh \| sh -s -- uninstall` |
 | Remove everything | `curl -fsSL https://raw.githubusercontent.com/JumperLuko/Enlace/main/install.sh \| sh -s -- uninstall --purge` |
@@ -76,6 +76,16 @@ When you close a port, who is using it at that moment is cut off. Files, calls a
 </p>
 
 The other half of the window, **PC of** your friend, shows what is open for you there, and asks for more, also for a time. Your friend gets a notice, and the request shows up in the list of friends with **Allow** and a button to refuse. Nothing opens by itself. After a refusal the same friend is not heard about it for 10 minutes.
+
+### Containers and virtual machines
+
+The system can send a port of your PC on to a network inside of it, as Docker, Podman and libvirt do with the ports of a container or a virtual machine. What comes to such a port passes through your PC, and Enlace holds it, also when the port is allowed. To open one:
+
+- **Let pass**, beside the list of ports in Settings, Network, or in the ports of a friend or of a network. When you allow a port that the system sends on, Enlace notices it and asks. A port that is allowed and held says so in the list.
+- It follows the port: the same friends, the same time limit, and closing the port ends it. The program in there sees the address of your friend, and any port number works, also 80.
+- **Block passage to other networks**, in Settings, Network, is on. Turned off, your friends reach every port that the system sends on, also the ones that are not in the list. Who has only ports of their own, and organic networks, stay out.
+
+Nobody in there can call your friends. It is only for ports that this PC redirects: for a device of your home, see below. In a terminal, `enlace-cli pass PORT` and `enlace-cli passage`.
 
 ### Ports that go on to another PC
 
@@ -225,7 +235,7 @@ A crown marks the owner of each network, or all of its administrators, and an em
 `enlace-cli` opens menus. Move with the arrows or press the number, `Enter` chooses and `q` goes back. The list of friends is alive while you look at it.
 
 ```
- Enlace 2.2.0  ·  server  ·  10.77.241.214
+ Enlace 2.3.0  ·  server  ·  10.77.241.214
 
  Connected, 2 of 3 friends online
 

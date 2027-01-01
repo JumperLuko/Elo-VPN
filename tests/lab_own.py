@@ -119,6 +119,60 @@ def part_history(): # the conversations that stay on this PC
     A.ask(f'say {toB} fica'); time.sleep(.5); again('b', lambda: open(f'{T}/b.state', 'r+').write('') or sh(f"sed -i '/^history /d' {T}/b.state")); x = H()['told']; elo('b', 'history', 'seen'); y = H()['told']; again('b'); result('history: who updates hears of it once', (x, y, H()['told']) == (False, True, True))
     sh(f'rm -r {D}; echo x > {D}'); A = Win('a'); A.ask(f'say {toB} sem lugar'); r = until(lambda: H().get('bad'), 4); result('history: no place to write, the chat goes on and it says so', r is not None and 'sem lugar' in Win('b').texts(), str(H())); sh(f'rm {D}'); A.ask(f'say {toB} agora sim'); result('history: and then there is', until(lambda: 'bad' not in H(), 4) is not None and said() == ['agora sim'])
     elo('b', 'leave', n); result('history: leaving the network takes it along', until(lambda: files() == [], 5) is not None, str(files()))
+def part_passage(): # a port of this PC that the system sends on to a network inside of it, as the one of containers
+    a, b = up(); real = not os.environ.get('USER_NET'); P = lambda s='a': st(s)['passage']; go = lambda *x: elo('a', *x, ok=False).strip(); bob = pr('a', 'Bob')['id']
+    sh('ip netns add box'); link('pa', 'c0', 'box', 'eth0'); ns('box', 'ip addr add 172.30.0.2/24 dev eth0'); ns('box', 'ip -6 addr add fd30::2/64 dev eth0 nodad', ok=False); ns('box', 'ip link set eth0 up'); ns('box', 'ip link set lo up')
+    ns('pa', 'ip addr add 172.30.0.1/24 dev c0'); ns('pa', 'ip -6 addr add fd30::1/64 dev c0 nodad', ok=False); ns('pa', 'ip link set c0 up'); ns('box', 'ip route add default via 172.30.0.1'); ns('box', 'ip -6 route add default via fd30::1', ok=False); ns('pa', 'sysctl -qw net.ipv4.ip_forward=1 net.ipv6.conf.all.forwarding=1', ok=False)
+    nft('pa', 'table inet box { chain p { type nat hook prerouting priority dstnat; meta nfproto ipv4 fib daddr type local tcp dport { 80, 5432 } dnat ip to 172.30.0.2\n meta nfproto ipv4 fib daddr type local udp dport 90 dnat ip to 172.30.0.2:90\n meta nfproto ipv6 fib daddr type local tcp dport 80 dnat ip6 to fd30::2\n ip daddr 127.0.0.1 tcp dport 777 dnat ip to 172.30.0.2\n }\n}')
+    open(f'{T}/box.py', 'w').write("""import socket, threading, time
+def one(c):
+    try:
+        while 1:
+            x = c.recv(99)
+            if not x: return
+            c.sendall(c.getpeername()[0].encode().replace(b'::ffff:', b''))
+            if x == b'later': time.sleep(3); c.sendall(b' later')
+    except OSError: pass
+def tcp(p):
+    s = socket.create_server(('::', p), family=socket.AF_INET6, dualstack_ipv6=True)
+    while 1: threading.Thread(target=one, args=(s.accept()[0],), daemon=True).start()
+for p in (80, 5432): threading.Thread(target=tcp, args=(p,), daemon=True).start()
+u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); u.bind(('', 90))
+while 1: d, x = u.recvfrom(99); u.sendto(b'y', x)
+"""); bg('box', f'python3 {T}/box.py', 'box.log'); time.sleep(.7); ns('pb', f'ip route add 172.30.0.0/24 via {a}', ok=False)
+    def reach(ip, port): return ns('pb', f"""python3 -c "import socket
+s=socket.create_connection(('{ip}',{port}),1.5); s.send(b'x'); print(s.recv(99).decode())\" """, ok=False).strip()
+    udp = lambda: ns('pb', f"""python3 -c "import socket
+s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); s.settimeout(1); s.sendto(b'x',('{a}',90))
+try: s.recv(9); print('open')
+except OSError: print('shut')\" """).strip()
+    result('passage: shut at first, and nothing of it in the rules', P() == {'open': False, 'ports': []} and (not real or 'passing' not in ns('pa', 'nft list table inet enlace')), str(P()))
+    r = [go('passage', *x) for x in (('1', 'tcp/80'), ('2', 'tcp/80'), ('1', '0'), ('1', 'tcp/80', 'Zed'), ('x',), ('1', 'tcp/80', 'Bob'))]; result('passage: only of a port that was allowed', [x.split()[-1] for x in r] == ['gone', 'command', 'port', 'unknown', 'command', 'gone'], str(r))
+    go('allow', '80,443'); x = reach(a, 80); go('passage', 'look'); q = P(); r = go('passage', '1', 'tcp/80'); y = P()['ports']
+    if real: result('passage: an allowed port is not enough, and it says that the system sends it on', x == '' and sorted(q.get('sent', [])) == ['both/80', 'tcp/5432', 'udp/90'] or sorted(q.get('sent', [])) == ['tcp/5432', 'tcp/80', 'udp/90'], f'{x} {q}')
+    result('passage: a key for that port', r == 'ok' and y == ['both/80'], f'{r} {y}')
+    if real:
+        six = st('a').get('ip6'); result('passage: the friend reaches it, and is seen there as who it is', reach(a, 80) == b, reach(a, 80)); result('passage: over IPv6 too', not six or reach(six, 80) != '', str(six))
+        result('passage: no other port, and not by the address in there', reach(a, 5432) == '' and reach('172.30.0.2', 80) == '' and udp() == 'shut'); result('passage: and nobody in there calls a friend', ns('box', f'ping -c1 -W1 {b}', ok=False).count('bytes from') == 0)
+        # it goes on while other rules change, also when only the other side speaks; and ends with its port
+        bg('pb', f"""python3 -u -c "import socket
+s=socket.create_connection(('{a}',80),2); s.send(b'later'); s.settimeout(9); t=''
+while 'later' not in t: t+=s.recv(99).decode()
+print('came'); s.send(b'x')
+while 1:
+    try: print(s.recv(99).decode()); import time; time.sleep(.5); s.send(b'x')
+    except OSError: print('cut'); break" """, 'later.log'); time.sleep(1); go('allow', 'tcp/9999'); t = until(lambda: 'came' in open(f'{T}/later.log').read(), 6); result('passage: other rules do not stop what goes on', t is not None, open(f'{T}/later.log').read())
+        go('passage', '0', '80'); n0 = open(f'{T}/later.log').read().count(b); time.sleep(2); n1 = open(f'{T}/later.log').read().count(b); result('passage: without the key it ends', n1 - n0 <= 1 and reach(a, 80) == '', f'{n0} {n1}')
+    go('deny', '80'); go('access', 'allow', 'tcp/80@60', 'Bob'); r = go('passage', '1', 'tcp/80', 'Bob'); go('access', 'allow', 'tcp/80@30', 'Bob'); w = pr('a', 'Bob')['access']; result('passage: for one friend, and another end keeps the key', r == 'ok' and w['passes'] == ['tcp/80'] and len(w['ports']) == 1 and P()['ports'] == [] and (not real or reach(a, 80) == b), str(w))
+    go('allow', 'tcp/5432'); go('passage', '1', 'tcp/5432'); elo('a', 'quit'); time.sleep(.6); start('a', keep=True); ready('a'); meet('ab', 25); result('passage: kept after a restart', P()['ports'] == ['tcp/5432'] and pr('a', 'Bob')['access']['passes'] == ['tcp/80'] and (not real or reach(a, 80) == b and reach(a, 5432) == b), str(P()))
+    cli = lambda *x: sp.run(['ip', 'netns', 'exec', 'pa', os.path.join(HERE, '../data/enlace-cli'), *x], env={**os.environ, 'ELOD': f'{ELOD} --sock {T}/a.sock', 'LC_ALL': 'C'}, text=True, capture_output=True, stdin=sp.DEVNULL).stdout
+    r = [cli('pass', 'tcp/5432', 'off'), P()['ports'], cli('pass', 'tcp/5432'), P()['ports'], cli('pass', 'tcp/80', 'Bob', 'off'), 'passes' in pr('a', 'Bob')['access'], cli('passage', 'on').split('\n')[0], P()['open'], cli('passage', 'off')]; result('passage: in the terminal', r[:8] == ['', [], '', ['tcp/5432'], '', False, 'Every port that this PC sends on is open to your friends', True] and not P()['open'] and (not real or 'Sent on by the system: 5432  TCP' in r[8]), str(r))
+    from term import Term; t = Term(['ip', 'netns', 'exec', 'pa', os.path.join(HERE, '../data/enlace-cli')], {'ELOD': f'{ELOD} --sock {T}/a.sock', 'LC_ALL': 'C'}, rows=44); t.go('Ports open to everybody'); w = t.see(r'Hold here 5432  TCP'); t.go('Hold here 5432'); q = until(lambda: P()['ports'] == [], 4); x = not real or t.see(r'5432  TCP  ·  held here')
+    if real: go('deny', '80'); t.go('Allow a port'); t.see('Ports, as'); t.write('tcp/80'); y = t.see('Let it pass'); t.key('y'); y = y and until(lambda: P()['ports'] == ['tcp/80'], 4) is not None and reach(a, 80) == b; go('deny', '80')
+    else: y = True
+    result('passage: in its menus, with the question when the system sends it on', bool(w) and q is not None and bool(x) and bool(y), f'{w} {q} {x} {y}' + t.screen()[-900:]); t.end()
+    go('access', 'deny', '80', 'Bob'); go('deny', '5432'); go('passage', 'open'); x = (reach(a, 80), reach(a, 5432), udp()) if real else 0; go('access', 'everybody', '0', 'Bob'); y = reach(a, 80) if real else ''; go('access', 'everybody', '1', 'Bob'); result('passage: all of them at once, but not for who is held back', P()['open'] and (not real or x == (b, b, 'open')) and y == '', f'{x} {y}')
+    r = ns('box', f'ping -c1 -W1 {b}', ok=False).count('bytes from'); go('passage', 'shut'); result('passage: still nobody in there calls a friend, and shut again', r == 0 and P() == {'open': False, 'ports': [], **({'sent': P()['sent']} if 'sent' in P() else {})} and (not real or reach(a, 80) == ''), str(P()))
 def part_access():
     # Ana has two networks: Bob and Cid are in the first one, and only Cid is in the second
     three(); join('b'); join('c'); elo('a', 'create', 'Trabalho'); one, two = (n['id'] for n in st('a')['nets']); meet('abc', 25)

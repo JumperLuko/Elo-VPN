@@ -2,6 +2,10 @@
 
 What each version of Enlace changes.
 
+## 2.3.0
+
+- Friends can reach a port that this PC sends on to a [container or a virtual machine](README.md#containers-and-virtual-machines). Before, it stayed shut even when it was allowed. Each allowed port has a key for it, **Let pass**, and Enlace asks when you allow such a port. Nothing opens by this update. A new switch in Settings, Network, lets all of them pass at once, and it is off.
+
 ## 2.2.0
 
 - Conversations with friends and groups [stay on your PC](README.md#saved-conversations), and you can read them with the friend away. **It is on, and Enlace says so once after this update.** To turn it off: Settings, General. To clear one: the Properties of the friend, or the menu of the network. Your friends do not need this version.
