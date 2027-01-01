@@ -485,6 +485,7 @@ static QString no_direct(const QJsonObject &me, const QJsonObject &p)
 static QString called(const QJsonObject &p);
 static QWidget *past_button(Service *s, const QString &id); // history_ui.h
 static QString past_stays(const Service *s);
+static bool past_read(const Service *s), past_apart(const Service *s); // every old conversation is here; some cannot be read now
 // What the line Internet of a friend means: the two PCs side by side, what comes
 // of it between them, and every term. Only what each service measured.
 static QString net_help(const QJsonObject &me, const QJsonObject &p)

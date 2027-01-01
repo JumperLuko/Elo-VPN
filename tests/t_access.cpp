@@ -164,6 +164,11 @@ int main(int argc, char **argv)
         auto texts = [](const QList<ItemP> &l) { QStringList t; for (const ItemP &i : l) t << (i->file.isEmpty() ? i->text : i->file) + ":" + i->state; return t.join("|"); };
         ok("history: the old messages are there", until([&] { return texts(a.chats->all.value(bob)) == "ontem:sent|perdida:lost|foto.png:cancelled|hoje:sent"; }));
         ok("history: and the ones of the group", until([&] { return texts(a.chats->groups.value(net)) == "grupo:sent|lista.txt:gone"; }) && a.chats->groups.value(net)[0]->who == "Bob");
+        QFile voice(Chats::own_folder() + "/old.opus"), lone(Chats::own_folder() + "/lone.opus");
+        for (QFile *f : {&voice, &lone}) ok("history: a file", f->open(QIODevice::WriteOnly) && f->setFileTime(QDateTime::currentDateTime().addDays(-1), QFileDevice::FileModificationTime)), f->close();
+        a.chats->all[bob][2]->path = voice.fileName(), order(a.s, "pause " + net + " 1"), until([&] { return past_apart(a.s); }), a.chats->sweep();
+        ok("history: a network that is off keeps its voice messages", voice.exists() && lone.exists());
+        order(a.s, "pause " + net + " 0"), ok("history: and the sweep spares what a chat has", until([&] { return !past_apart(a.s) && past_read(a.s); }, 20000) && (a.chats->sweep(), voice.exists()) && !lone.exists());
         a.chats->show(bob);
         auto *w = a.chats->windows.value(bob);
         until([&] { return friend_()["chat"].toBool(); }), order(a.s, "say " + bob + " agora");

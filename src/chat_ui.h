@@ -1199,7 +1199,8 @@ inline void Chats::send_pasted(const QString &peer, Basket::Thing t, std::functi
 }
 inline void Chats::sweep()
 {
-    if (!s->alive) return QTimer::singleShot(20000, this, &Chats::sweep);
+    if (!s->alive || !past_read(s)) return QTimer::singleShot(20000, this, &Chats::sweep);
+    if (past_apart(s)) return;
     QSet<QString> used = writing;
     for (const QString &p : paths) used << QFileInfo(p).absoluteFilePath();
     for (const auto *h : {&all, &groups}) for (const auto &l : *h) for (const ItemP &i : l) if (!i->path.isEmpty()) used << QFileInfo(i->path).absoluteFilePath();

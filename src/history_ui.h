@@ -36,7 +36,7 @@ private:
     bool busy = false;
     void look()
     {
-        if (!s->alive) return seen.clear(), todo.clear(), got.clear(), void(busy = false);
+        if (!s->alive) return seen.clear(), todo.clear(), got.clear(), busy = false, void(s->setProperty("past", false));
         if (!s->now.contains("history")) return;
         for (const char *k : {"peers", "nets"}) for (const auto &x : s->now[k].toArray())
             if (const QString id = x.toObject()["id"].toString(); !seen.contains(id)) seen << id, todo << id;
@@ -44,6 +44,7 @@ private:
     }
     void next()
     {
+        s->setProperty("past", !busy && todo.isEmpty());
         if (busy || todo.isEmpty()) return;
         const QString id = todo.takeFirst();
         busy = true;
@@ -97,6 +98,15 @@ private:
     }
 };
 
+// Chats::sweep() takes away the pasted pictures and voice messages that no chat
+// has: not before the old ones were read, and not while some belong to a
+// network that is turned off, or to who is blocked.
+static bool past_read(const Service *s) { return !s->now.contains("history") || s->property("past").toBool(); }
+static bool past_apart(const Service *s)
+{
+    for (const auto &x : s->now["nets"].toArray()) if (const QJsonObject n = x.toObject(); n["state"] == "paused" || !n["blocked"].toArray().isEmpty()) return true;
+    return false;
+}
 static QString past_stays(const Service *s) // in a chat where nothing was said yet
 {
     return s->now["history"].toObject()["on"].toBool() ? T("It stays on this PC, until you clear it.", "Fica neste PC, até você limpar.") : T("It is gone when Elo closes.", "Some quando o Elo fecha.");
