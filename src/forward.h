@@ -152,6 +152,7 @@ static int fwd_run(const char *how)
     if (sscanf(how, "%u:%u:%u:%d:%u:%u", &ip, &port_, &ports, &protos, &net, &mask) != 6) return 1;
     void *mem = mmap(0, rust_forward_room(), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (mem == MAP_FAILED) return 1;
+    prctl(PR_SET_NAME, "enlace-forward", 0, 0, 0); /* in the list of processes */
     return rust_forward(mem, ip, (uint16_t)port_, (uint16_t)ports, protos, net, mask), 0;
 }
 #else
