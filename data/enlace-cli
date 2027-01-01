@@ -55,7 +55,7 @@ problem() {
     other) t "This reply is for a network of somebody else." "Esta resposta é da rede de outra pessoa." ;;
     already) t "You are already in this network." "Você já está nesta rede." ;;
     clash) t "By rare chance two PCs got the same address." "Por um acaso raro, dois PCs ficaram com o mesmo endereço." ;;
-    full) t "There is no more room." "Não cabe mais." ;;
+    full|fwd_full) t "There is no more room." "Não cabe mais." ;;
     name) t "Write a name." "Escreva um nome." ;;
     port) t "Write ports from 1 to 65535, as 25565, 7777-7780, tcp/22 or udp/9000." "Escreva portas de 1 a 65535, como 25565, 7777-7780, tcp/22 ou udp/9000." ;;
     firewall) t "The system firewall refused the change." "O firewall do sistema recusou a mudança." ;;
@@ -77,6 +77,11 @@ problem() {
     pin) t "The PIN has four digits." "O PIN tem quatro números." ;;
     pin_wrong) t "This PIN is not right. Ask your friend for it, and try again." "Este PIN não está certo. Confira com seu amigo e tente de novo." ;;
     pin_shut) t "The PIN was wrong too many times, and this invitation no longer works. Ask for another one." "O PIN foi errado vezes demais, e este convite não vale mais. Peça outro." ;;
+    fwd_low) t "Ports below 1024 belong to the system. Choose another one for this PC; there it can be any." "Portas abaixo de 1024 são do sistema. Escolha outra para este PC; lá pode ser qualquer uma." ;;
+    fwd_many) t "64 ports in a row at most." "No máximo 64 portas seguidas." ;;
+    fwd_place) t "This address cannot be used here." "Este endereço não pode ser usado aqui." ;;
+    fwd_inside) t "That port may be one that only this PC reaches. Write ! after it if that is what you want." "Essa porta pode ser uma que só este PC alcança. Escreva ! depois dela se é isso que você quer." ;;
+    fwd_busy) t "Another program uses this port on this PC. Choose another one: who connects uses the new number." "Outro programa usa esta porta neste PC. Escolha outra: quem conecta usa o número novo." ;;
     domain) t "Write the whole name, as in ana.duckdns.org." "Escreva o nome inteiro, como ana.duckdns.org." ;;
     tor) tor_missing ;;
     organic) t "This network belongs to nobody: each member only leaves alone, and the name stays." "Esta rede não tem dono: cada um só sai por conta própria, e o nome não muda." ;;
@@ -259,6 +264,7 @@ main() {
   add "$(t "New network" "Nova rede")" new_net
   add "$(t "Join a network" "Entrar numa rede")" page join
   add "$(t "Ports open to everybody" "Portas liberadas para todos")" page ports
+  add "$(t "Forward ports to another PC" "Repassar portas para outro PC")" page forwards
   add "$(t "Help friends connect" "Ajudar amigos a se conectar")" page helping
   add "$(t "This PC: name, server mode, diagnosis, update" "Este PC: nome, modo servidor, diagnóstico, atualização")" page this_pc
   if [ "$on" = true ]; then add "$(t "Disconnect" "Desconectar")" turn off; else add "$(t "Connect" "Conectar")" turn on; fi
@@ -558,6 +564,87 @@ ports() {
 allow_all() { ask_port && order allow "$R" && good "$(t "Allowed" "Liberada")"; }
 shut_all() { sure "$(t "Close it? Who is using it at this moment is cut off." "Fechar? Quem estiver usando agora cai.")" && order deny "$1"; }
 unprotect() { sure "$(t "Open every port of this PC to all your friends?" "Abrir todas as portas deste PC para todos os seus amigos?")" && order open 1; }
+# ports of this PC that go on to another, see src/forward.h
+forward_to() { # IP PORT: with the name of the friend, when it is one
+  local name; name=$(rows '.peers[] | select(.ip == $i) | [.name]' --arg i "$1" | head -n 1)
+  case $1 in 127.*) name=$(t "this PC" "este PC") ;; esac
+  printf '%s:%s' "${name:-$1}" "$2"
+}
+forward_from() { # KIND WHO
+  case $1 in
+    all) t "all friends" "todos os amigos" ;;
+    friend|net) local n; n=$(rows '(.peers[], .nets[]) | select(.id == $i) | [.name]' --arg i "$2" | head -n 1); printf %s "${n:-?}" ;;
+    *) printf '%s %s' "$(t "network" "rede")" "$2" ;;
+  esac
+}
+forward_state() { # STATE ANSWERS: in words
+  case $1 in
+    run) if [ "$2" = false ]; then printf '%s' "$YEL$(t "on, but the other PC did not answer" "ligado, mas o outro PC não respondeu")$N"; else printf '%s' "$GRN$(t on ligado)$N"; fi ;;
+    wait) printf '%s' "$YEL$(t "waiting for this network" "esperando esta rede")$N" ;;
+    busy) printf '%s' "$RED$(t "another program uses this port here" "outro programa usa esta porta aqui")$N" ;;
+    fail) printf '%s' "$RED$(t "could not start, trying again" "não iniciou, tentando de novo")$N" ;;
+    *) printf '%s' "$D$(t off desligado)$N" ;;
+  esac
+}
+forward_end() { case $1 in *@*) printf ', %s %s' "$(t until até)" "$(date -d "@${1#*@}" +'%d/%m %H:%M')" ;; esac; }
+FWD='.forwards[] | [.id, .state, (if .until > 0 then "\(.ports)@\(.until)" else .ports end), .to, .port, .from, .who, .at, (if .answers == null then "" else .answers end), ([.by[].n] | add // 0)]'
+forwards() {
+  local id state ports to port from who at ans n
+  TITLE=$(t "Forward ports to another PC" "Repassar portas para outro PC")
+  head_ "$(t "Who connects to a port of this PC gets to another one, that this PC reaches." "Quem conecta numa porta deste PC chega em outro, que este PC alcança.")"
+  while IFS=$US read -r id state ports to port from who at ans n; do
+    add "$(rule "${ports%%@*}") $(t to para) $(forward_to "$to" "$port")  ·  $(forward_from "$from" "$who")  ·  $(forward_state "$state" "$ans")$(forward_end "$ports")" page forward "$id"
+  done < <(rows "$FWD")
+  add "$(t "New" "Novo")" forward_new
+}
+forward() {
+  local id state ports to port from who at ans n ip name
+  IFS=$US read -r id state ports to port from who at ans n < <(rows "$FWD | select(.[0] == (\$i | tonumber))" --arg i "$1"); [ -n "$id" ] || return 1
+  TITLE="$(rule "${ports%%@*}") $(t to para) $(forward_to "$to" "$port")"
+  head_ "$(forward_state "$state" "$ans")$(forward_end "$ports")"
+  head_ "$(t "Who can use it:" "Quem pode usar:") $(forward_from "$from" "$who")"
+  ports=${ports%%@*}; [ -z "$at" ] || head_ "$(t "Address for them:" "Endereço para eles:") $B$at:${ports#*/}$N"
+  while IFS=$US read -r ip name n; do head_ "  $GRN●$N ${name:-$ip}  ($n)"; done < <(rows '.peers as $p | .forwards[] | select(.id == ($i | tonumber)) | .by[] | . as $b | [.ip, ([$p[] | select(.ip == $b.ip) | .name][0]), .n]' --arg i "$1")
+  [ "$from" != card ] || head_ "$D$(t "If nobody gets in, the firewall of this PC may need this port open." "Se ninguém entrar, pode ser preciso abrir esta porta no firewall deste PC.")$N"
+  if [ "$state" = off ]; then add "$(t "Turn on" "Ligar")" forward_on "$1"; else add "$(t "Turn off" "Desligar")" flag forward off "$1"; add "$(t "Change the time limit" "Mudar o prazo")" forward_on "$1"; fi
+  add "$(t "Take away" "Remover")" forward_del "$1"
+}
+forward_on() { howlong && order forward on "$1" "$R"; }
+forward_del() { sure "$(t "Take it away? Who is using it at this moment is cut off." "Remover? Quem estiver usando agora cai.")" && order forward del "$1" && END=1; }
+cards() { # the other networks of this PC: 192.168.0.0/24 wlp5s0, and the one of the house first
+  local home; home=$(ip -j -4 route show default 2>/dev/null | jq -r '.[0].dev // empty')
+  ip -j -4 addr show up 2>/dev/null | jq -r --arg h "$home" '[.[] | select(.ifname | test("^(lo$|enlace|elowg)") | not) | .ifname as $n | .addr_info[]? | select(.family == "inet" and .prefixlen >= 8 and .prefixlen <= 30)
+    | (pow(2; 32 - .prefixlen)) as $s | (.local | split(".") | map(tonumber) | .[0] * 16777216 + .[1] * 65536 + .[2] * 256 + .[3]) as $a | (($a / $s | floor) * $s) as $w
+    | {n: $n, t: "\($w / 16777216 | floor).\($w / 65536 % 256 | floor).\($w / 256 % 256 | floor).\($w % 256)/\(.prefixlen)"}] | sort_by(.n != $h) | .[] | "\(.t) \(.n)"'
+}
+heard() { # what answers on this PC: PORT PROTO ADDRESS PROGRAM. ss does not say the program of somebody else
+  ss -Hlntup 2>/dev/null | awk '$1 == "tcp" || $1 == "udp" { a = $5; n = a; sub(/.*:/, "", n); sub(/:[0-9]+$/, "", a); sub(/%.*/, "", a); if ($1 == "udp" && n >= 32768) next; p = $7; sub(/.*\(\("/, "", p); sub(/".*/, "", p)
+    if (a ~ /^(0\.0\.0\.0|\*|\[::\]|127\..*|[0-9.]+)$/ && !seen[n $1]++) print n, $1, (a ~ /^(127|0\.0|\*|\[)/ ? "127.0.0.1" : a), p }' | grep -vxFf <(rows '.forwards[] | ["\(.ports | split("/")[1] | split("-")[0]) \(.ports | split("/")[0]) \(.at) "]') | grep -v ' enlaced$' | sort -n
+}
+forward_new() {
+  local who to port proto here l lim id name ids=() texts=() mark=''
+  # who uses it
+  texts=("$(t "All friends" "Todos os amigos")") ids=(all)
+  while IFS=$US read -r id name; do ids+=("$id") texts+=("$(t "Friend" "Amigo") $name"); done < <(rows '.peers[] | [.id, .name]')
+  while IFS=$US read -r id name; do ids+=("$id") texts+=("$(t "Network of friends" "Rede de amigos") $name"); done < <(rows '.nets[] | select(.state == "member") | [.id, .name]')
+  while read -r id name; do [ -z "$id" ] || { ids+=("$id"); texts+=("$(t "PCs without Enlace in the network" "PCs sem Enlace na rede") $id ($name)"); }; done < <(cards)
+  choose "$(t "Who is going to use it?" "Quem vai usar?")" "${texts[@]}" || return; who=${ids[PICK - 1]}
+  # where it goes
+  ids=(type) texts=("$(t "Write the address of a PC" "Escrever o endereço de um PC")")
+  while IFS=$US read -r id name; do ids+=("$id") texts+=("$(t "Friend" "Amigo") $name"); done < <(rows '.peers[] | [.ip, .name]')
+  while read -r port proto l name; do ids+=("$l $port $proto") texts+=("$(t "Port" "Porta") $port ${proto^^} $(t "of this PC" "deste PC")${name:+ ($name)}"); done < <(heard | head -n 40)
+  choose "$(t "Where does it go?" "Para onde vai?")" "${texts[@]}" || return
+  read -r to port proto <<<"${ids[PICK - 1]}"
+  if [ "$to" = type ]; then ask "$(t "Address, as 192.168.0.20 or 192.168.0.20:8080" "Endereço, como 192.168.0.20 ou 192.168.0.20:8080")" || return; R=${R//[[:space:]]/}; to=${R%%:*} port=; [[ $R != *:* ]] || port=${R#*:}; fi
+  [ -n "$port" ] || { ask "$(t "Port there" "Porta lá")" || return; port=${R//[[:space:]]/}; }
+  case $to in 127.*) sure "$(t "This may be a port that only this PC reaches, as a panel without a password. Forward it?" "Esta pode ser uma porta que só este PC alcança, como um painel sem senha. Repassar?")" || return; mark='!' ;; esac
+  here=$port; [[ $port =~ ^[0-9]+$ ]] && ((port >= 1024)) || here=
+  [ "$mark" = '' ] || here=$((10#$port + (port < 1024 ? 8000 : 1)))
+  ask "$(t "Port on this PC, from 1024 on. In a row: 7777-7780" "Porta neste PC, a partir da 1024. Seguidas: 7777-7780")" "$here" || return; here=${R//[[:space:]]/}
+  if [ -z "$proto" ]; then choose "TCP, UDP?" "TCP + UDP" TCP UDP || return; l=(both tcp udp); proto=${l[PICK - 1]}; fi
+  howlong || return; lim=; [ "$R" = 0 ] || lim=@$R
+  order forward add "$proto/$here$lim" "$to:$port$mark" "$who" && good "$(t "On" "Ligado")"
+}
 helping() {
   local meet relay max busy
   IFS=$US read -r meet relay max busy < <(rows '[.meet, .carry, .carry_max, .carrying]')
@@ -686,6 +773,10 @@ enlace-cli requests                who wants to get in, or wants a port
 enlace-cli accept [NAME]           let in, or allow the port. Without a name, all
 enlace-cli refuse [NAME]
 enlace-cli allow PORT [WHO] [MIN]  25565, tcp/22, udp/7777-7780. WHO is a friend or a network
+enlace-cli forward                 ports of this PC that go on to another one
+enlace-cli forward add PORT TO WHO [MIN]  TO: 192.168.0.20:80, FRIEND:80 or here:80.
+                                   WHO: a friend, a network, all, home or 192.168.0.0/24
+enlace-cli forward on N [MIN], off N, del N
 enlace-cli deny PORT [WHO]
 enlace-cli block NAME, unblock NAME
 enlace-cli pause NET, resume NET, leave NET
@@ -719,6 +810,10 @@ enlace-cli requests                quem quer entrar, ou quer uma porta
 enlace-cli accept [NOME]           deixar entrar, ou liberar a porta. Sem nome, todos
 enlace-cli refuse [NOME]
 enlace-cli allow PORTA [QUEM] [MIN]  25565, tcp/22, udp/7777-7780. QUEM é um amigo ou uma rede
+enlace-cli forward                 portas deste PC que vão para outro
+enlace-cli forward add PORTA PARA QUEM [MIN]  PARA: 192.168.0.20:80, AMIGO:80 ou here:80 (este PC).
+                                   QUEM: um amigo, uma rede, all (todos), home (a casa) ou 192.168.0.0/24
+enlace-cli forward on N [MIN], off N, del N
 enlace-cli deny PORTA [QUEM]
 enlace-cli block NOME, unblock NOME
 enlace-cli pause REDE, resume REDE, leave REDE
@@ -805,6 +900,14 @@ run() {
     refuse) answers no "$*" ;;
     allow|deny) need "${1-}"
       if [ -z "${2-}" ]; then do_ "$c" "$1"; else find_ '.nets[], .peers[]' "$2"; do_ access "$c" "$1${3:+@$3}" "$R"; fi ;;
+    forward) case ${1-} in
+      '') list forwards; for p in "${!ITEMS[@]}"; do case ${ACTS[p]} in 'page forward '*) echo "${ACTS[p]##* }. ${ITEMS[p]}" ;; esac; done ;;
+      on|off|del) need "${2-}"; do_ forward "$1" "$2" ${3:+"$3"} ;;
+      add) need "${4-}"; id=${3%:*} p=${3##*:}; [ "$id" != "$3" ] || { p=${2%%-*}; p=${p##*/}; }
+        case $id in here) id=127.0.0.1 p+='!' ;; *.*.*.*) ;; *) find_ '.peers[]' "$id"; id=$(q --arg i "$R" '.peers[] | select(.id == $i).ip') ;; esac
+        case $4 in all|*/*) R=$4 ;; home) R=$(cards | head -n 1); R=${R%% *}; [ -n "$R" ] || die "$(t "This PC is in no other network" "Este PC não está em outra rede")" ;; *) find_ '.nets[], .peers[]' "$4" ;; esac
+        do_ forward add "$2${5:+@$5}" "$id:$p" "$R" ;;
+      *) usage >&2; exit 2 ;; esac ;;
     block) need "$*"; find_ '.peers[]' "$*"; do_ access block 1 "$R" ;;
     unblock) need "$*"; find_ '.nets[].blocked[]?' "$*"; do_ access block 0 "$R" ;;
     pause|resume|leave) need "$*"; find_ '.nets[]' "$*"; case $c in pause) do_ pause "$R" 1 ;; resume) do_ pause "$R" 0 ;; *) do_ leave "$R" ;; esac ;;
