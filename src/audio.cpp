@@ -124,7 +124,7 @@ struct VoiceAudio::State {
         if (opened) return true;
         ma_context_config c = ma_context_config_init();
 #ifndef _WIN32
-        c.pulse.pApplicationName = "Elo";
+        c.pulse.pApplicationName = "Enlace";
 #endif
         opened = ma_context_init(nullptr, 0, &c, &context) == MA_SUCCESS;
         return opened;
@@ -339,7 +339,7 @@ struct Stereo {
         close();
         ma_context_config c = ma_context_config_init();
 #ifndef _WIN32
-        c.pulse.pApplicationName = "Elo"; // how capture_linux.cpp leaves it out
+        c.pulse.pApplicationName = "Enlace"; // how capture_linux.cpp leaves it out
 #endif
         if (ma_context_init(nullptr, 0, &c, &context) != MA_SUCCESS) return false;
         opened = true;

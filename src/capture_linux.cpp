@@ -60,7 +60,7 @@ public:
     bool start()
     {
         pipewire();
-        if (!(loop = pw_thread_loop_new("elo-sound", nullptr)) || !(context = pw_context_new(pw_thread_loop_get_loop(loop), nullptr, 0))) return false;
+        if (!(loop = pw_thread_loop_new("enlace-sound", nullptr)) || !(context = pw_context_new(pw_thread_loop_get_loop(loop), nullptr, 0))) return false;
         if (!(core = pw_context_connect(context, nullptr, 0))) return false;
         static const pw_core_events said = [] { pw_core_events e{}; e.version = PW_VERSION_CORE_EVENTS; e.done = [](void *d, uint32_t id, int seq) {
             auto *me = static_cast<Listener *>(d);
@@ -131,7 +131,7 @@ private:
         how.format = SPA_AUDIO_FORMAT_S16, how.rate = 48000, how.channels = 2, how.position[0] = SPA_AUDIO_CHANNEL_FL, how.position[1] = SPA_AUDIO_CHANNEL_FR;
         const spa_pod *params[] = {spa_format_audio_raw_build(&pod, SPA_PARAM_EnumFormat, &how)};
         stream = pw_stream_new(core, "Elo screen", pw_properties_new(PW_KEY_MEDIA_TYPE, "Audio", PW_KEY_MEDIA_CATEGORY, "Capture", PW_KEY_MEDIA_ROLE, "Screen",
-            PW_KEY_APP_NAME, "Elo", PW_KEY_NODE_NAME, "elo-screen", PW_KEY_NODE_AUTOCONNECT, "false", PW_KEY_NODE_LATENCY, "480/48000", "state.restore-props", "false", nullptr));
+            PW_KEY_APP_NAME, "Enlace", PW_KEY_NODE_NAME, "enlace-screen", PW_KEY_NODE_AUTOCONNECT, "false", PW_KEY_NODE_LATENCY, "480/48000", "state.restore-props", "false", nullptr));
         if (!stream) return false;
         pw_stream_add_listener(stream, &stream_hook, events, this);
         return !pw_stream_connect(stream, PW_DIRECTION_INPUT, PW_ID_ANY, pw_stream_flags(PW_STREAM_FLAG_MAP_BUFFERS | PW_STREAM_FLAG_RT_PROCESS), params, 1);
@@ -207,7 +207,7 @@ private:
             if (what != "Stream/Output/Audio") return;
             if (who.empty()) who = value(p, PW_KEY_NODE_DESCRIPTION);
             if (who.empty()) who = value(p, PW_KEY_NODE_NAME);
-            if (who != "Elo") nodes[id] = who, ask(id, type), join();
+            if (who != "Enlace") nodes[id] = who, ask(id, type), join();
         } else if (!strcmp(type, PW_TYPE_INTERFACE_Port)) {
             uint32_t node = uint32_t(strtoul(value(p, PW_KEY_NODE_ID).c_str(), nullptr, 10));
             if (value(p, PW_KEY_FORMAT_DSP).find("audio") == std::string::npos || value(p, PW_KEY_PORT_MONITOR) == "true") return;
@@ -479,7 +479,7 @@ private:
     static bool gnome() { return qEnvironmentVariable("XDG_CURRENT_DESKTOP").contains("GNOME"); }
     static bool kde() { return qEnvironmentVariable("XDG_CURRENT_DESKTOP").contains("KDE"); }
     // the desktop keeps the yes of the person: it gives a word for the next time, each one good for once
-    static QSettings &file() { static QSettings f("elo", "elo"); return f; }
+    static QSettings &file() { static QSettings f("enlace", "enlace"); return f; }
     bool as_before = false; // it was given such a word
     void remember(QVariantMap &o)
     {
@@ -522,7 +522,7 @@ private:
     {
         static const char *const names[] = {"CreateSession", "SelectDevices", "SelectSources", "Start"};
         if (step == Devices && !far) step++;
-        QString token = QString("elo%1_%2").arg(QCoreApplication::applicationPid()).arg(QRandomGenerator::global()->generate());
+        QString token = QString("enlace%1_%2").arg(QCoreApplication::applicationPid()).arg(QRandomGenerator::global()->generate());
         QVariantMap o{{"handle_token", token}};
         request = "/org/freedesktop/portal/desktop/request/" + bus.baseService().mid(1).replace('.', '_') + "/" + token;
         bus.connect(PORTAL, request, "org.freedesktop.portal.Request", "Response", this, SLOT(answer(uint, QVariantMap)));
@@ -634,7 +634,7 @@ private:
         pipewire();
         if (fd < 0) return false;
         fixed = !(kde() || gnome()) || bus.interface()->isServiceRegistered("org.freedesktop.impl.portal.desktop.wlr").value();
-        if (!(loop = pw_thread_loop_new("elo-screen", nullptr)) || !(context = pw_context_new(pw_thread_loop_get_loop(loop), nullptr, 0))) return ::close(fd), false;
+        if (!(loop = pw_thread_loop_new("enlace-screen", nullptr)) || !(context = pw_context_new(pw_thread_loop_get_loop(loop), nullptr, 0))) return ::close(fd), false;
         if (!(core = pw_context_connect_fd(context, fd, nullptr, 0))) return false; // it closes the descriptor itself
         if (fixed) alarm = pw_loop_add_timer(pw_thread_loop_get_loop(loop), [](void *d, uint64_t) { static_cast<LinuxCapture *>(d)->picture(); }, this);
         return look(node) && !pw_thread_loop_start(loop);

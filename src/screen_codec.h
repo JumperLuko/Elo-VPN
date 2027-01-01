@@ -20,7 +20,7 @@
 // shades go from 0 to 255 (BT.601), and not from 16 to 235 as those of VP9:
 // the grays of a desktop come out closer.
 //
-// The card is worked by elo-card, a program of its own. When it fails, VP9 goes
+// The card is worked by enlace-card, a program of its own. When it fails, VP9 goes
 // on from the same picture; when the other side cannot open what came, it says
 // so. Nothing of this is ever a reason to end the connection. A card that stops
 // answering is not used again until the person turns it on: see stuck.

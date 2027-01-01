@@ -3,8 +3,8 @@
 <policyconfig>
   <vendor>Enlace</vendor>
   <vendor_url>https://github.com/JumperLuko/Enlace</vendor_url>
-  <icon_name>elo-vpn</icon_name>
-  <action id="com.kxinha.elo.update">
+  <icon_name>enlace-vpn</icon_name>
+  <action id="io.github.jumperluko.enlace.update">
     <description>Install a new version of Enlace</description>
     <description xml:lang="pt_BR">Instalar uma nova versão do Enlace</description>
     <message>Enlace needs your permission to install the new version</message>
@@ -14,9 +14,9 @@
       <allow_inactive>auth_admin</allow_inactive>
       <allow_active>auth_admin</allow_active>
     </defaults>
-    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/elo/elo-update</annotate>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/enlace/enlace-update</annotate>
   </action>
-  <action id="com.kxinha.elo.pads">
+  <action id="io.github.jumperluko.enlace.pads">
     <description>Let a friend bring a game controller to this PC</description>
     <description xml:lang="pt_BR">Deixar um amigo usar um controle de jogo neste PC</description>
     <message>Enlace needs your permission to create the controller of your friend on this PC</message>
@@ -26,6 +26,6 @@
       <allow_inactive>auth_admin</allow_inactive>
       <allow_active>auth_admin</allow_active>
     </defaults>
-    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/elo/elo-pads</annotate>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/enlace/enlace-pads</annotate>
   </action>
 </policyconfig>

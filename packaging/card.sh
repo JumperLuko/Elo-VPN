@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
 # card.sh: the part of FFmpeg that talks to the graphics card (VA-API), as
-# build/card/lib and its headers, for elo-card. AV1, HEVC and H.264, to make
+# build/card/lib and its headers, for enlace-card. AV1, HEVC and H.264, to make
 # and to open, and nothing else: no file, no network, nothing under the GPL.
 # FFmpeg is the same source that media.sh fetches, with one change of ours,
 # card-rate.patch. libva is only compiled to link against it: the program uses
@@ -27,7 +27,7 @@ fi
 
 out=${CARD_OUT:-$PWD/build/card} here=$PWD
 for p in nasm meson ninja patch; do command -v $p >/dev/null || { echo "card.sh: install $p" >&2; exit 1; }; done
-w=$(mktemp -d "${TMPDIR:-/tmp}/elo-card.XXXXXX")
+w=$(mktemp -d "${TMPDIR:-/tmp}/enlace-card.XXXXXX")
 trap 'rm -rf "$w"' EXIT
 mkdir "$w/ff" "$w/va" "$w/f"
 tar -xJf build/ffmpeg.tar.xz -C "$w/ff" --strip-components=1; tar -xzf build/libva.tar.gz -C "$w/va" --strip-components=1

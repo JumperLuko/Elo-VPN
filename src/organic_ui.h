@@ -13,8 +13,8 @@ static NameDialog *own_new(NameDialog *d)
     kind->addItems({T("Private: it is yours", "Privada: ela é sua"), T("Organic: it is everybody's", "Orgânica: ela é de todos")}), kind->setAccessibleName(T("Type of network", "Tipo de rede"));
     c->in->insertWidget(c->in->indexOf(d->go), kind), c->in->insertWidget(c->in->indexOf(d->go), note);
     auto say = [d, note](int i) {
-        note->setText(i ? T("Each member can invite, and only leaves alone. Nobody removes anybody or changes the name, not even you, and it ends when the last one leaves. For friends of friends. Everybody needs Enlace 1.5.0.",
-                            "Cada membro pode convidar e só sai por conta própria. Ninguém tira ninguém nem muda o nome, nem você, e ela só acaba quando o último sair. Boa para amigos de amigos. Todos precisam do Enlace 1.5.0.")
+        note->setText(i ? T("Each member can invite, and only leaves alone. Nobody removes anybody or changes the name, not even you, and it ends when the last one leaves. For friends of friends.",
+                            "Cada membro pode convidar e só sai por conta própria. Ninguém tira ninguém nem muda o nome, nem você, e ela só acaba quando o último sair. Boa para amigos de amigos.")
                         : T("You invite and remove people, and can share that with others later.", "Você convida e tira pessoas, e depois pode dividir isso com outros."));
         fit_to(d);
     };

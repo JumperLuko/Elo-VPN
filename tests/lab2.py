@@ -46,7 +46,7 @@ def part_firewall():
     elo('b', 'open', '1'); result('open mode', tcp_try(b, 8000) == 'open')
     elo('b', 'open', '0'); result('protected again', tcp_try(b, 8000) == 'shut')
     if exe('b') == ELOD: # with tunnel.c there is no such address
-        under = re.search(r'198\.18\.\d+\.\d+', ns('pb', 'ip -4 -br addr show elowg0')).group()
+        under = re.search(r'198\.18\.\d+\.\d+', ns('pb', 'ip -4 -br addr show enlacewg0')).group()
         result('nothing else inside the tunnel', tcp_try(under, 8000) == 'shut')
     # the friend's PC is no way into the friend's home network
     ns('pb', 'sysctl -qw net.ipv4.ip_forward=1'); ns('pa', f'ip route add 192.168.77.0/24 via {b}'); ns('rb', 'ip addr add 192.168.77.1/24 dev lan')
@@ -58,7 +58,7 @@ def part_inside6():
     # IPv6 inside the network, between two homes that have none
     topo({'pcfw': 1}, {'pcfw': 1}); start('a', name='Ana'); start('b', name='Bob da Silva'); pair(); wait_up(15); time.sleep(3)
     a, b = st('a'), st('b'); p = a['peers'][0]; to = b['ip6']
-    result('each one knows the address of the other', p['ip6'] == to and b['peers'][0]['ip6'] == a['ip6'] and to.startswith('fd66:e10::'), to)
+    result('each one knows the address of the other', p['ip6'] == to and b['peers'][0]['ip6'] == a['ip6'] and to.startswith('fd67:e1ac::'), to)
     result('and the version', p['ver'] == b['version'], p['ver'])
     result('ping over IPv6', ns('pa', f'ping -6 -c3 -i.2 -W2 {to}', ok=False).count('bytes from') == 3)
     bg('pb', "python3 -m http.server --bind :: 8000", 'h6.log'); time.sleep(.6)
@@ -72,10 +72,10 @@ except Exception as e: print('shut')\"""").strip()
     elo('b', 'access', 'allow', 'tcp/8000', 'Ana'); result('a port of one friend', tcp6(to) == 'open'); elo('b', 'access', 'deny', 'tcp/8000', 'Ana')
     # a hacked friend says "I am your router": nothing changes, not even with the protection off
     elo('b', 'open', '1'); result('protection off: open', tcp6(to) == 'open')
-    ns('pb', 'sysctl -qw net.ipv6.conf.elo0.accept_ra=2')
-    ns('pa', 'ip -6 addr add fe80::66/64 dev elo0 nodad')
+    ns('pb', 'sysctl -qw net.ipv6.conf.enlace0.accept_ra=2')
+    ns('pa', 'ip -6 addr add fe80::66/64 dev enlace0 nodad')
     ns('pa', """python3 -c "import socket,struct
-s=socket.socket(socket.AF_INET6,socket.SOCK_RAW,58); s.setsockopt(41,socket.IPV6_MULTICAST_HOPS,255); i=socket.if_nametoindex('elo0'); s.setsockopt(41,socket.IPV6_MULTICAST_IF,i)
+s=socket.socket(socket.AF_INET6,socket.SOCK_RAW,58); s.setsockopt(41,socket.IPV6_MULTICAST_HOPS,255); i=socket.if_nametoindex('enlace0'); s.setsockopt(41,socket.IPV6_MULTICAST_IF,i)
 s.bind(('fe80::66',0,0,i))
 for _ in range(3): s.sendto(struct.pack('!BBHBBHII',134,0,0,64,0,1800,0,0)+struct.pack('!BBBBIII16s',3,4,64,0xc0,3600,3600,0,socket.inet_pton(10,'2a00:bad::')),('ff02::1',0,0,i))\"""")
     time.sleep(1); r = ns('pb', 'ip -6 route') + ns('pb', 'ip -6 addr'); result('a friend cannot become the router', 'default' not in r and 'bad' not in r)
@@ -107,8 +107,8 @@ class Win:
         return self
     def ask(self, l):
         self.said = []; self.k.sendall(l.encode() + b'\n'); e = time.time() + 5
-        while time.time() < e and not [x for x in self.said if x == 'ok' or x.startswith(('err', 'elo-'))]: self.hear(.02)
-        return next(x for x in self.said if x == 'ok' or x.startswith(('err', 'elo-')))
+        while time.time() < e and not [x for x in self.said if x == 'ok' or x.startswith(('err', 'enlace-'))]: self.hear(.02)
+        return next(x for x in self.said if x == 'ok' or x.startswith(('err', 'enlace-')))
     def until(self, f, t=6):
         e = time.time() + t
         while not (r := f(self)) and time.time() < e: self.hear(.03)
@@ -275,18 +275,7 @@ def part_crowd():
     x, y = W[who[1]], W[who[-1]]; y1 = next(p for p in x.now['peers'] if p['name'] == 'PC-' + who[-1]); result('two members far apart talk', x.ask(f'say {y1["id"]} oi') == 'ok' and y.until(lambda w: w.texts() == ['oi']))
     result('and ping', ns('p' + who[1], f"ping -c2 -i.2 -W2 {y1['ip']}", ok=False).count('bytes from') == 2)
     m = [int(l.split()[1]) for p in procs[1:] for l in open(f'/proc/{p.pid}/smaps_rollup') if l.startswith('Private_Dirty')]; print(f'INFO own memory of the service with {n - 1} friends: {max(m)} kB')
-def befriend():
-    # as that version does it; returns the invitation of before 0.13.0, which anybody could open
-    if st('a').get('code'): elo('a', 'create', 'Antiga'); join('b'); return None
-    elo('a', 'create', 'Antiga'); l = net('a')['code']; elo('b', 'paste', l); elo('a', 'paste', net('b')['code']); return l
-def part_older():
-    # a friend that did not update: OLD=path of its elod
-    old = os.environ['OLD']; topo({'pcfw': 1}, {'pcfw': 1}); start('a', name='Ana', elod=old); start('b', name='Bob', elod=old); ready('a'), ready('b'); befriend(); wait_up(15); elo('a', 'quit'); time.sleep(.8); start('a', keep=True); r = wait_up(20); time.sleep(3)
-    p = st('a')['peers'][0]; result('connects to an older Elo', bool(r) and check_ping() == 3, st('b')['version'])
-    v = st('b')['version']; result('what it says about itself', (p['ver'], bool(p['ip6'])) == (('', False) if v == '0.4.0' else (v, True)))
-    if v in ('0.4.0', '0.5.0'): result('no chat with it, and it says why', not p['chat'] and elo('a', 'say', p['id'], 'oi', ok=False) == 'err no_chat\n')
-    else: A, B = Win('a'), Win('b'); result('chat with it', A.ask(f'say {p["id"]} oi') == 'ok' and B.until(lambda w: w.texts() == ['oi']) and B.ask(f'say {st("b")["peers"][0]["id"]} tudo bem') == 'ok' and A.until(lambda w: w.texts() == ['tudo bem']))
-    result('ping works with it too', '4 of 4' in elo('a', 'ping', st('b')['ip']))
+def befriend(): elo('a', 'create', 'Antiga'); join('b')
 def part_games():
     a, b = up()
     # a game looks for matches with a broadcast on the friends' network; the answer comes to the asking port
@@ -298,7 +287,7 @@ while 1:
     def seek(dst): return ns('pa', f'''python3 -c "import socket;s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM);s.setsockopt(1,6,1);s.settimeout(2);s.sendto(b'?',('{dst}',27015))
 try: print(s.recvfrom(99))
 except Exception as e: print('none')"''').strip()
-    r = seek('10.66.255.255'); result('network broadcast finds the game', b in r and 'match ' + a in r, r)
+    r = seek('10.67.255.255'); result('network broadcast finds the game', b in r and 'match ' + a in r, r)
     if exe('a') == ELOD: # with tunnel.c this is up to the card of the system
         r = seek('255.255.255.255'); result('255.255.255.255 finds the game', b in r and 'match ' + a in r, r)
     log = open(f'{T}/a.log').read(); result('LAN rules accepted', 'LAN games' not in log)
@@ -336,7 +325,7 @@ while 1: s.sendto(bytes([9]*8),('{ip}',{port})); time.sleep(.0005)" """, 'knock.
         t.append(round(time.time() - t0, 1))
     result('starts while somebody calls', max(t) < 6, str(t))
     if exe('a') == ELOD: # else there is no such network card
-        to = re.search(r'dst ([\d.]+)', ns('pa', 'bridge fdb show dev elo0')).group(1)
+        to = re.search(r'dst ([\d.]+)', ns('pa', 'bridge fdb show dev enlace0')).group(1)
         ns('pa', f"""python3 -c "import socket,struct
 s=socket.socket(socket.AF_INET,socket.SOCK_RAW,17)
 for _ in range(5): s.sendto(struct.pack('!HHHH',47710,47710,8,0),('{to}',0))" """)
@@ -429,8 +418,8 @@ add rule inet r sn oifname wan meta nfproto ipv4 snat ip to {WAN['a']}
     elo('a', 'admit', n, bob)
     result('automatic UDP tried, guest still waiting', until(lambda: 'punch' in pr('a', 'Bob').get('tried', []), 4) is not None and net('b')['state'] == 'joining')
     code = confirm()
-    result('two PCs suffice', code.startswith('elo-') and b'Ana' not in raw(code))
-    if not code.startswith('elo-'): return
+    result('two PCs suffice', code.startswith('enlace-') and b'Ana' not in raw(code))
+    if not code.startswith('enlace-'): return
     result('a wrong network leaves the request pending', elo('b', 'finish', 'wrong', code, ok=False).startswith('err ') and net('b')['state'] == 'joining')
     elo('b', 'finish', n, code)
     result('approved while still disconnected', net('b')['state'] == 'member' and not pr('b', 'Ana')['up'])
@@ -455,7 +444,7 @@ def part_confirm_timeout():
         request = f'confirm {n} {bob}\n'.encode()
         s.sendall(request + b'status\n')
         code = f.readline().decode().strip()
-        result('no STUN response still yields a code before the next reply', code.startswith('elo-') and json.loads(f.readline())['ready'])
+        result('no STUN response still yields a code before the next reply', code.startswith('enlace-') and json.loads(f.readline())['ready'])
         elo('b', 'paste', code)
         result('paste confirms the pending network', net('b')['state'] == 'member' and not pr('b', 'Ana')['up'])
         s.sendall(request)
@@ -486,16 +475,16 @@ def part_bridge_join():
     elo('b', 'meet', '1')
     until(lambda: pr('a', 'Bob').get('meets'))
     code = confirm()
-    result('owner can deliver approval offline', code.startswith('elo-'))
-    if not code.startswith('elo-'): return
+    result('owner can deliver approval offline', code.startswith('enlace-'))
+    if not code.startswith('enlace-'): return
     # Ana and Bob have equal length names and the same address families.
-    result('opt-out selects the direct form instead of a helper', direct.startswith('elo-') and len(raw(direct)) == len(raw(code)) + 1)
+    result('opt-out selects the direct form instead of a helper', direct.startswith('enlace-') and len(raw(direct)) == len(raw(code)) + 1)
     result('only the owner issues it', elo('b', 'confirm', n, cid, ok=False).startswith('err '))
     result('private to Cid', elo('b', 'paste', code, ok=False).startswith('err ') and b'Bob' not in raw(code))
     import hashlib, base64
     damaged = bytearray(raw(code)[:-4])
     damaged[-1] ^= 1
-    bad = 'elo-' + base64.b32encode(damaged + hashlib.blake2b(damaged, digest_size=4).digest()).decode().rstrip('=')
+    bad = 'enlace-' + base64.b32encode(damaged + hashlib.blake2b(damaged, digest_size=4).digest()).decode().rstrip('=')
     result('modified confirmation rejected', elo('c', 'paste', bad, ok=False).startswith('err ') and net('c')['state'] == 'joining')
     result('incomplete code rejected', elo('c', 'paste', code[:-12], ok=False).startswith('err ') and net('c')['state'] == 'joining')
     elo('c', 'quit'); time.sleep(.7); start('c', keep=True); ready('c')
@@ -626,16 +615,6 @@ def part_wg_blocked():
     [elo(s, 'retry') for s in 'bc']; l = says('b', 'Cid', 60); p = pr('b', 'Cid')
     result('a port answered, and still no connection', not p['up'] and p.get('answered') is True and p.get('tried', [None])[0] == 'punch', str((p['up'], p.get('tried'), p.get('answered'))))
     result('and it says so in the end', l[-1][1] == 'no_way' and l[-1][0] < 47, str(l))
-def part_relay_old_end(): part_relay_old(True)
-def part_relay_old(end=False):
-    # OLD=an Elo before 0.21.0 in the middle: it would carry, but its person never said yes
-    if 'OLD' not in os.environ: return result('needs OLD, nothing tested here', True)
-    # end: also at one end, and that one does ask it
-    three()
-    for s in 'ac' if end else 'a': elo(s, 'quit'); time.sleep(.7); start(s, keep=True, elod=os.environ['OLD']); ready(s)
-    for x, y in ('bc', 'cb'): nft('r' + x, f"table inet wall {{ chain f {{ type filter hook forward priority -5; ip daddr {WAN[y]} drop\n}}\n}}")
-    join('b'); join('c'); t = until(lambda: pr('a', 'Bob')['up'] and pr('a', 'Cid')['up'], 30); time.sleep(35)
-    result('an older Elo is not used', t is not None and not pr('b', 'Cid')['up'] and (end or st('a')['carrying'] == 0) and pr('b', 'Ana')['carry'] is None, st('a')['version'])
 def part_bridge_hard(): part_bridge(True)
 def part_bridge_ends():
     far()
@@ -676,7 +655,7 @@ def part_behind():
     # only the router reaches both: it takes the packets from one to the other
     one_home(); result('they cannot see each other', 'bytes from' not in ns('pa', 'ping -c2 -i.2 -W1 192.168.1.11', ok=False))
     start('a', name='Ana'); start('b', name='Bob'); ready('a'), ready('b'); elo('a', 'create', 'Casa'); n = net('a')['id']
-    ns('pa', f"nft insert rule inet pcfw i udp dport {st('a')['port']} accept") # what elo-firewall does
+    ns('pa', f"nft insert rule inet pcfw i udp dport {st('a')['port']} accept") # what enlace-firewall does
     elo('b', 'paste', invite('b')); t = until(lambda: net('a')['asks'], 14); result('the request gets there without a reply code', t is not None, f'{t}s')
     if t is None: elo('a', 'paste', net('b')['code'])
     result('and the guest knows that', until(lambda: net('b')['heard'], 8) is not None)
@@ -775,14 +754,14 @@ def part_reach():
     k = net('a')['asks']; result('request arrives by itself', len(k) == 1 and k[0]['name'] == 'Bob', str(k)); result('nobody is in before the yes', not st('a')['peers'])
     result('with the photo, before the yes', k and k[0]['photo'] == st('b')['photo'] and photo_command('a', 'photo get ' + k[0]['photo']) == 'pic ' + red)
     result('and the new member knows that it arrived', net('b')['heard'])
-    result('no tunnel before the yes', 'peer' not in (sh('ip netns exec pa wg show elowg0 2>/dev/null', ok=False) or '') and check_ping() == 0)
+    result('no tunnel before the yes', 'peer' not in (sh('ip netns exec pa wg show enlacewg0 2>/dev/null', ok=False) or '') and check_ping() == 0)
     if k: elo('a', 'admit', net('a')['id'], k[0]['id'])
     t = meet('ab', 15); w = time.time()
     while net('b')['state'] != 'member' and time.time() - w < 4: time.sleep(.1)
     result('one yes and connected', bool(t) and net('b')['state'] == 'member', f'{t and round(t, 1)}s, list {time.time() - w:.1f}s later')
 def raw(code):
     import base64
-    b = code[4:].upper(); return base64.b32decode(b + '=' * (-len(b) % 8))
+    b = code[7:].upper(); return base64.b32decode(b + '=' * (-len(b) % 8))
 def part_knock():
     # nobody has an open port: the reply code, and then the photo and the name before the yes
     topo({'pcfw': 1}, {'pcfw': 1}); start('a', name='Ana'); start('b', name='Bob'); ready('a'), ready('b'); elo('a', 'create', 'Fechada')
@@ -801,8 +780,8 @@ def part_secret():
     i = inv(b); x = raw(i); port = st('a')['port'].to_bytes(2, 'big'); hidden = [b'Ana', 'Sexta'.encode(), bytes([5, 5, 5, 5]), bytes([192, 168, 1, 10]), port]
     result('nothing in the invitation can be read', not any(h in x[:-4] for h in hidden), str([h for h in hidden if h in x])); result('and it is never the same', inv(b) != i)
     result('another PC cannot open it', r('c', i) == 'err other_code' and not st('c')['nets']); result('not even the owner', r('a', i) == 'err other_code')
-    result('the code in the wrong place', r('a', b) == 'err is_code' and inv(st('a')['code']) == 'err own_code' and inv(i) == 'err not_code' and inv('elo-abc') == 'err code')
-    zero = __import__('base64').b32encode((z := bytes([4]) + bytes(32)) + __import__('hashlib').blake2b(z, digest_size=4).digest()).decode().lower().rstrip('='); result('a key that is none is refused', inv('elo-' + zero) == 'err code')
+    result('the code in the wrong place', r('a', b) == 'err is_code' and inv(st('a')['code']) == 'err own_code' and inv(i) == 'err not_code' and inv('enlace-abc') == 'err code')
+    zero = __import__('base64').b32encode((z := bytes([4]) + bytes(32)) + __import__('hashlib').blake2b(z, digest_size=4).digest()).decode().lower().rstrip('='); result('a key that is none is refused', inv('enlace-' + zero) == 'err code')
     elo('b', 'quit'); time.sleep(.8); start('b', keep=True); ready('b'); n = st('b')['code']
     result('a new code each time Elo opens', n != b); result('and an invitation for the one of before is dead', r('b', i) == 'err other_code' and not st('b')['nets'])
     result('no code is saved', not any(raw(v)[1:33].hex() in open(f'{T}/b.state').read() for v in (b, n)))
@@ -811,12 +790,10 @@ def part_secret():
     elo('a', 'admit', net('a')['id'], net('a')['asks'][0]['id']); result('and gets in', bool(meet('ab', 15)))
 def part_update():
     # two that are friends since before, and one updates, then the other: OLD=path of the elod of before
-    old = os.environ['OLD']; topo({'pcfw': 1}, {'pcfw': 1}); start('a', name='Ana', elod=old); start('b', name='Bob', elod=old); ready('a'), ready('b'); leaked = befriend()
+    old = os.environ['OLD']; topo({'pcfw': 1}, {'pcfw': 1}); start('a', name='Ana', elod=old); start('b', name='Bob', elod=old); ready('a'), ready('b'); befriend()
     result('friends with the old one', bool(wait_up(20))); was = [(st(s)['ip'], net(s)['id'], net(s)['members']) for s in 'ab']
     for s in 'ab':
         elo(s, 'quit'); time.sleep(.8); start(s, keep=True); r_ = wait_up(25); result(f'{s} updates and nothing changes', bool(r_) and check_ping() == 3 and [(st(x)['ip'], net(x)['id'], net(x)['members']) for x in 'ab'] == was, f'{r_ and round(r_[0], 1)}s')
-    if not leaked: return
-    elo('b', 'leave', net('b')['id']); time.sleep(1); elo('b', 'paste', leaked); result('an old invitation that leaked lets nobody in', elo('a', 'paste', net('b')['code'], ok=False) == 'err old\n' and not net('a')['asks'])
 def part_fraud():
     three(); join('b'); meet('ab', 15); w = time.time()
     while net('b')['state'] != 'member' and time.time() - w < 4: time.sleep(.1) # the list comes a moment after the connection
@@ -1117,7 +1094,7 @@ def part_talk():
     sh(f'rm -rf {d}')
 def part_screen(narrow=False, fast=False, prog='/t_screen', roles=('bob', 'ana'), before=None):
     # one shows the screen, the other watches it and reads how late it is
-    up(); before and before(); d = os.environ.get('TMPDIR', '/tmp') + f'/elo-screen.{os.getpid()}'; q = []
+    up(); before and before(); d = os.environ.get('TMPDIR', '/tmp') + f'/enlace-screen.{os.getpid()}'; q = []
     if narrow: # a poor connection: 6 Mbit/s up, 25 ms each way, one packet in a hundred lost
         for r in ('ra', 'rb'): ns(r, 'tc qdisc add dev wan root netem rate 6mbit delay 25ms loss 1% limit 60')
     for s, who in zip('ba', roles):

@@ -4,7 +4,6 @@
 // click away. The service has the tickets, and looks at the PIN: see ticket.h.
 #pragma once
 
-static QString plain(const char *en, const char *por) { return QString::fromUtf8(pt ? por : en); } // here Elo is the one of the friend
 static QString own_problem(const QString &e)
 {
     if (e == "pin") return T("The PIN has four digits.", "O PIN tem quatro números.");
@@ -87,12 +86,10 @@ public:
     void told()
     {
         if (hide->isChecked())
-            note->setText((ask->isChecked() ? T("Only who knows its four digits can ask to join. ", "Só pede para entrar quem souber os quatro números. ") : QString()) + T("The text has no IP address. Only after you accept do the two PCs tell theirs, inside Tor, and connect directly. Your friend needs Enlace 1.8.0 and the program “tor”, and the request can take a minute.",
-                "O texto não leva o seu IP. Só depois que você aceita os dois PCs contam o deles, por dentro do Tor, e se conectam direto. Seu amigo precisa do Enlace 1.8.0 e do programa “tor”, e o pedido pode levar um minuto."));
-        else if (organic(d->net(d->id))) // Elo has no such network
-            note->setText((ask->isChecked() ? T("Only who knows its four digits can ask to join. ", "Só pede para entrar quem souber os quatro números. ") : QString()) + T("Your friend needs Enlace 1.5.0. Your IP address and the name of the network are in the text, so send it only to who will join.", "Seu amigo precisa do Enlace 1.5.0. Seu IP e o nome da rede vão no texto, então mande só para quem vai entrar."));
-        else note->setText(ask->isChecked() ? T("Only who knows its four digits can ask to join. Your friend needs Enlace 1.4.0. The PIN does not hide your IP address, which is in the text.", "Só pede para entrar quem souber os quatro números. Seu amigo precisa do Enlace 1.4.0. O PIN não esconde o seu IP, que vai no texto.")
-                                       : plain("It works with Enlace and with Elo. Your IP address and the name of the network are in the text, so send it only to who will join.", "Serve para o Enlace e para o Elo. Seu IP e o nome da rede vão no texto, então mande só para quem vai entrar."));
+            note->setText((ask->isChecked() ? T("Only who knows its four digits can ask to join. ", "Só pede para entrar quem souber os quatro números. ") : QString()) + T("The text has no IP address. Only after you accept do the two PCs tell theirs, inside Tor, and connect directly. Your friend needs the program “tor” too, and the request can take a minute.",
+                "O texto não leva o seu IP. Só depois que você aceita os dois PCs contam o deles, por dentro do Tor, e se conectam direto. Seu amigo também precisa do programa “tor”, e o pedido pode levar um minuto."));
+        else note->setText(ask->isChecked() ? T("Only who knows its four digits can ask to join. The PIN does not hide your IP address, which is in the text.", "Só pede para entrar quem souber os quatro números. O PIN não esconde o seu IP, que vai no texto.")
+                                       : T("Your IP address and the name of the network are in the text, so send it only to who will join.", "Seu IP e o nome da rede vão no texto, então mande só para quem vai entrar."));
         d->fit();
     }
     QJsonObject ticket(const QString &of) const
@@ -202,7 +199,7 @@ public:
     explicit OwnJoin(JoinDialog *x) : QObject(x), d(x)
     {
         d->v->removeWidget(d->two), d->v->insertWidget(0, d->two);
-        retitle(d->two, T("Paste the invitation", "Cole o convite"), T("The text that your friend sent, from “elo-” or “enlace-” to the end.", "O texto que seu amigo mandou, de “elo-” ou “enlace-” até o fim."));
+        retitle(d->two, T("Paste the invitation", "Cole o convite"), T("The text that your friend sent, from “enlace-” to the end.", "O texto que seu amigo mandou, de “enlace-” até o fim."));
         retitle(d->one, T("No invitation yet?", "Ainda não tem convite?"), T("If your friend asks for your code, send this one. It says nothing about you, and changes each time you open Elo.", "Se seu amigo pedir o seu código, mande este. Ele não diz nada sobre você e muda toda vez que você abre o Elo."));
         d->send->setProperty("main", false);
         d->two->in->insertWidget(d->two->in->indexOf(d->msg), hint), d->two->in->insertWidget(d->two->in->indexOf(d->msg), pin);
@@ -223,19 +220,19 @@ public:
     }
     // the first letters say what it is: src/ticket.h
     bool is(const char *what) const { return d->inv->text().contains(QRegularExpression(what, QRegularExpression::CaseInsensitiveOption)); }
-    bool closed() const { return is("enlace-(a|b[m-pwx])"); }
+    bool closed() const { return is("enlace-(a[m-p]|b[m-pwx])"); }
     bool nobodys() const { return is("enlace-b[i-tvx]"); }
     void fit()
     {
         const bool w = closed(), was = pin->isVisibleTo(d->two), o = nobodys(), had = apart->isVisibleTo(d->two);
         pin->setVisible(w), hint->setVisible(!hint->text().isEmpty() && !d->inv->text().isEmpty());
-        apart->setVisible(o), d->join->setEnabled(w ? pin->hasAcceptableInput() : is("(elo|enlace)-"));
+        apart->setVisible(o), d->join->setEnabled(w ? pin->hasAcceptableInput() : is("enlace-"));
         if (w != was || o != had) d->fit(), w ? pin->setFocus() : void();
     }
     // Only when this window opens, or comes to the front with nothing in it. Never the code of this PC, or a reply.
     void take()
     {
-        static const QRegularExpression one("enlace-(a[i-l]|b[i-x])[a-z2-7]{100,}|elo-a[i-lu-x][a-z2-7]{100,}", QRegularExpression::CaseInsensitiveOption);
+        static const QRegularExpression one("enlace-(a[i-pu-x]|b[i-x])[a-z2-7]{100,}", QRegularExpression::CaseInsensitiveOption);
         if (!d->id.isEmpty() || !d->inv->text().isEmpty()) return;
         const auto m = one.match(QGuiApplication::clipboard()->text().left(8000));
         if (!m.hasMatch()) return;

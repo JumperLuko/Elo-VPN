@@ -1,38 +1,27 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* Included by elod.c. Invitations that are one text, for whoever has it.
  *
- * Elo invites one code of one friend: the friend sends it, and gets the
- * invitation back. Here the text goes first, and nothing comes back but the
+ * The other way invites one code of one friend: the friend sends it, and gets
+ * the invitation back. Here the text goes first, and nothing comes back but the
  * request to get in, which the person of this PC accepts or not, as always.
  *
- * The text is C_OPEN, the invitation of Elo before 0.13.0, that every Elo still
- * takes. In that one was the secret of the network. In this one is a secret made
- * for this invitation, that ends with it: a ticket. Only this PC knows its
- * tickets, and who has one can ask, not get in.
+ * In the text (C_OPEN) is a secret made for this invitation, that ends with it:
+ * a ticket. Only this PC knows its tickets, and who has one can ask, not get in.
  *
  * It can have a PIN of four digits, that the friend hears in another way. Then
- * the text begins with "enlace-", and Elo cannot use it. The PIN is not in the
+ * the text says so (C_PIN). The PIN is not in the
  * text, and does not close it: whoever has the text could try the ten thousand
  * PINs at home in no time. This PC is the one that looks at it, with each request,
  * and after some wrong ones the invitation is over. So the PIN says who can ask.
  * It does not hide the address of this PC, which is in the text. */
 enum { TICKETS = 16, TICKETS_NET = 4, TICKET_ASKS = 4, TICKET_HOME = 2, TICKET_LATE = 3600, TICKET_MOST = 7 * 24 * 60, TICKET_TRIES = 10, TICKET_TRIES_MANY = 30 };
-enum { C_TREE = 10, C_TREE_PIN, C_TREE_CODE }; /* of a network of organic.h: as C_OPEN, as that with a PIN, and as C_INVITE. Always after "enlace-" */
+enum { C_TREE = 10, C_TREE_PIN, C_TREE_CODE }; /* of a network of organic.h: as C_OPEN, as C_PIN, and as C_INVITE */
 enum { TK_MANY = 1, TK_PIN = 2, TK_USED = 4, TK_SHUT = 8, TICKET_TOR = 16 }; /* for more than one person; with a PIN; who it was for is in; too many wrong PINs; over Tor, see onion.h */
 struct ticket;
 static void onion_text(const struct net *t, const struct ticket *k, char out[CODE_MAX]);
 static int own_tor(void); /* there is a tor in this PC */
 static struct ticket { uint8_t net[8], secret[16]; int used, how, pin, nwrong; int64_t until; uint32_t wrong[TICKET_TRIES_MANY]; } tickets[TICKETS]; /* until: seconds since 1970 */
 
-/* The end of the secret says that an Enlace made it: that one can hear of my
- * photo and answer, as with the other invitations. An old Elo cannot. */
-static void ticket_mark(const uint8_t secret[16], const struct net *t, uint8_t o[4]) { crypto_blake2b_keyed(o, 4, secret, 12, t->npub, 32); }
-static int own_ticket(const struct net *t)
-{
-    uint8_t o[4];
-    ticket_mark(t->secret, t, o);
-    return !memcmp(o, t->secret + 12, 4);
-}
 /* What the guest shows for the PIN, in place of its code: 16 bytes that are new
  * each time, and 16 that only who has the text and the PIN comes to. It is of this
  * PC only, so nobody else can send it again as its own. */
@@ -69,22 +58,18 @@ static void own_reinvite(const struct net *t)
 {
     for (int i = 0; i < TICKETS; i++) if (tickets[i].used && !memcmp(tickets[i].net, t->id, 8)) ticket_end(&tickets[i]);
 }
-/* A request to get in that came by a ticket. It is as the others, or as the
- * ones before 0.13.0, without the code and the photo. After its time it only
- * goes on for who asked before, so that the two PCs still find each other. */
+/* A request to get in that came by a ticket. After its time it only goes on for
+ * who asked before, so that the two PCs still find each other. */
 static int own_unseal(const struct net *t, struct card *c, uint8_t face[16], uint8_t k[32], const uint8_t *b, int n)
 {
-    uint8_t o[16 + CARD_MAX];
-    if (n < 49 || n > SEAL_MAX || memcmp(b, t->id, 8)) return 0;
+    uint8_t o[16 + CARD_SIGNED];
+    if (n <= 96 || n > SEAL_MAX || memcmp(b, t->id, 8)) return 0;
     for (int i = 0; i < TICKETS; i++) if (tickets[i].used && !memcmp(tickets[i].net, t->id, 8)) {
         seal_key(tickets[i].secret, t, k);
-        for (int h = 40, face_n = 16; h >= 8; h -= 32, face_n -= 16) {
-            int m = n - h - 40;
-            if (m <= face_n || m > face_n + CARD_MAX || crypto_aead_unlock(o, b + h + 24, k, b + h, b, (size_t)h, b + h + 40, (size_t)m)) continue;
-            if (card_unpack(c, o + face_n, m - face_n)) return 0;
-            memcpy(face, face_n ? o : no_photo, 16);
-            return ticket_open(&tickets[i]) || member(t, c->pub) >= 0 || ask_of((struct net *)t, c->pub);
-        }
+        if (crypto_aead_unlock(o, b + 64, k, b + 40, b, 40, b + 80, (size_t)(n - 80))) continue;
+        if (card_proved(c, o + 16, n - 96)) return 0;
+        memcpy(face, o, 16);
+        return ticket_open(&tickets[i]) || member(t, c->pub) >= 0 || ask_of((struct net *)t, c->pub);
     }
     return 0;
 }
@@ -138,19 +123,20 @@ static int pin_read(const char *s) { return strspn(s, "0123456789") == 4 && (!s[
 static void pin_use(struct net *t, int pin)
 {
     rnd(t->tag, 16), ticket_proof(t->secret, pin, pub, t->tag);
-    t->tagged = 1, t->heard = 0, t->since = now, t->next_ask = 0, dirty = 1, save_soon();
+    t->heard = 0, t->since = now, t->next_ask = 0, dirty = 1, save_soon();
 }
 static const char *ticket_use(const char *l)
 {
-    static char code[2000];
+    static char code[CODE_MAX];
     uint8_t b[BLOB_MAX];
     const char *text = l;
     int pin = pin_read(l);
     while (*text && strncasecmp(text, "enlace-", 7)) text++;
     if (!*text) return "text";
-    snprintf(code, sizeof code, "elo-%s", text + 7);
-    if (code_read(b, code) < 51 || b[0] != C_OPEN) return "text";
+    int n = code_read(b, text);
+    if (n < 51 || n > 1000 || b[0] != C_PIN) return "text";
     if (pin < 0) return "pin";
+    b[0] = C_OPEN, code_write(b, n, code);
     const char *err = paste(code);
     if (!err) pin_use(net_by_key(b + 1), pin);
     return err;
@@ -165,22 +151,14 @@ static void own_let_in(struct net *t, const struct ask *a)
 }
 static const char *ticket_text(const struct net *t, const struct ticket *k, char out[CODE_MAX])
 {
-    uint8_t b[50 + NAME_MAX_LEN + CARD_MAX] = {(uint8_t)(!own_saves(t) ? C_OPEN : k->how & TK_PIN ? C_TREE_PIN : C_TREE)};
+    uint8_t b[50 + NAME_MAX_LEN + CARD_MAX] = {(uint8_t)(own_saves(t) ? (k->how & TK_PIN ? C_TREE_PIN : C_TREE) : k->how & TK_PIN ? C_PIN : C_OPEN)};
     int nl = (int)strlen(t->name);
     if (!ready || !have_card) return "starting";
-    if (k->how & TICKET_TOR) {
-        onion_text(t, k, out), memmove(out + 7, out + 4, strlen(out) - 3), memcpy(out, "enlace-", 7);
-        if (k->how & TK_PIN) snprintf(out + strlen(out), 6, " %04d", k->pin);
-        return 0;
-    }
+    if (k->how & TICKET_TOR) onion_text(t, k, out);
     memcpy(b + 1, t->npub, 32), memcpy(b + 33, k->secret, 16);
     b[49] = (uint8_t)nl, memcpy(b + 50, t->name, (size_t)nl);
-    code_write(b, 50 + nl + card_pack(&me, b + 50 + nl), out);
-    if (k->how & TK_PIN || own_saves(t)) { /* another beginning, so that Elo says that it does not know this */
-        size_t n = strlen(out);
-        memmove(out + 7, out + 4, n - 3), memcpy(out, "enlace-", 7);
-        if (k->how & TK_PIN) snprintf(out + n + 3, 6, " %04d", k->pin);
-    }
+    if (!(k->how & TICKET_TOR)) code_write(b, 50 + nl + card_pack(&me, b + 50 + nl), out);
+    if (k->how & TK_PIN) snprintf(out + strlen(out), 6, " %04d", k->pin);
     return 0;
 }
 static void ticket_id(const struct ticket *k, char o[9])
@@ -215,7 +193,7 @@ static const char *ticket_order(char *l, char *out)
         else live += ticket_open(&tickets[i]) && !memcmp(tickets[i].net, t->id, 8);
         if (!k || live >= TICKETS_NET) return "tickets";
         uint32_t pin;
-        memcpy(k->net, t->id, 8), rnd(k->secret, 12), ticket_mark(k->secret, t, k->secret + 12), rnd(&pin, 4);
+        memcpy(k->net, t->id, 8), rnd(k->secret, 16), rnd(&pin, 4);
         if (how & TK_PIN) k->pin = (int)(pin % 10000);
         k->used = 1, k->how = how, k->until = wall() / 1000 + minutes * 60;
         save_soon();

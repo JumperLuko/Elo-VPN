@@ -21,7 +21,7 @@ int main(int argc, char **argv)
     auto children = [] {
         QProcess p;
         p.start("ps", {"-o", "args=", "--ppid", QString::number(QCoreApplication::applicationPid())}), p.waitForFinished();
-        return int(QString::fromUtf8(p.readAll()).split('\n').filter("/elo/plugins/").size());
+        return int(QString::fromUtf8(p.readAll()).split('\n').filter("/enlace/plugins/").size());
     };
     Window w;
     auto &p = Plugins::all();

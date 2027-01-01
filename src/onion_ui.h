@@ -67,7 +67,7 @@ private:
                  "Quando o endereço dos dois PCs mudou, nenhum sabe onde o outro está. Com isto ligado nos dois, eles contam o endereço novo um ao outro por dentro do Tor e depois se conectam direto, como sempre. Não precisa de porta aberta nem de domínio.")) +
             part(T("What it costs", "Quanto custa"), T("Nothing while nobody is missing. Otherwise some 50 MB of memory: during the first hour, and then two minutes in each quarter of an hour. Your traffic never goes over Tor.",
                  "Nada enquanto ninguém falta. Se falta, uns 50 MB de memória: durante a primeira hora e, depois, dois minutos a cada quinze. O seu tráfego nunca passa pelo Tor.")) +
-            part(T("Who sees it", "Quem vê"), T("Only the two friends can find that place. Your Internet provider can see that this PC uses Tor. It needs the program “tor” of your system, and Enlace 1.8.0 on both sides.",
-                 "Só os dois amigos conseguem achar esse lugar. O seu provedor de internet consegue ver que este PC usa o Tor. Precisa do programa “tor” do seu sistema e do Enlace 1.8.0 dos dois lados.")) + "</td></tr></table>";
+            part(T("Who sees it", "Quem vê"), T("Only the two friends can find that place. Your Internet provider can see that this PC uses Tor. It needs the program “tor” on both sides.",
+                 "Só os dois amigos conseguem achar esse lugar. O seu provedor de internet consegue ver que este PC usa o Tor. Precisa do programa “tor” dos dois lados.")) + "</td></tr></table>";
     }
 };

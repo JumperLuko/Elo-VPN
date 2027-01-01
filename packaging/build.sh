@@ -79,9 +79,9 @@ stage=$work/stage
 make -s -o all -C "$work/$name" DESTDIR="$stage" install
 make -s -o build/elod -C "$work/$name" DESTDIR="$stage-server" install-server
 find "$stage" "$stage-server" -exec touch -h -d "@$SOURCE_DATE_EPOCH" {} +
-libc=$(objdump -T "$stage"/usr/bin/elod "$stage"/usr/lib/elo/elo-window "$stage"/usr/lib/elo/elo-media "$stage"/usr/lib/elo/elo-card | grep -o 'GLIBC_[0-9.]*' | sed 's/GLIBC_//' | sort -V | tail -1)
-qt=$(objdump -T "$stage"/usr/lib/elo/elo-window | grep -o 'Qt_6[0-9.]*' | sort -Vu | tail -1)
-cxx=$(objdump -T "$stage"/usr/lib/elo/elo-window | grep -o 'GLIBCXX_[0-9.]*' | sed 's/GLIBCXX_//' | sort -V | tail -1)
+libc=$(objdump -T "$stage"/usr/bin/enlaced "$stage"/usr/lib/enlace/enlace-window "$stage"/usr/lib/enlace/enlace-media "$stage"/usr/lib/enlace/enlace-card | grep -o 'GLIBC_[0-9.]*' | sed 's/GLIBC_//' | sort -V | tail -1)
+qt=$(objdump -T "$stage"/usr/lib/enlace/enlace-window | grep -o 'Qt_6[0-9.]*' | sort -Vu | tail -1)
+cxx=$(objdump -T "$stage"/usr/lib/enlace/enlace-window | grep -o 'GLIBCXX_[0-9.]*' | sed 's/GLIBCXX_//' | sort -V | tail -1)
 echo "needs glibc $libc, libstdc++ $cxx, Qt $qt"
 [ "$(printf '%s\n' 2.34 "$libc" | sort -V | tail -1)" = 2.34 ] || { echo "build.sh: Alma 9 and Leap 15.6 have an older glibc than $libc" >&2; exit 1; }
 [ "$(printf '%s\n' 3.4.29 "$cxx" | sort -V | tail -1)" = 3.4.29 ] || { echo "build.sh: Alma 9 has an older libstdc++ than $cxx" >&2; exit 1; }
@@ -95,7 +95,8 @@ who='JumperLuko <JumperLuko@users.noreply.github.com>'
 
 # ---- pacman
 a=$work/arch; cp -a "$stage" "$a"
-{ echo "$functions"; echo 'post_install() { elo_start; }
+{ echo "$functions"; echo 'pre_upgrade() { enlace_1x; }
+post_install() { elo_start; }
 post_upgrade() { elo_renew; }
 pre_remove() { elo_stop; }
 post_remove() { elo_gone; }'; } > "$a/.INSTALL"
@@ -111,7 +112,6 @@ packager = $who
 size = $((size * 1024))
 arch = x86_64
 license = GPL-3.0-or-later
-conflict = elo-vpn
 conflict = enlace-server
 depend = glibc
 depend = gcc-libs
@@ -138,24 +138,25 @@ pack() { # DIR NAME: closes a package of pacman
 }
 pack "$a" enlace-vpn
 s=$work/arch-server; cp -a "$stage-server" "$s"
-{ echo "$functions"; echo 'post_install() { elo_start; elo_serve; }
+{ echo "$functions"; echo 'pre_upgrade() { enlace_1x; }
+post_install() { elo_start; elo_serve; }
 post_upgrade() { elo_renew; }
 pre_remove() { elo_stop; }
 post_remove() { elo_gone; }'; } > "$s/.INSTALL"
 { sed -n '/^pkgname\|^pkgbase/s/enlace-vpn/enlace-server/p; /^xdata\|^pkgver/p; /^url\|^builddate\|^packager/p; /^arch\|^license/p' "$a/.PKGINFO"
-  echo "pkgdesc = $summary_server"; echo "size = $((size_server * 1024))"; printf 'conflict = %s\n' elo-vpn enlace-vpn; printf 'depend = %s\n' glibc systemd nftables iproute2 curl jq bash; echo 'optdepend = tor: friends find each other again, and invitations without your IP address'; } > "$s/.PKGINFO"
+  echo "pkgdesc = $summary_server"; echo "size = $((size_server * 1024))"; printf 'conflict = %s\n' enlace-vpn; printf 'depend = %s\n' glibc systemd nftables iproute2 curl jq bash; echo 'optdepend = tor: friends find each other again, and invitations without your IP address'; } > "$s/.PKGINFO"
 pack "$s" enlace-server
 
 # ---- deb
 d=$work/deb; cp -a "$stage" "$d"; mkdir -p "$d/DEBIAN" "$d/usr/share/doc/enlace-vpn"
-{ cat LICENSE; echo; echo "vendor/monocypher (the cryptography library):"; echo; cat vendor/LICENCE.md; echo; echo "Rust:"; echo; cat rust/LICENSE.core; echo; echo "libvpx (the VP9 codec):"; echo; cat "$work/$name/build/video/LICENSE.libvpx"; echo; echo "RNNoise (takes the noise out of the microphone):"; echo; cat "$work/$name/build/rnnoise/COPYING"; echo; echo "libyuv:"; echo; cat "$work/$name/build/video/LICENSE.libyuv"; echo; echo "FFmpeg (opens the pictures and videos of the chat, inside elo-media, and talks to the graphics card, inside elo-card; built by packaging/media.sh and card.sh, with packaging/card-rate.patch):"; echo; cat "$work/$name/build/media/LICENSE.ffmpeg"; echo; echo "dav1d (AV1, inside elo-media):"; echo; cat "$work/$name/build/media/LICENSE.dav1d"; } > "$d/usr/share/doc/enlace-vpn/copyright"
+{ cat LICENSE; echo; echo "vendor/monocypher (the cryptography library):"; echo; cat vendor/LICENCE.md; echo; echo "Rust:"; echo; cat rust/LICENSE.core; echo; echo "libvpx (the VP9 codec):"; echo; cat "$work/$name/build/video/LICENSE.libvpx"; echo; echo "RNNoise (takes the noise out of the microphone):"; echo; cat "$work/$name/build/rnnoise/COPYING"; echo; echo "libyuv:"; echo; cat "$work/$name/build/video/LICENSE.libyuv"; echo; echo "FFmpeg (opens the pictures and videos of the chat, inside enlace-media, and talks to the graphics card, inside enlace-card; built by packaging/media.sh and card.sh, with packaging/card-rate.patch):"; echo; cat "$work/$name/build/media/LICENSE.ffmpeg"; echo; echo "dav1d (AV1, inside enlace-media):"; echo; cat "$work/$name/build/media/LICENSE.dav1d"; } > "$d/usr/share/doc/enlace-vpn/copyright"
 rm -r "$d/usr/share/licenses"
 cat > "$d/DEBIAN/control" <<P
 Package: enlace-vpn
 Version: $version-1
 Section: net
-Conflicts: elo-vpn, enlace-server
-Replaces: elo-vpn, enlace-server
+Conflicts: enlace-server
+Replaces: enlace-server
 Priority: optional
 Architecture: amd64
 Depends: libopus0, libpulse0, libpipewire-0.3-0t64 | libpipewire-0.3-0, libqt6dbus6t64 (>= 6.2) | libqt6dbus6 (>= 6.2), libc6 (>= $libc), libstdc++6, libqt6widgets6t64 (>= 6.2) | libqt6widgets6 (>= 6.2), qt6-qpa-plugins, zlib1g, systemd, nftables, iproute2, curl, pkexec | policykit-1
@@ -168,14 +169,14 @@ Description: $summary
  Enlace joins the computers of friends in a private network over the Internet,
  as if they were in the same room. The connection is direct and encrypted from
  end to end by WireGuard in the kernel. There is no account, no central
- service and no relay. It is a fork of Elo, by Kxinha, and connects with
- friends who have it.
+ service and no relay.
 P
 s() { { echo '#!/bin/sh'; echo "$functions"; echo "$2"; } > "$d/DEBIAN/$1"; chmod 755 "$d/DEBIAN/$1"; }
+s preinst '[ "$1" != upgrade ] || enlace_1x'
 s postinst '[ "$1" != configure ] || if [ -n "${2-}" ]; then elo_renew; else elo_start; fi'
 s prerm '[ "$1" != remove ] || elo_stop'
 s postrm 'elo_gone
-if [ "$1" = purge ] && [ ! -e /usr/bin/elod ]; then rm -rf /var/lib/private/elo /var/lib/elo; fi'
+if [ "$1" = purge ] && [ ! -e /usr/bin/enlaced ]; then rm -rf /var/lib/private/enlace /var/lib/enlace; fi'
 (cd "$d" && find usr -type f -print0 | sort -z | xargs -0 md5sum > DEBIAN/md5sums)
 dpkg-deb --root-owner-group -Zxz --build "$d" "$out/enlace-vpn_$version-1_amd64.deb" >/dev/null
 v=$d; d=$work/deb-server; cp -a "$stage-server" "$d"; mkdir -p "$d/DEBIAN" "$d/usr/share/doc/enlace-server"
@@ -185,8 +186,8 @@ cat > "$d/DEBIAN/control" <<P
 Package: enlace-server
 Version: $version-1
 Section: net
-Conflicts: elo-vpn, enlace-vpn
-Replaces: elo-vpn, enlace-vpn
+Conflicts: enlace-vpn
+Replaces: enlace-vpn
 Priority: optional
 Architecture: amd64
 Depends: libc6 (>= $libc), systemd, nftables, iproute2, curl, jq, bash (>= 4.4)
@@ -199,7 +200,7 @@ Description: $summary_server
  desktop. It starts with the PC and stays on. Run enlace-cli for the menus.
 P
 s postinst '[ "$1" != configure ] || { if [ -n "${2-}" ]; then elo_renew; else elo_start; fi; elo_serve; }'
-cp "$v/DEBIAN/prerm" "$v/DEBIAN/postrm" "$d/DEBIAN/"
+cp "$v/DEBIAN/preinst" "$v/DEBIAN/prerm" "$v/DEBIAN/postrm" "$d/DEBIAN/"
 (cd "$d" && find usr -type f -print0 | sort -z | xargs -0 md5sum > DEBIAN/md5sums)
 dpkg-deb --root-owner-group -Zxz --build "$d" "$out/enlace-server_$version-1_amd64.deb" >/dev/null
 

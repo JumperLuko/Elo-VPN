@@ -86,7 +86,7 @@ int main()
 {
     char me[4096] = {};
     if (::readlink("/proc/self/exe", me, sizeof me - 1) < 1) return 1;
-    setenv("CARD_PRETEND", (std::string(me).substr(0, std::string(me).rfind('/')) + "/elo-card").c_str(), 1);
+    setenv("CARD_PRETEND", (std::string(me).substr(0, std::string(me).rfind('/')) + "/enlace-card").c_str(), 1);
     apart("an Elo", [] {
         Two t(640, 360);
         bool v = true;

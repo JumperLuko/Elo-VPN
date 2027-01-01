@@ -65,7 +65,7 @@ static void gateways(void)
     unsigned long d, g;
     FILE *f = fopen("/proc/net/route", "re");
     while (f && fgets(l, sizeof l, f))
-        if (sscanf(l, "%31s %lx %lx", dev, &d, &g) == 3 && d == 0 && g && strncmp(dev, "elo", 3)) {
+        if (sscanf(l, "%31s %lx %lx", dev, &d, &g) == 3 && d == 0 && g && strncmp(dev, "elo", 3) && strncmp(dev, "enlace", 6)) {
             gw.s_addr = (in_addr_t)g;
             break;
         }
@@ -75,7 +75,7 @@ static void gateways(void)
     unsigned pl, sl, met, ref, use, fl;
     while (f && fgets(l, sizeof l, f))
         if (sscanf(l, "%39s %x %39s %x %39s %x %x %x %x %31s", dst, &pl, src, &sl, via, &met, &ref, &use, &fl, dev) == 10 &&
-            pl == 0 && strspn(via, "0") != 32 && strncmp(dev, "elo", 3)) {
+            pl == 0 && strspn(via, "0") != 32 && strncmp(dev, "elo", 3) && strncmp(dev, "enlace", 6)) {
             gw6.sin6_family = AF_INET6;
             for (int i = 0; i < 16; i++) {
                 unsigned v;
@@ -300,7 +300,7 @@ static int upnp_add(int ext, int lease)
     snprintf(a, sizeof a, "<NewRemoteHost></NewRemoteHost><NewExternalPort>%d</NewExternalPort>"
              "<NewProtocol>UDP</NewProtocol><NewInternalPort>%d</NewInternalPort>"
              "<NewInternalClient>%s</NewInternalClient><NewEnabled>1</NewEnabled>"
-             "<NewPortMappingDescription>Elo</NewPortMappingDescription>"
+             "<NewPortMappingDescription>Enlace</NewPortMappingDescription>"
              "<NewLeaseDuration>%d</NewLeaseDuration>", ext, port, lan, lease);
     return soap(wan_url, wan_type, "AddPortMapping", a);
 }

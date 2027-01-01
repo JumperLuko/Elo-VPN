@@ -35,7 +35,7 @@ jobs:
             dist
             dist-plugins
 
-  # Elo is there first, Enlace takes its place, updates itself and goes away
+  # Elo is there and stays, Enlace 1 leaves its place, and Enlace updates itself and goes away
   distros:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
@@ -49,14 +49,14 @@ jobs:
           sudo git config --global --add safe.directory '*'
       - name: On a server, without a desktop
         run: |
-          sudo SERVER=1 WINDOW=1 TMPDIR=/var/tmp PODMAN_ARGS='--security-opt apparmor=unconfined --env WINDOW=1' tests/distros.sh fedora:44 arch debian:13 ubuntu:24.04 || { sudo sh -c 'tail -n 80 /var/tmp/elo-distros/out-* /var/tmp/elo-distros/image-*'; exit 1; }
+          sudo SERVER=1 WINDOW=1 LIMIT=480 TMPDIR=/var/tmp PODMAN_ARGS='--security-opt apparmor=unconfined --env WINDOW=1' tests/distros.sh fedora:44 arch debian:13 ubuntu:24.04 || { sudo sh -c 'tail -n 80 /var/tmp/elo-distros/out-* /var/tmp/elo-distros/image-*'; exit 1; }
           sudo grep -h INFO /var/tmp/elo-distros/out-*
       - name: Install, use, update and remove
         run: |
-          sudo TMPDIR=/var/tmp PODMAN_ARGS='--security-opt apparmor=unconfined' tests/distros.sh fedora:44 arch debian:13 ubuntu:24.04 || { sudo sh -c 'tail -n 60 /var/tmp/elo-distros/out-* /var/tmp/elo-distros/image-*'; exit 1; }
+          sudo LIMIT=480 TMPDIR=/var/tmp PODMAN_ARGS='--security-opt apparmor=unconfined' tests/distros.sh fedora:44 arch debian:13 ubuntu:24.04 || { sudo sh -c 'tail -n 60 /var/tmp/elo-distros/out-* /var/tmp/elo-distros/image-*'; exit 1; }
 
-  # the Enlace of before on one of the PCs, with the WireGuard and nftables of the kernel
-  elo:
+  # the service, with the WireGuard and nftables of the kernel
+  service:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -70,12 +70,14 @@ jobs:
         run: make check-rust && rm -r build
       - name: With the Enlace of before
         run: |
-          before=c43840c135e6e3eaef8584cc23f4adbfa9ed3d04 # 1.7.0
-          git init -q build/before && git -C build/before fetch -q --depth 1 https://github.com/JumperLuko/Enlace $before && git -C build/before checkout -q FETCH_HEAD
-          make -s -C build/before build/elod
-          sudo AS_ROOT=1 ELO=$PWD/build/before/build/elod PARTS="tor_old chat voice return again rejoin group net access_ask managers tickets organic domain" tests/compat.sh 1.7.0
+          make -s build/elod build/elod-user build/elo
+          sudo AS_ROOT=1 tests/compat.sh
+      - name: Beside Elo, on the same PC
+        run: |
+          git -c advice.detachedHead=false clone -q --depth 1 -b v0.28.0 https://github.com/Kxinha/Elo-VPN build/beside && make -s -C build/beside build/elod || { echo "::warning::no Elo to try it with"; exit 0; }
+          sudo AS_ROOT=1 BESIDE=$PWD/build/beside/build/elod LAB=lab2.py LIMIT=280 tests/run.sh "$PWD/build/elod" beside
       - name: Ports for one friend or one network
-        run: sudo AS_ROOT=1 LAB=lab2.py LIMIT=280 tests/run.sh "$PWD/build/elod" access access_time access_ask access_block block_remote access_file admins admins_elo managers tickets cli tor_invite tor_back
+        run: sudo AS_ROOT=1 LAB=lab2.py LIMIT=280 tests/run.sh "$PWD/build/elod" access access_time access_ask access_block block_remote access_file who chat return again rejoin group net admins admins_more managers tickets organic domain cli tor_invite tor_back
 
   # every test of the project, with the windows. It informs, and holds nothing
   # back: the tests that measure how fast a screen arrives fail on these shared
@@ -112,7 +114,7 @@ jobs:
       - run: sudo PODMAN_ARGS='--security-opt apparmor=unconfined' tests/gnome.sh out/dist/enlace-vpn-*.x86_64.rpm
 
   publish:
-    needs: [packages, distros, elo, gnome]
+    needs: [packages, distros, service, gnome]
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     permissions:

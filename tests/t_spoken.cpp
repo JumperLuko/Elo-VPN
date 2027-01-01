@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// Voice messages between the windows of three PCs, with the real elo-media:
+// Voice messages between the windows of three PCs, with the real enlace-media:
 // t_spoken SOCKET ROLE FOLDER. Ana speaks, Bob and Cid listen. The microphone
 // is fed by hand. Part spoken of tests/lab2.py runs it, one in each PC.
 #define ELO_TEST

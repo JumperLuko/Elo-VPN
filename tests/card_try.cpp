@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The graphics card of a real PC, through the same code as a shared screen:
-// screen_codec.cpp, elo-card and elo-media, which have to be next to this one.
+// screen_codec.cpp, enlace-card and enlace-media, which have to be next to this one.
 // It says what the card takes off the processor, and tries what a machine
 // without a card cannot: another rate in the middle, odd sizes, and the end of
 // the program that talks to the driver. The text is in Portuguese: it is for
@@ -27,7 +27,7 @@
 static double seconds = 4;
 static double ms_now() { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 static double cpu_here() { timespec t{}; clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t); return double(t.tv_sec) * 1000 + double(t.tv_nsec) / 1e6; }
-static std::vector<pid_t> helpers() // elo-card and elo-media that this process began
+static std::vector<pid_t> helpers() // enlace-card and enlace-media that this process began
 {
     std::vector<pid_t> r;
     if (DIR *d = opendir("/proc")) {
@@ -296,7 +296,7 @@ int main(int argc, char **argv)
 {
     if (argc > 1) seconds = std::max(1., atof(argv[1]));
     setvbuf(stdout, nullptr, _IOLBF, 0);
-    if (!ScreenEncoder::here()) return puts("Este PC não tem uma placa que o Enlace possa usar, ou falta o elo-card."), 1;
+    if (!ScreenEncoder::here()) return puts("Este PC não tem uma placa que o Enlace possa usar, ou falta o enlace-card."), 1;
     Scene::world();
     const std::string parts = argc > 2 ? argv[2] : "macte";
     auto has = [&](char c) { return parts.find(c) != std::string::npos; };

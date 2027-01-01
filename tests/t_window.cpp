@@ -44,7 +44,7 @@ int main(int argc, char **argv)
     if (i) static_cast<OwnInvite *>(i->own)->code->click(); // Enlace: the way of Elo is one click away
     ok("invitation opens by itself, and asks for the code", i && i->one->isVisible() && !i->two->isVisible() && !i->make->isEnabled());
     if (!i) return 1;
-    i->code->setText("elo-nonsense"), i->make->click();
+    i->code->setText("enlace-nonsense"), i->make->click();
     ok("nonsense is explained", until([&] { return i->msg->text().contains("complete"); }));
     i->code->setText(a.s->now["code"].toString()), i->make->click();
     ok("own code is explained", until([&] { return i->msg->text().contains("your own"); }));
@@ -55,20 +55,20 @@ int main(int argc, char **argv)
     ok("the photo of the friend is set", until([&] { return !b.s->now["photo"].toString().isEmpty(); }));
     b.join->click();
     auto *j = dialog<JoinDialog>(b);
-    ok("the friend sees a code", until([&] { return j->mine->text().startsWith("elo-") && j->mine->text() == b.s->now["code"].toString(); }));
+    ok("the friend sees a code", until([&] { return j->mine->text().startsWith("enlace-") && j->mine->text() == b.s->now["code"].toString(); }));
     j->inv->setText(j->mine->text()), j->join->click();
     ok("the code in the wrong field is explained", until([&] { return j->msg->text().contains("Invite friends"); }));
     j->send->click();
     i->code->setText("meu codigo\n" + QGuiApplication::clipboard()->text() + " valeu"), i->make->click();
-    ok("the invitation comes out", until([&] { return i->two->isVisible() && i->three->isVisible() && !i->one->isVisible() && i->mine->text().startsWith("elo-"); }));
+    ok("the invitation comes out", until([&] { return i->two->isVisible() && i->three->isVisible() && !i->one->isVisible() && i->mine->text().startsWith("enlace-"); }));
     i->his->setText(i->mine->text()), i->see->click();
     ok("own invitation is explained", until([&] { return i->msg->isVisible() && i->msg->text().contains("your own"); }));
     i->copy->click();
     j->inv->setText("vem jogar!\n" + QGuiApplication::clipboard()->text() + "\n"), j->join->click();
     ok("the friend waits, with no code to send yet", until([&] { return j->three->isVisible() && !j->two->isVisible(); }) && !j->four->isVisible());
-    ok("the reply only appears when it is needed", until([&] { return j->four->isVisible() && j->rep->text().startsWith("elo-"); }, 20000) && j->since.elapsed() > 12000);
+    ok("the reply only appears when it is needed", until([&] { return j->four->isVisible() && j->rep->text().startsWith("enlace-"); }, 20000) && j->since.elapsed() > 12000);
     ok("a pending invitation accepts a confirmation code", j->approval->isVisible());
-    j->confirmation->setText("elo-incomplete"), j->finish->click();
+    j->confirmation->setText("enlace-incomplete"), j->finish->click();
     ok("a bad confirmation code keeps the request open", until([&] { return j->msg->isVisible() && j->msg->text().contains("complete"); }));
     j->confirmation->clear();
     j->copy->click();
@@ -80,7 +80,7 @@ int main(int argc, char **argv)
         ok("owner can confirm with just two PCs", until([&] { return i->confirmCode->isVisible(); }, 20000));
         QGuiApplication::clipboard()->clear();
         i->confirmCode->click();
-        ok("copied a confirmation", until([] { return QGuiApplication::clipboard()->text().startsWith("elo-"); }));
+        ok("copied a confirmation", until([] { return QGuiApplication::clipboard()->text().startsWith("enlace-"); }));
         QPointer<JoinDialog> pending = j;
         j->confirmation->setText(QGuiApplication::clipboard()->text()), j->finish->click();
         ok("joining ends without a tunnel", until([&] {
@@ -163,7 +163,7 @@ int main(int argc, char **argv)
     }
     auto *fr = new FriendDialog(a.s, &a, bob);
     fr->show();
-    ok("properties: addresses, version, network", until([&] { return fr->val["ip6"]->text().startsWith("fd66:e10::") && fr->val["ver"]->text() == ENLACE_NAME " " ENLACE_VERSION "  ·  Elo " ELO_VERSION && fr->val["nets"]->text() == "Noite do Zé \"2\"" && fr->val["shake"]->text().endsWith("ago"); }));
+    ok("properties: addresses, version, network", until([&] { return fr->val["ip6"]->text().startsWith("fd67:e1ac::") && fr->val["ver"]->text() == ENLACE_NAME " " ENLACE_VERSION && fr->val["nets"]->text() == "Noite do Zé \"2\"" && fr->val["shake"]->text().endsWith("ago"); }));
     auto ports = [&] { return fr->val["ports"]->text() == QString("Local %1  ·  Remote %2").arg(a.s->now["port"].toInt()).arg(b.s->now["port"].toInt()); };
     ok("properties: UDP method, live ports and technical help", ports() && fr->val["method"]->text().contains("UDP") && fr->how->isVisible() && fr->how->accessibleDescription().contains("WireGuard"));
     fr->how->click();
@@ -334,9 +334,9 @@ int main(int argc, char **argv)
         } web;
         QDesktopServices::setUrlHandler("https", &web, "setSource");
         ok("About has the credit that the license asks for", [&] { for (auto *l : st->pages[Settings::About]->findChildren<QLabel *>()) if (l->text() == "Created by Kxinha, https://github.com/Kxinha/Elo-VPN" && l->isVisible()) return true; return false; }());
-        st->ours->click(), st->elo->click();
-        ok("the buttons open the pages of both projects", web.seen == QStringList{"https://github.com/JumperLuko/Enlace", "https://github.com/Kxinha/Elo-VPN"});
-        ok("the texts have the name of this one, and a version of Elo stays", T("Elo keeps trying. Your friend needs Elo 0.6.0. The Elo of your friend", "") == "Enlace keeps trying. Your friend needs Elo 0.6.0. The Elo of your friend");
+        st->ours->click();
+        ok("the button opens the page of the project", web.seen == QStringList{"https://github.com/JumperLuko/Enlace"});
+        ok("the texts have the name of this one", T("Elo keeps trying. The Elo of your friend. github.com/Kxinha/Elo-VPN", "") == "Enlace keeps trying. The Enlace of your friend. github.com/JumperLuko/Enlace");
         QDesktopServices::unsetUrlHandler("https");
         a.u->state = Updater::Found, a.u->version = "9.9.9", emit a.u->changed();
         ok("a dot on About when there is a new version", bar->tabText(Settings::About).contains(QChar(0x2022)));

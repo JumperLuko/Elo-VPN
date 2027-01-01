@@ -13,6 +13,8 @@ slow='media: moving\.webp|screen: .*[0-9] (ms|fps)|screen: 60 fps at once' # the
 touch "$AGAIN" "$AGAIN.lines"
 # what is not of the lab has no second time
 bad=$(grep '^FAIL' "$1" | grep -vxFf "$AGAIN.lines")
+# a test that does not compile says nothing else
+bad+=$'\n'$(sed -nE 's/^make[^:]*: \*?\*?\*? ?\[[^]]*: (build\/[^]]*)\] Error.*/FAIL \1 was not built/p' "$1")
 while IFS='|' read -r lab user elod part <&3; do
   out=$(AGAIN='' LAB=$lab USER_NET=$user tests/run.sh "$elod" "$part" 2>&1 </dev/null | grep '^FAIL')
   echo "again: $part$([ -n "$out" ] && printf '\n%s' "$out" || echo ', and it works')"

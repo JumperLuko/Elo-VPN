@@ -60,17 +60,17 @@ build/rnnoise/rnnoise.a: build/rnnoise.tar.gz
 build/audio.o: src/audio.cpp src/talk_apps.h src/audio.h src/elo.h build/miniaudio.h build/rnnoise/rnnoise.a assets/sounds/message.opus assets/sounds/calling.opus assets/sounds/ringing.opus assets/sounds/joined.opus assets/sounds/online.opus
 	$(PART) -Ibuild/rnnoise/include -DELO_ASSETS='"$(CURDIR)/assets"' -c $< -o $@
 .DEFAULT_GOAL := all
-all: build/elod build/elo $(if $(QT_LIBS),build/elo-window build/elo-media)
+all: build/elod build/elo $(if $(QT_LIBS),build/enlace-window build/enlace-media)
 build/window.moc: src/window.cpp
 	@mkdir -p build
 	$(MOC) $< -o $@
-build/elo-window: src/window.cpp $(AUDIO) $(UI)
+build/enlace-window: src/window.cpp $(AUDIO) $(UI)
 	$(CXX) $(CPPFLAGS) -O2 $(CXXFLAGS) -std=c++17 -fPIC $(WARN) -Ibuild $(QT_CFLAGS) -o $@ $< $(LDFLAGS) $(QT_LIBS) $(AUDIO) $(SOUND_LIBS) -s
 # what opens the pictures and videos of the chat, for the window: see src/media.c
 build/media/lib/libavcodec.a: packaging/media.sh
 	packaging/media.sh
 	@touch $@
-build/elo-media: src/media.c src/media.h build/media/lib/libavcodec.a
+build/enlace-media: src/media.c src/media.h build/media/lib/libavcodec.a
 	$(CC) -D_GNU_SOURCE $(CPPFLAGS) -O2 $(CFLAGS) -std=gnu11 $(WARN) -fPIE -pie -fstack-protector-strong -ffunction-sections -Ibuild/media/include -o $@ $< $(LDFLAGS) \
 	  -Lbuild/media/lib -lavformat -lavcodec -lswresample -lswscale -lavutil -ldav1d -lz -lm -lpthread -Wl,--gc-sections -Wl,-z,relro,-z,now -s
 build/elo: src/elo.c src/rt.h src/dbus.h
@@ -102,7 +102,7 @@ build/t_plugins build/t_link: ;
 endif
 build/t_chat: tests/t_chat.cpp $(AUDIO) $(UI)
 	$(CXX) -O1 -g -fsanitize=address,undefined -std=c++17 -fPIC -Ibuild $(QT_CFLAGS) -o $@ $< $(QT_LIBS) $(AUDIO) $(SOUND_LIBS) $(shell pkg-config --cflags --libs Qt6Test)
-build/t_files: tests/t_files.cpp tests/t_chat.cpp $(AUDIO) $(UI) build/elo-media
+build/t_files: tests/t_files.cpp tests/t_chat.cpp $(AUDIO) $(UI) build/enlace-media
 	$(CXX) -O1 -g -fsanitize=address,undefined -std=c++17 -fPIC -Ibuild $(QT_CFLAGS) -o $@ $< $(QT_LIBS) $(AUDIO) $(SOUND_LIBS) $(shell pkg-config --cflags --libs Qt6Test)
 build/t_screen: tests/t_screen.cpp $(AUDIO) $(UI)
 	$(CXX) -O1 -g -fsanitize=address,undefined -std=c++17 -fPIC -Ibuild $(QT_CFLAGS) -o $@ $< $(QT_LIBS) $(filter-out build/capture.o,$(AUDIO)) $(SOUND_LIBS) $(shell pkg-config --cflags --libs Qt6Test)
@@ -112,7 +112,7 @@ build/t_group: tests/t_group.cpp tests/t_screen.cpp $(AUDIO) $(UI)
 	$(CXX) -O1 -g -fsanitize=address,undefined -std=c++17 -fPIC -Ibuild $(QT_CFLAGS) -o $@ $< $(QT_LIBS) $(filter-out build/capture.o,$(AUDIO)) $(SOUND_LIBS) $(shell pkg-config --cflags --libs Qt6Test)
 build/t_pace: tests/t_pace.cpp tests/t_screen.cpp $(AUDIO) $(UI)
 	$(CXX) -O2 -std=c++17 -fPIC -Ibuild $(QT_CFLAGS) -o $@ $< $(QT_LIBS) $(filter-out build/capture.o,$(AUDIO)) $(SOUND_LIBS) $(shell pkg-config --cflags --libs Qt6Test)
-build/t_media: tests/t_media.cpp $(AUDIO) $(UI) build/elo-media
+build/t_media: tests/t_media.cpp $(AUDIO) $(UI) build/enlace-media
 	$(CXX) -O1 -g -fsanitize=address,undefined -std=c++17 -fPIC -Ibuild $(QT_CFLAGS) -o $@ $< $(QT_LIBS) $(AUDIO) $(SOUND_LIBS) $(shell pkg-config --cflags --libs Qt6Test)
 build/samples.ok: tests/media_samples.sh
 	mkdir -p build/samples && tests/media_samples.sh build/samples && touch $@
@@ -170,23 +170,23 @@ clean:
 LIBDIR = $(DESTDIR)$(PREFIX)/lib
 SHARE = $(DESTDIR)$(PREFIX)/share
 install: all
-	install -Dm755 build/elo $(DESTDIR)$(PREFIX)/bin/elo
-	install -Dm755 build/elod $(DESTDIR)$(PREFIX)/bin/elod
+	install -Dm755 build/elo $(DESTDIR)$(PREFIX)/bin/enlace
+	install -Dm755 build/elod $(DESTDIR)$(PREFIX)/bin/enlaced
 	$(INSTALL_OWN)
-	if [ -f build/elo-window ]; then install -Dm755 build/elo-window $(LIBDIR)/elo/elo-window; fi
-	if [ -f build/elo-media ]; then install -Dm755 build/elo-media $(LIBDIR)/elo/elo-media; fi
-	install -Dm755 data/elo-firewall $(LIBDIR)/elo/elo-firewall
-	install -Dm755 data/elo-update $(LIBDIR)/elo/elo-update
-	install -Dm755 data/elo-pads $(LIBDIR)/elo/elo-pads
-	install -Dm644 data/com.kxinha.elo.policy $(SHARE)/polkit-1/actions/com.kxinha.elo.policy
-	install -Dm644 data/elo.socket $(LIBDIR)/systemd/system/elo.socket
-	install -Dm644 data/elo.service $(LIBDIR)/systemd/system/elo.service
-	install -Dm644 data/elo-networkmanager.conf $(LIBDIR)/NetworkManager/conf.d/elo.conf
-	install -Dm644 data/elo.desktop $(SHARE)/applications/elo.desktop
-	for i in elo-vpn elo-vpn-off-symbolic elo-vpn-online-symbolic elo-vpn-call-symbolic elo-vpn-sharing-symbolic elo-vpn-call-sharing-symbolic; do install -Dm644 assets/icons/$$i.svg $(SHARE)/icons/hicolor/scalable/apps/$$i.svg; done
-	install -Dm644 LICENSE $(SHARE)/licenses/elo/LICENSE
-	install -Dm644 vendor/LICENCE.md $(SHARE)/licenses/elo/MONOCYPHER
-	if [ -f build/video/LICENSE.libvpx ]; then install -m644 build/video/LICENSE.libvpx build/video/LICENSE.libyuv $(SHARE)/licenses/elo/; fi
-	if [ -f build/rnnoise/COPYING ]; then install -Dm644 build/rnnoise/COPYING $(SHARE)/licenses/elo/LICENSE.rnnoise; fi
-	if [ -f build/media/LICENSE.ffmpeg ]; then install -m644 build/media/LICENSE.ffmpeg build/media/LICENSE.dav1d $(SHARE)/licenses/elo/; fi
+	if [ -f build/enlace-window ]; then install -Dm755 build/enlace-window $(LIBDIR)/enlace/enlace-window; fi
+	if [ -f build/enlace-media ]; then install -Dm755 build/enlace-media $(LIBDIR)/enlace/enlace-media; fi
+	install -Dm755 data/enlace-firewall $(LIBDIR)/enlace/enlace-firewall
+	install -Dm755 data/enlace-update $(LIBDIR)/enlace/enlace-update
+	install -Dm755 data/enlace-pads $(LIBDIR)/enlace/enlace-pads
+	install -Dm644 data/io.github.jumperluko.enlace.policy $(SHARE)/polkit-1/actions/io.github.jumperluko.enlace.policy
+	install -Dm644 data/enlace.socket $(LIBDIR)/systemd/system/enlace.socket
+	install -Dm644 data/enlace.service $(LIBDIR)/systemd/system/enlace.service
+	install -Dm644 data/enlace-networkmanager.conf $(LIBDIR)/NetworkManager/conf.d/enlace.conf
+	install -Dm644 data/enlace.desktop $(SHARE)/applications/enlace.desktop
+	for i in enlace-vpn enlace-vpn-off-symbolic enlace-vpn-online-symbolic enlace-vpn-call-symbolic enlace-vpn-sharing-symbolic enlace-vpn-call-sharing-symbolic; do install -Dm644 assets/icons/$$i.svg $(SHARE)/icons/hicolor/scalable/apps/$$i.svg; done
+	install -Dm644 LICENSE $(SHARE)/licenses/enlace/LICENSE
+	install -Dm644 vendor/LICENCE.md $(SHARE)/licenses/enlace/MONOCYPHER
+	if [ -f build/video/LICENSE.libvpx ]; then install -m644 build/video/LICENSE.libvpx build/video/LICENSE.libyuv $(SHARE)/licenses/enlace/; fi
+	if [ -f build/rnnoise/COPYING ]; then install -Dm644 build/rnnoise/COPYING $(SHARE)/licenses/enlace/LICENSE.rnnoise; fi
+	if [ -f build/media/LICENSE.ffmpeg ]; then install -m644 build/media/LICENSE.ffmpeg build/media/LICENSE.dav1d $(SHARE)/licenses/enlace/; fi
 .PHONY: install

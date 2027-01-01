@@ -4,7 +4,7 @@
 #
 # media.sh [TARGET]: the part of FFmpeg that reads pictures, videos and sound,
 # with dav1d for AV1, as build/media/lib and its headers. Only what opens a
-# file: no encoder, no network, nothing under the GPL. elo-media carries it, so
+# file: no encoder, no network, nothing under the GPL. enlace-media carries it, so
 # every system opens the same files and nothing is installed.
 #   TARGET: empty for this PC, or x86_64-w64-mingw32, i686-w64-mingw32
 # MEDIA_OUT is another folder for the result.
@@ -30,7 +30,7 @@ get dav1d.tar.xz $av_sum "https://downloads.videolan.org/pub/videolan/dav1d/$av/
 
 out=${MEDIA_OUT:-$PWD/build/media${1:+-$1}} target=${1:-} cross=${1:+$1-}
 for p in nasm meson ninja; do command -v $p >/dev/null || { echo "media.sh: install $p" >&2; exit 1; }; done
-w=$(mktemp -d "${TMPDIR:-/tmp}/elo-media.XXXXXX")
+w=$(mktemp -d "${TMPDIR:-/tmp}/enlace-media.XXXXXX")
 trap 'rm -rf "$w"' EXIT
 tar -xJf build/ffmpeg.tar.xz -C "$w"; tar -xJf build/dav1d.tar.xz -C "$w"
 jobs=$(nproc 2>/dev/null || echo 4); pre=$w/pre

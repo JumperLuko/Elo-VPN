@@ -15,7 +15,7 @@ struct Spoken {
         auto m = r.match(file);
         return m.hasMatch() && size > 0 && size <= Most && show_media() ? m.captured(1).toInt() * 60 + m.captured(2).toInt() : -1;
     }
-    // All of its sound, one channel at 48 kHz. elo-media opens it, as every file
+    // All of its sound, one channel at 48 kHz. enlace-media opens it, as every file
     // that came from outside; nothing of what that says is believed.
     Helper helper;
     std::vector<int16_t> pcm;

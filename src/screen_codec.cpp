@@ -28,7 +28,7 @@
 static double now_ms() { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 static std::string beside_me(const char *name) // these programs are next to the window
 {
-    if (const char *t = ::getenv("CARD_PRETEND"); t && !strcmp(name, "elo-card")) return t; // the tests: a card that is only pretended
+    if (const char *t = ::getenv("CARD_PRETEND"); t && !strcmp(name, "enlace-card")) return t; // the tests: a card that is only pretended
     char p[4096];
     ssize_t n = ::readlink("/proc/self/exe", p, sizeof p);
     std::string s(p, size_t(std::max<ssize_t>(0, n)));
@@ -68,9 +68,9 @@ public:
     }
     bool open(const char *name, const char *how)
     {
-        close(), card = !strcmp(name, "elo-card");
+        close(), card = !strcmp(name, "enlace-card");
         if (memory) ::munmap(memory, CARD_MEMORY), memory = nullptr;
-        int of = ::memfd_create("elo-card", MFD_CLOEXEC | MFD_ALLOW_SEALING), s[2]; // it costs only what is written in it
+        int of = ::memfd_create("enlace-card", MFD_CLOEXEC | MFD_ALLOW_SEALING), s[2]; // it costs only what is written in it
         if (of < 0) return false;
         // it can never become smaller under this program
         void *p = ::ftruncate(of, CARD_MEMORY) || ::fcntl(of, F_ADD_SEALS, F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_SEAL) ? MAP_FAILED : ::mmap(nullptr, CARD_MEMORY, PROT_READ | PROT_WRITE, MAP_SHARED, of, 0);
@@ -164,7 +164,7 @@ struct ScreenEncoder::State {
     {
         if (int64_t(nw) * nh > CARD_POINTS) return;
         if (!card) card = std::make_unique<Beside>();
-        if (!card->on() && !card->open("elo-card", "send")) return broke();
+        if (!card->on() && !card->open("enlace-card", "send")) return broke();
         if (!card->ask({'O', uint32_t(codecs), uint32_t(nw), uint32_t(nh), uint32_t(fps), uint32_t(kbit), 0, 0})) return broke();
         asked = codecs, aw = nw, ah = nh, af = fps, asked_at = now_ms(), opened_at = kbit;
     }
@@ -231,7 +231,7 @@ bool ScreenEncoder::use(int on) { if (on > 0) failed = 0; return on < 0 ? wanted
 bool ScreenEncoder::possible() { return wanted && failed < Failures && (sent() & ~without) && here(); }
 bool ScreenEncoder::here()
 {
-    if (!there("elo-card")) return false;
+    if (!there("enlace-card")) return false;
     if (::getenv("CARD_PRETEND")) return true;
     for (int i = 128; i < 136; i++) if (!::access(("/dev/dri/renderD" + std::to_string(i)).c_str(), R_OK | W_OK)) return true;
     return false;
@@ -279,7 +279,7 @@ bool ScreenEncoder::again(int64_t ms, std::vector<uint8_t> &out, bool &full)
 struct ScreenDecoder::State {
     VideoDecoder vp9;
     std::unique_ptr<Beside> beside;
-    bool quick, card = false;               // card: it is elo-card and not elo-media
+    bool quick, card = false;               // card: it is enlace-card and not enlace-media
     bool open = false;                      // the last picture is in the memory of the other program
     int no_card = 0, no = 0;                // the codecs that did not open, there and at all
     int codec = 0, w = 0, h = 0, row = 0, high = 0;
@@ -289,13 +289,13 @@ struct ScreenDecoder::State {
     double took = 0, came = 0, gap = 0;
     int seen = 0;
     explicit State(bool q) : quick(q) {}
-    int mine() const { return there("elo-media") ? CARD_CODECS & ~no : 0; }
+    int mine() const { return there("enlace-media") ? CARD_CODECS & ~no : 0; }
     void ask_full() { tell = char('0' + mine()), lost = true, beside.reset(), took = gap = came = 0, seen = 0; }
     bool start(int k)
     {
-        card = !quick && wanted && !(no_card & k) && failed < Failures && there("elo-card");
+        card = !quick && wanted && !(no_card & k) && failed < Failures && there("enlace-card");
         beside = std::make_unique<Beside>();
-        return beside->open(card ? "elo-card" : "elo-media", card ? "watch" : "live");
+        return beside->open(card ? "enlace-card" : "enlace-media", card ? "watch" : "live");
     }
     void bad(int k) // what opened it did not: the next way, from a full picture on
     {

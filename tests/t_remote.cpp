@@ -265,7 +265,7 @@ int main(int argc, char **argv)
 {
     QApplication app(argc, argv);
 #ifdef REAL_GRIP
-    QStandardPaths::setTestModeEnabled(true), look::dress(app), QGuiApplication::setDesktopFileName("elo");
+    QStandardPaths::setTestModeEnabled(true), look::dress(app), QGuiApplication::setDesktopFileName("enlace");
 #ifdef Q_OS_WIN
     WSADATA sockets;
     (void)WSAStartup(MAKEWORD(2, 2), &sockets);

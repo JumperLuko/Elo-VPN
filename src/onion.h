@@ -466,8 +466,10 @@ static const struct card *own_face(const struct net *t) /* what a request says o
     static struct card bare;
     for (int k = 0; k < MAX_NETS; k++) if (t && t->state == N_JOIN && !memcmp(ojoins[k].net, t->id, 8)) t = 0;
     if (t) return &me;
-    bare = (struct card){.port = 1, .stamp = ONION_BARE};
-    memcpy(bare.pub, pub, 32), memcpy(bare.name, me.name, sizeof bare.name);
+    if (memcmp(bare.pub, pub, 32) || strcmp(bare.name, me.name)) { /* signed once: the same card is the same code */
+        bare = (struct card){.port = 1, .stamp = ONION_BARE};
+        memcpy(bare.pub, pub, 32), memcpy(bare.name, me.name, sizeof bare.name), card_sign(&bare, key);
+    }
     return &bare;
 }
 static void onion_text(const struct net *t, const struct ticket *k, char out[CODE_MAX])
@@ -487,16 +489,13 @@ static int onion_inside(char *arg)
     char *t = arg;
     while (*t && strncasecmp(t, "enlace-", 7)) t++;
     if (!*t || strlen(t) > 2000) return 0;
-    snprintf(code, sizeof code, "elo-%s", t + 7);
-    int n = code_read(b, code), how = n > 0 ? rust_onion_text(b, (size_t)n) : -1;
+    int n = code_read(b, t), how = n > 0 ? rust_onion_text(b, (size_t)n) : -1;
     if (how < 0) return 0;
     if (!tor_exe()) return -1;
     memcpy(onion_next, b + 2, 32);
-    b[33] = how & 2 ? (how & 1 ? C_TREE_PIN : C_TREE) : C_OPEN, code_write(b + 33, n - 33, code);
-    if (strlen(code) + 4 > strlen(t)) return -1;
-    if (how) memcpy(t, "enlace-", 7), strcpy(t + 7, code + 4);
-    else strcpy(t, code);
-    return 1;
+    b[33] = how & 2 ? (how & 1 ? C_TREE_PIN : C_TREE) : how & 1 ? C_PIN : C_OPEN, code_write(b + 33, n - 33, code);
+    if (strlen(code) > strlen(t)) return -1;
+    return strcpy(t, code), 1;
 }
 static void onion_joined(void) /* that went well: ask there, and from now on */
 {

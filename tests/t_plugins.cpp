@@ -27,7 +27,7 @@ static QStringList children() // the plugins that run now
 {
     QProcess p;
     p.start("ps", {"-o", "args=", "--ppid", QString::number(QCoreApplication::applicationPid())}), p.waitForFinished();
-    return QString::fromUtf8(p.readAll()).split('\n').filter("/elo/plugins/");
+    return QString::fromUtf8(p.readAll()).split('\n').filter("/enlace/plugins/");
 }
 static int run(QApplication &app, char **argv)
 {
@@ -230,7 +230,7 @@ static int run(QApplication &app, char **argv)
     check("updating a disabled plugin leaves it disabled", !p.on("louder-voice"));
     p.turn(w.u, "louder-voice", true);
     { auto f = plugins_voice(); check("and it works", call(f, 200).first > 2); }
-    const QString dir = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + "/elo/plugins";
+    const QString dir = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + "/enlace/plugins";
     check("nothing is left of the older one", QDir(dir + "/louder-voice").entryList(QDir::Files).size() == 2);
     {
         const QDir files(argv[3]);

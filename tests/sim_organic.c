@@ -61,7 +61,7 @@ static long sim_send(int fd, const void *b, unsigned long n, int f, const struct
     for (int i = 0; i < KEEP; i++) if (peers[i].used && peers[i].under == u) {
         int to = who_has(peers[i].card.pub);
         struct card c;
-        if (*(const char *)b == 'M' && !card_unpack(&c, (const uint8_t *)b + 1, (int)n - 1)) { /* the address of somebody else */
+        if (*(const char *)b == 'M' && !card_proved(&c, (const uint8_t *)b + 1, (int)n - 1)) { /* the address of somebody else */
             int of = who_has(c.pub);
             cards++;
             if (!may_reach[of][to]) DIE("PC %d gave the address of %d to %d", at, of, to);
@@ -166,7 +166,7 @@ static void begin(int n)
         uint32_t ip, under;
         rnd(w->key, 32), crypto_x25519_public_key(w->pub, w->key), derive(w->pub, w->id, &ip, &under, my_mac);
         w->card = (struct card){.stamp = 1, .n = 1, .port = 1000}, w->card.c[0].kind = K_V4, w->card.c[0].e.port = 1000, w->card.c[0].e.a[0] = 9, w->card.c[0].e.a[3] = (uint8_t)(i + 1);
-        memcpy(w->card.pub, w->pub, 32), snprintf(w->card.name, sizeof w->card.name, "p%d", i);
+        memcpy(w->card.pub, w->pub, 32), snprintf(w->card.name, sizeof w->card.name, "p%d", i), card_sign(&w->card, w->key);
         at = -1, w->net = nets[0], w->o = organics[0], w->no = 0, w->spare = spare, w->nspare = 0;
         memcpy(w->peers, peers, sizeof w->peers), memcpy(w->kins, kins, sizeof w->kins);
     }

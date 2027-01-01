@@ -17,10 +17,10 @@
 #define VOICE_MAX 200 /* one 20 ms Opus packet */
 #define PHOTO_SIDE 96
 #define PHOTO_BYTES (3 * PHOTO_SIDE * PHOTO_SIDE) /* RGB, rows from top to bottom */
-#define IF_NET "elo0"    /* the virtual network, what games and programs see */
-#define IF_WG "elowg0"   /* the encrypted tunnel under it */
-#define VX_PORT 47711    /* VXLAN, only ever seen inside the tunnel */
-#define CTL_PORT 47710   /* service to service messages, inside the tunnel */
+#define IF_NET "enlace0"    /* the virtual network, what games and programs see */
+#define IF_WG "enlacewg0"   /* the encrypted tunnel under it */
+#define VX_PORT 47721    /* VXLAN, only ever seen inside the tunnel */
+#define CTL_PORT 47720   /* service to service messages, inside the tunnel */
 #define WG_MTU 1360
 #define NET_MTU 1310
 
@@ -77,7 +77,7 @@ struct gate { uint32_t gw, local, mask, card; };  /* the router, this PC, its ne
 int gate_find(const struct ep *local, struct gate *g); /* 0 = there is one; else g is empty */
 int gate_set(const struct gate *g, uint32_t ip, uint16_t port, int on); /* what Elo sends from this port to this PC goes to the router, or no longer */
 void gate_clear(void);                            /* all of them, also what a crash left */
-#define GATE_MARK 0xE10                           /* Linux: for the raw socket, whose packets have no port to look at */
+#define GATE_MARK 0xE21A                          /* Linux: for the raw socket, whose packets have no port to look at */
 
 /* ---- code.c: addresses, cards and the codes friends exchange ---- */
 void derive(const uint8_t key[32], uint8_t id[4], uint32_t *ip, uint32_t *under, uint8_t mac[6]);
@@ -94,12 +94,17 @@ struct card {
     uint32_t stamp;        /* seconds since 1970, the newest card wins */
     struct { uint8_t kind; struct ep e; } c[CODE_CAND];
     char name[NAME_MAX_LEN + 1];
+    uint8_t signed_, sig[64]; /* by the PC that it is of: without that nobody passes it on */
 };
 #define CARD_MAX 256
-#define BLOB_MAX 9200 /* signed list of 255 members and up to three contacts */
+#define CARD_SIGNED (64 + CARD_MAX)
+#define BLOB_MAX 9400 /* signed list of 255 members and up to three contacts */
 #define CODE_MAX (16 + (BLOB_MAX + 4) * 8 / 5)
 int card_pack(const struct card *c, uint8_t out[CARD_MAX]);
 int card_unpack(struct card *c, const uint8_t *b, int n);
+void card_sign(struct card *c, const uint8_t key[32]);        /* with the key of this PC */
+int card_signed(const struct card *c, uint8_t out[CARD_SIGNED]); /* the signature, and the card */
+int card_proved(struct card *c, const uint8_t *b, int n);       /* -1 when the PC that it is of did not sign it */
 void code_write(const uint8_t *b, int n, char out[CODE_MAX]);
 int code_read(uint8_t out[BLOB_MAX], const char *text);
 void name_clean(char *s);

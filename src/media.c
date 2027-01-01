@@ -1,11 +1,11 @@
 /* Copyright (C) 2026 Kxinha. This credit must be kept, see the end of LICENSE. */
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* elo-media: opens one picture, video or sound of a friend and hands over what
+/* enlace-media: opens one picture, video or sound of a friend and hands over what
  * is inside. The file comes from another PC and may be made to do harm, so
  * this runs apart from the window, gets the file already open, and gives up
  * everything else before it reads the first byte: no other file, no network,
  * no program. See media.h for what it says.
- *   elo-media FILE MEMORY SLOT_BYTES NAME.EXT     (numbers of open handles) */
+ *   enlace-media FILE MEMORY SLOT_BYTES NAME.EXT     (numbers of open handles) */
 #include "media.h"
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>

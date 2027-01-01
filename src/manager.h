@@ -6,10 +6,9 @@
  * take it back. The PC of a manager signs with a key of its own.
  *
  * What a manager decides is a slip: this person is in, or out. An administrator
- * that is online writes it in the list at once, without a question, and for Elo
- * nothing is different. While there is none, the friends with Enlace follow the
- * slip as it is: they add this person to the list, or leave it out, and say
- * that it waits for an administrator. Friends with Elo only see the list.
+ * that is online writes it in the list at once, without a question. While there
+ * is none, the friends follow the slip as it is: they add this person to the
+ * list, or leave it out, and say that it waits for an administrator.
  *
  * All of it travels as one more paper, beside the book of council.h, that
  * begins with who the managers are, signed with the key of the network. A slip

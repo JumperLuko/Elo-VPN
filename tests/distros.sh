@@ -47,5 +47,5 @@ one() {
   [ -n "$KEEP" ] || podman rm -ft0 "$n" >/dev/null
 }
 for d; do one "$d" >"$w/out-${d/:/-}" & done; wait
-bad=0; for d; do o=$w/out-${d/:/-}; grep -E '^(FAIL|INFO)' "$o"; f=$(grep -c ^FAIL "$o"); p=$(grep -c ^PASS "$o"); printf '%-14s %s passed, %s failed\n' "$d" "$p" "$f"; [ "$f" = 0 ] && [ "$p" -ge "$(if [ -n "$SERVER" ]; then echo 18; else echo 22; fi)" ] || bad=1; done
+bad=0; for d; do o=$w/out-${d/:/-}; grep -E '^(FAIL|INFO)' "$o"; f=$(grep -c ^FAIL "$o"); p=$(grep -c ^PASS "$o"); printf '%-14s %s passed, %s failed\n' "$d" "$p" "$f"; [ "$f" = 0 ] && [ "$p" -ge "$(if [ -n "$SERVER" ]; then echo 18; else echo 25; fi)" ] || bad=1; done
 exit $bad

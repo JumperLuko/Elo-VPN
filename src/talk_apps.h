@@ -14,7 +14,7 @@ inline bool talk_app(std::string name)
     if (cut != std::string::npos) name.erase(0, cut + 1);
     for (char &c : name) if (c >= 'A' && c <= 'Z') c = char(c + 32);
     if (name.size() > 4 && !name.compare(name.size() - 4, 4, ".exe")) name.resize(name.size() - 4);
-    if (name == "webrtc voiceengine" || name == "im.riot.riot") return true;
+    if (name == "webrtc voiceengine" || name == "im.riot.riot" || name == "elo") return true;
     // an id: only its last part names the program
     size_t dots = 0;
     for (char c : name) dots += c == '.';

@@ -37,11 +37,10 @@
 
 static bool pt;
 // The texts are those of Elo, so that a new one of it comes in without a
-// conflict. Here they get the name of this program. What is about the Elo of a
-// friend, or about a version of it, stays.
+// conflict. Here they get the name of this program.
 static QString T(const char *en, const char *por)
 {
-    static const QRegularExpression name("\\bElo\\b(?!-VPN| \\d| of your friend| do seu amigo)");
+    static const QRegularExpression name("\\bElo\\b(?!-VPN)");
     QString t = QString::fromUtf8(pt ? por : en);
     if (t.contains("Elo")) t.replace("github.com/Kxinha/Elo-VPN", ENLACE_SITE).replace(name, ENLACE_NAME).remove(" or GitLab").remove(" ou GitLab"); // only one site here
     return t;
@@ -300,7 +299,7 @@ private:
         sockaddr_un a{};
         a.sun_family = AF_UNIX;
         QByteArray p = qgetenv("ELO_SOCK");
-        if (p.isEmpty()) p = "/run/elo/elo.sock";
+        if (p.isEmpty()) p = "/run/enlace/enlace.sock";
         qstrncpy(a.sun_path, p.constData(), sizeof a.sun_path);
         fd = ::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
         if (::connect(fd, reinterpret_cast<sockaddr *>(&a), sizeof a) < 0) {
@@ -355,7 +354,7 @@ private:
             else if (l.startsWith("open ")) emit wanted(QString::fromUtf8(l.mid(5)));
             else if (l.startsWith("pong ")) emit pong(l.split(' ').value(1).toInt(), l.split(' ').value(2).toDouble() / 1000);
             else if (!waiting.empty()) {
-                if (l.startsWith("elo-") || l.startsWith("enlace-")) made = QString::fromLatin1(l), l = "ok"; // an invitation or confirmation
+                if (l.startsWith("enlace-")) made = QString::fromLatin1(l), l = "ok"; // an invitation or confirmation
                 auto f = waiting.front();
                 waiting.pop_front();
                 if (f) f(l == "ok" ? QString() : QString::fromUtf8(l.mid(4)));
@@ -374,7 +373,7 @@ static void own_person(const QJsonObject &n, QJsonObject &p);
 static QString problem(const QString &e)
 {
     if (const QString o = own_problem(e); !o.isEmpty()) return o;
-    if (e == "code") return T("This is not a complete Elo code. Copy it again, from “elo-” to the end.", "Isso não é um código completo do Elo. Copie de novo, de “elo-” até o fim.");
+    if (e == "code") return T("This is not a complete Elo code. Copy it again, from “enlace-” to the end.", "Isso não é um código completo do Elo. Copie de novo, de “enlace-” até o fim.");
     if (e == "no_bridge") return T("No friend in this network is online and able to help yet.", "Ainda não há nenhum amigo online nessa rede que possa servir de ponte.");
     if (e == "expired") return T("The confirmation expired. Ask for a new one.", "A confirmação venceu. Peça uma nova.");
     if (e == "wrong_confirm") return T("This confirmation does not match a pending request on this PC.", "Esta confirmação não corresponde a um pedido pendente neste PC.");
@@ -400,18 +399,18 @@ static QString problem(const QString &e)
     if (e == "waits") return T("This friend is not in the list yet. Wait for an administrator.", "Este amigo ainda não está na lista. Espere um administrador.");
     if (e == "was_out") return T("This friend was in this network before. Only an administrator can let it in again.", "Este amigo já esteve nesta rede. Só um administrador pode aceitar de novo.");
     if (e == "many") return T("Too many people wait for an administrator. Try again when one of them is online.", "Há gente demais esperando um administrador. Tente de novo quando um deles estiver online.");
-    if (e == "no_manager") return T("Your friend needs Enlace 1.4.0 for this.", "Para isso, seu amigo precisa do Enlace 1.4.0.");
-    if (e == "no_council") return T("Your friend needs Enlace 1.3.0 for this.", "Para isso, seu amigo precisa do Enlace 1.3.0.");
+    if (e == "no_manager") return T("Your friend needs a newer Elo for this.", "Para isso, seu amigo precisa de um Elo mais novo.");
+    if (e == "no_council") return T("Your friend needs a newer Elo for this.", "Para isso, seu amigo precisa de um Elo mais novo.");
     if (e == "no_key") return T("The new administrator did not get the key yet. Try again when that friend is online.", "O novo administrador ainda não recebeu a chave. Tente de novo quando ele estiver online.");
     if (e == "refused") return T("Your friend said no. Wait some minutes to ask again.", "Seu amigo recusou. Espere alguns minutos para pedir de novo.");
-    if (e == "no_voice") return T("Voice calls need Elo 0.9.0 on both PCs.", "Chamadas precisam do Elo 0.9.0 nos dois PCs.");
-    if (e == "no_screen") return T("Screen sharing needs Elo 0.10.0 on both PCs.", "Compartilhar a tela precisa do Elo 0.10.0 nos dois PCs.");
-    if (e == "no_remote") return T("Remote access needs Elo 0.25.0 on both PCs.", "O acesso remoto precisa do Elo 0.25.0 nos dois PCs.");
-    if (e == "nobody") return T("Nobody else is online with Elo 0.12.0 or later.", "Ninguém mais está online com o Elo 0.12.0 ou mais novo.");
+    if (e == "no_voice") return T("Your friend needs a newer Elo for this.", "Para isso, seu amigo precisa de um Elo mais novo.");
+    if (e == "no_screen") return T("Your friend needs a newer Elo for this.", "Para isso, seu amigo precisa de um Elo mais novo.");
+    if (e == "no_remote") return T("Your friend needs a newer Elo for this.", "Para isso, seu amigo precisa de um Elo mais novo.");
+    if (e == "nobody") return T("Nobody else is online.", "Ninguém mais está online.");
     if (e == "busy") return T("You are already in a call or sharing.", "Você já está em uma chamada ou compartilhando.");
     if (e == "paused") return T("This network is turned off on this PC. Turn it on first, with a right click on its name.", "Esta rede está desligada neste PC. Ligue antes, com o botão direito no nome dela.");
     if (e == "off") return T("You are disconnected", "Você está desconectado");
-    if (e == "no_chat") return T("Your friend needs Elo 0.6.0 for this.", "Para isso, seu amigo precisa do Elo 0.6.0.");
+    if (e == "no_chat") return T("Your friend needs a newer Elo for this.", "Para isso, seu amigo precisa de um Elo mais novo.");
     if (e == "gone") return T("This is no longer offered.", "Isto não está mais disponível.");
     if (e == "not_up") return T("This friend is not connected now.", "Este amigo não está conectado agora.");
     if (e == "service") return T("The Elo service is not running.", "O serviço do Elo não está rodando.");
@@ -966,7 +965,7 @@ public:
         f.setFamily("Consolas"); // it says Courier New
 #endif
         f.setPointSizeF(e->font().pointSizeF() * .95), e->setFont(f);
-        if (!ro) e->setPlaceholderText("elo-…");
+        if (!ro) e->setPlaceholderText("enlace-…");
         return e;
     }
     static void head(Card *c, const QString &t, const QString &sub)
@@ -991,7 +990,7 @@ public:
         auto *b = button(T("Paste", "Colar"));
         h->setSpacing(8), h->addWidget(to, 1), h->addWidget(b), c->in->addLayout(h);
         connect(b, &QPushButton::clicked, this, [to] { to->setText(QGuiApplication::clipboard()->text().simplified()), to->setCursorPosition(0), to->setFocus(); });
-        connect(to, &QLineEdit::textChanged, this, [this, then](const QString &t) { say({}, false), then->setEnabled(t.contains("elo-", Qt::CaseInsensitive)); });
+        connect(to, &QLineEdit::textChanged, this, [this, then](const QString &t) { say({}, false), then->setEnabled(t.contains("enlace-", Qt::CaseInsensitive)); });
         connect(to, &QLineEdit::returnPressed, then, &QPushButton::click);
         c->in->addWidget(then), then->setEnabled(false);
     }
@@ -1566,12 +1565,12 @@ public:
         put("ip", p["ip"].toString(), p["ip"].toString());
         // the friend says it has one only since 0.5.0
         QString six = p["ip6"].toString();
-        put("ip6", !six.isEmpty() ? six : up && ver.isEmpty() ? T("needs Elo 0.5.0 there", "precisa do Elo 0.5.0 lá") : up ? T("IPv6 is off on that PC", "IPv6 desligado nesse PC") : none, six);
+        put("ip6", !six.isEmpty() ? six : up && ver.isEmpty() ? none : up ? T("IPv6 is off on that PC", "IPv6 desligado nesse PC") : none, six);
         QStringList in;
         for (const auto &x : s->now["nets"].toArray()) if (x.toObject()["members"].toArray().contains(id)) in << x.toObject()["name"].toString() + (post_of(x.toObject(), id) ? T(" (manager)", " (gerente)") : !rules(x.toObject(), id) ? QString() : x.toObject()["admins"].isArray() ? T(" (administrator)", " (administrador)") : T(" (owner)", " (dono)"));
         put("nets", in.isEmpty() ? none : in.join(", "));
         connection(p, up);
-        put("carry", !p["carry"].isBool() ? !up ? none : T("needs Elo 0.21.0 there", "precisa do Elo 0.21.0 lá") : p["carry"].toBool() ? T("Yes, accepted to be a relay", "Sim, aceitou ser relay") : T("No", "Não"));
+        put("carry", !p["carry"].isBool() ? none : p["carry"].toBool() ? T("Yes, accepted to be a relay", "Sim, aceitou ser relay") : T("No", "Não"));
         put("inet", nat.isEmpty() ? none : QStringList{p["net6"].toBool() ? T("IPv4 and IPv6", "IPv4 e IPv6") : T("no IPv6", "sem IPv6"),
             nat == "noudp" ? T("UDP blocked", "UDP bloqueado") : nat == "hard" ? T("hard NAT", "NAT difícil") : T("easy NAT", "NAT fácil")}.join("  ·  "));
         inet->answer(net_help(s->now, p)), inet->setVisible(!nat.isEmpty());
@@ -1586,7 +1585,7 @@ public:
         }
         put("speed", speed);
         put("total", "↓ " + l.formattedDataSize(qint64(r)) + "   ↑ " + l.formattedDataSize(qint64(t)));
-        put("ver", p["enlace"].isString() ? QString(ENLACE_NAME " %1  ·  Elo %2").arg(p["enlace"].toString(), ver) : !ver.isEmpty() ? "Elo " + ver : up ? T("older than 0.5.0", "anterior à 0.5.0") : none);
+        put("ver", p["enlace"].isString() ? ENLACE_NAME " " + p["enlace"].toString() : none);
         put("domain", p["domain"].toString(none), p["domain"].toString());
         put("mac", p["mac"].toString(), p["mac"].toString());
         QString key = QString::fromLatin1(QByteArray::fromHex(p["key"].toString().toLatin1()).toBase64()); // as wg shows it
@@ -1598,11 +1597,11 @@ public:
 
 // The person can turn each kind off in the settings.
 namespace sounds {
-static QSettings &file() { static QSettings f("elo", "elo"); return f; }
+static QSettings &file() { static QSettings f("enlace", "enlace"); return f; }
 static const char *key(Chime::What w) { return w == Chime::Message ? "sound/messages" : w == Chime::Online ? "sound/online" : "sound/calls"; }
 static bool on(Chime::What w) { return w == Chime::Joined || file().value(key(w), true).toBool(); } // the service only tells who joined when it is wanted
 static std::string device() { return file().value("voice/output").toByteArray().toStdString(); }
-// "elo-window --play message": how the icon near the clock plays them
+// "enlace-window --play message": how the icon near the clock plays them
 static int play(const char *what)
 {
     auto w = !strcmp(what, "ringing") ? Chime::Ringing : !strcmp(what, "calling") ? Chime::Calling : !strcmp(what, "joined") ? Chime::Joined : !strcmp(what, "online") ? Chime::Online : Chime::Message;
@@ -1626,7 +1625,7 @@ class VoiceCall : public QObject {
     std::unique_ptr<Chime> calling; // what I hear until the friend answers
     QSet<QString> here;             // the others in the call of a group
     QString rings;                  // the group that is ringing
-    static QSettings &settings() { static QSettings f("elo", "elo"); return f; }
+    static QSettings &settings() { static QSettings f("enlace", "enlace"); return f; }
 public:
     QString peer, phase;
     bool group = false; // the call of a whole network: peer is the id of the network
@@ -1860,7 +1859,7 @@ static void to_front(QWidget *w)
 // ---------------------------------------------------------------- updates
 // Asks GitHub for the newest release, and installs it. Every release
 // has a list of its files (SHA256SUMS) signed by the key of the project: that
-// signature, not the site, decides what is a new version. elo-update checks
+// signature, not the site, decides what is a new version. enlace-update checks
 // everything again as root before it installs.
 class Updater : public QObject {
     Q_OBJECT
@@ -1873,7 +1872,7 @@ public:
         connect(&daily, &QTimer::timeout, this, [this] { if (automatic()) check(); });
         daily.start();
     }
-    static QSettings &file() { static QSettings f("elo", "elo"); return f; }
+    static QSettings &file() { static QSettings f("enlace", "enlace"); return f; }
     static bool automatic() { return file().value("updates/automatic", true).toBool(); }
     static void set_automatic(bool on) { file().setValue("updates/automatic", on); }
     void check()
@@ -1951,7 +1950,7 @@ private:
         t->start();
     }
 #else
-    static QString elod() { return "elod"; }
+    static QString elod() { return "enlaced"; }
 #endif
 #ifdef Q_OS_WIN
     static QString barred_text()
@@ -1960,7 +1959,7 @@ private:
                  "O antivírus barrou a versão nova, e nada foi mudado. Isso pode acontecer por engano enquanto a versão ainda é nova. O seu Elo continua funcionando. Tente de novo daqui a algumas horas, ou avise na página do projeto, github.com/Kxinha/Elo-VPN");
     }
 #endif
-    static QByteArray helper() { return qEnvironmentVariableIsSet("ELO_UPDATE") ? qgetenv("ELO_UPDATE") : QByteArray("/usr/lib/elo/elo-update"); }
+    static QByteArray helper() { return qEnvironmentVariableIsSet("ELO_UPDATE") ? qgetenv("ELO_UPDATE") : QByteArray("/usr/lib/enlace/enlace-update"); }
     // where the newest release is, and where a certain one is (%1)
     static QList<QPair<QString, QString>> mirrors()
     {
@@ -2112,7 +2111,7 @@ public:
         tone.setColorAt(0, QColor(0x3f, 0x8f, 0x86)), tone.setColorAt(1, QColor(0x1d, 0x3f, 0x58));
         g.setPen(QPen(QColor(255, 255, 255, 36), 1)), g.setBrush(tone), g.drawRoundedRect(QRectF(.5, .5, 55, 55), 13.5, 13.5);
         g.setPen(QPen(QColor(0xf4, 0xf4, 0xf6), 5, Qt::SolidLine, Qt::FlatCap)), g.setBrush(Qt::NoBrush);
-        for (double from : {.394, 2.489, 4.583}) { // a knot of one line, which stops where it goes under: assets/icons/elo-vpn.svg
+        for (double from : {.394, 2.489, 4.583}) { // a knot of one line, which stops where it goes under: assets/icons/enlace-vpn.svg
             QPolygonF line;
             for (int i = 0; i <= 40; i++) { const double t = from + i * 1.855 / 40; line << QPointF(28 - 7.3 * (sin(t) + 2 * sin(2 * t)), 31.4 + 7.3 * (cos(t) - 2 * cos(2 * t))); }
             g.drawPolyline(line);
@@ -2154,7 +2153,7 @@ public:
     Switch *ding = new Switch, *rings = new Switch, *arrives = new Switch, *arrival = new Switch, *joins = new Switch;
     std::unique_ptr<Chime> sample;
     QLabel *unnamed = label("", look::trouble);
-    QPushButton *ours = button(ENLACE_NAME), *elo = button("Elo");
+    QPushButton *ours = button(ENLACE_NAME);
     QTabWidget *tabs = new QTabWidget;
     QWidget *pages[Pages] = {new QWidget, new QWidget, new QWidget, new QWidget, new QWidget, new QWidget};
     // "25565 7777 - 7780; 80" as the service wants it: "25565,7777-7780,80"
@@ -2317,20 +2316,16 @@ public:
             });
         }
         auto *g = new Card, *h = new Card;
-        auto *what = new QHBoxLayout, *sites = new QHBoxLayout;
+        auto *what = new QHBoxLayout;
         auto *what_is = new QVBoxLayout;
         what_is->setSpacing(2), what_is->addStretch(), what_is->addWidget(label(ENLACE_NAME, look::text, 1.4, true)), what_is->addWidget(label(T("A private network between friends, with no company in the middle.", "Uma rede privada entre amigos, sem empresa no meio."), look::soft, .93)), what_is->addStretch();
         what->setSpacing(14), what->addWidget(new Logo(52), 0, Qt::AlignVCenter), what->addLayout(what_is, 1), g->in->addLayout(what);
         auto *who = new QVBoxLayout;
-        who->setSpacing(2), who->addWidget(label("JumperLuko", look::text, 1, true)), who->addWidget(label(QString::fromUtf8(pt ? "Faz o Enlace, um fork do Elo " ELO_VERSION " modificado para Linux" : "Makes Enlace, a fork of Elo " ELO_VERSION " changed for Linux"), look::soft, .93));
-        // the credit that the license asks for, word by word
-        who->addSpacing(8), who->addWidget(label("Created by Kxinha, https://github.com/Kxinha/Elo-VPN", look::soft, .93));
-        sites->setSpacing(8), sites->addWidget(ours, 1), sites->addWidget(elo, 1);
-        h->in->addLayout(who), h->in->addSpacing(4), h->in->addLayout(sites);
-        for (auto [w, to] : {std::pair{ours, "https://" ENLACE_SITE}, std::pair{elo, "https://github.com/Kxinha/Elo-VPN"}}) {
-            w->setToolTip(to);
-            connect(w, &QPushButton::clicked, this, [to = to] { QDesktopServices::openUrl(QUrl(to)); });
-        }
+        who->setSpacing(2), who->addWidget(label("JumperLuko", look::text, 1, true)), who->addWidget(label(T("Makes Enlace, for Linux.", "Faz o Enlace, para Linux."), look::soft, .93));
+        h->in->addLayout(who), h->in->addSpacing(4), h->in->addWidget(ours), ours->setToolTip("https://" ENLACE_SITE);
+        connect(ours, &QPushButton::clicked, this, [] { QDesktopServices::openUrl(QUrl("https://" ENLACE_SITE)); });
+        auto *credit = label("Created by Kxinha, https://github.com/Kxinha/Elo-VPN", look::faint, .88); // the license asks for it, word by word
+        credit->setAlignment(Qt::AlignHCenter);
         auto *more = label("", look::faint, .92);
         const QString link = "<a style='color:#a6a8b0' href='https://" ENLACE_SITE "%1'>%2</a>";
         more->setTextFormat(Qt::RichText), more->setTextInteractionFlags(Qt::TextBrowserInteraction), more->setOpenExternalLinks(true), more->setAlignment(Qt::AlignHCenter);
@@ -2340,7 +2335,7 @@ public:
         for (QWidget *w : {f, f2, f3}) v[Alerts]->addWidget(w);
         for (QWidget *w : std::initializer_list<QWidget *>{b, c}) v[Network]->addWidget(w);
         v[Network]->insertWidget(1, apart), v[Direct]->insertWidget(1, new DomainCard(s, [this] { fit(); }));
-        for (QWidget *w : std::initializer_list<QWidget *>{g, h, d, more}) v[About]->addWidget(w);
+        for (QWidget *w : std::initializer_list<QWidget *>{g, h, d, more, credit}) v[About]->addWidget(w);
         if (PluginRun::can()) v[Extra]->addWidget(new PluginsPage(u, s->findChild<VoiceCall *>()), 1);
         else tabs->setTabVisible(Extra, false);
         for (auto *l : v) l->addStretch();
@@ -2481,7 +2476,7 @@ public:
         s = new Service(this), chats = new Chats(s), Plugins::all().join(s);
         setWindowTitle(ENLACE_NAME);
 #ifndef Q_OS_WIN // there it comes with the program
-        setWindowIcon(QIcon::fromTheme("elo-vpn"));
+        setWindowIcon(QIcon::fromTheme("enlace-vpn"));
 #endif
         setMinimumSize(310, 400);
         resize(360, fits(this, 580));
@@ -2615,7 +2610,7 @@ public:
     }
     // The networks in the order that the person gave them, on this PC only. One
     // that is not in it yet, new or never moved, comes after the others.
-    static QSettings &file() { static QSettings f("elo", "elo"); return f; }
+    static QSettings &file() { static QSettings f("enlace", "enlace"); return f; }
     static QJsonArray ordered(const QJsonArray &nets)
     {
         const QStringList order = file().value("nets/order").toStringList();
@@ -2681,7 +2676,7 @@ public:
             else act(T("Leave network…", "Sair da rede…"), [=, this] { sure(T("Leave network", "Sair da rede"), T("Leave ", "Sair de ") + nm + "?", T("To come back you will need a new invitation.", "Para voltar, você vai precisar de um novo convite."), T("Leave", "Sair"), "leave " + id); });
         } else if (i->data(0, Kind) == KPeer) {
             QString addr = d["ip"].toString();
-            if (d["up"].toBool() && !d["chat"].toBool() && !Lines::news(d)) m.addAction(T("Chat (needs Elo 0.6.0 there)", "Conversar (precisa do Elo 0.6.0 lá)"))->setEnabled(false), m.addSeparator();
+            if (d["up"].toBool() && !d["chat"].toBool() && !Lines::news(d)) m.addAction(T("Chat (needs a newer Elo there)", "Conversar (precisa de um Elo mais novo lá)"))->setEnabled(false), m.addSeparator();
             else if (Lines::talks(d)) {
                 act(T("Chat…", "Conversar…"), [=, this] { chats->show(id); });
                 if (d["up"].toBool()) act(T("Send a file…", "Mandar um arquivo…"), [=, this] { chats->show(id), chats->windows[id]->browse(); });
@@ -2864,7 +2859,7 @@ public:
                     QString tip = details(o, p);
                     if (p["owner"].toBool()) tip.prepend((n["admins"].isArray() ? T("Administrator of this network", "Administrador desta rede") : T("Owner of this network", "Dono desta rede")) + (tip.isEmpty() ? "" : "\n"));
                     if (p["manages"].toBool()) tip.prepend(T("Manager of this network", "Gerente desta rede") + (tip.isEmpty() ? "" : "\n"));
-                    if (p["waits"].toBool()) tip.prepend(T("A manager let this friend in. Who has Elo sees it when an administrator is online.", "Um gerente aceitou este amigo. Quem usa o Elo só o vê quando um administrador estiver online.") + "\n");
+                    if (p["waits"].toBool()) tip.prepend(T("A manager let this friend in.", "Um gerente aceitou este amigo.") + "\n");
                     line(KPeer, p)->setToolTip(0, tip);
                 }
                 for (const auto &b : n["blocked"].toArray()) {
@@ -2909,9 +2904,9 @@ int main(int argc, char **argv)
 #endif
     if (argc > 2 && !strcmp(argv[1], "--play")) return sounds::play(argv[2]);
     QApplication app(argc, argv);
-    QApplication::setApplicationName("elo");
+    QApplication::setApplicationName("enlace");
     QApplication::setApplicationDisplayName(ENLACE_NAME);
-    QGuiApplication::setDesktopFileName("elo");
+    QGuiApplication::setDesktopFileName("enlace");
     QByteArray l = qgetenv("LC_ALL");
     if (l.isEmpty()) l = qgetenv("LC_MESSAGES");
     if (l.isEmpty()) l = qgetenv("LANG");

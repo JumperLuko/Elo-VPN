@@ -11,8 +11,8 @@ heard='(pipewire & sleep .4; wireplumber & pipewire-pulse & sleep .8) >/dev/null
   pactl load-module module-null-sink sink_name=t >/dev/null 2>&1 && pactl set-default-sink t && export ELO_HEARD=1 || echo "INFO player: no PipeWire here, nothing is heard"
   build/t_media build/samples $BRIEF; r=$?; trap "" TERM; kill -9 -1; exit $r'
 [ -n "${ONLY:-}" ] && { box --unshare-pid sh -c "$heard"; exit; }
-box python3 tests/t_media.py build/elo-media build/samples > build/t_media.1 2>&1 & a=$!
-box python3 tests/fuzz_media.py build/elo-media build/samples ${1:-12} > build/t_media.2 2>&1 & b=$!
+box python3 tests/t_media.py build/enlace-media build/samples > build/t_media.1 2>&1 & a=$!
+box python3 tests/fuzz_media.py build/enlace-media build/samples ${1:-12} > build/t_media.2 2>&1 & b=$!
 box --unshare-pid sh -c "$heard" > build/t_media.3 2>&1 & c=$!
 echo leak:ma_init_pa_mainloop > build/t_media.quiet # miniaudio forgets a context when there is no server
 box --setenv LSAN_OPTIONS suppressions=$PWD/build/t_media.quiet build/t_media build/samples > build/t_media.4 2>&1 & d=$!

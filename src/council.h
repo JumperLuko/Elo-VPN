@@ -1,20 +1,20 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* Included by elod.c, after compat.h. A network with several administrators.
  *
- * In Elo who has the key of the network is its owner: it alone signs the list
- * of members. Here a member can be made an administrator: it gets that key too,
- * and does all that the owner did. For Elo it is the same network as always,
- * since it takes a list from anybody as long as the signature is good.
+ * Who has the key of the network is its owner: it alone signs the list of
+ * members. A member can be made an administrator: it gets that key too, and does
+ * all that the owner did. A list is taken from anybody as long as the signature
+ * is good.
  *
  * With two pens, two lists can be written at the same time, and the newer one
  * would undo the other. So the administrators also keep a book of what was
  * decided about each person, see rust/src/book.rs, that joins with any other in
- * any order. It is signed with the key of the network, and every friend with
- * Enlace carries it: who was away hears of it from whoever is there.
+ * any order. It is signed with the key of the network, and every friend carries
+ * it: who was away hears of it from whoever is there.
  *
  * The book says up to which version of the list it goes. A newer list has
- * decisions that this PC does not know yet. Brought by a friend with Elo it is
- * taken as it is, and nothing is corrected until the book that explains it
+ * decisions that this PC does not know yet. Brought by a friend without the book
+ * it is taken as it is, and nothing is corrected until the book that explains it
  * arrives, or until a person here decides something on top of it. But when it
  * lacks somebody that the book has, and a friend is there who may know why, it
  * waits some seconds for that: who hears that it is out does not come back

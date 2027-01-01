@@ -11,10 +11,10 @@
 # it with the package manager. Run it again to update. "| sh -s -- uninstall"
 # removes Enlace, "uninstall --purge" also its networks and keys.
 #
-# Enlace takes the place of Elo, because both are the same service. Your name,
-# friends and networks stay, and also if you go back to Elo later.
+# Enlace and Elo can be on the same PC, and do not touch each other. Enlace 2
+# takes the place of Enlace 1, and begins from zero: it is another network.
 #
-#   ENLACE_VERSION=1.0.0   that version instead of the newest one
+#   ENLACE_VERSION=2.0.0   that version instead of the newest one
 #   ENLACE_SERVER=1        only the service and its menus in the terminal, on
 #                          with the PC and without anything of a desktop. It is
 #                          chosen by itself when the PC has no desktop; 0 says no
@@ -32,7 +32,7 @@ main() {
     elif has pkexec; then pkexec "$@"
     else die "this needs root: install sudo or run as root"; fi
   }
-  [ "$(uname -s)" = Linux ] || die "Enlace runs only on Linux. On Windows use Elo, https://github.com/Kxinha/Elo-VPN: the two connect to each other"
+  [ "$(uname -s)" = Linux ] || die "Enlace runs only on Linux, for now"
   if has pacman; then kind=arch
   elif has apt-get && has dpkg; then kind=deb
   elif has rpm-ostree && [ -e /run/ostree-booted ]; then kind=ostree
@@ -48,7 +48,7 @@ main() {
   }
 
   if [ "${1-}" = uninstall ]; then
-    ! has pkill || pkill -x elo || :
+    ! has pkill || pkill -x enlace || :
     pkg=enlace-vpn; ! installed enlace-server || pkg=enlace-server
     case $kind in
       arch) root pacman -R --noconfirm $pkg ;;
@@ -56,8 +56,8 @@ main() {
       ostree) root rpm-ostree uninstall $pkg ;;
       rpm) if has dnf; then root dnf remove -y $pkg; elif has zypper; then root zypper --non-interactive remove $pkg; else root yum remove -y $pkg; fi ;;
     esac
-    if [ "${2-}" = --purge ]; then root rm -rf /var/lib/private/elo /var/lib/elo /etc/enlace; say "removed, with its networks and keys"
-    else say "removed. Its networks and keys are still in /var/lib/private/elo"; fi
+    if [ "${2-}" = --purge ]; then root rm -rf /var/lib/private/enlace /var/lib/enlace /etc/enlace; say "removed, with its networks and keys"
+    else say "removed. Its networks and keys are still in /var/lib/private/enlace"; fi
     return
   fi
   [ $# = 0 ] || die "unknown option $1"
@@ -89,7 +89,7 @@ main() {
     ?*) pkg=enlace-server ;;
     *) if installed enlace-server; then pkg=enlace-server
        elif ! desktop; then
-         if installed enlace-vpn || installed elo-vpn; then say "this PC has no desktop. ENLACE_SERVER=1 installs the light version, for a server"
+         if installed enlace-vpn; then say "this PC has no desktop. ENLACE_SERVER=1 installs the light version, for a server"
          else pkg=enlace-server; say "no desktop here, so this is the version for a server. ENLACE_SERVER=0 installs the one with the window"; fi
        fi ;;
   esac
@@ -107,9 +107,16 @@ main() {
   curl -fsSL -o "$tmp/$f" "$url/$f" || die "could not download $f"
   (cd "$tmp" && grep -F "  $f" SHA256SUMS | sha256sum -c - >/dev/null 2>&1) || die "$f does not match its SHA256, nothing was installed"
   chmod 644 "$tmp/$f"
-  # Elo, and the other one of ours, have the same files, so they go first.
-  # The state in /var/lib stays. apt does this by itself.
-  for old in elo-vpn enlace-vpn enlace-server; do
+  # Up to 1.8.0 the programs of Enlace had the names of the ones of Elo
+  one=; if grep -qs '^Description=Enlace' /usr/lib/systemd/system/elo.service; then
+    one=1; say "Enlace 2 is another network, and begins from zero: make your networks again, and invite your friends again"
+    ! has pkill || pkill -x "elo|elo-window" || :
+    old=${XDG_CONFIG_HOME:-$HOME/.config}/autostart/elo.desktop
+    if grep -qs '^Name=Enlace' "$old"; then sed 's/^Exec=.*/Exec="/usr/bin/enlace" --tray/; s/^Icon=.*/Icon=enlace-vpn/' "$old" >"${old%elo.desktop}enlace.desktop" && rm "$old"; fi
+  fi
+  # the version with the window and the one without it have the same files, so
+  # the other one goes first. The state in /var/lib stays. apt does this by itself
+  for old in enlace-vpn enlace-server; do
     [ $old != $pkg ] && installed $old || continue
     say "taking the place of $old"
     case $kind in
@@ -132,8 +139,8 @@ main() {
   elif [ -n "${ENLACE_NO_START:-}" ] || [ "$(id -u)" = 0 ] || [ -z "${WAYLAND_DISPLAY:-}${DISPLAY:-}" ]; then
     say "installed. Open Enlace from the menu of applications"
   else
-    if pkill -x elo 2>/dev/null; then sleep 1; fi
-    setsid elo >/dev/null 2>&1 </dev/null &
+    if [ -z "$one" ] && pkill -x enlace 2>/dev/null; then sleep 1; fi
+    setsid enlace >/dev/null 2>&1 </dev/null &
     say "installed. Enlace is open, look for the knot next to the clock"
   fi
 }

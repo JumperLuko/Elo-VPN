@@ -87,7 +87,7 @@ class WaylandHands : public Hands {
         void *all = begin(0), *map = all ? build(all, nullptr, 0) : nullptr;
         char *text = map ? words(map, 1) : nullptr;
         const size_t n = text ? strlen(text) + 1 : 0;
-        const int fd = n ? memfd_create("elo-keys", MFD_CLOEXEC) : -1;
+        const int fd = n ? memfd_create("enlace-keys", MFD_CLOEXEC) : -1;
         const bool good = fd >= 0 && write(fd, text, n) == ssize_t(n);
         if (good) way::send(board, 0, way::U(1), way::H(fd), way::U(uint32_t(n)));
         if (fd >= 0) ::close(fd);
@@ -203,7 +203,7 @@ class WaylandCapture : public QObject, public Capture {
         free_buffer(), format = f, w = a, h = b, stride = s;
         if (!w || !h || w > 32768 || h > 32768 || stride < w * 4) return false;
         size = size_t(stride) * h;
-        int fd = memfd_create("elo-screen", MFD_CLOEXEC);
+        int fd = memfd_create("enlace-screen", MFD_CLOEXEC);
         if (fd < 0 || ftruncate(fd, off_t(size)) || size > INT32_MAX) return fd >= 0 && ::close(fd), size = 0, false;
         void *m = mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
         if (m != MAP_FAILED) {
@@ -411,7 +411,7 @@ Grip *Grip::make(QWindow *w) { return new LinuxGrip(w); }
 // ---------------------------------------------------------------- the controllers
 static const struct { uint16_t bit, code; } pad_keys[] = {{PadState::A, BTN_SOUTH}, {PadState::B, BTN_EAST}, {PadState::X, 0x133}, {PadState::Y, 0x134}, {PadState::LB, BTN_TL}, {PadState::RB, BTN_TR},
     {PadState::Back, BTN_SELECT}, {PadState::Start, BTN_START}, {PadState::Guide, BTN_MODE}, {PadState::LS, BTN_THUMBL}, {PadState::RS, BTN_THUMBR}};
-static constexpr const char *Mine = "elo/friend"; // where the ones of a friend are plugged in: they do not go back to the friend
+static constexpr const char *Mine = "enlace/friend"; // where the ones of a friend are plugged in: they do not go back to the friend
 
 // The ones of the friend, made by the kernel. They look like the controller of
 // an Xbox 360, which every game knows.
@@ -574,7 +574,7 @@ class LinuxPadsIn : public PadsIn {
         if (fd < 0) return false;
         ioctl(fd, EVIOCGPHYS(sizeof phys - 1), phys), ioctl(fd, EVIOCGID, &id);
         bool ok = ioctl(fd, EVIOCGBIT(EV_KEY, sizeof keys), keys) > 0 && ioctl(fd, EVIOCGBIT(EV_ABS, sizeof axes), axes) > 0 && bit(keys, BTN_GAMEPAD) && bit(axes, ABS_X) && bit(axes, ABS_Y)
-            && strcmp(phys, Mine) && !(id.vendor == 0x28de && id.product == 0x11ff); // not the copy that Steam makes of the same one
+            && strcmp(phys, Mine) && strcmp(phys, "elo/friend") && !(id.vendor == 0x28de && id.product == 0x11ff); // not the copy that Steam makes of the same one
         if (!ok) return ::close(fd), false;
         o = One(), o.fd = fd, o.path = path, o.swapped = id.vendor == 0x054c || id.vendor == 0x057e;
         for (int a = 0; a < ABS_CNT; a++) if (bit(axes, a)) o.has[a] = !ioctl(fd, EVIOCGABS(unsigned(a)), &o.range[a]) && o.range[a].maximum > o.range[a].minimum;

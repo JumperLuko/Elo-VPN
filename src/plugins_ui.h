@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// Plugins: extra functions that do not come with Elo. The tab of the settings
+// Plugins: extra functions that do not come with it. The tab of the settings
 // first says what a plugin is and asks. Only after a yes it gets the catalog
 // from the page of the project, and only a plugin that is turned on is
 // downloaded. The catalog and the programs are signed by the key of the
@@ -106,7 +106,7 @@ public:
     static bool can()
     {
 #ifdef Q_OS_WIN
-        return false; // later: in an AppContainer, as media_ui.h does with elo-media
+        return false; // later: in an AppContainer, as media_ui.h does with enlace-media
 #else
         static const bool enabled = plugin_box::available();
         return enabled;
@@ -203,7 +203,7 @@ public:
     std::vector<std::pair<QPointer<QObject>, std::function<void()>>> hear;
 
     static Plugins &all() { static auto *p = new Plugins; return *p; }
-    static QSettings &file() { static QSettings f("elo", "plugins"); return f; }
+    static QSettings &file() { static QSettings f("enlace", "plugins"); return f; }
     static bool accepted() { return file().value("accepted").toInt() >= Warning; }
     void accept() { file().setValue("accepted", int(Warning)); }
     static bool developer() { return accepted() && file().value("developer", false).toBool(); }
@@ -403,7 +403,7 @@ private:
         }
     }
     void changed() { for (auto &[who, f] : hear) if (who) f(); }
-    static QString root() { return QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + "/elo/plugins"; }
+    static QString root() { return QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + "/enlace/plugins"; }
     unsigned generation = 0;
     QSet<QProcess *> transfers;
     static QStringList sites()
@@ -525,7 +525,7 @@ private:
     {
         const QJsonArray l = o["settings"].toArray();
         QSet<QString> keys;
-        if (o["id"].toString().startsWith("elo-vpn") || !plain(o["license"], 80)) return false;
+        if (o["id"].toString().startsWith("enlace-vpn") || !plain(o["license"], 80)) return false;
         if (!both(o["name"], 32) || !both(o["about"], 200) || !plain(o["author"], 80) || l.size() > 12) return false;
         if (!known(o)) return false;
         for (const auto &x : l) {
@@ -615,7 +615,7 @@ private:
     QTimer again;
     QString told;                             // the last list that the service got
     bool alive = false;
-    static QString tag(const QString &id) { return QString::fromLatin1(QCryptographicHash::hash("elo plugin " + id.toUtf8(), QCryptographicHash::Sha256).left(8).toHex()); }
+    static QString tag(const QString &id) { return QString::fromLatin1(QCryptographicHash::hash("enlace plugin " + id.toUtf8(), QCryptographicHash::Sha256).left(8).toHex()); }
     static quint32 address(const QJsonObject &o) { return inet_addr(o["ip"].toString().toLatin1().constData()); }
     void meet()
     {

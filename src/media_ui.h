@@ -2,7 +2,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 
 // Pictures, videos and sound inside the chat. A file of a friend is never
-// opened by this program: elo-media does it, a process of its own without
+// opened by this program: enlace-media does it, a process of its own without
 // files, network or programs (see media.c), and hands over pictures and sound.
 // Included by chat_ui.h.
 #include "media.h"
@@ -31,9 +31,9 @@ static int media_kind(const QString &name)
     }();
     return all.value(QFileInfo(name).suffix().toLower());
 }
-static bool show_media() { static QSettings f("elo", "elo"); return f.value("media/show", true).toBool(); }
+static bool show_media() { static QSettings f("enlace", "enlace"); return f.value("media/show", true).toBool(); }
 
-// Memory that this program and elo-media both see.
+// Memory that this program and enlace-media both see.
 class Shared {
 public:
     uchar *map = nullptr;
@@ -49,7 +49,7 @@ public:
     ~Shared() { if (map) UnmapViewOfFile(map); if (of) CloseHandle(of); }
 #else
     int of;
-    explicit Shared(size_t n) : size(n), of(::memfd_create("elo-media", MFD_CLOEXEC | MFD_ALLOW_SEALING))
+    explicit Shared(size_t n) : size(n), of(::memfd_create("enlace-media", MFD_CLOEXEC | MFD_ALLOW_SEALING))
     {
         // it can never become smaller under this program
         if (of < 0 || ::ftruncate(of, off_t(n)) || ::fcntl(of, F_ADD_SEALS, F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_SEAL)) return;
@@ -61,7 +61,7 @@ public:
     Shared(const Shared &) = delete;
 };
 
-// One elo-media with one file open.
+// One enlace-media with one file open.
 class Helper {
     std::mutex lock;
 #ifdef Q_OS_WIN
@@ -108,7 +108,7 @@ public:
 #ifdef Q_OS_WIN
         return QCoreApplication::applicationDirPath() + "/elo-media.exe";
 #else
-        return QCoreApplication::applicationDirPath() + "/elo-media";
+        return QCoreApplication::applicationDirPath() + "/enlace-media";
 #endif
     }
     // from any thread: whoever waits for an answer gets none
@@ -200,7 +200,7 @@ public:
         posix_spawn_file_actions_adddup2(&f, far, 3), posix_spawn_file_actions_adddup2(&f, shared, 4);
         posix_spawnattr_setflags(&a, POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF), posix_spawnattr_setsigmask(&a, &none), posix_spawnattr_setsigdefault(&a, &every);
         const QByteArray exe = QFile::encodeName(program());
-        const char *args[] = {"elo-media", "3", "4", slot.constData(), kind.constData(), nullptr}, *env[] = {nullptr};
+        const char *args[] = {"enlace-media", "3", "4", slot.constData(), kind.constData(), nullptr}, *env[] = {nullptr};
         pid_t p = 0;
         int e = ::posix_spawn(&p, exe.constData(), &f, &a, const_cast<char **>(args), const_cast<char **>(env));
         posix_spawn_file_actions_destroy(&f), posix_spawnattr_destroy(&a);
@@ -504,7 +504,7 @@ public:
     QImage frame, large;                  // the last one of a reel that is gone; the picture for the whole screen
     qint64 place = 0;                     // where it stopped
     bool playing = false, muted = false, alone = false, begun = false, twice = false, drag = false;
-    static QSettings &file() { static QSettings f("elo", "elo"); return f; }
+    static QSettings &file() { static QSettings f("enlace", "enlace"); return f; }
     static MediaView *&current() { static MediaView *v = nullptr; return v; } // the one with sound
     static std::function<void()> &hush() { static std::function<void()> f; return f; } // pauses a voice message
     static constexpr int Wide = 410, Tall = 320;

@@ -10,7 +10,7 @@ printf 'FROM registry.fedoraproject.org/fedora:44\nRUN dnf install -y systemd cu
 podman rm -ft0 elo-gnome >/dev/null 2>&1 || :
 podman run -d --name elo-gnome --systemd=always --cap-add NET_ADMIN,NET_RAW,SYS_ADMIN,AUDIT_WRITE,AUDIT_CONTROL,SYS_RESOURCE,SYS_NICE $PODMAN_ARGS -v "$PWD:/t:ro" -v "$rpm:/enlace.rpm:ro" elo-gnome >/dev/null
 sleep 6
-podman exec elo-gnome sh -c 'dnf install -y /enlace.rpm >/tmp/log 2>&1 || cat /tmp/log; elod name Luko; elod create Casa' >/dev/null
+podman exec elo-gnome sh -c 'dnf install -y /enlace.rpm >/tmp/log 2>&1 || cat /tmp/log; enlaced name Luko; enlaced create Casa' >/dev/null
 podman exec -e LANG=en_US.UTF-8 -e HOME=/root -e XDG_RUNTIME_DIR=/run/user/0 -e XDG_CURRENT_DESKTOP=GNOME -e XDG_SESSION_TYPE=wayland elo-gnome timeout 240 dbus-run-session sh -c '
   mkdir -p $XDG_RUNTIME_DIR; chmod 700 $XDG_RUNTIME_DIR
   gsettings set org.gnome.desktop.interface enable-animations false; gsettings set org.gnome.desktop.interface enable-hot-corners false; gsettings set org.gnome.desktop.notifications show-banners false

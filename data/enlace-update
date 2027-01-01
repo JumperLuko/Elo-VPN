@@ -4,12 +4,12 @@
 #
 # Installs a new version of Enlace with the package manager of the system.
 #
-#   elo-update name SUMS      which package of that release is for this PC
-#   elo-update install DIR    installs it (as root: the window asks with pkexec)
+#   enlace-update name SUMS      which package of that release is for this PC
+#   enlace-update install DIR    installs it (as root: the window asks with pkexec)
 #
 # DIR belongs to the user, so nothing in it is believed. The files are first
 # copied to a folder of root. There, SHA256SUMS has to carry the signature of
-# the key of the releases, which is built into elod, the package has to match
+# the key of the releases, which is built into enlaced, the package has to match
 # SHA256SUMS, and it has to be newer than the installed version.
 #
 # Ends with 0 when installed, 3 when it waits for a restart of the PC.
@@ -22,15 +22,15 @@ die() { echo "$*" >&2; exit 1; }
 
 # the package manager that knows this copy, not the one that happens to exist
 kind() {
-  if has pacman && pacman -Qqo /usr/bin/elod >/dev/null 2>&1; then echo arch
-  elif has dpkg && dpkg -S /usr/bin/elod >/dev/null 2>&1; then echo deb
-  elif has rpm && rpm -qf /usr/bin/elod >/dev/null 2>&1; then
+  if has pacman && pacman -Qqo /usr/bin/enlaced >/dev/null 2>&1; then echo arch
+  elif has dpkg && dpkg -S /usr/bin/enlaced >/dev/null 2>&1; then echo deb
+  elif has rpm && rpm -qf /usr/bin/enlaced >/dev/null 2>&1; then
     if has rpm-ostree && [ -e /run/ostree-booted ]; then echo ostree; else echo rpm; fi
   else echo none; fi
 }
 # with the window, or enlace-server without it
 pkg() {
-  case $(case $1 in arch) pacman -Qqo /usr/bin/elod ;; deb) dpkg -S /usr/bin/elod | cut -d: -f1 ;; *) rpm -qf --qf '%{NAME}' /usr/bin/elod ;; esac 2>/dev/null) in
+  case $(case $1 in arch) pacman -Qqo /usr/bin/enlaced ;; deb) dpkg -S /usr/bin/enlaced | cut -d: -f1 ;; *) rpm -qf --qf '%{NAME}' /usr/bin/enlaced ;; esac 2>/dev/null) in
     enlace-server) echo enlace-server ;; *) echo enlace-vpn ;;
   esac
 }
@@ -52,21 +52,21 @@ case ${1-} in
     name "$k" "$2" || die "this release has no package for this system"
     exit ;;
   install) [ $# = 2 ] || exit 2 ;;
-  *) echo "usage: elo-update name SUMS | install DIR" >&2; exit 2 ;;
+  *) echo "usage: enlace-update name SUMS | install DIR" >&2; exit 2 ;;
 esac
 
 [ "$(id -u)" = 0 ] || die "this needs root"
 k=$(kind); [ "$k" != none ] || die "this copy of Enlace was not installed as a package"
-t=$(mktemp -d /run/elo-update.XXXXXX) || exit 1
+t=$(mktemp -d /run/enlace-update.XXXXXX) || exit 1
 trap 'rm -rf "$t"' EXIT
 trap 'exit 1' HUP INT TERM
 chmod 755 "$t"
 for f in SHA256SUMS SHA256SUMS.sig; do head -c 65536 "$2/$f" >"$t/$f" || die "the download is not complete"; done
-elod verify "$t/SHA256SUMS" "$t/SHA256SUMS.sig" || die "the signature of this release is not valid, nothing was installed"
+enlaced verify "$t/SHA256SUMS" "$t/SHA256SUMS.sig" || die "the signature of this release is not valid, nothing was installed"
 f=$(name "$k" "$t/SHA256SUMS") || die "this release has no package for this system"
 head -c 100000000 "$2/$f" >"$t/$f" || die "the download is not complete"
 (cd "$t" && grep -F "  $f" SHA256SUMS | sha256sum -c --status -) || die "the package does not match its SHA256, nothing was installed"
-new=$(echo "$f" | sed 's/^enlace-[a-z]*[-_]\([0-9.]*\)-.*/\1/') have=$(elod --version | cut -d' ' -f2)
+new=$(echo "$f" | sed 's/^enlace-[a-z]*[-_]\([0-9.]*\)-.*/\1/') have=$(enlaced --version | cut -d' ' -f2)
 [ "$new" != "$have" ] && [ "$(printf '%s\n%s\n' "$have" "$new" | sort -V | tail -n 1)" = "$new" ] || die "version $new is not newer than $have"
 
 case $k in
@@ -78,4 +78,4 @@ case $k in
     elif has zypper; then zypper --non-interactive install --allow-unsigned-rpm "$t/$f"
     else yum install -y "$t/$f"; fi ;;
 esac </dev/null || die "the package manager could not install it"
-[ "$(elod --version | cut -d' ' -f2)" = "$new" ] || die "the package manager ended without installing version $new"
+[ "$(enlaced --version | cut -d' ' -f2)" = "$new" ] || die "the package manager ended without installing version $new"

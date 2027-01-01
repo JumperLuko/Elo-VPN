@@ -7,7 +7,7 @@
 #include <array>
 
 namespace remote {
-static QSettings &file() { static QSettings f("elo", "elo"); return f; }
+static QSettings &file() { static QSettings f("enlace", "enlace"); return f; }
 static constexpr int Heights[] = {720, 1080, 4320}, Speeds[] = {30, 60, 120};
 static int usual() { return file().value("remote/can", int(control::Mouse | control::Keys)).toInt() & control::All; } // what the person marked the last time
 }
@@ -142,7 +142,7 @@ public:
             done(!code && !control::PadsOut::possible() ? T("Done. It works after you sign in again.", "Pronto. Funciona depois que você entrar de novo na sessão.")
                  : !code || code == 126 || code == 127 ? QString() : T("It did not work: ", "Não deu certo: ") + QString::fromLocal8Bit(p->readAll()).trimmed().right(200)); // 126 and 127: nobody said yes
         });
-        p->start("pkexec", {QCoreApplication::applicationDirPath() + "/elo-pads", "on"});
+        p->start("pkexec", {QCoreApplication::applicationDirPath() + "/enlace-pads", "on"});
     }
 #endif
 };

@@ -1,9 +1,9 @@
 # Copyright (C) 2026 Kxinha. This credit must be kept, see the end of LICENSE.
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-"""Opens a file of each kind with elo-media as the window does, and compares
+"""Opens a file of each kind with enlace-media as the window does, and compares
 the pictures and the sound with those of the ffmpeg of this PC.
-  t_media.py build/elo-media DIR            DIR: see media_samples.sh"""
+  t_media.py build/enlace-media DIR            DIR: see media_samples.sh"""
 import mmap, os, struct, subprocess as sp, sys, time
 import numpy as np
 EXE, DIR = sys.argv[1:3]; W, H = 320, 200; SLOT = 1920 * 1080 * 4; bad = 0

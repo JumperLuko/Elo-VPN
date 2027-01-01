@@ -97,7 +97,7 @@ public:
     QTimer hide_bar, clock;
     Awake awake;
     bool muted = false, ended = false, sound;
-    static QSettings &file() { static QSettings f("elo", "elo"); return f; }
+    static QSettings &file() { static QSettings f("enlace", "enlace"); return f; }
     ScreenView(Service *sv, const QString &k, const QString &from, std::shared_ptr<ScreenJob> job, bool with_sound) : Tile(sv, k, from), j(std::move(job)), who(called(person())), note(T("Connecting…", "Conectando…")), sound(with_sound)
     {
         setAttribute(Qt::WA_DeleteOnClose), setAttribute(Qt::WA_OpaquePaintEvent), setMouseTracking(true), setAccessibleName(T("Screen of ", "Tela de ") + who);
@@ -435,7 +435,7 @@ public:
     {
         setAttribute(Qt::WA_DeleteOnClose), setAcceptDrops(true);
 #ifndef Q_OS_WIN
-        setWindowIcon(QIcon::fromTheme("elo-vpn"));
+        setWindowIcon(QIcon::fromTheme("enlace-vpn"));
 #endif
         all = new QVBoxLayout(this);
         all->setContentsMargins(0, 14, 0, 12), all->setSpacing(10), all->addWidget(top), all->addLayout(body, 1);

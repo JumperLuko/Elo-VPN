@@ -15,7 +15,7 @@
 #define ELO_VERSION "0.25.1"
 #define SNI_PATH "/StatusNotifierItem"
 #define MENU_PATH "/MenuBar"
-#define APP_BUS "com.kxinha.Elo"
+#define APP_BUS "io.github.jumperluko.Enlace"
 #define WATCHER "org.kde.StatusNotifierWatcher"
 
 enum { ID_ROOT, ID_STATE, ID_STOP, ID_SEP1, ID_OPEN, ID_ON, ID_AUTO, ID_SEP2, ID_QUIT, ID_LAST = ID_QUIT };
@@ -27,7 +27,7 @@ static int svc = -1, net_on, n_up, n_all, busy /* 1 in a call, 2 the screen is s
 static long svc_next, quit_at;
 static char svc_in[512];
 static unsigned svc_len, menu_rev = 1;
-static const char *sock_file = "/run/elo/elo.sock", *window_path = "/usr/lib/elo/elo-window";
+static const char *sock_file = "/run/enlace/enlace.sock", *window_path = "/usr/lib/enlace/enlace-window";
 static char p_auto[512], p_cfg_auto[512], self_exe[512];
 #define T(en, por) (pt ? (por) : (en))
 
@@ -102,7 +102,7 @@ static void set_autostart(int on)
         sb_init(&s, text, sizeof text);
         sb_add(&s, "[Desktop Entry]\nType=Application\nName=" ENLACE_NAME "\nComment=Direct network between friends\nExec=\"");
         sb_add(&s, self_exe);
-        sb_add(&s, "\" --tray\nIcon=elo-vpn\nTerminal=false\nX-GNOME-Autostart-enabled=true\n");
+        sb_add(&s, "\" --tray\nIcon=enlace-vpn\nTerminal=false\nX-GNOME-Autostart-enabled=true\n");
         mkdir_p(p_cfg_auto);
         if (s.ok) write_file(p_auto, text);
     } else {
@@ -114,8 +114,8 @@ static void set_autostart(int on)
 /* ------------------------------------------------------------ the panel */
 static const char *icon_name(void)
 {
-    static const char *const on[] = {"elo-vpn-online-symbolic", "elo-vpn-call-symbolic", "elo-vpn-sharing-symbolic", "elo-vpn-call-sharing-symbolic"};
-    return svc < 0 || !net_on ? "elo-vpn-off-symbolic" : on[(busy & 3) | (busy & 4) >> 1]; /* who uses the PC also sees it */
+    static const char *const on[] = {"enlace-vpn-online-symbolic", "enlace-vpn-call-symbolic", "enlace-vpn-sharing-symbolic", "enlace-vpn-call-sharing-symbolic"};
+    return svc < 0 || !net_on ? "enlace-vpn-off-symbolic" : on[(busy & 3) | (busy & 4) >> 1]; /* who uses the PC also sees it */
 }
 static const char *state_text(void)
 {
@@ -161,7 +161,7 @@ static void notify(const char *summary, const char *text)
     struct rt_sb s;
     sb_init(&s, b, sizeof b), add_plain(&s, text);
     dw_init(&w, sig_buf, sizeof sig_buf);
-    dw_str(&w, "Elo"), dw_u32(&w, 0), dw_str(&w, "elo-vpn"), dw_str(&w, summary), dw_str(&w, b);
+    dw_str(&w, "Elo"), dw_u32(&w, 0), dw_str(&w, "enlace-vpn"), dw_str(&w, summary), dw_str(&w, b);
     unsigned a = dw_abegin(&w, 4);
     dw_aend(&w, a, 4);
     a = dw_abegin(&w, 8);
@@ -191,7 +191,7 @@ static void notify_chat(const char *peer, const char *name, const char *text, ch
     if (kind == 'v') text = T("Is using this PC now, as you allowed.", "Está usando este PC agora, como você permitiu.");
     add_plain(&s, text);
     dw_init(&w, sig_buf, sizeof sig_buf);
-    dw_str(&w, "Elo"), dw_u32(&w, notes[at].id), dw_str(&w, "elo-vpn"), dw_str(&w, name), dw_str(&w, b);
+    dw_str(&w, "Elo"), dw_u32(&w, notes[at].id), dw_str(&w, "enlace-vpn"), dw_str(&w, name), dw_str(&w, b);
     unsigned a = dw_abegin(&w, 4);
     dw_str(&w, "default"), dw_str(&w, T("Open chat", "Abrir conversa"));
     dw_aend(&w, a, 4);
@@ -445,7 +445,7 @@ static int item_props(struct db_w *w, int id, const char *key)
     case ID_STATE: SP("label", state_text()), NP("enabled", 'b', 0); break;
     case ID_STOP: SP("label", T("End the remote access", "Encerrar o acesso remoto")), SP("icon-name", "process-stop"), NP("visible", 'b', !!(busy & 4)); break;
     case ID_SEP1: case ID_SEP2: SP("type", "separator"); break;
-    case ID_OPEN: SP("label", T("Open Elo", "Abrir o Elo")), SP("icon-name", "elo-vpn"); break;
+    case ID_OPEN: SP("label", T("Open Elo", "Abrir o Elo")), SP("icon-name", "enlace-vpn"); break;
     case ID_ON:
         SP("label", net_on ? T("Disconnect", "Desconectar") : T("Connect", "Conectar"));
         SP("icon-name", net_on ? "network-disconnect" : "network-connect"), NP("enabled", 'b', svc >= 0);
@@ -556,7 +556,7 @@ static const char *const menu_props[] = {"Version", "TextDirection", "Status", "
 static int sni_prop(struct db_w *w, const char *n)
 {
     if (rt_streq(n, "Category")) dw_var_s(w, "Communications");
-    else if (rt_streq(n, "Id")) dw_var_s(w, "elo");
+    else if (rt_streq(n, "Id")) dw_var_s(w, "enlace");
     else if (rt_streq(n, "Title")) dw_var_s(w, "Elo");
     else if (rt_streq(n, "Status")) dw_var_s(w, "Active");
     else if (rt_streq(n, "WindowId")) dw_var_i(w, 0);
@@ -809,10 +809,10 @@ static void init_paths(void)
     if (cfg && *cfg == '/') path_join(base, sizeof base, cfg, "");
     else if (home && *home == '/') path_join(base, sizeof base, home, "/.config");
     else base[0] = 0;
-    if (*base) path_join(p_cfg_auto, sizeof p_cfg_auto, base, "/autostart"), path_join(p_auto, sizeof p_auto, base, "/autostart/elo.desktop");
+    if (*base) path_join(p_cfg_auto, sizeof p_cfg_auto, base, "/autostart"), path_join(p_auto, sizeof p_auto, base, "/autostart/enlace.desktop");
     rt_ssize n = rt_readlink("/proc/self/exe", self_exe, sizeof self_exe - 1);
     self_exe[n > 0 ? n : 0] = 0;
-    if (n <= 0) path_join(self_exe, sizeof self_exe, "elo", "");
+    if (n <= 0) path_join(self_exe, sizeof self_exe, "enlace", "");
     static const char *const vars[] = {"LC_ALL", "LC_MESSAGES", "LANG"};
     for (int i = 0; i < 3; i++) {
         const char *v = rt_getenv(vars[i]);
@@ -827,7 +827,7 @@ static int single_instance(void)
     char path[400];
     const char *rd = rt_getenv("XDG_RUNTIME_DIR");
     if (!rd || *rd != '/') return 1;
-    path_join(path, sizeof path, rd, "/elo.lock");
+    path_join(path, sizeof path, rd, "/enlace.lock");
     int fd = rt_open(path, RT_O_WRONLY | RT_O_CREAT | RT_O_CLOEXEC, 0600);
     return fd >= 0 && rt_flock(fd, RT_LOCK_EX | RT_LOCK_NB) == 0;
 }
@@ -848,7 +848,7 @@ int main(int argc, char **argv)
     if (rt_getenv("ELO_WINDOW")) window_path = rt_getenv("ELO_WINDOW");
     int only_tray = argc > 1 && rt_streq(argv[1], "--tray");
     if (argc > 1 && !only_tray) {
-        static const char use[] = "usage: elo [--tray]\nOpens Enlace; --tray starts only the icon. For the command line: elod status\n";
+        static const char use[] = "usage: enlace [--tray]\nOpens Enlace; --tray starts only the icon. For the command line: enlaced status, or enlace-cli\n";
         if (rt_streq(argv[1], "--version")) rt_write_all(1, "enlace " ENLACE_VERSION "\n", sizeof("enlace " ENLACE_VERSION "\n") - 1);
         else rt_write_all(1, use, sizeof use - 1);
         return 0;

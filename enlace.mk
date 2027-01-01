@@ -32,27 +32,27 @@ build/screen_codec.o: src/screen_codec.cpp src/screen_codec.h src/card.h src/sha
 # the graphics card, for the screens: see src/card.c. Without the development
 # files of libdrm it is left out, and the processor does it all
 CARD = $(CC) -D_GNU_SOURCE $(CPPFLAGS) -O2 $(CFLAGS) -std=gnu11 $(WARN) -fPIE -pie -fstack-protector-strong -ffunction-sections
-all: $(if $(QT_LIBS),$(shell pkg-config --exists libdrm && echo build/elo-card))
-build/elo-media: src/live.h src/card.h
+all: $(if $(QT_LIBS),$(shell pkg-config --exists libdrm && echo build/enlace-card))
+build/enlace-media: src/live.h src/card.h
 build/card/lib/libavcodec.a: packaging/card.sh packaging/card-rate.patch
 	packaging/card.sh
 	@touch $@
-build/elo-card: src/card.c src/card.h src/live.h build/card/lib/libavcodec.a
+build/enlace-card: src/card.c src/card.h src/live.h build/card/lib/libavcodec.a
 	$(CARD) -Ibuild/card/include -o $@ $< $(LDFLAGS) -Lbuild/card/lib -Wl,-rpath-link,build/card/lib -lavcodec -lavutil -lva-drm -lva -lm -lpthread -Wl,--gc-sections -Wl,-z,relro,-z,now -s
 # the same with the processor in the place of the card, for the tests: with the FFmpeg of the system
-build/pretend/elo-card: src/card.c src/card.h src/live.h build/elo-media
+build/pretend/enlace-card: src/card.c src/card.h src/live.h build/enlace-media
 	@mkdir -p build/pretend
-	ln -sfn ../elo-media build/pretend/elo-media
+	ln -sfn ../enlace-media build/pretend/enlace-media
 	$(CARD) -DCARD_PRETEND -Wno-deprecated-declarations -o $@ $< $(shell pkg-config --cflags --libs libavcodec libavutil)
-build/pretend/t_card: tests/t_card.cpp src/screen_codec.cpp src/screen_codec.h src/card.h build/shades.o build/video.o build/pretend/elo-card
+build/pretend/t_card: tests/t_card.cpp src/screen_codec.cpp src/screen_codec.h src/card.h build/shades.o build/video.o build/pretend/enlace-card
 	$(CXX) -O1 -g -fsanitize=address,undefined -std=c++17 -fPIC $(WARN) -Ibuild -Ibuild/video/include -o $@ $< src/screen_codec.cpp build/shades.o build/video.o build/video/libelovideo.a $(QT_LIBS) -lpthread
 # for a PC with a card: what it does, and what it takes off the processor
-build/card_try: tests/card_try.cpp src/screen_codec.cpp src/screen_codec.h src/card.h build/shades.o build/video.o build/elo-card build/elo-media
+build/card_try: tests/card_try.cpp src/screen_codec.cpp src/screen_codec.h src/card.h build/shades.o build/video.o build/enlace-card build/enlace-media
 	$(CXX) -O2 -std=c++17 -fPIC $(WARN) -Ibuild -Ibuild/video/include -o $@ $< src/screen_codec.cpp build/shades.o build/video.o build/video/libelovideo.a $(QT_LIBS) -lpthread -Wl,--gc-sections -s
 
 # ---- the tests. "make check" runs these too
 QT_TEST = $(CXX) -O1 -g -fsanitize=address,undefined -std=c++17 -fPIC -Ibuild $(QT_CFLAGS) -o $@ $< $(QT_LIBS) $(AUDIO) $(SOUND_LIBS) $(shell pkg-config --cflags --libs Qt6Test)
-build/t_spoken: tests/t_spoken.cpp $(AUDIO) $(UI) build/elo-media
+build/t_spoken: tests/t_spoken.cpp $(AUDIO) $(UI) build/enlace-media
 	$(QT_TEST)
 build/t_access: tests/t_access.cpp $(AUDIO) $(UI)
 	$(QT_TEST)
@@ -91,28 +91,27 @@ check-own: check-rust build/elod build/elod-user build/fuzz_access build/fuzz_ti
 	build/sim_council
 	build/sim_organic
 	build/pretend/t_card
-	LAB=lab2.py tests/run.sh $(CURDIR)/build/elod spoken access access_time access_ask access_block block_remote access_window access_file admins admins_elo managers tickets invite_window organic organic_window domain tor_invite tor_more tor_back tor_bad card card_groups card_remote
+	LAB=lab2.py tests/run.sh $(CURDIR)/build/elod spoken who access access_time access_ask access_block block_remote access_window access_file admins admins_more managers tickets invite_window organic organic_window domain tor_invite tor_more tor_back tor_bad card card_groups card_remote
 # only what this change can break, in a minute or two: see tests/quick.sh
 quick:
 	tests/quick.sh
 .PHONY: check-own check-rust quick install-server
 
-# ---- the files that Elo does not have. An icon with the old name: who let 1.1.0 start with the PC has it written there
+# ---- the files that Elo does not have.
 define INSTALL_OWN
-if [ -f build/elo-card ]; then install -Dm755 build/elo-card $(LIBDIR)/elo/elo-card; fi
+if [ -f build/enlace-card ]; then install -Dm755 build/enlace-card $(LIBDIR)/enlace/enlace-card; fi
 	install -Dm755 data/enlace-cli $(DESTDIR)$(PREFIX)/bin/enlace-cli
-	install -Dm644 assets/icons/elo-vpn.svg $(SHARE)/icons/hicolor/scalable/apps/enlace-vpn.svg
-	install -Dm644 rust/LICENSE.core $(SHARE)/licenses/elo/LICENSE.rust
+	install -Dm644 rust/LICENSE.core $(SHARE)/licenses/enlace/LICENSE.rust
 endef
 # without the window and the tray icon: only the service and its menus in the terminal
 install-server: build/elod
-	install -Dm755 build/elod $(DESTDIR)$(PREFIX)/bin/elod
+	install -Dm755 build/elod $(DESTDIR)$(PREFIX)/bin/enlaced
 	install -Dm755 data/enlace-cli $(DESTDIR)$(PREFIX)/bin/enlace-cli
-	install -Dm755 data/elo-firewall $(LIBDIR)/elo/elo-firewall
-	install -Dm755 data/elo-update $(LIBDIR)/elo/elo-update
-	install -Dm644 data/elo.socket $(LIBDIR)/systemd/system/elo.socket
-	install -Dm644 data/elo.service $(LIBDIR)/systemd/system/elo.service
-	install -Dm644 data/elo-networkmanager.conf $(LIBDIR)/NetworkManager/conf.d/elo.conf
-	install -Dm644 LICENSE $(SHARE)/licenses/elo/LICENSE
-	install -Dm644 vendor/LICENCE.md $(SHARE)/licenses/elo/MONOCYPHER
-	install -Dm644 rust/LICENSE.core $(SHARE)/licenses/elo/LICENSE.rust
+	install -Dm755 data/enlace-firewall $(LIBDIR)/enlace/enlace-firewall
+	install -Dm755 data/enlace-update $(LIBDIR)/enlace/enlace-update
+	install -Dm644 data/enlace.socket $(LIBDIR)/systemd/system/enlace.socket
+	install -Dm644 data/enlace.service $(LIBDIR)/systemd/system/enlace.service
+	install -Dm644 data/enlace-networkmanager.conf $(LIBDIR)/NetworkManager/conf.d/enlace.conf
+	install -Dm644 LICENSE $(SHARE)/licenses/enlace/LICENSE
+	install -Dm644 vendor/LICENCE.md $(SHARE)/licenses/enlace/MONOCYPHER
+	install -Dm644 rust/LICENSE.core $(SHARE)/licenses/enlace/LICENSE.rust

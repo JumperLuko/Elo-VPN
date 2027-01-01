@@ -14,7 +14,7 @@
 int main(int argc, char **argv)
 {
     QApplication app(argc, argv);
-    QGuiApplication::setDesktopFileName("elo");
+    QGuiApplication::setDesktopFileName("enlace");
     int seconds = argc > 1 ? atoi(argv[1]) : 3;
     std::unique_ptr<Capture> c(Capture::make()), next;
     std::unique_ptr<Hearing> ear(Hearing::make());

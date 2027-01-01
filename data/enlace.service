@@ -1,23 +1,23 @@
 [Unit]
 Description=Enlace, direct network between friends
-Requires=elo.socket
-After=elo.socket network.target firewalld.service
+Requires=enlace.socket
+After=enlace.socket network.target firewalld.service
 
 [Service]
 # "enlace-cli server on" writes ELOD_ARGS=--stay there: without it the service
 # ends one minute after the last program that uses it
 Environment=ELOD_ARGS=
 EnvironmentFile=-/etc/enlace/service.env
-ExecStart=/usr/bin/elod $ELOD_ARGS
+ExecStart=/usr/bin/enlaced $ELOD_ARGS
 Restart=on-failure
 RestartSec=2
-ExecStartPost=-+/usr/lib/elo/elo-firewall up
-ExecStopPost=-+/usr/lib/elo/elo-firewall down
+ExecStartPost=-+/usr/lib/enlace/enlace-firewall up
+ExecStopPost=-+/usr/lib/enlace/enlace-firewall down
 TimeoutStopSec=10
 
 # It never runs as root: its own user, and only the two network permissions.
 DynamicUser=yes
-StateDirectory=elo
+StateDirectory=enlace
 StateDirectoryMode=0700
 AmbientCapabilities=CAP_NET_ADMIN CAP_NET_RAW
 CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW

@@ -27,19 +27,19 @@ def click(x, y):
     time.sleep(.9)
 def close(t): x, y, w, h = place(t); click(x + w - 22, y + 18)
 def start():
-    p = subprocess.Popen(['/usr/bin/elo'], stderr=subprocess.DEVNULL)
+    p = subprocess.Popen(['/usr/bin/enlace'], stderr=subprocess.DEVNULL)
     for _ in range(40):
         time.sleep(.25)
         if place('Enlace'): break
     time.sleep(1.5); return p
-def end(p): p.kill(), p.wait(), subprocess.run('pkill -9 -x elo-window', shell=True), time.sleep(.5)
+def end(p): p.kill(), p.wait(), subprocess.run('pkill -9 -x enlace-window', shell=True), time.sleep(.5)
 js('Main.overview.hide()'); move(5, 5); p = start(); time.sleep(4); x, y, w, h = place('Enlace'); click(x + 60, y + 18); end(p) # the portal, which says where the buttons go, and the mouse are awake
 print('INFO', js('Main.sessionMode.currentMode'), subprocess.run(['rpm', '-q', 'gnome-shell', 'qt6-qtbase'], capture_output=True, text=True).stdout.split())
 p = start(); close('Enlace'); ok('the window closes', not names(), names()); end(p)
 for t, dx, dy in (('Join a network — Enlace', -80, -30), ('Settings — Enlace', -34, 74)):
     p = start(); x, y, w, h = place('Enlace'); click(x + w + dx, y + (dy if dy > 0 else h + dy))
     ok(t + ' opens', names() == ['Enlace', t], names())
-    subprocess.run(['/usr/bin/elo'], timeout=10); time.sleep(2)   # Enlace once more, from the menu
+    subprocess.run(['/usr/bin/enlace'], timeout=10); time.sleep(2)   # Enlace once more, from the menu
     ok('and is still there when Enlace is opened again', names() == ['Enlace', t], names())
     if place(t): close(t)
     ok('it closes', names() == ['Enlace'], names())

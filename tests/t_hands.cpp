@@ -66,7 +66,7 @@ static void say(bool ok, const char *what, const QString &more = {}) { bad += !o
 int main(int argc, char **argv)
 {
     QApplication app(argc, argv);
-    QGuiApplication::setDesktopFileName("elo");
+    QGuiApplication::setDesktopFileName("enlace");
     if (argc < 3) return 2;
     if (!strcmp(argv[1], "obey")) {
         std::unique_ptr<Capture> c;

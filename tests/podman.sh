@@ -23,20 +23,20 @@ for c in ana bob; do
 done
 for c in ana bob; do
   wait_ 80 "podman exec elo-$c systemctl is-system-running | grep -E 'running|degraded'"
-  in_ $c sh -c 'mkdir -p /etc/systemd/system/elo.service.d; printf "[Service]\nExecStart=\nExecStart=/usr/bin/elod --stay --stun 10.89.77.9=3478\n" >/etc/systemd/system/elo.service.d/t.conf'
+  in_ $c sh -c 'mkdir -p /etc/systemd/system/enlace.service.d; printf "[Service]\nExecStart=\nExecStart=/usr/bin/enlaced --stay --stun 10.89.77.9=3478\n" >/etc/systemd/system/enlace.service.d/t.conf'
   in_ $c ip route add default via 10.89.77.1 # leads nowhere: the network is closed
 done
 in_ bob systemctl start firewalld
 for c in ana bob; do in_ $c pacman -U --noconfirm /elo.pkg.tar.zst >"$out/install-$c.log" 2>&1 & done; wait
 must "firewalld runs on Bob" in_ bob systemctl -q is-active firewalld
-for c in ana bob; do must "service ready on $c" wait_ 80 "podman exec elo-$c elod status | grep '\"ready\":true'"; done
-in_ ana elod create Podman >/dev/null
-field() { in_ $1 elod status | python3 -c "import json,sys; j=json.load(sys.stdin); print(j$2)"; }
+for c in ana bob; do must "service ready on $c" wait_ 80 "podman exec elo-$c enlaced status | grep '\"ready\":true'"; done
+in_ ana enlaced create Podman >/dev/null
+field() { in_ $1 enlaced status | python3 -c "import json,sys; j=json.load(sys.stdin); print(j$2)"; }
 N=$(field ana '["nets"][0]["id"]')
-in_ bob elod paste "$(in_ ana elod invite "$N" "$(field bob '["code"]')")" >/dev/null; in_ ana elod paste "$(field bob '["nets"][0]["code"]')" >/dev/null
-in_ ana elod admit "$N" "$(field ana '["nets"][0]["asks"][0]["id"]')" >/dev/null
-must "connected" wait_ 100 "podman exec elo-ana elod status | grep '\"up\":true'"
-B=$(in_ bob elod status | python3 -c 'import json,sys; print(json.load(sys.stdin)["ip"])')
+in_ bob enlaced paste "$(in_ ana enlaced invite "$N" "$(field bob '["code"]')")" >/dev/null; in_ ana enlaced paste "$(field bob '["nets"][0]["code"]')" >/dev/null
+in_ ana enlaced admit "$N" "$(field ana '["nets"][0]["asks"][0]["id"]')" >/dev/null
+must "connected" wait_ 100 "podman exec elo-ana enlaced status | grep '\"up\":true'"
+B=$(in_ bob enlaced status | python3 -c 'import json,sys; print(json.load(sys.stdin)["ip"])')
 cat >"$out/serve.py" <<'P'
 import socket, threading
 def t(p):
@@ -61,11 +61,11 @@ P
 podman cp "$out/serve.py" elo-bob:/serve.py; podman cp "$out/try.py" elo-ana:/try.py
 serve() { podman exec -d elo-bob python3 /serve.py >/dev/null; wait_ 40 "podman exec elo-bob ss -uln | grep :9000 && podman exec elo-bob ss -tln | grep :9000"; }
 sees() { g=$(in_ ana python3 /try.py "$B" 25565 7777 7780 9000); [ "$g" = "$1" ] || { echo "     got: $g, expected: $1"; return 1; }; }
-list() { g=$(in_ bob elod status | python3 -c 'import json,sys; print(*json.load(sys.stdin)["allow"])'); [ "$g" = "$1" ] || { echo "     got: $g, expected: $1"; return 1; }; }
+list() { g=$(in_ bob enlaced status | python3 -c 'import json,sys; print(*json.load(sys.stdin)["allow"])'); [ "$g" = "$1" ] || { echo "     got: $g, expected: $1"; return 1; }; }
 serve
 ok "everything shut at first" sees "shut shut shut shut"
 # the window, on a screen that only exists inside the container
-podman exec -d elo-bob sh -c 'export DISPLAY=:7 LANG=pt_BR.UTF-8; Xvfb :7 -screen 0 1000x800x24 & sleep 1; openbox & sleep .5; exec /usr/lib/elo/elo-window 2>/tmp/w.log' >/dev/null
+podman exec -d elo-bob sh -c 'export DISPLAY=:7 LANG=pt_BR.UTF-8; Xvfb :7 -screen 0 1000x800x24 & sleep 1; openbox & sleep .5; exec /usr/lib/enlace/enlace-window 2>/tmp/w.log' >/dev/null
 x() { podman exec -e DISPLAY=:7 elo-bob "$@"; }
 must "window opens" wait_ 60 "podman exec -e DISPLAY=:7 elo-bob xdotool search --onlyvisible --name '^Elo$'"
 W=$(x xdotool search --onlyvisible --name '^Elo$' | tail -1)
@@ -96,15 +96,15 @@ ok "Ana is shut out of it" sees "shut tcp+udp tcp+udp tcp+udp"
 x xdotool key Escape; sleep .4; W=$(x xdotool search --onlyvisible --name '^Elo$' | tail -1); at 320 211; sleep .3
 must "a click opens the chat" wait_ 20 "podman exec -e DISPLAY=:7 elo-bob xdotool search --onlyvisible --name '^ana$'"
 C=$(x xdotool search --onlyvisible --name '^ana$' | tail -1); sleep .3; x xdotool type --delay 8 'oi ana, bora?'; x xdotool key Return; sleep .6; pic 4-chat
-ok "Ana gets the message" sh -c "podman exec elo-ana timeout 1 elod watch | grep '\"text\":\"oi ana, bora?\"'"
-x xdotool windowactivate --sync "$C" key alt+F4; sleep .8; ok "closing the chat leaves Elo open" in_ bob pgrep -x elo-window
-x xdotool windowactivate "$W" key alt+F4; ok "closing the last window ends the program" wait_ 12 "! podman exec elo-bob pgrep -x elo-window"
+ok "Ana gets the message" sh -c "podman exec elo-ana timeout 1 enlaced watch | grep '\"text\":\"oi ana, bora?\"'"
+x xdotool windowactivate --sync "$C" key alt+F4; sleep .8; ok "closing the chat leaves Elo open" in_ bob pgrep -x enlace-window
+x xdotool windowactivate "$W" key alt+F4; ok "closing the last window ends the program" wait_ 12 "! podman exec elo-bob pgrep -x enlace-window"
 # Bob restarts the PC
 podman restart -t 3 elo-bob >/dev/null; wait_ 80 "podman exec elo-bob systemctl is-system-running | grep -E 'running|degraded'"
 in_ bob ip route add default via 10.89.77.1; in_ bob systemctl start firewalld
 serve
 ok "after a restart: same ports" list "both/7777-7780 both/9000"
-ok "after a restart: connected again" wait_ 100 "podman exec elo-ana elod status | grep '\"up\":true'"
+ok "after a restart: connected again" wait_ 100 "podman exec elo-ana enlaced status | grep '\"up\":true'"
 ok "after a restart: open for Ana" sees "shut tcp+udp tcp+udp tcp+udp"
 if [ -n "${3-}" ]; then # the tray icon opens the window, which finds the new version
   podman exec -d elo-bob sh -c 'mkdir -p -m 700 /run/user/0; export XDG_RUNTIME_DIR=/run/user/0 DISPLAY=:7 LANG=pt_BR.UTF-8 ELO_UPDATE_URL=file:///new/; rm -f /tmp/.X7-lock; Xvfb :7 -screen 0 1000x800x24 & sleep 1; openbox & sleep .5; exec dbus-run-session elo' >/dev/null
@@ -113,11 +113,11 @@ if [ -n "${3-}" ]; then # the tray icon opens the window, which finds the new ve
   at 180 505; must "the button opens the update" wait_ 20 "podman exec -e DISPLAY=:7 elo-bob xdotool search --onlyvisible --name Atualiza"
   W=$(x xdotool search --onlyvisible --name Atualiza | tail -1); sleep .5; pic 6-update
   x xdotool getwindowgeometry --shell "$W" >"$out/g"; . "$out/g"; at 280 $((HEIGHT - 37)); sleep .6; pic 7-installing
-  ok "one click installs it" wait_ 120 "podman exec elo-bob elod --version | grep 9.9.9"
+  ok "one click installs it" wait_ 120 "podman exec elo-bob enlaced --version | grep 9.9.9"
   sleep 1.2; pic 8-installed; sleep 4; pic 9-again
-  ok "the window is open again" sh -c "podman exec elo-bob sh -c 'readlink /proc/\$(pgrep -x elo-window)/exe' | grep -x /usr/lib/elo/elo-window"
+  ok "the window is open again" sh -c "podman exec elo-bob sh -c 'readlink /proc/\$(pgrep -x enlace-window)/exe' | grep -x /usr/lib/enlace/enlace-window"
   ok "ports kept" list "both/7777-7780 both/9000"
-  ok "friends kept" wait_ 100 "podman exec elo-ana elod status | grep '\"up\":true'"
+  ok "friends kept" wait_ 100 "podman exec elo-ana enlaced status | grep '\"up\":true'"
   ok "open for Ana" sees "shut tcp+udp tcp+udp tcp+udp"
 fi
 ok "no crash" sh -c "! podman exec elo-bob journalctl -o cat --no-pager | grep -iE 'dumped core|segfault'"

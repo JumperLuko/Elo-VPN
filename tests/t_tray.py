@@ -11,14 +11,14 @@ bad = 0
 def ok(n, v, x=''):
     global bad; bad += not v; print('PASS' if v else 'FAIL', n, x)
 def call(*a): return sp.run(['busctl', '--user', '--json=short', '--', *a], text=True, capture_output=True, env=env).stdout
-N = 'com.kxinha.Elo'
+N = 'io.github.jumperluko.Enlace'
 def prop(p): return json.loads(call('get-property', N, '/StatusNotifierItem', 'org.kde.StatusNotifierItem', p) or '{"data":null}')['data']
 def labels(): return {i['data'][0]: {k: v['data'] for k, v in i['data'][1].items()} for i in json.loads(call('call', N, '/MenuBar', 'com.canonical.dbusmenu', 'GetLayout', 'iias', '0', '-1', '0'))['data'][1][2]}
 def click(i): call('call', N, '/MenuBar', 'com.canonical.dbusmenu', 'Event', 'isvu', str(i), 'clicked', 's', '', '0'); time.sleep(.3)
-ok('icon', prop('IconName') == 'elo-vpn-online-symbolic', prop('IconName')); ok('tooltip', '2' in str(prop('ToolTip')), prop('ToolTip')[-1])
+ok('icon', prop('IconName') == 'enlace-vpn-online-symbolic', prop('IconName')); ok('tooltip', '2' in str(prop('ToolTip')), prop('ToolTip')[-1])
 m = labels(); ok('menu', len(m) == 8 and not m[2]['visible'], [v.get('label') for v in m.values()])
 click(5); log.seek(0); ok('disconnect reaches the service', 'off' in log.read())
-click(6); f = f'{D}/cfg/autostart/elo.desktop'; ok('start with system on', os.path.exists(f) and '--tray' in open(f).read()); click(6); ok('and off', not os.path.exists(f))
+click(6); f = f'{D}/cfg/autostart/enlace.desktop'; ok('start with system on', os.path.exists(f) and '--tray' in open(f).read()); click(6); ok('and off', not os.path.exists(f))
 # a message of a friend: one notice that changes, and a click on it opens that chat
 code = """
 import sys
@@ -35,8 +35,8 @@ nl = open(f'{D}/note.log', 'w+'); note = sp.Popen([sys.executable, '-c', code], 
 import socket; k = socket.socket(socket.AF_UNIX); k.connect(f'{D}/t.sock')
 def say(l): k.sendall(b'! ' + l.encode() + b'\n'); time.sleep(.4); nl.seek(0); return [eval(x) for x in nl.read().split('\n') if x]
 for n, name, words in ((1, 'call', ('call', 'chamada')), (3, 'call-sharing', ('screen', 'tela')), (2, 'sharing', ('screen', 'tela')), (0, 'online', ('2',))):
-    say(f'state 1 2 6 {n}'); tip = str(prop('ToolTip')); ok(f'icon: {name}', prop('IconName') == f'elo-vpn-{name}-symbolic' and any(w in tip for w in words), tip[-70:])
-say('state 0 0 6 3'); ok('icon: off, whatever else', prop('IconName') == 'elo-vpn-off-symbolic'); say('state 1 2 6'); ok('icon: an older service', prop('IconName') == 'elo-vpn-online-symbolic')
+    say(f'state 1 2 6 {n}'); tip = str(prop('ToolTip')); ok(f'icon: {name}', prop('IconName') == f'enlace-vpn-{name}-symbolic' and any(w in tip for w in words), tip[-70:])
+say('state 0 0 6 3'); ok('icon: off, whatever else', prop('IconName') == 'enlace-vpn-off-symbolic'); say('state 1 2 6'); ok('icon: an older service', prop('IconName') == 'enlace-vpn-online-symbolic')
 r = say('msg a1b2c3d4\tBob\toi <b>tudo</b> & bem? \U0001f604'); ok('message shows, without its markup', len(r) == 1 and r[0][3:5] == ('Bob', 'oi &lt;b&gt;tudo&lt;/b&gt; &amp; bem? \U0001f604'), r[-1:])
 r = say('msg a1b2c3d4\tBob\toutra'); ok('the next one takes its place', r[-1][1] == 41, r[-1][1]); r = say('file 51b2c3d4\tCarol\tmapa.zip'); ok('a file of somebody else, apart', r[-1][1] == 0 and 'mapa.zip' in r[-1][4], r[-1][4])
 r = say('ring 51b2c3d4\tCarol'); ok('voice call at the tray', r[-1][3] == 'Carol' and ('voice call' in r[-1][4] or 'Chamada de voz' in r[-1][4]))
@@ -51,11 +51,11 @@ for x in ('online', 'online 1', 'online 1 1 zz', 'online 1 1 a1b2c3d4\tBob', 'jo
 ok('half a line says nothing', len(r) == n + 1)
 r = say('screen a1b2c3d4\tBob\tscreen sound'); ok('a screen to watch', 'screen' in r[-1][4] or 'tela' in r[-1][4], r[-1][4])
 n = len(r); r = say('remote a1b2c3d4\tBob\t0'); ok('somebody asks for this PC: a question', len(r) == n + 1 and any(x in r[-1][4] for x in ('Wants to use this PC', 'Quer usar este PC')) and '--serve' not in played(), r[-1][4])
-say('state 1 2 6 4'); m = labels(); ok('a friend uses this PC: the icon, the words and a way to end it', prop('IconName') == 'elo-vpn-sharing-symbolic' and any(x in str(prop('ToolTip')) for x in ('using this PC', 'usando este PC')) and m[2]['visible'], m[2]); click(2); log.seek(0); ok('which reaches the service', 'let_go' in log.read()); say('state 1 2 6 0')
+say('state 1 2 6 4'); m = labels(); ok('a friend uses this PC: the icon, the words and a way to end it', prop('IconName') == 'enlace-vpn-sharing-symbolic' and any(x in str(prop('ToolTip')) for x in ('using this PC', 'usando este PC')) and m[2]['visible'], m[2]); click(2); log.seek(0); ok('which reaches the service', 'let_go' in log.read()); say('state 1 2 6 0')
 r = say('serve a1b2c3d4\tBob\t3'); ok('one who may come in: told, and a window that nobody sees', len(r) == n + 2 and any(x in r[-1][4] for x in ('as you allowed', 'como você permitiu')) and '--serve' in played(), r[-1][4])
 r = say('msg a1b2c3d4\tBob\tclica'); log.seek(0); ok('a click asks for that chat', 'show a1b2c3d4' in log.read()); note.terminate(); k.close()
 mem = {l.split(':')[0]: int(l.split()[1]) for l in open(f'/proc/{tray.pid}/smaps_rollup') if 'kB' in l}; print('INFO tray memory', mem['Rss'], 'kB')
-svc.terminate(); svc.wait(); time.sleep(.3); ok('service gone', prop('IconName') == 'elo-vpn-off-symbolic'); 
-svc = sp.Popen([sys.executable, f'{here}/fake_service.py', f'{D}/t.sock', 'full'], stdout=log); time.sleep(5.5); ok('service back', prop('IconName') == 'elo-vpn-online-symbolic')
+svc.terminate(); svc.wait(); time.sleep(.3); ok('service gone', prop('IconName') == 'enlace-vpn-off-symbolic'); 
+svc = sp.Popen([sys.executable, f'{here}/fake_service.py', f'{D}/t.sock', 'full'], stdout=log); time.sleep(5.5); ok('service back', prop('IconName') == 'enlace-vpn-online-symbolic')
 click(8); log.seek(0); ok('quit reaches the service', 'quit' in log.read()); svc.terminate(); time.sleep(1.5); ok('tray closed', tray.poll() == 0)
 sys.exit(bad)

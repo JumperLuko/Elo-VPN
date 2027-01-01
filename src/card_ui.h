@@ -20,21 +20,21 @@ private:
 static void card_choice() // before any screen
 {
     // the desktop may be gone in a second, with this window: it has to be on the disk
-    static const bool told = (ScreenEncoder::stuck = [](bool on) { QSettings s("elo", "elo"); s.setValue("screen/card", !on), s.setValue("screen/stuck", on), s.sync(); }, true);
+    static const bool told = (ScreenEncoder::stuck = [](bool on) { QSettings s("enlace", "enlace"); s.setValue("screen/card", !on), s.setValue("screen/stuck", on), s.sync(); }, true);
     (void)told;
-    static const bool once = (ScreenEncoder::use(QSettings("elo", "elo").value("screen/card", true).toBool()), true);
+    static const bool once = (ScreenEncoder::use(QSettings("enlace", "enlace").value("screen/card", true).toBool()), true);
     (void)once;
 }
 // after the size and the speed: with what it goes, and who opens it here
 template <class Job> static QString card_note(const Job &j) { return j.w ? QString("  ·  ") + codec_name(j.codec & 7) : QString(); }
 static QString card_title() { return T("Graphics card for screens", "Placa de vídeo nas telas"); }
-static QString card_text() { return QSettings("elo", "elo").value("screen/stuck").toBool() ? T("Off, because the card stopped answering in the middle of a screen. Turn it on to try again.", "Desligada, porque a placa parou de responder no meio de uma tela. Ligue para tentar de novo.") : T("Sharing a screen weighs much less on the processor. Between two Enlaces.", "Compartilhar a tela pesa bem menos no processador. Entre dois Enlaces."); }
+static QString card_text() { return QSettings("enlace", "enlace").value("screen/stuck").toBool() ? T("Off, because the card stopped answering in the middle of a screen. Turn it on to try again.", "Desligada, porque a placa parou de responder no meio de uma tela. Ligue para tentar de novo.") : T("Sharing a screen weighs much less on the processor. Between two Enlaces.", "Compartilhar a tela pesa bem menos no processador. Entre dois Enlaces."); }
 static Switch *card_switch() // none: this PC has no card that Enlace can use
 {
     card_choice();
     if (!ScreenEncoder::here()) return nullptr;
     auto *on = new Switch;
     on->setObjectName("card"), on->setAccessibleName(card_title()), on->set(ScreenEncoder::use());
-    QObject::connect(on, &QAbstractButton::clicked, on, [on] { QSettings s("elo", "elo"); s.setValue("screen/card", !on->isChecked()), s.remove("screen/stuck"), on->set(ScreenEncoder::use(!on->isChecked())); });
+    QObject::connect(on, &QAbstractButton::clicked, on, [on] { QSettings s("enlace", "enlace"); s.setValue("screen/card", !on->isChecked()), s.remove("screen/stuck"), on->set(ScreenEncoder::use(!on->isChecked())); });
     return on;
 }

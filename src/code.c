@@ -17,15 +17,15 @@ void derive(const uint8_t k[32], uint8_t id[4], uint32_t *ip, uint32_t *under, u
     crypto_blake2b(h, 32, k, 32);
     memcpy(id, h, 4);
     uint32_t low = (uint32_t)h[4] << 8 | (1 + h[5] % 254);
-    *ip = 10u << 24 | 66u << 16 | low;
-    *under = 198u << 24 | 18u << 16 | low;
+    *ip = 10u << 24 | 67u << 16 | low;
+    *under = 198u << 24 | 19u << 16 | low;
     mac[0] = 2, memcpy(mac + 1, h + 6, 5);
 }
 /* The IPv6 address inside the network: a private prefix (fd00::/8) and the id,
  * which also comes from the key and which no two members share. */
 void addr6(const uint8_t id[4], uint8_t a[16])
 {
-    static const uint8_t prefix[16] = {0xfd, 0x66, 0x0e, 0x10};
+    static const uint8_t prefix[16] = {0xfd, 0x67, 0xe1, 0xac};
     memcpy(a, prefix, 16), memcpy(a + 12, id, 4);
 }
 
@@ -205,6 +205,47 @@ int card_unpack(struct card *c, const uint8_t *b, int n)
     return 0;
 }
 
+/* A PC speaks for itself only: its addresses and its name go from friend to
+ * friend with a signature of its own. The key of a PC is one for X25519. The
+ * same secret also signs, as in XEdDSA: its point on the other curve, the one
+ * of the two that is positive. Who checks it only needs the public key. */
+static int card_text(const struct card *c, uint8_t b[13 + CARD_MAX])
+{
+    memcpy(b, "enlace card 1", 13);
+    return 13 + card_pack(c, b + 13);
+}
+void card_sign(struct card *c, const uint8_t key[32])
+{
+    static const uint8_t none[32], minus[32] = {0xec, 0xd3, 0xf5, 0x5c, 0x1a, 0x63, 0x12, 0x58, 0xd6, 0x9c, 0xf7, 0xa2, 0xde, 0xf9, 0xde, 0x14, [31] = 0x10}; /* -1 */
+    uint8_t m[96 + 13 + CARD_MAX], a[32], pub[32], h[64], r[32]; /* room for R and the key before the text, or for the random part */
+    int n = card_text(c, m + 64);
+    crypto_eddsa_trim_scalar(a, key), crypto_eddsa_scalarbase(pub, a);
+    if (pub[31] >> 7) crypto_eddsa_mul_add(a, a, minus, none), pub[31] &= 0x7f;
+    rnd(m + 32, 32);
+    crypto_blake2b_keyed(h, 64, a, 32, m + 32, (size_t)n + 32), crypto_eddsa_reduce(r, h);
+    crypto_eddsa_scalarbase(c->sig, r);
+    memcpy(m, c->sig, 32), memcpy(m + 32, pub, 32);
+    crypto_blake2b(h, 64, m, (size_t)n + 64), crypto_eddsa_reduce(h, h);
+    crypto_eddsa_mul_add(c->sig + 32, h, a, r);
+    c->signed_ = 1;
+    crypto_wipe(a, 32), crypto_wipe(r, 32);
+}
+int card_signed(const struct card *c, uint8_t out[CARD_SIGNED])
+{
+    memcpy(out, c->sig, 64);
+    return 64 + card_pack(c, out + 64);
+}
+int card_proved(struct card *c, const uint8_t *b, int n)
+{
+    uint8_t m[13 + CARD_MAX], pub[32];
+    if (n <= 64 || n > CARD_SIGNED || card_unpack(c, b + 64, n - 64)) return -1;
+    n = card_text(c, m); /* as it goes on from here: a name that had to be cleaned is not what was signed */
+    crypto_x25519_to_eddsa(pub, c->pub);
+    if (crypto_eddsa_check(b, pub, m, (size_t)n)) return -1;
+    memcpy(c->sig, b, 64), c->signed_ = 1;
+    return 0;
+}
+
 static const char b32[] = "abcdefghijklmnopqrstuvwxyz234567";
 void code_write(const uint8_t *data, int n, char out[CODE_MAX])
 {
@@ -213,7 +254,7 @@ void code_write(const uint8_t *data, int n, char out[CODE_MAX])
     crypto_blake2b(b + n, 4, b, (size_t)n);
     n += 4;
     char *o = out;
-    memcpy(o, "elo-", 4), o += 4;
+    memcpy(o, "enlace-", 7), o += 7;
     unsigned acc = 0;
     int bits = 0;
     for (int i = 0; i < n; i++) {
@@ -232,9 +273,11 @@ int code_read(uint8_t out[BLOB_MAX], const char *t)
     unsigned acc = 0;
     for (;; t++) {
         if (!*t) return -1;
-        if ((t[0] | 32) == 'e' && (t[1] | 32) == 'l' && (t[2] | 32) == 'o' && t[3] == '-') break;
+        int at = 0;
+        while (at < 6 && (t[at] | 32) == "enlace"[at]) at++;
+        if (at == 6 && t[6] == '-') break;
     }
-    for (t += 4; *t; t++) {
+    for (t += 7; *t; t++) {
         int ch = *t >= 'A' && *t <= 'Z' ? *t + 32 : *t, v;
         if (ch >= 'a' && ch <= 'z') v = ch - 'a';
         else if (ch >= '2' && ch <= '7') v = ch - '2' + 26;

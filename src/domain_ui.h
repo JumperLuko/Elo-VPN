@@ -68,8 +68,8 @@ private:
         return "<table width='350'><tr><td>" +
             part(T("What it does", "O que faz"), T("When you and a friend are away and both addresses change, neither knows where the other is. With a domain on one side, the other one asks for it and connects. It is only for friends who connected with you before.",
                  "Quando você e um amigo ficam fora e os dois endereços mudam, nenhum sabe onde o outro está. Com um domínio de um lado, o outro o consulta e conecta. Só serve para amigos que já se conectaram com você.")) +
-            part(T("What it needs", "Do que precisa"), T("A domain that already follows your address, of DuckDNS or any other: your router or a program updates it, not Elo. Also a port open in the router, or IPv6. The friend needs Enlace 1.6.0.",
-                 "Um domínio que já acompanha o seu endereço, do DuckDNS ou de qualquer outro: quem o atualiza é o roteador ou um programa, não o Elo. Também uma porta aberta no roteador, ou IPv6. O amigo precisa do Enlace 1.6.0.")) +
+            part(T("What it needs", "Do que precisa"), T("A domain that already follows your address, of DuckDNS or any other: your router or a program updates it, not Elo. Also a port open in the router, or IPv6.",
+                 "Um domínio que já acompanha o seu endereço, do DuckDNS ou de qualquer outro: quem o atualiza é o roteador ou um programa, não o Elo. Também uma porta aberta no roteador, ou IPv6.")) +
             part(T("Who sees it", "Quem vê"), T("Your friends. Whoever has the domain can see your IP address at any time, also after leaving the network. In an organic network it only goes to who invited you, who you let in and who you allowed.",
                  "Os seus amigos. Quem tem o domínio consegue ver o seu IP a qualquer hora, mesmo depois de sair da rede. Numa rede orgânica ele só vai para quem convidou você, quem você colocou e quem você permitiu.")) + "</td></tr></table>";
     }

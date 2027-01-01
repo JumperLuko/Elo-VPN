@@ -80,7 +80,7 @@ inline bool calls(bool network)
     const unsigned here = 0;
     return false;
 #endif
-    // Like elo-media, allow threads and reject unrecognised calls by default.
+    // Like enlace-media, allow threads and reject unrecognised calls by default.
     // Landlock limits openat and permits execution only of this static plugin.
     static const int fine[] = {
         __NR_execve, __NR_read, __NR_write, __NR_readv, __NR_writev, __NR_pread64, __NR_pwrite64, __NR_close,

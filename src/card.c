@@ -1,10 +1,10 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* elo-card: the graphics card of this PC, for the screens that go between two
+/* enlace-card: the graphics card of this PC, for the screens that go between two
  * Enlaces. It compresses the one that is shown, or opens the one of a friend.
  * It is a program of its own because it brings the driver of the card in: one
  * that crashes or hangs takes only this with it, and the window goes on with
  * the processor. It runs only while a screen needs it. See card.h.
- *   elo-card send|watch MEMORY       (the number of an open handle)
+ *   enlace-card send|watch MEMORY       (the number of an open handle)
  * With CARD_PRETEND, for the tests, the processor does the part of the card. */
 #include "card.h"
 #include <errno.h>
@@ -232,7 +232,7 @@ int main(int argc, char **argv)
     uint8_t *memory = mmap(0, CARD_MEMORY, PROT_READ | PROT_WRITE, MAP_SHARED, of, 0);
     if (memory == MAP_FAILED) return 3;
     /* What is sent is of this PC, and a system without Landlock may do that
-     * too. What a friend sends is not: there elo-media opens it instead. */
+     * too. What a friend sends is not: there enlace-media opens it instead. */
     if ((!files() || !calls()) && watch) return 3;
     av_log_set_level(AV_LOG_QUIET);
     return watch ? find_cards() ? live(memory, cards[0], 2) : 3 : send_them(memory);

@@ -101,8 +101,8 @@ static int open_one(int proto)
 /* ------------------------------------------------- through the router */
 /* The routes of the system stay as they are. A rule of its own sends only the
  * packets of Elo for that PC to a table that knows nothing but the router. */
-#define GATE_TABLE 47710
-#define GATE_PRIO 4771
+#define GATE_TABLE 47720
+#define GATE_PRIO 4772
 int gate_find(const struct ep *local, struct gate *g)
 {
     struct ifaddrs *all = 0;
@@ -210,7 +210,7 @@ int nl_link_vxlan(const char *name, uint32_t local, const uint8_t mac[6], int un
     struct nlattr *l = nest(IFLA_LINKINFO);
     put(IFLA_INFO_KIND, "vxlan", 5);
     struct nlattr *d = nest(IFLA_INFO_DATA);
-    put32(IFLA_VXLAN_ID, 0xE10);
+    put32(IFLA_VXLAN_ID, 0xE21A);
     put32(IFLA_VXLAN_LINK, (uint32_t)under);
     put32(IFLA_VXLAN_LOCAL, htonl(local));
     put16(IFLA_VXLAN_PORT, htons(VX_PORT));
@@ -224,7 +224,7 @@ int nl_link_vxlan(const char *name, uint32_t local, const uint8_t mac[6], int un
     l = nest(IFLA_LINKINFO);
     put(IFLA_INFO_KIND, "vxlan", 5);
     d = nest(IFLA_INFO_DATA);
-    put32(IFLA_VXLAN_ID, 0xE10);
+    put32(IFLA_VXLAN_ID, 0xE21A);
     put32(IFLA_VXLAN_LINK, (uint32_t)under);
     put32(IFLA_VXLAN_LOCAL, htonl(local));
     put16(IFLA_VXLAN_PORT, htons(VX_PORT));

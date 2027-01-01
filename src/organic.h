@@ -23,7 +23,7 @@
  * nobody. The ports that are open for all friends are closed for this network
  * when it begins, and its notices are off.
  *
- * All members need Enlace with this. Elo cannot read the invitations.
+ * All members need it.
  *
  *   'f' network[8] began...                          how the network began
  *   'n' network[8] flags sum[8] wish[4] from[4] to[4], and key[4] sum[4] of each line
@@ -304,7 +304,7 @@ static void org_follow(struct organic *o, struct net *t)
     else {
         memcpy(t->m[t->n++], pub, 32), memcpy(t->owner, pub, 32); /* Elo has the owner there: nobody is */
         for (const uint8_t *l = o->b, *end = l + o->n; l < end && t->n < MAX_MEMBERS; l += line_len(l)) if (!(line_no(l) & 1) && memcmp(l, pub, 32)) memcpy(t->m[t->n++], l, 32);
-        if (was == N_JOIN) t->state = N_MEMBER, rnd(t->secret, 16), t->tagged = 0, say("%s: joined", t->name);
+        if (was == N_JOIN) t->state = N_MEMBER, rnd(t->secret, 16), say("%s: joined", t->name);
     }
     peers_sync(), save_soon();
     for (int i = 0; i < MAX_PEERS; i++) if (peers[i].used && peers[i].state == S_UP && member(t, peers[i].card.pub) >= 0) ask_soon(&peers[i]); /* where the new ones are */
@@ -422,8 +422,7 @@ static const char *org_join(const char *l)
     const char *text = l + 2;
     while (*text && strncasecmp(text, "enlace-", 7)) text++;
     if (!*text) return "text";
-    snprintf(code, sizeof code, "elo-%s", text + 7);
-    int n = code_read(b, code);
+    int n = code_read(b, text);
     if (n < 51 || b[0] < C_TREE || b[0] > C_TREE_CODE) return "text";
     if (b[0] == C_TREE_PIN && pin < 0) return "pin";
     if (b[0] != C_TREE_PIN) pin = -1;
@@ -546,8 +545,8 @@ static int org_other(const char *what, const char *arg, char *out, const char **
         uint8_t b[BLOB_MAX];
         if (t->state != N_MEMBER) return *err = "paused", 1;
         if ((*err = invite_code(t, rest, out))) return *out = 0, 1;
-        int n = code_read(b, out); /* the same, with a beginning that Elo does not take */
-        b[0] = C_TREE_CODE, code_write(b, n, out), memmove(out + 7, out + 4, strlen(out) - 3), memcpy(out, "enlace-", 7);
+        int n = code_read(b, out); /* the same, and it says that the network belongs to nobody */
+        b[0] = C_TREE_CODE, code_write(b, n, out);
     } else return 0;
     return 1;
 }
@@ -582,7 +581,7 @@ static void orgs_save(FILE *f)
         const struct net *t = net_by_key(o->npub);
         if (!t) continue;
         fprintf(f, "organic %d %d %d ", t->state, t->mute, o->some);
-        hex(f, t->npub, 32), hex(f, t->secret, 16), hex(f, t->owner, 32), hex(f, t->tag, t->state == N_JOIN && t->tagged ? 32 : 0), hex(f, o->began, o->began_n), fprintf(f, "%s\n", t->name);
+        hex(f, t->npub, 32), hex(f, t->secret, 16), hex(f, t->owner, 32), hex(f, t->tag, t->state == N_JOIN ? 32 : 0), hex(f, o->began, o->began_n), fprintf(f, "%s\n", t->name);
         for (const uint8_t *l = o->b, *end = l + o->n; l < end; l += line_len(l)) fputs("branch ", f), hex(f, l, line_len(l)), fputs("\n", f);
         for (int k = 0; k < o->nlet; k++) fputs("branch_let ", f), hex(f, o->let[k], 32), fputs("\n", f);
     }
@@ -618,7 +617,7 @@ static int org_load(const char *l)
     snprintf(t->name, sizeof t->name, "%.32s", l), name_clean(t->name);
     memcpy(t->npub, npub, 32), memcpy(t->secret, secret, 16), memcpy(t->owner, owner, 32), net_ids(t);
     t->used = 1, t->state = state, t->mute = mute != 0, t->since = now, t->faces = 8 * PHOTO_PARTS, t->ver = 1, o->some = some != 0;
-    if (tagged) t->tagged = 1, memcpy(t->tag, tag, 32);
+    if (tagged) memcpy(t->tag, tag, 32);
     if (n > 0 && began_good(began, n, npub)) memcpy(o->began, began, (size_t)n), o->began_n = n;
     org_read = o, o->next = org_now();
     return 1;

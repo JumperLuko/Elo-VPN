@@ -1,16 +1,16 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* Included by elod.c. What one Enlace says to another, and Elo never hears.
+/* Included by elod.c. What Enlace says to a friend, and that did not come from Elo.
  *
- * Friends with Elo and with Enlace are in the same networks. So the messages of
- * Elo stay as they are, down to the bits that it does not use yet: it may give
- * them a meaning later. All that is only of Enlace goes in one message that Elo
- * does not know and skips:
- *   '~' 'V' how knows "1.0.0"    this is an Enlace; how: 1 = say yours too;
- *                                knows: what it has that Elo does not, below
+ * Friends have different versions of Enlace in the same networks, and they have
+ * to understand each other from 2.0.0 on. So the messages that came from Elo
+ * stay as they are, and all that is new goes in one message, that says first
+ * what each side can do. Who does not know something in it skips it:
+ *   '~' 'V' how knows[2] "2.0.0" the version; how: 1 = say yours too; knows:
+ *                                what it can do, below
  *   '~' 's' key[32]              the key that this PC signs with, see manager.h
  *   '~' and a message of access_ask.h, council.h, manager.h, organic.h or
  *   domain.h
- * A friend that never says the first gets nothing else. */
+ * A friend that did not say the first yet gets nothing else. */
 enum { KIN_ASK = 1, KIN_OPENS = 1, KIN_COUNCIL = 2, KIN_MANAGE = 4, KIN_ORGANIC = 8, KIN_DOMAIN = 16, KIN_ONION = 32 /* it is on there: see onion.h */, KIN_TRIES = 7, KIN_HEARD = 80 /* messages of one friend in 10 seconds */ };
 #ifdef _WIN32
 enum { KIN_ALL = KIN_OPENS };
@@ -19,7 +19,7 @@ enum { KIN_ALL = KIN_OPENS | KIN_COUNCIL | KIN_MANAGE | KIN_ORGANIC | KIN_DOMAIN
 #endif
 static struct kin {
     uint8_t id[4];
-    char ver[12];       /* "" = it is Elo, or it did not say yet */
+    char ver[12];       /* "" = it did not say yet */
     int knows, tries, heard, signs;
     uint8_t sign[32];
     int64_t next, since;
@@ -47,11 +47,12 @@ static void kin_send(struct peer *p, const uint8_t *b, size_t n)
 }
 static void kin_hello(struct peer *p, int how)
 {
-    uint8_t b[] = "V??" ENLACE_VERSION;
-    b[1] = (uint8_t)how, b[2] = (uint8_t)(KIN_ALL | (onion_on ? KIN_ONION : 0));
+    uint8_t b[] = "V???" ENLACE_VERSION;
+    int knows = KIN_ALL | (onion_on ? KIN_ONION : 0);
+    b[1] = (uint8_t)how, b[2] = (uint8_t)(knows >> 8), b[3] = (uint8_t)knows;
     kin_send(p, b, sizeof b - 1);
 }
-/* a friend connected: it may have started again, as another version or as Elo */
+/* a friend connected: it may have started again, as another version */
 static void kin_up(struct peer *p)
 {
     struct kin *k = kin_of(p);
@@ -65,7 +66,7 @@ static int64_t kins_tick(void)
     for (int i = 0; i < MAX_PEERS; i++) if (peers[i].used && kin_of(&peers[i])->next) {
         struct kin *k = &kins[i];
         if (!online(&peers[i])) { k->next = 0; continue; }
-        if (now >= k->next) kin_hello(&peers[i], KIN_ASK), k->next = ++k->tries < KIN_TRIES ? now + (400 << k->tries) : 0; /* half a minute: then it is Elo */
+        if (now >= k->next) kin_hello(&peers[i], KIN_ASK), k->next = ++k->tries < KIN_TRIES ? now + (400 << k->tries) : 0; /* for half a minute */
         if (k->next && k->next < next) next = k->next;
     }
     return next;
@@ -82,13 +83,14 @@ static void kin_in(struct peer *p, const uint8_t *b, int n)
     if (b[0] == 'd' || b[0] == 'D') return domain_in(p, b, n);
     if (b[0] == 's' && n == 33) { k->signs = 1, memcpy(k->sign, b + 1, 32), dirty = 1; return; }
     if (b[0] != 'V') return talk_in(p, b, n);
-    if (n < 4 || n - 3 >= (int)sizeof v) return;
-    for (int i = 3; i < n; i++) { /* text from somebody else: only digits and dots get in */
+    if (n < 5 || n - 4 >= (int)sizeof v) return;
+    for (int i = 4; i < n; i++) { /* text from somebody else: only digits and dots get in */
         if (!isdigit(b[i]) && b[i] != '.') return;
-        v[i - 3] = (char)b[i];
+        v[i - 4] = (char)b[i];
     }
     int opened = k->knows & KIN_OPENS, council = k->knows & KIN_COUNCIL, organic = k->knows & KIN_ORGANIC, domain = k->knows & KIN_DOMAIN;
-    if (strcmp(k->ver, v) || k->knows != b[2]) strcpy(k->ver, v), k->knows = b[2], dirty = 1;
+    int knows = b[2] << 8 | b[3];
+    if (strcmp(k->ver, v) || k->knows != knows) strcpy(k->ver, v), k->knows = knows, dirty = 1;
     onion_knows(p, !!(k->knows & KIN_ONION));
     if (!opened && k->knows & KIN_OPENS) talk_up(p);
     if (!council && k->knows & KIN_COUNCIL) councils_up(p);

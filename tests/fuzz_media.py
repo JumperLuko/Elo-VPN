@@ -1,9 +1,9 @@
 # Copyright (C) 2026 Kxinha. This credit must be kept, see the end of LICENSE.
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-"""Damaged files of every kind: elo-media may refuse them, but it always
+"""Damaged files of every kind: enlace-media may refuse them, but it always
 answers, never hangs and never brings anything down.
-  fuzz_media.py build/elo-media DIR [ROUNDS]"""
+  fuzz_media.py build/enlace-media DIR [ROUNDS]"""
 import concurrent.futures as cf, os, random, shutil, sys, tempfile, time
 ROUNDS = int(sys.argv[3]) if len(sys.argv) > 3 else 12; args = sys.argv[1:3]; sys.argv = ['x', *args]
 exec(open(os.path.dirname(os.path.abspath(__file__)) + '/t_media.py').read().replace('main(); sys.exit(bool(bad))', ''))

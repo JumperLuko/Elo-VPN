@@ -93,21 +93,6 @@ def part_access_ask():
     elo('c', 'off'); result('ask: who goes away asks for nothing', until(lambda: 'wants' not in pr('a', 'Cid'), 10) is not None); elo('c', 'on'); result('ask: and goes on when back', until(lambda: 'wants' in pr('a', 'Cid'), 40) is not None and until(lambda: 'given' in pr('c', 'Ana'), 8) is not None)
     bad = [B.ask('access ' + x) for x in (f'ask tcp/0 {ia}', f'ask x {ia}', 'ask tcp/1 ffffffff', f'ask 1,2,3,4,5,6,7,8,9 {ia}', f'yes 1 {ia}', f'no x {ia}', 'yes 1', f'ask tcp/1@0 {ia}')]; result('ask: wrong orders', bad == ['err port', 'err port', 'err unknown', 'err full', 'err gone', 'err gone', 'err command', 'err command'], str(bad))
     elo('a', 'off'); time.sleep(1); result('ask: not to who is away', B.ask(f'access ask tcp/1 {ia}') == 'err not_up')
-def part_mixed():
-    # Ana has Enlace, and Bob has Elo: ELO and ELO_AT=b. Cid has Enlace too
-    if os.environ.get('ELO_AT') != 'b': return result('mixed: needs an Elo, see tests/compat.sh', True)
-    three(); join('b'); join('c'); meet('abc', 25); time.sleep(3); a = st('a')['ip']; to, talk, alive = access_tools(a); A, B, C = Win('a'), Win('b'), Win('c'); bob, cid = pr('a', 'Bob'), pr('a', 'Cid'); ib = bob['id']
-    result('mixed: who is what', 'enlace' not in st('b') and 'enlace' not in bob and cid.get('enlace') == st('c')['enlace'] and pr('c', 'Ana')['enlace'] == st('a')['enlace'], str((bob.get('enlace'), cid.get('enlace'))))
-    result('mixed: Elo hears of the Elo that is inside', pr('b', 'Ana')['ver'] == st('a')['version'] and pr('a', 'Bob')['ver'] == st('b')['version'], st('b')['version'])
-    result('mixed: nothing is asked of who has Elo', 'opens' not in bob and 'given' not in bob and A.ask('access ask tcp/22 ' + ib) == 'err no_access' and 'given' in cid)
-    elo('a', 'access', 'allow', 'tcp/8000', 'Bob'); t = talk('b'); time.sleep(.6); live = alive(t); elo('a', 'access', 'deny', 'tcp/8000', 'Bob'); time.sleep(.3); result('mixed: the ports work with who has Elo', live and not alive(t) and not to('b', 8000))
-    elo('a', 'allow', '8001'); elo('a', 'access', 'everybody', '0', 'Bob'); result('mixed: also held back', not to('b', 8001) and to('c', 8001))
-    r = B.ask('say ' + pr('b', 'Ana')['id'] + ' oi') == 'ok' and A.until(lambda w: w.texts() == ['oi']); result('mixed: the chat goes on', bool(r) and pr('b', 'Ana')['up'])
-    elo('a', 'access', 'block', '1', 'Bob'); r = until(lambda: not pr('b', 'Ana')['up'], 40); elo('a', 'access', 'block', '0', 'Bob'); w = until(lambda: pr('b', 'Ana')['up'], 60); result('mixed: blocked, he sees her offline, and then not', r is not None and w is not None, str((r, w)))
-    # Cid goes from Enlace to Elo and back, with the same settings
-    for old in (True, False):
-        elo('c', 'quit'); time.sleep(.6); start('c', keep=True, elod=os.environ['ELO'] if old else None); w = until(lambda: pr('a', 'Cid')['up'] and ('enlace' in pr('a', 'Cid')) == (not old), 40); result('mixed: Cid changes to Elo' if old else 'mixed: and back to Enlace', bool(w) and len(st('c')['nets']) == 1)
-
 def part_access_block():
     # Ana has nothing to do with Bob any more; Cid goes on with both
     three(); join('b'); join('c'); meet('abc', 25); a = st('a')['ip']; to, talk, alive = access_tools(a); A, B = Win('a'), Win('b'); ia, ib, ic = pr('b', 'Ana')['id'], pr('a', 'Bob')['id'], pr('a', 'Cid')['id']; n = net('a')['id']
@@ -159,27 +144,23 @@ def part_admins():
     elo('a', 'leave', n); r = until(lambda: not st('a')['nets'] and names('b') == 'C', 12); ana = net('c'); result('admins: Ana leaves and the network goes on', r is not None and net('b')['mine'] and names('c') == 'B' and ana['state'] == 'member' and ana['owner'] == pr('c', 'Bob')['id'] and ping_to('b', 'c') == 2, f'{r}s {ana["state"]}')
     elo('b', 'admin', 'pass', n, pr('b', 'Cid')['id']); r = until(lambda: not st('b')['nets'] and net('c')['mine'], 12); result('admins: handed over in one go', r is not None and names('c') == '' and net('c')['state'] == 'member', f'{r}s')
     elo('c', 'leave', n); time.sleep(.5); result('admins: the last one ends it', not st('c')['nets'])
-def part_admins_elo():
-    # Cid has Elo (ELO=...), and Ana goes back to it for a while. Without ELO all of them have this version
+def part_admins_more():
+    # Cid has the Enlace of ELO=..., and Ana goes back to it for a while. Without ELO all of them have this version
     old = os.environ.get('ELO') or None; F = {'pcfw': 1}; topo(F, F, F)
     for s, x, e in (('a', 'Ana', None), ('b', 'Bob', None), ('c', 'Cid', old)): start(s, name=x, elod=e)
     for s in 'abc': ready(s)
-    elo('a', 'create', 'Casa'); join('b'); meet('ab', 25); n = net('a')['id']; until(lambda: pr('a', 'Bob').get('council'), 10); elo('a', 'admin', 'add', n, pr('a', 'Bob')['id']); r = until(lambda: net('b')['mine'] and net('a')['heirs'] == 1, 10); result('admins, Elo: Bob is one', r is not None)
-    elo('a', 'quit'); time.sleep(.8); join('c', 'b'); r = until(lambda: net('c')['state'] == 'member' and pr('c', 'Bob')['up'], 25); result('admins, Elo: Cid gets in by Bob, and Ana is off', r is not None, f'{r}s {st("c")["version"]}')
-    start('a', keep=True); r = meet('abc', 30); result('admins, Elo: Ana finds him there', r is not None and names('a') == 'BC')
-    if old: result('admins, Elo: he cannot be one', elo('a', 'admin', 'add', n, pr('a', 'Cid')['id'], ok=False) == 'err no_council\n')
-    elo('b', 'kick', n, pr('b', 'Cid')['id']); time.sleep(1.5); result('admins, Elo: Bob removes him', net('c')['state'] == 'out' and names('a') == 'B'); elo('c', 'leave', n)
+    elo('a', 'create', 'Casa'); join('b'); meet('ab', 25); n = net('a')['id']; until(lambda: pr('a', 'Bob').get('council'), 10); elo('a', 'admin', 'add', n, pr('a', 'Bob')['id']); r = until(lambda: net('b')['mine'] and net('a')['heirs'] == 1, 10); result('admins, more: Bob is one', r is not None)
+    elo('a', 'quit'); time.sleep(.8); join('c', 'b'); r = until(lambda: net('c')['state'] == 'member' and pr('c', 'Bob')['up'], 25); result('admins, more: Cid gets in by Bob, and Ana is off', r is not None, f'{r}s {st("c")["version"]}')
+    start('a', keep=True); r = meet('abc', 30); result('admins, more: Ana finds him there', r is not None and names('a') == 'BC')
+    elo('b', 'kick', n, pr('b', 'Cid')['id']); time.sleep(1.5); result('admins, more: Bob removes him', net('c')['state'] == 'out' and names('a') == 'B'); elo('c', 'leave', n)
     # the way of the confirmation code: Bob and Cid do not reach each other, and Bob is not the first of the list
     wall_between('b', 'c'); elo('c', 'paste', invite('c', 'b')); elo('b', 'paste', net('c')['code']); k = net('b')['asks'][0]['id']; elo('b', 'admit', n, k); time.sleep(1)
-    s = net('c')['state']; code = elo('b', 'confirm', n, k, ok=False).strip(); r = elo('c', 'paste', code, ok=False).strip(); result('admins, Elo: the confirmation code of Bob', s == 'joining' and code.startswith('elo-') and r == 'ok' and net('c')['state'] == 'member', f'{s} {code[:20]} {r}')
-    ns('inet', 'nft delete table inet between'); r = meet('abc', 40); result('admins, Elo: and all three meet', r is not None and names('c') == 'AB')
-    elo('a', 'quit'); time.sleep(.8); start('a', keep=True, elod=old); r = meet('abc', 30); mine = net('a')['mine']; result('admins, Elo: Ana goes back to Elo, as a member', r is not None and mine is (old is None), str(mine))
-    if old:
-        elo('a', 'rename', n, 'Rua', ok=False); elo('a', 'quit'); time.sleep(.8); start('a', keep=True); r = until(lambda: net('a')['mine'], 30); result('admins, Elo: and is one again with Enlace', r is not None and net('a')['heirs'] == 1 and net('a')['name'] == 'Casa', f'{r}s')
-        elo('a', 'quit'); time.sleep(.8); start('a', keep=True, elod=old); meet('abc', 30)
-    elo('a', 'leave', n); time.sleep(3); result('admins, Elo: she leaves from there, and the network goes on', net('b')['state'] == net('c')['state'] == 'member' and names('b') == 'C' and names('c') == 'B' and net('b')['mine'], names('b') + ' ' + names('c'))
+    s = net('c')['state']; code = elo('b', 'confirm', n, k, ok=False).strip(); r = elo('c', 'paste', code, ok=False).strip(); result('admins, more: the confirmation code of Bob', s == 'joining' and code.startswith('enlace-') and r == 'ok' and net('c')['state'] == 'member', f'{s} {code[:20]} {r}')
+    ns('inet', 'nft delete table inet between'); r = meet('abc', 40); result('admins, more: and all three meet', r is not None and names('c') == 'AB')
+    elo('a', 'quit'); time.sleep(.8); start('a', keep=True, elod=old); r = meet('abc', 30); mine = net('a')['mine']; result('admins, more: Ana starts again, and still is one', r is not None and mine, str(mine))
+    elo('a', 'leave', n); time.sleep(3); result('admins, more: she leaves from there, and the network goes on', net('b')['state'] == net('c')['state'] == 'member' and names('b') == 'C' and names('c') == 'B' and net('b')['mine'], names('b') + ' ' + names('c'))
 def part_managers():
-    # Bob is a manager of the network of Ana. Cid has Elo when there is an ELO=...
+    # Bob is a manager of the network of Ana. Cid has the Enlace of ELO=..., when there is one
     old = os.environ.get('ELO') or None; F = {'pcfw': 1}; topo(F, F, F); err = lambda *x: elo(*x, ok=False).strip()
     for s, x, e in (('a', 'Ana', None), ('b', 'Bob', None), ('c', 'Cid', old)): start(s, name=x, elod=e)
     for s in 'abc': ready(s)
@@ -187,12 +168,11 @@ def part_managers():
     elo('a', 'manager', n, bob, '1'); r = until(lambda: net('b').get('post') == 1, 10); result('managers: Bob is one, and only invites', r is not None and not net('b')['mine'] and net('a')['managers'] == [{'id': bob, 'can': 1}] and net('b')['admins'] == [pr('b', 'Ana')['id']], f'{r}s')
     tray.settimeout(2); r = tray.recv(9999).decode(); result('managers: and hears it', 'post ' in r and '\tAna\tCasa' in r, repr(r[-60:])); tray.close(); result('managers: no name, no confirmation', err('b', 'rename', n, 'Rua') == err('b', 'confirm', n, bob) == err('b', 'manager', n, bob, '3') == err('b', 'admin', 'add', n, bob) == 'err not_owner' and net('a')['name'] == 'Casa')
     elo('a', 'quit'); time.sleep(.8); join('c', 'b'); waits = lambda: net('b')['waits']
-    if not st('c').get('enlace'): time.sleep(9); result('managers: a friend with Elo waits for the administrator', net('c')['state'] == 'joining' and len(waits()) == 1, net('c')['state'])
-    else: r = until(lambda: net('c')['state'] == 'member' and pr('c', 'Bob')['up'], 20); result('managers: Cid is in, and the list waits for an administrator', r is not None and names('c')[-1:] == 'B' and len(net('c')['members']) == 2 and waits() == [pr('b', 'Cid')['id']] and ping_to('b', 'c') == 2, f'{r}s {net("c")["state"]}')
+    r = until(lambda: net('c')['state'] == 'member' and pr('c', 'Bob')['up'], 20); result('managers: Cid is in, and the list waits for an administrator', r is not None and names('c')[-1:] == 'B' and len(net('c')['members']) == 2 and waits() == [pr('b', 'Cid')['id']] and ping_to('b', 'c') == 2, f'{r}s {net("c")["state"]}')
     elo('b', 'quit'); time.sleep(.8); start('b', keep=True); until(lambda: pr('b', 'Cid')['up'], 25); result('managers: it survives a restart', len(waits()) == 1 and net('b')['post'] == 1 and pr('b', 'Cid')['up'])
     start('a', keep=True); r = meet('abc', 30); result('managers: Ana comes back and writes it', r is not None and names('a') == 'BC' and waits() == [] and net('c')['state'] == 'member' and ping_to('a', 'c') == 2, f'{r}s {names("a")} {net("c")["state"]}')
     result('managers: Bob takes nobody out yet', err('b', 'kick', n, pr('b', 'Cid')['id']) == 'err not_owner'); elo('a', 'manager', n, bob, '3'); until(lambda: net('b')['post'] == 3, 8); result('managers: not even Ana', err('b', 'kick', n, pr('b', 'Ana')['id']) == 'err chair')
-    elo('a', 'quit'); time.sleep(1); elo('b', 'kick', n, pr('b', 'Cid')['id']); time.sleep(1); out = names('b') == 'A' and not pr('b', 'Cid')['id'] and ping_to('b', 'c') == 0 and (old is not None or net('c')['state'] == 'out'); start('a', keep=True); r = until(lambda: names('a') == 'B' and pr('a', 'Bob')['up'], 25); result('managers: with both he does, and Ana agrees', out and r is not None, f'{out} {names("a")}')
+    elo('a', 'quit'); time.sleep(1); elo('b', 'kick', n, pr('b', 'Cid')['id']); time.sleep(1); out = names('b') == 'A' and not pr('b', 'Cid')['id'] and ping_to('b', 'c') == 0 and net('c')['state'] == 'out'; start('a', keep=True); r = until(lambda: names('a') == 'B' and pr('a', 'Bob')['up'], 25); result('managers: with both he does, and Ana agrees', out and r is not None, f'{out} {names("a")}')
     elo('c', 'leave', net('c')['id']); time.sleep(.5); elo('c', 'paste', invite('c', 'b')); elo('b', 'paste', net('c')['code']); k = net('b')['asks'][0]['id']; result('managers: who was taken out comes back only by Ana', err('b', 'admit', n, k) == 'err was_out'); elo('c', 'leave', net('c')['id'])
     join('c', 'a'); r = until(lambda: net('c')['state'] == 'member' and names('b') == 'AC', 25); result('managers: and she lets him in', r is not None); meet('abc', 20)
     elo('b', 'kick', n, pr('b', 'Cid')['id']); r = until(lambda: net('c')['state'] == 'out' and names('a') == 'B' and names('b') == 'A', 8); result('managers: with Ana there it is written at once, and he hears it', r is not None, f'{r}s {net("c")["state"]} {names("a")} {names("b")}')
@@ -244,7 +224,7 @@ def part_access_file():
     result('access: a file is accepted, and its door opens', tcp_try(b, 7001) == 'shut' and B.ask(f'take {ia} 00000000000000a1 7001 ' + 'cd' * 16) == 'ok')
     bg('pa', f'python3 {T}/talk.py tcp {b} 7001', 'f.log'); size = lambda f: os.path.getsize(f'{T}/{f}')
     ns('pb', f"""python3 -c "import socket
-s=socket.socket(type=socket.SOCK_DGRAM); s.setsockopt(1,6,1); s.bind(('',27015)); s.sendto(b'?',('10.66.255.255',27016))\""""); bg('pb', f'python3 {T}/echo2.py 27015', 'g.log'); time.sleep(.5); bg('pa', f'python3 {T}/talk.py udp {b} 27015', 'h.log')
+s=socket.socket(type=socket.SOCK_DGRAM); s.setsockopt(1,6,1); s.bind(('',27015)); s.sendto(b'?',('10.67.255.255',27016))\""""); bg('pb', f'python3 {T}/echo2.py 27015', 'g.log'); time.sleep(.5); bg('pa', f'python3 {T}/talk.py udp {b} 27015', 'h.log')
     time.sleep(3); elo('b', 'access', 'everybody', '0', 'Ana'); time.sleep(20); n = size('h.log'); time.sleep(1); result('access: the game goes on after the search', size('h.log') > n + 2)
     elo('b', 'allow', 'tcp/1'); time.sleep(75); n = size('f.log'); time.sleep(1); result('access: the file after its door closed, and after new rules', size('f.log') > n + 2 and tcp_try(b, 7001) == 'shut')
 def part_spoken():
@@ -272,17 +252,17 @@ def part_cli(): # enlace-cli: the menus from start to end, and then the commands
     a, b = term('a'), term('b')
     result('cli: opens and says what to do first', bool(a.see('Create a network, or join')) and bool(b.see('Enlace .* Bob')))
     a.go('New network'); a.see('Name of the network'); a.write('Casa da Ana'); a.go('Private'); result('cli: a new network goes on to the invitation', bool(a.see('Invite to Casa da Ana')) and [n['name'] for n in st('a')['nets']] == ['Casa da Ana'])
-    b.go('Join a network'); code = b.see(r'elo-[a-z0-9]{40,}'); result('cli: joining shows my code', bool(code))
-    a.go('Paste the code'); a.see('Code of your friend'); a.write('elo-nonsense'); result('cli: a bad code is explained', bool(a.see('not a complete code|not the code of your friend')))
-    a.go('Paste the code'); a.see('Code of your friend'); a.write(code.group(0) if code else ''); inv = a.see(r'elo-[a-z0-9]{100,}'); result('cli: the invitation is whole on the screen', bool(inv))
+    b.go('Join a network'); code = b.see(r'enlace-[a-z0-9]{40,}'); result('cli: joining shows my code', bool(code))
+    a.go('Paste the code'); a.see('Code of your friend'); a.write('enlace-nonsense'); result('cli: a bad code is explained', bool(a.see('not a complete code|not the code of your friend')))
+    a.go('Paste the code'); a.see('Code of your friend'); a.write(code.group(0) if code else ''); inv = a.see(r'enlace-[a-z0-9]{100,}'); result('cli: the invitation is whole on the screen', bool(inv))
     b.go('Paste the invitation'); b.see('Paste it here'); b.write(inv.group(0) if inv else ''); 
     if not a.see('Accept Bob', 8): # these routers do not let the request in
-        reply = b.see(r'(?s)Send this reply code.*?(elo-[a-z0-9]{100,})', 20); result('cli: the reply code comes when nobody hears', bool(reply))
+        reply = b.see(r'(?s)Send this reply code.*?(enlace-[a-z0-9]{100,})', 20); result('cli: the reply code comes when nobody hears', bool(reply))
         a.go('The request did not come'); a.see('Reply code'); a.write(reply.group(1) if reply else '')
     result('cli: who asks shows up on the same page', bool(a.see('Accept Bob', 10)))
     a.go('Accept Bob'); result('cli: accepted, and both know', bool(a.see('Done')) and bool(b.see('You are in', 20)))
     result('cli: connected', bool(wait_up(15)))
-    a.key('q'); a.go('Networks and friends'); result('cli: the list shows the friend online', bool(a.see(r'● Bob +10\.66\.\S+ .*IPv4', 15)))
+    a.key('q'); a.go('Networks and friends'); result('cli: the list shows the friend online', bool(a.see(r'● Bob +10\.67\.\S+ .*IPv4', 15)))
     A, B = (st(x) for x in 'ab'); pa, pb = A['peers'][0]['id'], B['peers'][0]['id']
     a.go('.*● Bob'); result('cli: the page of a friend', bool(a.see(r'Networks: Casa da Ana')))
     a.go('Ping'); result('cli: ping', bool(a.see(r'4: [0-9.]+ ms', 9))); a.key('x')
@@ -294,12 +274,12 @@ def part_cli(): # enlace-cli: the menus from start to end, and then the commands
         for _ in range(4): a.key('q')
         a.end(); a = term('a'); a.go(r'Requests \(1\)', 15); result('cli: the request is in the first page', bool(a.see('Bob asks for the ports both/5900, for good')))
         a.go('Allow'); result('cli: allowed with one key', bool(b.see('5900  TCP \\+ UDP', 10)) and 'both/5900' in st('a')['peers'][0]['access']['ports'])
-    small = term('b', cols=40, rows=12); small.go('This PC'); result('cli: fits in a small terminal', bool(small.see('Name: Bob')) and all(len(x) <= 40 for x in small.screen().split('\n') if 'elo-' not in x and '·' not in x), small.screen()); small.end()
+    small = term('b', cols=40, rows=12); small.go('This PC'); result('cli: fits in a small terminal', bool(small.see('Name: Bob')) and all(len(x) <= 40 for x in small.screen().split('\n') if 'enlace-' not in x and '·' not in x), small.screen()); small.end()
     # an invitation that is one text: in the menu, with a PIN, and as a command
     a.end(); a = term('a'); a.go('Networks and friends'); a.go('.*Casa da Ana'); a.go('Invite a friend'); a.go('With a PIN'); x = a.see(r'(?s)(enlace-[a-z2-7]{100,}).*phone call: ([0-9]{4})\s', 15); result('cli: an invitation and its PIN', bool(x) and st('a')['nets'][0]['tickets'][0]['pin'] == x.group(2), a.screen())
     got = [cli('b', 'join', x.group(1), *y) for y in ((), ('12a4',), (x.group(2),))] if x else ['']; result('cli: what is wrong with it is said', len(got) == 3 and 'four digits' in got[0] and 'four digits' in got[1] and 'already in this network' in got[2], str(got))
     a.go('Cancel the open one'); result('cli: cancelled there', bool(a.see('no longer works')) and 'tickets' not in st('a')['nets'][0])
-    got = [cli('a', 'invite', 'Casa da Ana', *y) for y in ((), ('many', 'pin'))]; k = st('a')['nets'][0].get('tickets', []); cli('a', 'uninvite', 'Casa da Ana'); result('cli: the commands for it', got[0].startswith('elo-') and len(got[0].split()) == 1 and got[1].startswith('enlace-') and len(got[1].split()) == 2 and sorted((y['many'], 'pin' in y) for y in k) == [(False, False), (True, True)] and 'tickets' not in st('a')['nets'][0], str((got, k)))
+    got = [cli('a', 'invite', 'Casa da Ana', *y) for y in ((), ('many', 'pin'))]; k = st('a')['nets'][0].get('tickets', []); cli('a', 'uninvite', 'Casa da Ana'); result('cli: the commands for it', got[0].startswith('enlace-') and len(got[0].split()) == 1 and got[1].startswith('enlace-') and len(got[1].split()) == 2 and sorted((y['many'], 'pin' in y) for y in k) == [(False, False), (True, True)] and 'tickets' not in st('a')['nets'][0], str((got, k)))
     a.go('Hide my IP address'); w = a.see('two PCs tell theirs only after you accept'); a.go('Create an invitation'); x = a.see(r'(?s)no IP address.*(enlace-bu[a-z2-7]{100,})', 10); got = [cli('a', 'invite', 'Casa da Ana', 'pin', 'tor'), cli('b', 'invite', 'Casa da Ana', 'tor'), cli('a', 'tor', 'on'), cli('a', 'tor'), cli('b', 'tor', 'on'), cli('b', 'tor'), cli('b', 'join', x.group(1) if x else '')]; cli('a', 'tor', 'off'); cli('a', 'uninvite', 'Casa da Ana')
     result('cli: over Tor', bool(w) and bool(x) and got[0].startswith('enlace-bw') and len(got[0].split()) == 2 and got[1].startswith('ERROR') and got[2].startswith('On: ') and got[3].startswith('On: ') and 'not installed' in got[4] and got[5] == 'Off' and 'not installed' in got[6], str(got))
     # as commands
@@ -336,13 +316,13 @@ def part_cli(): # enlace-cli: the menus from start to end, and then the commands
 def lets_in(s): # the router of this home lets calls to the port of Elo in, as when it was asked to
     nft('r' + s, f"add rule inet r dn iifname wan ip daddr {WAN[s]} udp dport {st(s)['port']} dnat ip to 192.168.1.10")
 def part_tickets():
-    # an invitation that is one text. Cid has Elo when there is an ELO=...
+    # an invitation that is one text. Cid has the Enlace of ELO=..., when there is one
     old = os.environ.get('ELO') or None; topo({}, {'pcfw': 1}, {'pcfw': 1}); ticket = lambda *x, s='a': elo(s, 'ticket', *map(str, x), ok=False).strip()
     for s, x, e in (('a', 'Ana', None), ('b', 'Bob', None), ('c', 'Cid', old)): start(s, name=x, elod=e)
     for s in 'abc': ready(s)
     lets_in('a'); elo('a', 'create', 'Casa'); n = net('a')['id']; asks = lambda i=0: [x['name'] for x in net('a', i)['asks']]
-    text = ticket('new', n, 60, 0); k = net('a')['tickets']; result('tickets: one text, for one person, for an hour', text.startswith('elo-') and len(k) == 1 and not k[0]['many'] and 'pin' not in k[0] and 3500 < k[0]['until'] - time.time() < 3601, f'{len(text)} letters {k}')
-    elo('c', 'paste', text); r = until(lambda: asks() == ['Cid'], 12); result('tickets: the request comes by itself', r is not None, f'{r}s, {st("c")["version"]} {"Elo" if old else "Enlace"}')
+    text = ticket('new', n, 60, 0); k = net('a')['tickets']; result('tickets: one text, for one person, for an hour', text.startswith('enlace-') and len(k) == 1 and not k[0]['many'] and 'pin' not in k[0] and 3500 < k[0]['until'] - time.time() < 3601, f'{len(text)} letters {k}')
+    elo('c', 'paste', text); r = until(lambda: asks() == ['Cid'], 12); result('tickets: the request comes by itself', r is not None, f'{r}s, {st("c")["enlace"]}')
     time.sleep(1); result('tickets: and nobody is in yet', net('c')['state'] == 'joining' and not st('a')['peers'])
     elo('a', 'admit', n, net('a')['asks'][0]['id']); r = until(lambda: net('c')['state'] == 'member' and pr('c', 'Ana')['up'], 20); result('tickets: accepted, and they are connected', r is not None and ping_to('a', 'c') == 2, f'{r}s')
     result('tickets: it was for one person', net('a').get('tickets') is None and ticket('text', n, k[0]['id']) == 'err unknown')
@@ -366,7 +346,7 @@ def part_organic():
     for s in 'abc': ready(s)
     lets_in('a'); lets_in('b'); people = lambda s: {x['name']: x for x in net(s)['organic']['people']}; ids = lambda s, x: people(s)[x]['id']; asks = lambda s: [x['name'] for x in net(s)['asks']]
     r = org('a', 'new', 'Praia'); n = net('a')['id']; result('organic: begun, and nobody owns it', r == 'ok' and not net('a')['mine'] and net('a')['mute'] and net('a')['organic'] == {'some': False, 'people': []} and net('a')['access']['everybody'] is False, f'{r} {net("a")}')
-    text = ticket('new', n, 60, 0); r = [text.startswith('enlace-b'), org('b', 'join', 0, '-', text[:-3]), org('b', 'join', 2, '-', text), ticket('use', '1234', text, s='b'), elo('b', 'paste', text, ok=False).strip(), elo('b', 'paste', 'elo-' + text[7:], ok=False).strip()]
+    text = ticket('new', n, 60, 0); r = [text.startswith('enlace-b'), org('b', 'join', 0, '-', text[:-3]), org('b', 'join', 2, '-', text), ticket('use', '1234', text, s='b'), elo('b', 'paste', text, ok=False).strip(), elo('b', 'paste', 'enlace-' + text[7:], ok=False).strip()]
     result('organic: the text is only for this', r == [True, 'err text', 'err command', 'err text', 'err code', 'err code'] and not st('b')['nets'], f'{len(text)} letters {r}')
     r = org('b', 'join', 0, '-', text); r = r == 'ok' and until(lambda: asks('a') == ['Bob'], 12); elo('a', 'admit', n, net('a')['asks'][0]['id']); t = until(lambda: net('b')['state'] == 'member' and pr('b', 'Ana')['up'] and pr('a', 'Bob')['up'], 25)
     result('organic: Ana lets Bob in', isinstance(r, float) and t is not None and net('b')['name'] == 'Praia' and people('b')['Ana']['by'] == '' and people('a')['Bob']['by'] == 'Ana', f'{r}s, {t}s')
@@ -389,7 +369,7 @@ def part_organic():
     result('organic: with the code of a friend, for nobody else', q == [True, 'err other_code', 'ok'] and until(lambda: asks('a') == ['Cid'], 12) is not None, f'{len(r)} letters {q}'); elo('a', 'refuse', n, net('a')['asks'][0]['id']); elo('c', 'leave', n)
     elo('b', 'quit'); time.sleep(3); r = elo('a', 'leave', n, ok=False).strip(); result('organic: leaving with nobody to hear it is asked again', r == 'err alone' and len(st('a')['nets']) == 1 and elo('a', 'leave', n, 'now', ok=False).strip() == 'ok' and not st('a')['nets'], r)
 # the screen again, with a graphics card that is only pretended: see src/card.c
-def with_card(part): os.environ['CARD_PRETEND'] = os.path.abspath(f'{HERE}/../build/pretend/elo-card'); part()
+def with_card(part): os.environ['CARD_PRETEND'] = os.path.abspath(f'{HERE}/../build/pretend/enlace-card'); part()
 def part_card(): with_card(part_screen)
 def part_card_groups(): with_card(part_groups)
 def part_card_remote(): with_card(part_remote)
@@ -463,14 +443,64 @@ def part_tor_bad():
             return s.recv(2000)
         except (ConnectionError, TimeoutError) as e: return type(e).__name__
         finally: s.close()
-    head = lambda k, n: (n + 8).to_bytes(2) + bytes.fromhex('e10e10a1') + bytes([k, 0, 0, 0])
+    head = lambda k, n: (n + 8).to_bytes(2) + bytes.fromhex('e21ace20') + bytes([k, 0, 0, 0])
     bad = [knock_(*x) for x in ((b'GET / HTTP/1.1\r\n\r\n',), (b'\xff\xff' + b'x' * 3000,), (head(3, 100) + os.urandom(100),), (head(4, 100) + os.urandom(100),), (head(5, 100) + os.urandom(100),), (head(6, 100) + os.urandom(100),), (head(6, 100), os.urandom(50), os.urandom(50)))]
     result('tor: who says anything else is sent away', set(bad) <= {b'', 'ConnectionResetError', 'BrokenPipeError'} and st('a')['tor']['is'] == 'ready' and not net('a')['asks'], str(bad))
     held = [socket.socket(socket.AF_UNIX) for _ in range(30)]; [s.connect(place) for s in held[:8]]; time.sleep(.5); more = knock_(b''); result('tor: a crowd does not take all the places', more in (b'', 'ConnectionResetError', 'BrokenPipeError') and pr('a', 'Bob')['up'], str(more)); [s.close() for s in held]
     pid = lambda: sp.run(['pgrep', '-P', str(next(p.pid for p in procs if 'a.sock ' in p.args))], capture_output=True, text=True).stdout.split(); one = pid(); sh('kill -9 ' + one[0]); w = until(lambda: st('a')['tor']['is'] == 'ready' and pid() not in ([], one), 60); result('tor: one that died is started again', w is not None and pr('a', 'Bob')['up'], f'{w}s {one} {pid()}')
     two = pid(); hit('a', 9); w = until(lambda: not os.path.exists(f'/proc/{two[0]}') or open(f'/proc/{two[0]}/stat').read().split()[2] == 'Z', 5); result('tor: and it does not stay without its service', w is not None, f'{w}s')
-def part_tor_old():
-    # Bob has an Enlace from before this: ELO and ELO_AT=b
-    if os.environ.get('ELO_AT') != 'b': return result('tor: with an Enlace before 1.8.0, needs one in ELO', True)
-    os.environ['ENLACE_TOR'] = '/bin/true'; topo({}, {'pcfw': 1}); start('a', name='Ana'); start('b', name='Bob'); pair(); result('connected', bool(wait_up(20))); elo('a', 'tor', 'on'); time.sleep(4); n = net('a')['id']; t = elo('a', 'ticket', 'new', n, '60', '16').strip()
-    r = elo('b', 'paste', t, ok=False).strip(); result('tor: a friend without it goes on as before, and says that it does not know the invitation', pr('b', 'Ana')['up'] and ping_to('b', 'a') == 2 and not pr('a', 'Bob').get('tor') and r == 'err code', r)
+def part_who():
+    # Bob sends to Ana with the address of Cid, who is a friend of hers too: nobody speaks for another one
+    three(); join('b'); join('c'); meet('abc', 25); a, b, c = (st(s) for s in 'abc'); elo('a', 'allow', 'udp/8000')
+    hear = """import socket, sys
+s = socket.socket(int(sys.argv[2]), socket.SOCK_DGRAM); s.bind((sys.argv[1], 8000)); s.settimeout(6)
+while 1: d, a = s.recvfrom(99); print(d.decode(), a[0], flush=True)"""
+    open(f'{T}/hear.py', 'w').write(hear); say_ = lambda s, text, src, dst, v=2: ns('p' + s, f"""python3 -c "import socket
+s=socket.socket({v}, socket.SOCK_DGRAM); s.setsockopt(0, 19, 1) if {v} == 2 else s.setsockopt(41, 75, 1); s.bind(('{src}', 0)); [s.sendto(b'{text}', ('{dst}', 8000)) for _ in range(3)]" """)
+    ns('pb', 'nft delete table ip enlace4', ok=False) # that one gives the packets of a game the right address
+    for v, k in ((2, 'ip'), (10, 'ip6')):
+        if not (a[k] and b[k] and c[k]): continue
+        bg('pa', f'python3 {T}/hear.py {a[k]} {v}', f'hear{v}.log'); time.sleep(.5); say_('b', 'bob', b[k], a[k], v); say_('b', 'fake', c[k], a[k], v); say_('c', 'cid', c[k], a[k], v); time.sleep(.5)
+        got = open(f'{T}/hear{v}.log').read().split('\n'); result(f'who: nobody speaks with the address of another friend, {k}', f'bob {b[k]}' in got and f'cid {c[k]}' in got and not any(x.startswith('fake') for x in got), str(got))
+    # and a PC of the home of Ana, that has no tunnel, is not one of them either
+    ns('pb', f'ip addr add 192.168.1.77/32 dev enlace0'); bg('pa', f'python3 {T}/hear.py 0.0.0.0 2', 'hear.log'); time.sleep(.5); say_('b', 'home', '192.168.1.77', a['ip']); time.sleep(.5); result('who: nor with one of her home', 'home' not in open(f'{T}/hear.log').read())
+def part_beside():
+    # the official Elo on the same two PCs, in another network of its own: BESIDE=its elod. At Ana it was there first, at Bob it comes after
+    old = os.environ.get('BESIDE') or ''
+    if not old: return result('beside: needs an Elo in BESIDE, nothing tested here', True)
+    user = bool(os.environ.get('USER_NET')); topo({}, {}); net0 = {'a': 'Ana', 'b': 'Bob'}; old += '-user' if user else ''
+    for s in 'ab': nft('p' + s, 'table inet pcfw {\n chain i { type filter hook input priority 10; ct state established,related accept; iifname { "lo", "enlace0", "enlacewg0", "elo0", "elowg0" } accept; icmp type echo-request accept; meta l4proto ipv6-icmp accept; ct state invalid drop; reject\n }\n}')
+    def E(s, *x, ok=True):
+        r = sp.run(['ip', 'netns', 'exec', 'p' + s, old, '--sock', f'{T}/elo-{s}.sock', *x], text=True, capture_output=True)
+        if ok and r.returncode: raise SystemExit(f'the other one: {x} {r.stdout}{r.stderr}')
+        return r.stdout.strip()
+    est = lambda s: json.loads(E(s, 'status', ok=False) or '{"ready":false,"error":"none","peers":[]}'); eup = lambda s: [p['up'] for p in est(s)['peers']] == [True]; up_ = lambda s: [p['up'] for p in st(s)['peers']] == [True]
+    def first(s): return bg('p' + s, f'{old} --stay --any-user -v --sock {T}/elo-{s}.sock --state {T}/elo-{s}.state --stun 9.9.9.1=3478,9.9.9.2=3478,2a00:9::1=3478', f'elo-{s}.log')
+    first('a'); until(lambda: est('a')['ready'], 12); start('a', name='Ana'); start('b', name='Bob'); ready('a'); ready('b'); first('b'); result('beside: the two start, whoever was first', until(lambda: est('a')['ready'] and est('b')['ready'] and st('a')['ready'] and st('b')['ready'], 15) is not None, f"{est('b')['error']} {st('a')['error']}")
+    elo('a', 'create', 'Casa'); join('b'); E('a', 'name', 'Ana'); E('b', 'name', 'Bob'); E('a', 'create', 'Elo'); n = est('a')['nets'][0]['id']; E('b', 'paste', E('a', 'invite', n, est('b')['code'])); E('a', 'paste', est('b')['nets'][0]['code']); E('a', 'admit', n, est('a')['nets'][0]['asks'][0]['id'])
+    w = until(lambda: all(up_(s) and eup(s) for s in 'ab'), 40); ip, ipe = {s: st(s)['ip'] for s in 'ab'}, {s: est(s)['ip'] for s in 'ab'}; ping = lambda s, d: ns('p' + s, f'ping -c2 -i.2 -W2 {d}', ok=False).count('bytes from') == 2
+    result('beside: friends in both networks at once', w is not None and ping('a', ip['b']) and ping('b', ipe['a']) and ping('b', ip['a']) and ping('a', ipe['b']), f'{w}s {ip} {ipe}')
+    result('beside: each with an address and a port of its own', all(ip[s].startswith('10.67.') and ipe[s].startswith('10.66.') and st(s)['port'] != est(s)['port'] for s in 'ab'))
+    # what one of them lets in, the other one does not
+    open(f'{T}/echo2.py', 'w').write(ECHO); bg('pa', f'python3 {T}/echo2.py 8000', 'echo.log'); time.sleep(.5); get = lambda a: ns('pb', f"""python3 -c "import socket
+s=socket.socket(); s.settimeout(1)
+try: s.connect(('{a}',8000)); s.send(b'x'); s.recv(9); print(1)
+except Exception as e: print(0)\"""").strip() == '1'
+    r = [get(ip['a']), get(ipe['a'])]; elo('a', 'allow', 'tcp/8000'); r += [get(ip['a']), get(ipe['a'])]; elo('a', 'deny', 'tcp/8000'); E('a', 'allow', 'tcp/8000'); r += [get(ip['a']), get(ipe['a'])]; result('beside: a port open in one is closed in the other', r == [False, False, True, False, False, True], str(r))
+    if not user: # a game that asks "who is there?" hears the friends of both, once each
+        game = """import socket, time
+s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.setsockopt(1, 6, 1); s.settimeout(1.5); s.sendto(b'who', ('255.255.255.255', 27015)); got = []
+try:
+    while 1: got.append(s.recvfrom(99)[1][0])
+except TimeoutError: print(' '.join(sorted(got)))"""
+        serve = """import socket
+s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.setsockopt(1, 6, 1); s.bind(('', 27015))
+while 1: d, a = s.recvfrom(99); print(a[0], flush=True); s.sendto(b'here', a)"""
+        open(f'{T}/game.py', 'w').write(game); open(f'{T}/serve.py', 'w').write(serve); elo('b', 'allow', 'udp/27015'); E('b', 'allow', 'udp/27015'); bg('pb', f'python3 {T}/serve.py', 'serve.log'); time.sleep(.5); r = ns('pa', f'python3 {T}/game.py').split(); asked = sorted(open(f'{T}/serve.log').read().split())
+        result('beside: a game finds the friends of both', r == sorted([ip['b'], ipe['b']]) and asked == sorted([ip['a'], ipe['a']]), f'{r} {asked}')
+    E('a', 'quit'); time.sleep(1); result('beside: Elo closes, and Enlace goes on', ping('a', ip['b']) and up_('a') and 'elo0' not in ns('pa', 'ip -br link') and (user or 'table inet enlace' in ns('pa', 'nft list tables')))
+    first('a'); w = until(lambda: eup('a') and eup('b'), 40); result('beside: and comes back', w is not None and ping('b', ipe['a']) and ping('b', ip['a']), f'{w}s')
+    elo('b', 'quit'); time.sleep(1); result('beside: Enlace closes, and Elo goes on', ping('b', ipe['a']) and eup('b') and 'enlace0' not in ns('pb', 'ip -br link') and (user or 'table inet elo' in ns('pb', 'nft list tables')))
+    start('b', keep=True); w = until(lambda: up_('a') and up_('b'), 40); result('beside: and comes back too', w is not None and ping('b', ipe['a']) and ping('b', ip['a']), f'{w}s')
+    for s in 'ab': E(s, 'quit'), elo(s, 'quit')
+    time.sleep(1); left = ''.join(ns('p' + s, 'ip -br link') + ns('p' + s, 'nft list tables') + ns('p' + s, 'ip rule') for s in 'ab'); result('beside: and nothing is left', not re.search('elo|enlace|4771|4772', left), left if re.search('elo|enlace|4771|4772', left) else '')

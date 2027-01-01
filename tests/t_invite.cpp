@@ -70,16 +70,16 @@ int main(int argc, char **argv)
     ok("another one begins from the start", o->start->isVisible() && !o->sent->isVisible());
     if (o->ask->isChecked()) o->ask->click();
     o->who->setCurrentIndex(1);
-    ok("without a PIN, for many, a day long", o->note->text().contains(plain("with Elo", "para o Elo")) && o->time->currentData().toInt() == 24 * 60);
+    ok("without a PIN, for many, a day long", o->note->text().contains(T("name of the network", "nome da rede")) && o->time->currentData().toInt() == 24 * 60);
     o->make->click();
-    ok("a text for both programs", until([&] { return o->sent->isVisible(); }) && !o->spoken->isVisible() && o->text->text().startsWith("elo-") && until([&] { return tickets().size() == 1; }));
+    ok("a text for both programs", until([&] { return o->sent->isVisible(); }) && !o->spoken->isVisible() && o->text->text().startsWith("enlace-") && until([&] { return tickets().size() == 1; }));
     shot(i, "both");
     QPointer<InviteDialog> first = i;
     i->close(), i = new InviteDialog(a.s, &a, net), o = static_cast<OwnInvite *>(i->own), i->show();
     ok("later it is in the list", o->open->isVisible() && o->lines->count() == 1), shot(i, "open");
     auto in = [&](int n) { return o->lines->itemAt(0)->widget()->findChildren<QPushButton *>()[n]; };
     in(0)->click();
-    ok("and can be seen again", until([&] { return o->sent->isVisible(); }) && o->text->text().startsWith("elo-"));
+    ok("and can be seen again", until([&] { return o->sent->isVisible(); }) && o->text->text().startsWith("enlace-"));
     o->end->click();
     ok("cancelled", until([&] { return tickets().isEmpty() && o->start->isVisible() && !o->open->isVisible(); }));
     for (int n = 0; n < 4; n++) order(a.s, "ticket new " + net + " 60 0");
@@ -90,7 +90,7 @@ int main(int argc, char **argv)
     // over Tor: Ana has one, that only this test calls so, and Bob does not
     for (const auto &x : tickets()) order(a.s, "ticket end " + net + " " + x.toObject()["id"].toString());
     o->code->click(), i->msg->hide(), o->hide->click();
-    ok("Tor: the note says what it hides", o->hide->isChecked() && o->note->text().contains("1.8.0")), shot(i, "tor");
+    ok("Tor: the note says what it hides", o->hide->isChecked() && o->note->text().contains("program “tor”")), shot(i, "tor");
     o->make->click();
     ok("Tor: a text for it", until([&] { return o->sent->isVisible(); }) && o->text->text().startsWith("enlace-bu") && o->how->text().contains("Tor") && !i->three->findChild<QLineEdit *>()->isVisible() && until([&] { return tickets().size() == 1 && tickets()[0].toObject()["tor"].toBool(); })), shot(i, "tor_sent");
     j->close(), j = new JoinDialog(b.s, &b), w = static_cast<OwnJoin *>(j->own), j->show(), j->inv->setText(o->text->text());

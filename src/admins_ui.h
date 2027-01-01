@@ -87,7 +87,7 @@ template <class W> static void admins_menu(W *w, QMenu &m, QTreeWidgetItem *i)
         if (n["post"].toInt() & 2 && !rules(n, id) && !post_of(n, id) && !d["waits"].toBool() && d["hint"] != "barred") {
             m.addSeparator();
             put(nullptr, T("Remove from the network…", "Tirar da rede…"), [=] {
-                w->sure(T("Remove member", "Tirar membro"), T("Remove ", "Tirar ") + called(d) + "?", T("Only an administrator can let this friend in again. Who has Elo sees it when an administrator is online.", "Só um administrador pode aceitar este amigo de novo. Quem usa o Elo só vê isso quando um administrador estiver online."),
+                w->sure(T("Remove member", "Tirar membro"), T("Remove ", "Tirar ") + called(d) + "?", T("Only an administrator can let this friend in again.", "Só um administrador pode aceitar este amigo de novo."),
                         T("Remove", "Tirar"), "kick " + n["id"].toString() + " " + id);
             });
         }
@@ -96,7 +96,7 @@ template <class W> static void admins_menu(W *w, QMenu &m, QTreeWidgetItem *i)
         if (rules(n, id)) {
             put(out, T("Administrator: only leaves alone", "Administrador: só sai por conta própria"), {});
             m.removeAction(out);
-        } else if (!d["council"].toBool()) put(out, d["up"].toBool() ? T("Make administrator (needs Enlace 1.3.0 there)", "Tornar administrador (precisa do Enlace 1.3.0 lá)") : T("Make administrator (when online)", "Tornar administrador (quando estiver online)"), {});
+        } else if (!d["council"].toBool()) put(out, d["up"].toBool() ? T("Make administrator (needs a newer Elo there)", "Tornar administrador (precisa de um Elo mais novo lá)") : T("Make administrator (when online)", "Tornar administrador (quando estiver online)"), {});
         else put(out, T("Make administrator…", "Tornar administrador…"), [=] {
             w->sure(T("New administrator", "Novo administrador"), T("Make ", "Tornar ") + called(d) + T(" an administrator?", " administrador?"),
                     T("Your friend will invite, accept and remove people and change the name, like you, also when you are offline. This cannot be undone: no administrator can take out another one.\n\nThe program keeps this rule, but somebody could change the program. Choose who you trust.",

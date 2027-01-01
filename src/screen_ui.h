@@ -789,7 +789,7 @@ public:
     Sounds *sound = new Sounds;
     std::vector<Hearing::Program> programs;
     int kind = -1;            // whether the list of sounds is the one of a window
-    static QSettings &file() { static QSettings f("elo", "elo"); return f; }
+    static QSettings &file() { static QSettings f("enlace", "enlace"); return f; }
     static constexpr int Limits[] = {0, 2, 5, 10, 20, 50}; // Mbit/s, for all who watch
     static Budget budget() { Budget b; b.take = qBound(0, file().value("screen/take", int(Balanced)).toInt(), 2), b.limit = qBound(0, file().value("screen/limit", 0).toInt(), 1000) * 1000; return b; }
     ShareDialog(QWidget *p, const QString &who, const Capture::Want *now = nullptr, int height = 0) : QDialog(p), want(now ? *now : Capture::Want()), live(now), group(who.isEmpty())

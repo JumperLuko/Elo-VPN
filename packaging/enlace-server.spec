@@ -9,7 +9,6 @@ Summary:        Enlace for a server: the service and its menus in the terminal, 
 License:        GPL-3.0-or-later AND (BSD-2-Clause OR CC0-1.0) AND (MIT OR Apache-2.0)
 URL:            https://github.com/JumperLuko/Enlace
 ExclusiveArch:  x86_64
-Conflicts:      elo-vpn
 Conflicts:      enlace-vpn
 Requires:       systemd
 Requires:       nftables
@@ -24,7 +23,11 @@ desktop. It starts with the PC and stays on. Run enlace-cli for the menus.
 
 %install
 cp -a %{stage}/. %{buildroot}/
-mv %{buildroot}/usr/share/licenses/elo %{buildroot}/usr/share/licenses/enlace-server
+mv %{buildroot}/usr/share/licenses/enlace %{buildroot}/usr/share/licenses/enlace-server
+
+%pre
+@FUNCTIONS@
+if [ "$1" -gt 1 ]; then enlace_1x; fi
 
 %post
 @FUNCTIONS@
@@ -40,9 +43,9 @@ if [ "$1" -eq 0 ]; then elo_gone; fi
 
 %files
 %license /usr/share/licenses/enlace-server
-/usr/bin/elod
+/usr/bin/enlaced
 /usr/bin/enlace-cli
-/usr/lib/elo
-/usr/lib/systemd/system/elo.service
-/usr/lib/systemd/system/elo.socket
-/usr/lib/NetworkManager/conf.d/elo.conf
+/usr/lib/enlace
+/usr/lib/systemd/system/enlace.service
+/usr/lib/systemd/system/enlace.socket
+/usr/lib/NetworkManager/conf.d/enlace.conf

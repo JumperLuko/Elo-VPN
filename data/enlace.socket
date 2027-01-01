@@ -2,7 +2,7 @@
 Description=Enlace, direct network between friends (starts when the app opens)
 
 [Socket]
-ListenStream=/run/elo/elo.sock
+ListenStream=/run/enlace/enlace.sock
 # Who may give orders is decided by the service: the person logged in, and root.
 SocketMode=0666
 RemoveOnStop=yes

@@ -58,7 +58,7 @@ int main(int argc, char **argv)
     auto *i = dialog<InviteDialog>(&a);
     ok("it goes on to the invitation", i && organic(net(a)) && !net(a)["mine"].toBool() && hosts(net(a)));
     auto *o = static_cast<OwnInvite *>(i->own);
-    ok("which says that it is not for Elo", o->note->text().contains("1.5.0") && !o->note->text().contains(plain("with Elo", "para o Elo"))), shot(i, "invite");
+    shot(i, "invite");
     o->make->click(), ok("one text", until([&] { return o->sent->isVisible(); }) && o->text->text().startsWith("enlace-b") && !o->spoken->isVisible());
     o->copy->click();
 

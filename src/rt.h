@@ -371,7 +371,7 @@ static int rt_write_all(int fd, const void *b, rt_size n)
 }
 static void rt_log(const char *a, const char *b)
 {
-    rt_write_all(2, "elo: ", 8);
+    rt_write_all(2, "enlace: ", 8);
     rt_write_all(2, a, rt_strlen(a));
     if (b) rt_write_all(2, b, rt_strlen(b));
     rt_write_all(2, "\n", 1);

@@ -19,14 +19,14 @@ static bool until(std::function<bool()> f, int ms = 8000)
     }
     return f();
 }
-static int helpers() // elo-media processes of this one
+static int helpers() // enlace-media processes of this one
 {
     int n = 0;
     for (const QString &d : QDir("/proc").entryList(QDir::Dirs)) if (d.toInt()) {
         QFile f("/proc/" + d + "/stat");
         if (!f.open(QIODevice::ReadOnly)) continue;
         QByteArray s = f.readAll();
-        n += s.contains("(elo-media)") && s.mid(s.lastIndexOf(')') + 4).split(' ').value(0).toInt() == getpid();
+        n += s.contains("(enlace-media)") && s.mid(s.lastIndexOf(')') + 4).split(' ').value(0).toInt() == getpid();
     }
     return n;
 }
@@ -193,7 +193,7 @@ int main(int argc, char **argv)
         QTest::mouseClick(v->play_, Qt::LeftButton);
         auto *x = v->reel.get();
         x->to(0), until([&] { return x->now() > 100000; });
-        QProcess::execute("pkill", {"-KILL", "-P", QString::number(getpid()), "elo-media"});
+        QProcess::execute("pkill", {"-KILL", "-P", QString::number(getpid()), "enlace-media"});
         OK("when the reader falls the window stays", until([&] { return !v->playing; }, 4000) && !v->reel && v->isVisible());
         QTest::mouseClick(v, Qt::LeftButton);
         OK("and it can be played again", until([&] { return v->reel && v->reel->now() > 200000; }, 4000));

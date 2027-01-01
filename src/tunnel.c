@@ -25,9 +25,9 @@
 #define close(s) closesocket((SOCKET)(s))
 #endif
 
-#define NET4 (10u << 24 | 66u << 16)
+#define NET4 (10u << 24 | 67u << 16)
 #define ALL4 (NET4 | 0xffff)
-#define VNI 0xE10
+#define VNI 0xE21A
 #define OUTER (20 + 8 + 8 + 14) /* IP, UDP, VXLAN, Ethernet */
 #define PACKET 2048
 #define MAX_ALT 48
@@ -526,7 +526,7 @@ int card_open(uint32_t ip, uint32_t mtu)
 int card_up(uint32_t ip, uint32_t mtu)
 {
     char c[200];
-    snprintf(c, sizeof c, "ip addr add 10.66.%u.%u/16 brd + dev " IF_NET " && ip link set " IF_NET " mtu %u up", ip >> 8 & 255, ip & 255, mtu);
+    snprintf(c, sizeof c, "ip addr add 10.67.%u.%u/16 brd + dev " IF_NET " && ip link set " IF_NET " mtu %u up", ip >> 8 & 255, ip & 255, mtu);
     return system(c) ? -EIO : 0;
 }
 int card_addr6(const uint8_t ip[16])

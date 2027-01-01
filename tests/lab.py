@@ -65,9 +65,9 @@ def topo(A, B, C=None):
  chain sn {{ type nat hook postrouting priority 100; meta nfproto ipv4 oifname wan {snat}
  }}
 }}''')
-        if o.get('pcfw'):  # like firewalld with nothing open, except what elo-firewall does
+        if o.get('pcfw'):  # like firewalld with nothing open, except what enlace-firewall does
             nft(p, '''table inet pcfw {
- chain i { type filter hook input priority 10; ct state established,related accept; iifname { "lo", "elo0", "elowg0" } accept; icmp type echo-request accept; meta l4proto ipv6-icmp accept; ct state invalid drop; reject
+ chain i { type filter hook input priority 10; ct state established,related accept; iifname { "lo", "enlace0", "enlacewg0" } accept; icmp type echo-request accept; meta l4proto ipv6-icmp accept; ct state invalid drop; reject
  }
 }''')
     bg('inet', f'python3 {HERE}/stun_server.py 9.9.9.1 9.9.9.2 2a00:9::1', 'stun.log'); time.sleep(.4)

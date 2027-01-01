@@ -94,8 +94,8 @@ int main(void)
         memcpy(c, b, (size_t)len);
         if (len) kin_in(p, c, len);
         if (!(rand() % 40)) { /* what it says about itself */
-            uint8_t v[20] = {'V', (uint8_t)rand(), (uint8_t)(rand() % 4), '1', '.', '0'};
-            if (rand() % 2) v[3 + rand() % 17] = (uint8_t)rand();
+            uint8_t v[20] = {'V', (uint8_t)rand(), (uint8_t)rand(), (uint8_t)(rand() % 4), '1', '.', '0'};
+            if (rand() % 2) v[4 + rand() % 16] = (uint8_t)rand();
             kin_in(p, v, rand() % 21);
             const struct kin *k = kin_of(p);
             assert(strlen(k->ver) < sizeof k->ver && strspn(k->ver, "0123456789.") == strlen(k->ver));

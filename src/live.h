@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* The screen that a friend shows, one picture after the other: opened by the
- * processor in elo-media, or by the graphics card in elo-card. What comes in is
+ * processor in enlace-media, or by the graphics card in enlace-card. What comes in is
  * from another PC: whoever includes this gave up its files and the network
  * before. Needs take() and give(). */
 #include "card.h"
@@ -17,7 +17,7 @@ static enum AVPixelFormat live_on_card(AVCodecContext *c, const enum AVPixelForm
 {
     (void)c;
     for (; *f != AV_PIX_FMT_NONE; f++) if (*f == AV_PIX_FMT_VAAPI) return *f;
-    return AV_PIX_FMT_NONE; /* never by the processor here: that is for elo-media, which may do less */
+    return AV_PIX_FMT_NONE; /* never by the processor here: that is for enlace-media, which may do less */
 }
 static int live_open(uint32_t codec, AVBufferRef *card, int threads)
 {
@@ -79,7 +79,7 @@ static int live(uint8_t *memory, AVBufferRef *card, int threads)
     return 0;
 }
 #ifdef LIVE_ALONE
-/* elo-media live MEMORY: with shared(), alone() and cores() of media.c */
+/* enlace-media live MEMORY: with shared(), alone() and cores() of media.c */
 static int live_alone(const char *memory)
 {
     uint8_t *m = shared(memory, CARD_MEMORY);

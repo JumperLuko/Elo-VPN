@@ -7,12 +7,12 @@
 # fuzz_chat, plugins.sh, compat... Everything runs on GitHub, at each push.
 # BASE=COMMIT compares with something else.
 cd "$(dirname "$0")/.." || exit 1
-service='firewall access chat net again return lossy t_wg fuzz_join' # access sees that a closed port ends what came by it
+service='firewall who access chat net again return lossy t_wg fuzz_join' # access sees that a closed port ends what came by it
 tests_of() { case $1 in
   src/access_ui.h) echo access_window ;;
   src/access*.h|src/guest.h) echo access access_time access_ask access_block block_remote fuzz_access ;;
-  src/compat.h) echo access_ask fuzz_access admins_elo compat ;;
-  src/council.h|src/manager.h|tests/sim_council.c) echo sim_council admins admins_elo managers net compat ;;
+  src/compat.h) echo access_ask fuzz_access admins_more compat ;;
+  src/council.h|src/manager.h|tests/sim_council.c) echo sim_council admins admins_more managers net compat ;;
   src/admins_ui.h) echo access_window ;;
   src/invite_ui.h) echo invite_window window ;;
   src/domain.h) echo domain organic net compat ;;
@@ -58,12 +58,12 @@ q=build/quick make=build/quick.mk out=$(mktemp -d); trap 'rm -r "$out"' EXIT; mk
 # The same rules in a folder of its own. The windows go without the sanitizers, and a mistake ends t_wg: much quicker to compile
 sed -E 's#build/(t_|fuzz_|sim_|elod|plugin_talk)#build/quick/\1#g; s/-O1 -g -fsanitize=address,undefined -std=c\+\+17/-O0 -std=c++17/; s/undefined -o/undefined -fno-sanitize-recover=all -o/' <(sed -e '/^include enlace.mk/{r enlace.mk' -e 'd}' Makefile) >$make.new
 cmp -s $make.new $make && rm $make.new || mv $make.new $make
-need=$q/elod; ln -sfn ../elo-media $q/elo-media; ln -sfn ../samples $q/samples
+need=$q/elod; ln -sfn ../enlace-media $q/enlace-media; ln -sfn ../samples $q/samples
 unshare -Urn ip link add w type wireguard 2>/dev/null || { export USER_NET=abc; need+=" $q/elod-user" note=' (no WireGuard in this kernel: its firewall was left out)'; }
 for t; do case $t in
   plugins.sh) need+=" $q/t_plugins" ;; compat|rust) ;; t_card) need+=" build/pretend/t_card" ;; t_*|fuzz_*|sim_*) need+=" $q/$t" ;;
   *) grep -qs "^def part_$t(" tests/lab2.py tests/lab_own.py || { echo "quick: there is no test called $t"; exit 2; }
-     [ -z "${window[$t]}" ] || need+=" $q/${window[$t]}"; [ $t != files ] || need+=" build/samples.ok"; [[ $t != card* ]] || need+=" build/pretend/elo-card" ;;
+     [ -z "${window[$t]}" ] || need+=" $q/${window[$t]}"; [ $t != files ] || need+=" build/samples.ok"; [[ $t != card* ]] || need+=" build/pretend/enlace-card" ;;
 esac; done
 make -s -j"$(nproc)" -f $make $need >"$out/make" 2>&1 || { grep -iE 'error|undefined|\*\*\*' "$out/make" | head -20; echo "quick: it does not compile"; exit 1; }
 built=$SECONDS

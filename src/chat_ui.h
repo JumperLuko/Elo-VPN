@@ -394,7 +394,7 @@ public:
             qint64 d = 0, all = 0;
             for (const auto &j : i->sends) d += j->done, all += j->size;
             moves = !i->sends.empty();
-            t = z + "  ·  " + (st == "sending" ? T("offering…", "oferecendo…") : st == "gone" ? T("cancelled", "cancelado") : st == "lost" ? T("nobody got the offer. It needs Elo 0.15.0 there.", "ninguém recebeu a oferta. Precisa do Elo 0.15.0 lá.")
+            t = z + "  ·  " + (st == "sending" ? T("offering…", "oferecendo…") : st == "gone" ? T("cancelled", "cancelado") : st == "lost" ? T("nobody got the offer.", "ninguém recebeu a oferta.")
                 : i->got ? T("%1 of %2 have it", "%1 de %2 já têm").arg(i->got).arg(qMax(i->got, i->reach)) : i->reach == 1 ? T("offered to 1 friend", "oferecido a 1 amigo") : T("offered to %1 friends", "oferecido a %1 amigos").arg(i->reach));
             if (moves) t += "\n" + (i->sends.size() == 1 ? T("sending 1 copy", "enviando 1 cópia") : T("sending %1 copies", "enviando %1 cópias").arg(i->sends.size())) + left_of(i->speed, all - d), bar->setValue(all ? int(double(d) / double(all) * 1000) : 0);
         } else if (st == "wait") t = z + "  ·  " + (i->mine ? T("waiting for the yes", "esperando aceitar") : group ? T("for whoever wants it", "para quem quiser") : T("wants to send you", "quer mandar para você"));
@@ -659,7 +659,7 @@ public:
     std::function<void()> bye = [] { QCoreApplication::quit(); };
     explicit Chats(Service *sv);
     ~Chats() override;
-    static QSettings &file() { static QSettings f("elo", "elo"); return f; }
+    static QSettings &file() { static QSettings f("enlace", "enlace"); return f; }
     static bool ask() { return file().value("files/ask", true).toBool(); }
     static QString folder()
     {
@@ -973,7 +973,7 @@ public:
         title->setProperty("full", nm), title->setText(title->fontMetrics().elidedText(nm, Qt::ElideRight, qMax(80, width() - 194 - (stage->isHidden() ? 0 : 72)))), setWindowTitle(nm);
         sub->setText(!up ? why(s->now["on"].toBool() ? p["hint"].toString() : "off") : T("Online", "Online") + "  ·  " + way(p) + (ms < 0 ? QString() : "  ·  " + (ms ? QString::number(ms) + " ms" : QString("< 1 ms"))));
         none->setText(T("Only the two of you can read this.\nIt is gone when Elo closes.", "Só vocês dois leem isto.\nSome quando o Elo fecha."));
-        pen->setPlaceholderText(can ? T("Message", "Mensagem") : up ? T("Your friend needs Elo 0.6.0", "Seu amigo precisa do Elo 0.6.0") : T("Your friend is offline", "Seu amigo está offline"));
+        pen->setPlaceholderText(can ? T("Message", "Mensagem") : up ? T("Your friend needs a newer Elo", "Seu amigo precisa de um Elo mais novo") : T("Your friend is offline", "Seu amigo está offline"));
         if (pen->isEnabled() != can) {
             pen->setEnabled(can);
             if (can && isActiveWindow()) pen->setFocus();

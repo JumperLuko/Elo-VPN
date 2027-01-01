@@ -14,7 +14,7 @@ static void who_am_i(int n)
     derive(pub, my_id, &my_ip, &my_under, my_mac);
     me = (struct card){.port = 24601, .n = 1, .stamp = wall() / 1000 + n};
     memcpy(me.pub, pub, 32), snprintf(me.name, sizeof me.name, "PC %d", n);
-    me.c[0].kind = K_V4, ep_parse(&me.c[0].e, "8.8.4.4", 24601);
+    me.c[0].kind = K_V4, ep_parse(&me.c[0].e, "8.8.4.4", 24601), card_sign(&me, key);
 }
 /* a stream that somebody opened to this PC, or that this one opened; its other end is in far_ */
 static int far_;
@@ -112,9 +112,9 @@ int main(void)
     snprintf(l, sizeof l, "new %02x%02x%02x%02x 60 16", nets[0].id[0], nets[0].id[1], nets[0].id[2], nets[0].id[3]);
     setenv("ENLACE_TOR", "/bin/true", 1);
     const char *e = ticket_order(l, text);
-    assert(!e && !strncmp(text, "enlace-b", 8)), snprintf(x, sizeof x, "elo-%s", text + 7), n = code_read(b, x);
+    assert(!e && !strncmp(text, "enlace-b", 8)), n = code_read(b, text);
     assert(n > 100 && !memmem(b, (size_t)n, me.c[0].e.a, 4) && !memmem(b, (size_t)n, "\x60\x19", 2)); /* neither 8.8.4.4 nor its port */
-    snprintf(x, sizeof x, "look: %s", text), assert(onion_inside(x) == 1 && !memcmp(onion_next, b + 2, 32) && !strncmp(strstr(x, "elo-"), "elo-", 4));
+    snprintf(x, sizeof x, "look: %s", text), assert(onion_inside(x) == 1 && !memcmp(onion_next, b + 2, 32) && !strncmp(strstr(x, "enlace-"), "enlace-a", 8));
     uint8_t was[32];
     memcpy(was, onion_next, 32);
     for (int i = 0; i < 5000; i++) {

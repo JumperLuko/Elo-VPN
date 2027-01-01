@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* What the window says to elo-card, the program that talks to the graphics
- * card, and to elo-media when it opens a screen that a friend shows. The window
+/* What the window says to enlace-card, the program that talks to the graphics
+ * card, and to enlace-media when it opens a screen that a friend shows. The window
  * asks on the standard input, each question gets one answer in order on the
  * standard output, and the pictures go through memory that both see: first the
  * compressed one, then, at CARD_BYTES, the open one. */
