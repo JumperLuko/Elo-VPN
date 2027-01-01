@@ -5,7 +5,7 @@
  * There is no centre: everybody sends to everybody else, inside the tunnel of
  * each pair, so nobody has to stay for the others to go on and no PC passes on
  * what another one said. A message counts only from a friend that is in the
- * signed list of that network. Nothing is written to the disk.
+ * signed list of that network. What stays on the disk is in history.h.
  *
  *   'G' op net[8] ...
  *     'T' key[8] text       a message; comes again until 't' key[8]
@@ -88,6 +88,7 @@ static void group_show(int client, const struct gtalk *t, const struct gitem *i)
     if (i->path) n += snprintf(l + n, sizeof l - (size_t)n, "\",\"path\":\""), chat_quote(l, sizeof l, &n, i->path);
     strcpy(l + n, "\"}\n");
     chat_tell(client, l);
+    if (client < 0) group_keep(t->net, l + 6);
 }
 static void group_all(int client) { for (struct gtalk *t = gtalks; t; t = t->next) for (struct gitem *i = t->first; i; i = i->next) group_show(client, t, i); }
 static void gitem_free(struct gitem *i) { free(i->path), free(i); }
@@ -586,6 +587,18 @@ static void gtalk_free(struct gtalk **at)
     for (struct gitem *i = t->first, *n; i; i = n) n = i->next, gitem_free(i);
     for (struct gout *o = t->out, *n; o; o = n) n = o->next, free(o);
     free(t);
+}
+/* what was said goes away, and not what is on its way or offered by this PC; 0 = of every network */
+static void group_clear(const uint8_t *net)
+{
+    for (struct gtalk *t = gtalks; t; t = t->next) if (!net || !memcmp(t->net, net, 8)) {
+        t->last = 0;
+        for (struct gitem **p = &t->first, *i; (i = *p);) {
+            if (i->owner || i->state == G_SENDING || i->state == G_GOING) { t->last = i, p = &i->next; continue; }
+            *p = i->next, t->count--, gitem_free(i);
+        }
+        t->unread = t->untold = 0;
+    }
 }
 /* what the state says of the group of a network; b has room */
 static int group_status(const struct net *t, char *b, size_t cap)

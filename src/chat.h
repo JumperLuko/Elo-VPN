@@ -4,7 +4,7 @@
  *
  * Everything travels inside the tunnel, so the friend is known by its key and
  * nobody else reads it. The service delivers the messages and remembers them
- * while Elo is open; nothing is ever written to the disk. Of a file it only
+ * while Elo is open; what stays after that is in history.h. Of a file it only
  * carries the offer and the answer: the content goes from one window to the
  * other over TCP, and only after the other side accepted it.
  *
@@ -41,6 +41,7 @@ void chat_all(int client);                         /* everything so far, for a n
 void chat_client_gone(int client);
 void chat_left(const uint8_t id[4]);               /* the friend closed Elo */
 void chat_forget(const uint8_t id[4]);
+void chat_clear(const uint8_t *id);                /* what was said goes away, and not what is on its way; 0 = of everybody */
 int chat_unread(const uint8_t id[4]);
 void chat_quote(char *to, size_t cap, int *n, const char *s); /* s as the inside of a JSON text, after the n bytes that are there */
 int chat_path(char **at, const char *s);           /* keeps the place of a file; 0 when it is not one */
@@ -56,6 +57,7 @@ int chat_trust(const uint8_t id[4]);                          /* what this frien
 int chat_people(void);                                        /* whether there is a window or a tray icon to serve somebody */
 void chat_tell(int client, const char *line);                 /* to one window, or to all of them (-1) */
 void chat_notice(const char *line);                           /* to the tray icon */
+void chat_keep(const uint8_t id[4], const char *line);        /* a message is new, or changed: for history.h */
 void chat_random(void *p, size_t n);
 int64_t chat_mono(void);                                      /* ms, only forwards */
 int64_t chat_clock(void);                                     /* ms since 1970 */

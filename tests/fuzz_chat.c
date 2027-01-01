@@ -31,6 +31,7 @@ void rnd(void *p, size_t n) { chat_random(p, n); } /* for code.c */
 int64_t chat_mono(void) { return t; }
 int64_t chat_clock(void) { return t; }
 void chat_changed(void) {}
+void chat_keep(const uint8_t id[4], const char *l) { (void)id; if (*l != '{' || strlen(l) < 60) bad++, printf("FAIL kept: %s\n", l); }
 static int trust, people = 1;
 int chat_trust(const uint8_t id[4]) { return id[0] == 1 ? trust : 0; }
 int chat_people(void) { return people; }

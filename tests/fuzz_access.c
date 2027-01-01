@@ -56,6 +56,31 @@ static void people(void)
         kin_of(&peers[i])->knows = KIN_OPENS;
     }
 }
+/* A conversation in a broken file: what comes back is whole lines, each message once and never too much. See history.h */
+static void broken_history(void)
+{
+    char path[] = "/tmp/fuzz_history.XXXXXX", line[400];
+    int fd = mkstemp(path), some = 0;
+    assert(fd >= 0), close(fd);
+    for (int n = 0; n < 3000; n++) {
+        FILE *f = fopen(path, "w");
+        int lines = rand() % 1200;
+        for (int i = 0; i < lines; i++) {
+            int group = rand() % 2, at = group ? snprintf(line, sizeof line, "{\"net\":\"00000001\",\"key\":\"%016x\",\"peer\":\"0000000%d\",\"mine\":true,\"text\":\"", rand() % 900, rand() % 3)
+                                               : snprintf(line, sizeof line, "{\"peer\":\"00000001\",\"key\":\"%016x\",\"mine\":true,\"state\":\"sent\",\"text\":\"", rand() % 900);
+            for (int k = rand() % 200; k--;) line[at++] = "ab \\\"{}:,key"[rand() % 13];
+            strcpy(line + at, "\"}\n"), at += 3;
+            if (!(rand() % 4)) for (int k = 1 + rand() % 3; k--;) line[rand() % at] = (char)(rand() % 256);
+            fwrite(line, 1, (size_t)(rand() % 9 ? at : rand() % at), f);
+        }
+        fclose(f);
+        size_t len = 0, seen = 0;
+        char *b = past_read(path, "past ", &len);
+        for (char *s = b, *e; b && s < b + len; s = e + 1, seen++) assert((e = memchr(s, '\n', len - (size_t)(s - b))) && !strncmp(s, "past {", 6) && e[-1] == '}' && !memchr(s, 0, (size_t)(e - s)));
+        assert(seen <= PAST_LINES && len <= PAST_BYTES + 1), some += !!seen, free(b);
+    }
+    unlink(path), assert(some > 2000), printf("history: 3000 broken files\n");
+}
 int main(void)
 {
     static uint8_t b[2048];
@@ -151,6 +176,7 @@ int main(void)
         told += talks[0].known;
         if (!(n % 50)) sane();
     }
+    broken_history();
     printf("access: 400000 packets, %d requests, %d yes, %d no, %d ends\n", asked, yes, no, ended);
     assert(asked && yes && no && ended && told);
     return 0;

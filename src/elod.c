@@ -3811,6 +3811,7 @@ static struct net *net_by_id(const char *h);
 #include "domain.h"
 #include "onion.h"
 #include "forward.h"
+#include "history.h"
 #include "access_ask.h"
 #include "own_svc.h"
 #include "group.h"

@@ -101,6 +101,7 @@ static void show(int client, const struct talk *t, const struct item *i)
     if (i->path) n += snprintf(l + n, sizeof l - (size_t)n, "\",\"path\":\""), chat_quote(l, sizeof l, &n, i->path);
     strcpy(l + n, "\"}\n");
     chat_tell(client, l);
+    if (client < 0 && i->file < 2) chat_keep(t->id, l + 5);
 }
 static void set(struct talk *t, struct item *i, int state)
 {
@@ -396,6 +397,17 @@ void chat_forget(const uint8_t id[4])
         for (struct out *o = t->q, *n; o; o = n) n = o->next, free(o);
         free(t);
         return;
+    }
+}
+void chat_clear(const uint8_t *id)
+{
+    for (struct talk *t = talks; t; t = t->next) if (!id || !memcmp(t->id, id, 4)) {
+        t->last = 0;
+        for (struct item **p = &t->first, *i; (i = *p);) {
+            if (OPEN_FILE(i) || i->state == SENDING) { t->last = i, p = &i->next; continue; }
+            *p = i->next, t->count--, t->bytes -= strlen(i->text) + 1, item_free(i);
+        }
+        t->unread = t->untold = 0;
     }
 }
 int chat_unread(const uint8_t id[4])

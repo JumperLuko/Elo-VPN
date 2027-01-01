@@ -1,15 +1,16 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* Included by elod.c, after the files that it calls. What own.h promises. */
-static void own_save(FILE *f) { grants_save(f), councils_save(f), tickets_save(f), orgs_save(f), domains_save(f), onion_save(f), fwds_save(f); }
+static void own_save(FILE *f) { grants_save(f), councils_save(f), tickets_save(f), orgs_save(f), domains_save(f), onion_save(f), fwds_save(f), past_save(f); }
 static int own_load(const char *l)
 {
     if (!strncmp(l, "access ", 7)) return grant_load(l + 7), 1;
     if (!strncmp(l, "lease ", 6)) return lease_load(l + 6), 1;
-    return ticket_load(l) || council_load(l) || org_load(l) || domain_load(l) || onion_load(l) || fwd_load(l);
+    return ticket_load(l) || council_load(l) || org_load(l) || domain_load(l) || onion_load(l) || fwd_load(l) || past_load(l);
 }
 static char said[CODE_MAX + 1];
 static int own_text(struct client *c)
 {
+    if (past_out) { client_send(c, past_out), free(past_out), past_out = 0, client_send(c, "ok\n"); return 1; } /* history.h: the ok comes after them */
     if (!*said) return 0;
     client_send(c, strcat(said, "\n")), *said = 0, dirty = 1;
     return 1;
@@ -35,6 +36,7 @@ static int own_order_(const char *what, char *arg, const char **err)
     if (!strcmp(what, "tor")) return *err = onion_order(arg), 1;
     if (!strcmp(what, "organic")) return *err = org_order(arg), 1;
     if (!strcmp(what, "forward")) return *err = fwd_order(arg), 1;
+    if (!strcmp(what, "history")) return *err = past_order(arg), 1;
     if (!strcmp(what, "domain")) return *err = domain_order(arg), 1;
     if (!strcmp(what, "retry")) looks_again(), onion_retry();
     if (org_other(what, arg, said, err)) return 1;
@@ -54,6 +56,7 @@ static int64_t own_tick(void)
     if ((t = domains_tick()) < next) next = t;
     if ((t = onion_tick()) < next) next = t;
     if ((t = fwds_tick()) < next) next = t;
+    if ((t = past_tick()) < next) next = t;
     return next;
 }
 static size_t own_room(void)
@@ -80,7 +83,7 @@ static void own_net_json(const struct net *t, char *b, size_t cap, size_t *at)
     ADD("]");
     access_json(grant_of(t->id, 1), b, cap, &n), council_json(t, b, cap, &n), tickets_json(t, b, cap, &n), org_json(t, b, cap, &n), onion_net_json(t, b, cap, &n), *at = n;
 }
-static void own_json(char *b, size_t cap, size_t *at) { domain_json(b, cap, at), onion_json(b, cap, at), fwds_json(b, cap, at); }
+static void own_json(char *b, size_t cap, size_t *at) { domain_json(b, cap, at), onion_json(b, cap, at), fwds_json(b, cap, at), past_json(b, cap, at); }
 static void own_peer_json(const struct peer *p, char *b, size_t cap, size_t *at)
 {
     access_json(grant_of(p->card.pub, 0), b, cap, at), reach_json(p, b, cap, at), talk_json(p, b, cap, at), domain_of_json(p, b, cap, at), onion_peer_json(p, b, cap, at);
