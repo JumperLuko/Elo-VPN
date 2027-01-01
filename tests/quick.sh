@@ -13,6 +13,8 @@ tests_of() { case $1 in
   src/access*.h|src/guest.h) echo access access_time access_ask access_block block_remote fuzz_access ;;
   src/forward.h|rust/src/forward.rs|tests/forward.py) echo rust forward.py forward forward_cli ;;
   src/forward_ui.h) echo access_window ;;
+  src/history.h) echo history chat group net ;;
+  src/history_ui.h) echo access_window talk groups ;;
   src/compat.h) echo access_ask fuzz_access admins_more compat ;;
   src/council.h|src/manager.h|tests/sim_council.c) echo sim_council admins admins_more managers net compat ;;
   src/admins_ui.h) echo access_window ;;
@@ -23,10 +25,10 @@ tests_of() { case $1 in
   src/organic.h|tests/sim_organic.c) echo sim_organic organic tickets net compat ;;
   src/organic_ui.h) echo organic_window window ;;
   src/ticket.h) echo tickets fuzz_ticket fuzz_join ;;
-  src/chat.[ch]) echo chat crowd control fuzz_chat ;;
+  src/chat.[ch]) echo history chat crowd control fuzz_chat ;;
   src/remote_ui.h|src/control.h|src/hands*|src/wayland.h) echo remote alone control fuzz_remote ;;
   src/chat_ui.h) echo talk ;;
-  src/group.h) echo group muted fuzz_group ;;
+  src/group.h) echo history group muted fuzz_group ;;
   src/group_ui.h) echo groups ;;
   src/plug.h) echo plugins fuzz_plug ;;
   src/plugin*|plugins/*|tests/plugin*) echo plugin_windows plugins.sh ;;
@@ -40,7 +42,7 @@ tests_of() { case $1 in
   rust/*|src/rust.h|tests/fuzz_book.c) echo rust sim_council sim_organic ;;
   src/talk_apps.h) echo t_talk ;;
   src/elo.c|src/own_tray.h|src/rt.h|src/dbus.h) echo icon ;;
-  data/enlace-cli) echo cli forward_cli ;;
+  data/enlace-cli) echo cli forward_cli history ;;
   tests/term.py) echo cli elo_cli.sh ;;
   elo-cli/*.md) ;;
   elo-cli/*|tests/elo_cli.sh) echo elo_cli.sh ;;

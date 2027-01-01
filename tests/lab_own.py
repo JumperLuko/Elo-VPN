@@ -85,6 +85,40 @@ s=socket.create_connection(('{ip}',{port}),1.5); s.send(b'x'); print(s.recv(9))\
     r = cli('forward', 'add', 'tcp/1234', 'Bob', 'home'); result('forward, cli: to a friend, for the house', r == '' and [(f['to'], f['port'], f['who']) for f in one()] == [(b, 1234, '192.168.1.0/24')], r + str(one()))
     r = [cli('forward', 'add', *x) for x in (('tcp/1235', 'Bob:7000', '192.168.1.0/24', '30'), ('80', 'Bob:7000', 'home'), ('1300', 'Zed:7000', 'home'), ('tcp/1301', 'here:9300', 'Bob'))]; result('forward, cli: more of them, and what is wrong is explained', r[0] == r[3] == '' and 'below 1024' in r[1] and 'Nobody here is called Zed' in r[2] and len(one()) == 3 and reach(a, 1301), str(r))
     r = cli('forward'); result('forward, cli: the list', re.search(r'(?m)^1\. 1234  TCP to Bob:1234 .*192.168.1.0/24.* on$', r) and '3. 1301  TCP to this PC:9300' in r, r); cli('forward', 'off', '1'); x = one()[0]['state']; cli('forward', 'on', '1', '5'); y = one()[0]; cli('forward', 'del', '1'); result('forward, cli: off, on and away', x == 'off' and y['state'] == 'run' and y['until'] > 0 and len(one()) == 2)
+def past(s, who): # what a window of this PC would read of an old conversation
+    k = socket.socket(socket.AF_UNIX); k.connect(f'{T}/{s}.sock'); k.settimeout(5); k.sendall(f'history read {who}\n'.encode()); b = b''
+    while not b.endswith(b'ok\n') and not (b.startswith(b'err ') and b.endswith(b'\n')): b += k.recv(1 << 20)
+    k.close(); return [json.loads(l[5:]) for l in b.decode().split('\n') if l.startswith('past ')]
+def part_history(): # the conversations that stay on this PC
+    a, b = up(); time.sleep(2.5); A, B = Win('a'), Win('b'); toB, toA = A.now['peers'][0]['id'], B.now['peers'][0]['id']; n = net('a')['id']
+    D = f'{T}/b.state.chats'; files = lambda: sorted(os.listdir(D)) if os.path.isdir(D) else []; H = lambda s='b': st(s)['history']
+    said = lambda who=toA: [m.get('text', m.get('file')) for m in past('b', who)]
+    def again(s, f=None, **k): # the service ends and begins again
+        elo(s, 'quit'); time.sleep(.6); f and f(); p = start(s, keep=True); ready(s); meet('ab', 25); return p
+    result('history: a new PC needs no notice of it', H() == {'on': True, 'told': True} and files() == [], str(H()))
+    odd = 'oi "Zé" \\\\ \\n fim 😄'; A.ask(f'say {toB} {odd}'); B.until(lambda w: w.texts()); B.ask(f'say {toA} resposta'); A.until(lambda w: len(w.chat) == 2); time.sleep(.3)
+    A.ask(f'gsay {n} para todos'); B.until(lambda w: [l for l in w.said if l.startswith('group {')]); A.ask(f'offer {toB} 00000000000000a1 5 foto.png'); B.until(lambda w: w.chat.get('00000000000000a1'))
+    want = ['oi "Zé" \\ \n fim 😄', 'resposta', 'foto.png']; result('history: written down, of a friend and of a group', said() == want and said(n) == ['para todos'] and len(files()) == 2 and [m['state'] for m in past('b', toA)][:2] == ['sent', 'sent'], str(past('b', toA)))
+    result('history: and only the service reads it', all(os.stat(f'{D}/{f}').st_mode & 0o77 == 0 for f in files()) and os.stat(D).st_mode & 0o77 == 0)
+    again('b'); result('history: still there after a restart, and not in the memory of the service', said() == want and said(n) == ['para todos'] and Win('b').chat == {}, str(said()))
+    elo('b', 'pause', n, '1'); time.sleep(1.5); elo('b', 'pause', n, '0'); meet('ab', 25); result('history: a network that is turned off for a while loses nothing', said() == want and said(n) == ['para todos'])
+    # the light goes out in the middle of a line, and somebody writes nonsense there
+    f = next(f'{D}/{x}' for x in files() if x[0] == 'p'); open(f, 'ab').write(b'{"peer":"00000000","key":"1111111111111111","mine":true,"at":1,"state":"sent","te'); A, B = Win('a'), Win('b'); A.ask(f'say {toB} depois da queda'); B.until(lambda w: w.texts()); time.sleep(.2)
+    result('history: half a line is lost alone', said() == want + ['depois da queda'], str(said())); junk = __import__('random').Random(5); open(f, 'ab').write(b'\n' + junk.randbytes(60000) + b'\n{}\n' + b'{' * 9000 + b'}\n' + b'{"key":"' + b'}' * 70 + b'\n'); result('history: and nonsense is not read', said() == want + ['depois da queda'] and st('b')['on'], str(said())[:300])
+    # very long: it does not grow without end, and the newest ones are there
+    line = lambda i: json.dumps({'peer': toA, 'key': f'{i:016x}', 'mine': False, 'at': 1000 + i, 'state': 'sent', 'text': f'{i} ' + 'x' * 400}, separators=(',', ':')) + '\n'
+    open(f, 'w').write(''.join(line(i) for i in range(2400))); big = os.path.getsize(f); A.ask(f'say {toB} a mais nova'); time.sleep(.6); s_ = said(); result('history: it has an end, and keeps the newest', big > 1 << 20 and os.path.getsize(f) < 400000 and len(s_) == 500 and s_[-1] == 'a mais nova' and s_[0].startswith('1901 '), f'{big} {os.path.getsize(f)} {len(s_)} {s_[0][:9]}')
+    # off, clear, erase
+    C = Win('b'); r = C.ask(f'history clear {toA}'); result('history: one cleared, here and not there', r == 'ok' and said() == [] and said(n) == ['para todos'] and bool(C.until(lambda w: f'cleared {toA}' in w.said)) and len(past('a', toB)) >= 4 and Win('b').chat == {}, r)
+    elo('b', 'history', 'off'); A.ask(f'say {toB} segredo'); C.until(lambda w: 'segredo' in w.texts()); again('b'); result('history: off, nothing more is written, and it stays off', said() == [] and said(n) == ['para todos'] and H()['on'] is False, str(said()))
+    elo('b', 'history', 'on'); A = Win('a'); A.ask(f'say {toB} de volta'); time.sleep(.5); x = said(); elo('b', 'history', 'erase'); result('history: on again, and erased', x == ['de volta'] and files() == [] and H()['on'], str(x)); result('history: nobody', elo('b', 'history', 'read', '00000000', ok=False).strip().endswith('unknown') and elo('b', 'history', 'x', ok=False).strip().endswith('command'))
+    cli = lambda *x: sp.run(['ip', 'netns', 'exec', 'pb', os.path.join(HERE, '../data/enlace-cli'), *x], env={**os.environ, 'ELOD': f'{ELOD} --sock {T}/b.sock', 'LC_ALL': 'C'}, text=True, capture_output=True, stdin=sp.DEVNULL); A.ask(f'say {toB} terminal'); time.sleep(.5)
+    r = [cli('history', 'off').stdout, H()['on'], cli('history', 'on').stdout, H()['on'], len(said()), cli('history', 'clear', 'Ana').returncode, len(said()), cli('history', 'x').returncode]; result('history: in the terminal', r == ['Conversations are not saved\n', False, 'Conversations are saved on this PC\n', True, 1, 0, 0, 2], str(r))
+    from term import Term; t = Term(['ip', 'netns', 'exec', 'pb', os.path.join(HERE, '../data/enlace-cli')], {'ELOD': f'{ELOD} --sock {T}/b.sock', 'LC_ALL': 'C'}, rows=40); t.go('This PC'); t.go('Stop saving'); w = t.see('Delete what was saved too'); x = H()['on']; t.key('y'); t.go('Save conversations'); r = until(lambda: H()['on'], 4); t.end(); result('history: and in its menus', bool(w) and not x and r is not None)
+    # who comes from 2.1.0, with a network: it is said once
+    A.ask(f'say {toB} fica'); time.sleep(.5); again('b', lambda: open(f'{T}/b.state', 'r+').write('') or sh(f"sed -i '/^history /d' {T}/b.state")); x = H()['told']; elo('b', 'history', 'seen'); y = H()['told']; again('b'); result('history: who updates hears of it once', (x, y, H()['told']) == (False, True, True))
+    sh(f'rm -r {D}; echo x > {D}'); A = Win('a'); A.ask(f'say {toB} sem lugar'); r = until(lambda: H().get('bad'), 4); result('history: no place to write, the chat goes on and it says so', r is not None and 'sem lugar' in Win('b').texts(), str(H())); sh(f'rm {D}'); A.ask(f'say {toB} agora sim'); result('history: and then there is', until(lambda: 'bad' not in H(), 4) is not None and said() == ['agora sim'])
+    elo('b', 'leave', n); result('history: leaving the network takes it along', until(lambda: files() == [], 5) is not None, str(files()))
 def part_access():
     # Ana has two networks: Bob and Cid are in the first one, and only Cid is in the second
     three(); join('b'); join('c'); elo('a', 'create', 'Trabalho'); one, two = (n['id'] for n in st('a')['nets']); meet('abc', 25)
@@ -233,7 +267,12 @@ def part_managers():
     elo('b', 'kick', n, pr('b', 'Cid')['id']); r = until(lambda: net('c')['state'] == 'out' and names('a') == 'B' and names('b') == 'A', 8); result('managers: with Ana there it is written at once, and he hears it', r is not None, f'{r}s {net("c")["state"]} {names("a")} {names("b")}')
     elo('a', 'manager', n, bob, '0'); r = until(lambda: net('b')['post'] == 0, 8); result('managers: taken back', r is not None and net('a')['managers'] == [] and err('b', 'invite', n, st('c')['code']) == 'err not_owner' and names('b') == 'A')
 def part_access_window():
-    up(); r = sp.run(['ip', 'netns', 'exec', 'pa', f'{os.path.dirname(ELOD)}/t_access', f'{T}/a.sock', f'{T}/b.sock'], env={**os.environ, 'QT_QPA_PLATFORM': SCREEN, 'LANG': 'en_US.UTF-8', 'ASAN_OPTIONS': 'detect_leaks=0'}, text=True, capture_output=True)
+    up(); until(lambda: all(st(s)['peers'][0]['chat'] and net(s)['group']['can'] for s in 'ab'), 10); b = st('a')['peers'][0]['id']; n = net('a')['id']; D = f'{T}/a.state.chats'; os.makedirs(D, exist_ok=True)
+    say_ = lambda at, k, **x: json.dumps({'peer': b, 'key': f'{k:016x}', 'mine': True, 'at': at, 'state': 'sent', **x}, separators=(',', ':'), ensure_ascii=False) + '\n'; day = 1700000000000
+    grp = lambda at, k, **x: json.dumps({'net': n, 'key': f'{k:016x}', 'peer': b, 'mine': False, 'at': at, 'state': 'sent', 'name': 'Bob', **x}, separators=(',', ':')) + '\n'
+    elo('a', 'say', b, 'x'); time.sleep(.5); f = next(f'{D}/{x}' for x in os.listdir(D) if x[0] == 'p'); elo('a', 'history', 'clear', b); open(f, 'w').write(say_(day, 1, text='ontem') + say_(day + 2, 3, state='wait', size=9, file='foto.png', mine=False) + say_(day + 1, 2, state='sending', text='perdida') + say_(int(time.time() * 1000) - 5, 4, text='hoje'))
+    elo('b', 'gsay', n, 'x'); time.sleep(.5); g = next(f'{D}/{x}' for x in os.listdir(D) if x[0] == 'n'); elo('a', 'history', 'clear', n); open(g, 'w').write(grp(day, 1, text='grupo') + grp(day + 1, 2, state='wait', size=9, reach=0, file='lista.txt'))
+    r = sp.run(['ip', 'netns', 'exec', 'pa', f'{os.path.dirname(ELOD)}/t_access', f'{T}/a.sock', f'{T}/b.sock'], env={**os.environ, 'QT_QPA_PLATFORM': SCREEN, 'LANG': 'en_US.UTF-8', 'ASAN_OPTIONS': 'detect_leaks=0'}, text=True, capture_output=True)
     print(r.stdout + r.stderr[-400000:], end=''); result('access: the windows end well', r.returncode == 0)
 def part_invite_window():
     topo({}, {'pcfw': 1}); os.environ['ENLACE_TOR'] = '/bin/true'; start('a', name='Ana'); os.environ['ENLACE_TOR'] = '/nowhere'; start('b', name='Bob'); ready('a'); ready('b'); lets_in('a'); elo('a', 'create', 'Casa')

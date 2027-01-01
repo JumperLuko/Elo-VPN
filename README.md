@@ -32,7 +32,7 @@ Enlace is made for Linux and tested on Linux. That is where the work goes.
 | You want | Command |
 |---|---|
 | Install or update | `curl -fsSL https://raw.githubusercontent.com/JumperLuko/Enlace/main/install.sh \| sh` |
-| A certain version | `curl -fsSL https://raw.githubusercontent.com/JumperLuko/Enlace/main/install.sh \| ENLACE_VERSION=2.1.0 sh` |
+| A certain version | `curl -fsSL https://raw.githubusercontent.com/JumperLuko/Enlace/main/install.sh \| ENLACE_VERSION=2.2.0 sh` |
 | [For a server](#on-a-server), chosen by itself when there is no desktop | `curl -fsSL https://raw.githubusercontent.com/JumperLuko/Enlace/main/install.sh \| ENLACE_SERVER=1 sh` |
 | Remove, keep networks and keys | `curl -fsSL https://raw.githubusercontent.com/JumperLuko/Enlace/main/install.sh \| sh -s -- uninstall` |
 | Remove everything | `curl -fsSL https://raw.githubusercontent.com/JumperLuko/Enlace/main/install.sh \| sh -s -- uninstall --purge` |
@@ -48,6 +48,7 @@ You need a 64 bit x86 PC, systemd, and a kernel with WireGuard and VXLAN, which 
 - **A network between PCs in different homes**, as if they were on the same one. The connection goes straight from one PC to the other, over IPv6, IPv4 or TCP, and when nothing opens a friend can carry it.
 - **Games find each other** on the network, also the ones that look for a match by themselves.
 - **Chat, [voice messages](#voice-messages), calls, groups, files and shared screens**, with [the graphics card](#screens-by-the-graphics-card) making the picture. A friend that you allow can also use your PC.
+- **Conversations stay on your PC**, [until you clear them or turn it off](#saved-conversations).
 - **You say who reaches what**: [ports for everybody, for one friend or for one network](#ports-for-one-friend-or-one-network), for good or for a time, and a way to [block somebody](#block).
 - **[A port of your PC can go on to another PC](#ports-that-go-on-to-another-pc)**, so a friend reaches the printer of your home, or a console of your home reaches the server of a friend.
 - **[One text invites](#invitations)**, for one person or for many, with a PIN if you want. And you see who asks before anybody gets in.
@@ -188,6 +189,18 @@ Nothing has to be chosen. It needs a driver with VA-API, which Mesa has for AMD 
 
 `enlace-card`, a program of its own, talks to the driver, and runs only while a screen needs it. If the driver fails, the processor takes over in the same picture. A card that stops answering, even once, stays off until you turn it on again in the settings: when a card hangs the system may have to reset it, and your session can end with it. What a friend sends is opened there without your files and without the network, or in `enlace-media`, which may do even less.
 
+### Saved conversations
+
+Messages with friends and with groups stay on this PC, so you can read them later, also with the friend away. The day is beside the time of what was said before today.
+
+- **To turn it off:** Settings, General, **Save conversations**. It stops at once, and asks whether to delete what was saved too.
+- **To clear one:** **Clear conversation…** in the Properties of the friend, or in the menu of the network. It clears only your side: your friend has a copy, and decides about it.
+- **What stays:** the text, the time, the name, and of a file its name and where you saved it. Screens, calls and remote access do not. The last 500 messages of each conversation.
+- **Leaving a network** takes its conversation along, and the ones with who is no longer your friend. A network that you only turn off keeps them.
+- **Who can read it:** the service and the administrator of this PC. It is not encrypted there: for a PC that gets stolen, use an encrypted disk.
+
+In a terminal, `enlace-cli history` says whether it is on, with `on`, `off`, `erase` and `clear WHO`.
+
 ### Voice messages
 
 With nothing written in the chat, the microphone takes the place of the arrow. Click it, speak, and press `Enter` or the arrow. `Esc` throws it away, and the pause button lets you hear it before it goes. Up to 5 minutes, about 150 kB for each one, for a friend or for a group.
@@ -212,7 +225,7 @@ A crown marks the owner of each network, or all of its administrators, and an em
 `enlace-cli` opens menus. Move with the arrows or press the number, `Enter` chooses and `q` goes back. The list of friends is alive while you look at it.
 
 ```
- Enlace 2.1.0  ·  server  ·  10.77.241.214
+ Enlace 2.2.0  ·  server  ·  10.77.241.214
 
  Connected, 2 of 3 friends online
 

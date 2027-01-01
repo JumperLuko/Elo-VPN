@@ -78,7 +78,7 @@ jobs:
           sudo AS_ROOT=1 BESIDE=$PWD/build/beside/build/elod LAB=lab2.py LIMIT=280 tests/run.sh "$PWD/build/elod" beside beside_ike
       - name: Ports for one friend or one network
         run: | # all at the same time, on a busy computer: what does not work fails twice
-          parts() { sudo AS_ROOT=1 LAB=lab2.py LIMIT=280 tests/run.sh "$PWD/build/elod" access access_time access_ask access_block block_remote access_file forward forward_cli who chat return again rejoin group net admins admins_more managers tickets organic domain cli tor_invite tor_back; }
+          parts() { sudo AS_ROOT=1 LAB=lab2.py LIMIT=280 tests/run.sh "$PWD/build/elod" access access_time access_ask access_block block_remote access_file forward forward_cli history who chat return again rejoin group net admins admins_more managers tickets organic domain cli tor_invite tor_back; }
           tests/forward.py build/elod
           parts || { echo "== once more"; parts; }
 
