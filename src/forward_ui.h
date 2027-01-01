@@ -245,17 +245,17 @@ private:
     }
 };
 
-// In Settings, Network: one line, and the window of it.
-class ForwardCard : public Card {
+// In Settings, Network: one line of a card, and the window of it. Without a card of its own the page fits a small screen.
+class ForwardCard : public QWidget {
 public:
     QLabel *says = label(" ", look::soft, .93);
     QPushButton *open = button(T("Open…", "Abrir…"));
     ForwardCard(Service *s)
     {
-        auto *h = new QHBoxLayout;
+        auto *h = new QHBoxLayout(this);
         auto *l = new QVBoxLayout;
         l->setSpacing(2), l->addWidget(label(ForwardDialog::name(), look::text, 1, true)), l->addWidget(says);
-        h->setSpacing(14), h->addLayout(l, 1), h->addWidget(open, 0, Qt::AlignVCenter), in->addLayout(h);
+        h->setContentsMargins(0, 0, 0, 0), h->setSpacing(14), h->addLayout(l, 1), h->addWidget(open, 0, Qt::AlignVCenter);
         connect(open, &QPushButton::clicked, this, [this, s] { auto *q = new ForwardDialog(s, window()); q->setAttribute(Qt::WA_DeleteOnClose), q->setModal(true), q->open(); });
         auto fill = [this, s] {
             int on = 0, used = 0;
