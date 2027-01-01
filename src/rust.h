@@ -32,6 +32,12 @@ int rust_name_good(const uint8_t *b, size_t n);
  * and how to use an invitation: 1 with a PIN, 2 of a network of organic.h. */
 int rust_onion_frame(const uint8_t *b, size_t n);
 int rust_onion_text(const uint8_t *b, size_t n);
+/* What comes to the ports of a rule of forward.h goes on to ip and port, and the
+ * next port to the next one; protos: 1 TCP, 2 UDP. The descriptor 3 is where it
+ * tells who uses it, 4 and on are the sockets that listen, for each port first
+ * the one of TCP. See rust/src/forward.rs. It comes back when 3 is closed. */
+size_t rust_forward_room(void);
+void rust_forward(void *room, uint32_t ip, uint16_t port, uint16_t ports, int protos);
 #else /* no Rust there: a network has one administrator */
 static inline int rust_book_join(const uint8_t *a, size_t an, const uint8_t *b, size_t bn, uint8_t *out, size_t cap) { return (void)a, (void)an, (void)b, (void)bn, (void)out, (void)cap, -1; }
 static inline int rust_council_book(const uint8_t *b, size_t n) { return (void)b, (void)n, -1; }
