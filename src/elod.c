@@ -3405,7 +3405,7 @@ static int net_up(void)
         port = (uint16_t)(port < 60000 ? port + (t < 5 ? 1 : 101) : 20000); /* somebody else has our port, or a whole range */
     }
     TRY("WireGuard port", r);
-    TRY("address", nl_addr4(if_wg, my_under, 15, 0));
+    TRY("address", nl_addr4(if_wg, my_under, 16, 0)); /* 198.19.0.0/16. The /15 of Elo, where it has only 198.18, is less precise and does not take these */
     TRY("VXLAN", nl_link_vxlan(IF_NET, my_under, my_mac, if_wg));
     if_net = nl_ifindex(IF_NET);
     /* the rules come before the network does */
