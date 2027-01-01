@@ -1113,7 +1113,7 @@ public:
     }
     void settle()
     {
-        QJsonObject p = friend_of(s, acceptedPeer);
+        const QJsonObject p = friend_of(s, acceptedPeer); // const: reading a name that is not there would put it there, and it would not be empty
         QString h = p["hint"].toString();
         entered = entered || p["up"].toBool();
         bool trying = p.isEmpty() || h == "connecting" || h == "starting";
