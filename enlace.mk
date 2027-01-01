@@ -91,7 +91,7 @@ check-own: check-rust build/elod build/elod-user build/fuzz_access build/fuzz_ti
 	build/sim_council
 	build/sim_organic
 	build/pretend/t_card
-	LAB=lab2.py tests/run.sh $(CURDIR)/build/elod spoken who access access_time access_ask access_block block_remote access_window access_file admins admins_more managers tickets invite_window organic organic_window domain tor_invite tor_more tor_back tor_bad card card_groups card_remote
+	LIMIT=280 LAB=lab2.py tests/run.sh $(CURDIR)/build/elod spoken who access access_time access_ask access_block block_remote access_window access_file admins admins_more managers tickets invite_window organic organic_window domain tor_invite tor_more tor_back tor_bad card card_groups card_remote
 # only what this change can break, in a minute or two: see tests/quick.sh
 quick:
 	tests/quick.sh

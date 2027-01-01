@@ -16,7 +16,7 @@ bad=$(grep '^FAIL' "$1" | grep -vxFf "$AGAIN.lines")
 # a test that does not compile says nothing else
 bad+=$'\n'$(sed -nE 's/^make[^:]*: \*?\*?\*? ?\[[^]]*: (build\/[^]]*)\] Error.*/FAIL \1 was not built/p' "$1")
 while IFS='|' read -r lab user elod part <&3; do
-  out=$(AGAIN='' LAB=$lab USER_NET=$user tests/run.sh "$elod" "$part" 2>&1 </dev/null | grep '^FAIL')
+  out=$(AGAIN='' LIMIT=280 LAB=$lab USER_NET=$user tests/run.sh "$elod" "$part" 2>&1 </dev/null | grep '^FAIL')
   echo "again: $part$([ -n "$out" ] && printf '\n%s' "$out" || echo ', and it works')"
   bad+=$'\n'$out
 done 3< <(sort -u "$AGAIN")
