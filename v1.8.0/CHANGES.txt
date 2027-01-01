@@ -1,0 +1,2 @@
+Friends find each other again over Tor when the addresses of both changed, without a domain or an open port. It is off until both turn it on in Settings, P2P, and only the new address goes over Tor, never your traffic.
+An invitation can hide your IP address: the text has a place inside Tor in its stead, and the two PCs tell each other where they are only after you accept. Both uses need the program `tor` of the system, and Enlace 1.8.0 on both sides.
