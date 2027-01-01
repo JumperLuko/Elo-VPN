@@ -528,14 +528,35 @@ access() {
   head_ "$(t "The ports for everybody are here too:" "As portas de todos valem aqui também:") $(onoff "$every")"
   add "$(t "Allow a port" "Liberar uma porta")" allow_one "$id"
   if [ "$every" = true ]; then add "$(t "Do not use the ports for everybody here" "Não usar aqui as portas de todos")" flag access everybody 0 "$id"; else add "$(t "Use the ports for everybody here too" "Usar aqui também as portas de todos")" flag access everybody 1 "$id"; fi
-  while IFS= read -r p; do [ -z "$p" ] || add "$(t "Close" "Fechar") $(rule "$p")" shut_one "$id" "${p%%@*}"; done < <(q --arg i "$id" '(.nets[], .peers[]) | select(.id == $i) | .access.ports[]?')
+  while IFS= read -r p; do [ -z "$p" ] || { add "$(t "Close" "Fechar") $(rule "$p")$(pass_note "$p" "$id")" shut_one "$id" "${p%%@*}"; pass_add "$p" "$id"; }; done < <(q --arg i "$id" '(.nets[], .peers[]) | select(.id == $i) | .access.ports[]?')
+}
+# a port that the system sends on, to containers and the like: src/passage.h
+passes_() { # WHO or nothing: one rule in each line
+  if [ -n "$1" ]; then q --arg i "$1" '(.nets[], .peers[]) | select(.id == $i) | .access.passes[]?'; else q '.passage.ports[]?'; fi
+}
+goes_on() { q --arg r "$1" 'def ends: split("/")[1] | split("@")[0] | split("-") | map(tonumber) | [first, last]; def proto: split("/")[0];
+  ($r | ends) as $a | ($r | proto) as $p | any(.passage.sent[]?; (ends) as $b | proto as $o | ($p == "both" or $o == "both" or $o == $p) and $a[0] <= $b[1] and $b[0] <= $a[1])'; }
+pass_note() { # RULE WHO
+  if [ "$(q .passage.open)" = true ] && [ "$(goes_on "$1")" = true ] || passes_ "$2" | grep -qxF "${1%%@*}"; then printf '  ·  %s' "$(t "passes on" "passa adiante")"
+  elif [ "$(goes_on "$1")" = true ]; then printf '  ·  %s' "$YEL$(t "held here" "barrada aqui")$N"; fi
+}
+pass_add() { # RULE WHO: the line of the menu
+  if passes_ "$2" | grep -qxF "${1%%@*}"; then add "$(t "Hold here" "Barrar aqui") $(rule "${1%%@*}")" flag passage 0 "${1%%@*}" ${2:+"$2"}
+  elif [ "$(goes_on "$1")" = true ] && [ "$(q .passage.open)" != true ]; then add "$(t "Let pass" "Deixar passar") $(rule "${1%%@*}")" flag passage 1 "${1%%@*}" ${2:+"$2"}; fi
+}
+pass_ask() { # PORTS WHO: they were allowed just now
+  local r=${1%%@*}; case $r in */*) ;; *) r=both/$r ;; esac
+  case $r in *,*) return ;; esac
+  order passage look && get
+  [ "$(goes_on "$r")" = true ] && [ "$(q .passage.open)" != true ] || return 0
+  sure "$(t "The system sends this port on to a network inside of this PC, as the one of containers. Allowed, it is still held here. Let it pass?" "O sistema manda esta porta para uma rede dentro deste PC, como a de contêineres. Liberada, ela ainda fica barrada aqui. Deixar passar?")" && order passage 1 "$r" ${2:+"$2"}
 }
 howlong() { # minutes in R, 0 for good
   choose "$(t "For how long?" "Por quanto tempo?")" "$(minutes 0)" "$(minutes 60)" "$(minutes 240)" "$(minutes 1440)" "$(minutes 10080)" || return 1
   local m=(0 0 60 240 1440 10080); R=${m[PICK]}
 }
 ask_port() { ask "$(t "Ports, as 25565, 7777-7780, tcp/22 or udp/9000" "Portas, como 25565, 7777-7780, tcp/22 ou udp/9000")" && R=${R//[[:space:]]/}; }
-allow_one() { local p; ask_port || return; p=$R; howlong || return; [ "$R" = 0 ] || p+=@$R; order access allow "$p" "$1" && good "$(t "Allowed" "Liberada")"; }
+allow_one() { local p; ask_port || return; p=$R; howlong || return; [ "$R" = 0 ] || p+=@$R; order access allow "$p" "$1" && good "$(t "Allowed" "Liberada")" && pass_ask "$p" "$1"; }
 shut_one() { sure "$(t "Close it? Who is using it at this moment is cut off." "Fechar? Quem estiver usando agora cai.")" && order access deny "$2" "$1"; }
 # the other side: what is open for me there
 theirs() {
@@ -552,16 +573,19 @@ theirs() {
 ask_one() { local p; ask_port || return; p=$R; howlong || return; [ "$R" = 0 ] || p+=@$R; order access ask "$p" "$1" && good "$(t "Asked. Your friend decides." "Pedido enviado. Seu amigo decide.")"; }
 ports() {
   local open lan p
+  [ "$(q '.passage.sent == null')" != true ] || { order passage look; get; }
   IFS=$US read -r open lan < <(rows '[.open, .lan]')
   TITLE=$(t "Ports open to everybody" "Portas liberadas para todos")
   if [ "$open" = true ]; then head_ "$YEL$(t "This PC is not protected: your friends reach every port." "Este PC não está protegido: seus amigos alcançam todas as portas.")$N"
   else head_ "$(t "Your friends reach only the ports below. To open one only for a friend, choose the friend." "Seus amigos só alcançam as portas abaixo. Para abrir só para um, escolha o amigo.")"; fi
   add "$(t "Allow a port" "Liberar uma porta")" allow_all
-  while IFS= read -r p; do [ -z "$p" ] || add "$(t "Close" "Fechar") $(rule "$p")" shut_all "$p"; done < <(q '.allow[]')
+  while IFS= read -r p; do [ -z "$p" ] || { add "$(t "Close" "Fechar") $(rule "$p")$(pass_note "$p" "")" shut_all "$p"; pass_add "$p" ""; }; done < <(q '.allow[]')
   if [ "$open" = true ]; then add "$(t "Protect this PC" "Proteger este PC")" flag open 0; else add "$(t "Do not protect this PC" "Não proteger este PC")" unprotect; fi
+  if [ "$(q .passage.open)" = true ]; then add "$(t "Block passage to other networks" "Bloquear passagem para outras redes")" flag passage shut; else add "$(t "Let every port pass to other networks inside of this PC, as containers" "Deixar toda porta passar para outras redes de dentro deste PC, como contêineres")" pass_all; fi
   if [ "$lan" = true ]; then add "$(t "Hide this PC from the games that search the network" "Esconder este PC dos jogos que procuram na rede")" flag lan 0; else add "$(t "Let games find this PC on the network" "Deixar os jogos acharem este PC na rede")" flag lan 1; fi
 }
-allow_all() { ask_port && order allow "$R" && good "$(t "Allowed" "Liberada")"; }
+allow_all() { local p; ask_port && p=$R && order allow "$p" && good "$(t "Allowed" "Liberada")" && pass_ask "$p"; }
+pass_all() { sure "$(t "Your friends will reach every port that this PC sends on to a container or a virtual machine, also the ones that are not in the list. Let all of them pass?" "Seus amigos vão alcançar toda porta que este PC manda para um contêiner ou máquina virtual, também as que não estão na lista. Deixar todas passarem?")" && order passage open; }
 shut_all() { sure "$(t "Close it? Who is using it at this moment is cut off." "Fechar? Quem estiver usando agora cai.")" && order deny "$1"; }
 unprotect() { sure "$(t "Open every port of this PC to all your friends?" "Abrir todas as portas deste PC para todos os seus amigos?")" && order open 1; }
 # ports of this PC that go on to another, see src/forward.h
@@ -784,6 +808,8 @@ enlace-cli forward add PORT TO WHO [MIN]  TO: 192.168.0.20:80, FRIEND:80 or here
                                    WHO: a friend, a network, all, home or 192.168.0.0/24
 enlace-cli forward on N [MIN], off N, del N
 enlace-cli deny PORT [WHO]
+enlace-cli pass PORT [WHO] [off]   an allowed port that the system sends on to containers and the like
+enlace-cli passage [on|off]        every port that the system sends on, for all friends
 enlace-cli block NAME, unblock NAME
 enlace-cli pause NET, resume NET, leave NET
 enlace-cli admin NET NAME          one more administrator, for good
@@ -822,6 +848,8 @@ enlace-cli forward add PORTA PARA QUEM [MIN]  PARA: 192.168.0.20:80, AMIGO:80 ou
                                    QUEM: um amigo, uma rede, all (todos), home (a casa) ou 192.168.0.0/24
 enlace-cli forward on N [MIN], off N, del N
 enlace-cli deny PORTA [QUEM]
+enlace-cli pass PORTA [QUEM] [off]  uma porta liberada que o sistema manda para contêineres e afins
+enlace-cli passage [on|off]        toda porta que o sistema manda adiante, para todos os amigos
 enlace-cli block NOME, unblock NOME
 enlace-cli pause REDE, resume REDE, leave REDE
 enlace-cli admin REDE NOME         mais um administrador, sem volta
@@ -908,6 +936,12 @@ run() {
     requests) rows '(.nets[] | . as $n | .asks[] | [.name, "->", $n.name]), (.peers[] | select(.wants) | [.name, (.wants.ports | join(",")), .wants.minutes])' | tr "$US" ' ' ;;
     accept) answers yes "$*" ;;
     refuse) answers no "$*" ;;
+    pass) need "${1-}"; id='' n=1; p=$1; case $p in */*) ;; *) p=both/$p ;; esac
+      for c in "${@:2}"; do if [ "$c" = off ]; then n=0; else find_ '.nets[], .peers[]' "$c"; id=$R; fi; done
+      do_ passage $n "$p" ${id:+"$id"} ;;
+    passage) case ${1-} in on) do_ passage open; get ;; off) do_ passage shut; get ;; '') ;; *) usage >&2; exit 2 ;; esac
+      order passage look; get; if [ "$(q .passage.open)" = true ]; then t "Every port that this PC sends on is open to your friends" "Toda porta que este PC manda adiante está aberta para os amigos"; else t "Held here, but for the ports that you let pass" "Barrada aqui, menos as portas que você deixou passar"; fi; echo
+      while read -r p; do [ -z "$p" ] || echo "$(t "Sent on by the system:" "O sistema manda adiante:") $(rule "$p")"; done < <(q '.passage.sent[]?') ;;
     allow|deny) need "${1-}"
       if [ -z "${2-}" ]; then do_ "$c" "$1"; else find_ '.nets[], .peers[]' "$2"; do_ access "$c" "$1${3:+@$3}" "$R"; fi ;;
     forward) case ${1-} in
