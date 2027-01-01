@@ -526,7 +526,9 @@ static int firewall(void)
     uint64_t alts = 0;
     for (int i = 0; i < MAX_PEERS; i++) if (peers[i].used && peers[i].alt) alts |= (uint64_t)1 << peers[i].alt_at;
     guests_tell();
-    tun_alts(alts), tun_rules(fw_open, lan_on, rules, nrules);
+    struct rule r[MAX_RULES + 16];
+    int n = rules_all(r);
+    tun_alts(alts), tun_rules(fw_open, lan_on, r, n);
     return 0;
 }
 static int door_open(const struct door *d) { return tun_door(d->ip, d->port, d->until), 0; }
@@ -590,7 +592,7 @@ static int firewall(void)
     if (!mark) rnd(&mark, 4);
     mark = OPEN_MARK | ((mark + 1) & 0xfffff);
     int ng = guests_all(g, l);
-    size_t cap = 8192 + MAX_PEERS * 640, n = 0;
+    size_t cap = 10240 + MAX_PEERS * 640, n = 0;
     int some = 0;
     for (int i = 0; i < ng; i++) cap += 80 * (size_t)(1 + __builtin_popcountll(g[i].lists));
     for (int i = 0; i < MAX_LISTS; i++) cap += 120 + 80 * (size_t)l[i].n;
@@ -641,7 +643,8 @@ static int firewall(void)
         snprintf(to, sizeof to, "jump list%d", i), n = guests_in(b, cap, n, g, ng, i, to);
     }
     n = guests_in(b, cap, n, g, ng, -1, "drop");
-    for (int i = 0; i < nrules; i++) PORTS(rules[i])
+    struct rule all[MAX_RULES + 16];
+    for (int i = 0, k = rules_all(all); i < k; i++) PORTS(all[i])
     ADD("  udp dport @asked ct mark set %d accept\n", KEPT_MARK);
     if (fw_open) ADD("  ct mark set %u accept\n", mark);
     else {
@@ -3807,6 +3810,7 @@ static struct net *net_by_id(const char *h);
 #include "organic.h"
 #include "domain.h"
 #include "onion.h"
+#include "forward.h"
 #include "access_ask.h"
 #include "own_svc.h"
 #include "group.h"

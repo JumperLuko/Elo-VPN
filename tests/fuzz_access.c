@@ -22,7 +22,7 @@ static void sane(void)
     static char b[1 << 20];
     for (int i = 0; i < MAX_LISTS; i++) {
         const struct grant *g = &grants[i];
-        assert(!g->used || g->l.n || g->shut || g->blocked), assert(g->l.n >= 0 && g->l.n <= LIST_PORTS);
+        assert(!g->used || g->l.n || g->f.n || g->shut || g->blocked), assert(g->l.n >= 0 && g->l.n <= LEASES);
         for (int k = 0; g->used && k < g->l.n; k++) {
             assert(g->l.r[k].proto >= R_TCP && g->l.r[k].proto <= R_BOTH && g->l.r[k].lo && g->l.r[k].hi >= g->l.r[k].lo);
             for (int m = 0; m < k; m++) assert(g->l.r[m].lo != g->l.r[k].lo || g->l.r[m].hi != g->l.r[k].hi || !(g->l.r[m].proto & g->l.r[k].proto)); /* one end for each */

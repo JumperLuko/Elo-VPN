@@ -18,11 +18,12 @@
  * port that is closed also ends what came by it. Chat, calls, files and ping
  * belong to Elo and go on. What it says to the friend is in access_ask.h; older
  * versions skip these lines of the state. */
+enum { LEASES = 16 };
 struct grant {
     int used, net, shut, blocked;  /* net: of a network, not of a person; shut: without the ports for everybody; blocked: a person that is no friend here */
     uint8_t who[32];      /* the key of the person, or the 8 bytes of the network */
-    struct list l;
-    int64_t until[LIST_PORTS]; /* when each port ends, by the clock on the wall; 0 = it does not */
+    struct list l, f;     /* f: of forward.h, while it runs */
+    int64_t until[LEASES]; /* when each port ends, by the clock on the wall; 0 = it does not */
 };
 static struct grant grants[MAX_LISTS];
 static int talks_stale;   /* the rules changed: maybe there is something to tell, see access_ask.h */
@@ -30,7 +31,8 @@ static int talks_stale;   /* the rules changed: maybe there is something to tell
 static int firewall(void), member(const struct net *t, const uint8_t k[32]), parse_rules(const char *s, struct rule r[MAX_RULES]), id_is(const uint8_t k[32], const char *h);
 static struct peer *by_pub(const uint8_t k[32]), *peer_find(const char *who);
 static struct net *net_by_id(const char *h);
-static void peers_sync(void), councils_sync(void), orgs_sync(void), domains_sync(void), onion_sync(void);
+static void peers_sync(void), councils_sync(void), orgs_sync(void), domains_sync(void), onion_sync(void), fwds_sync(void);
+static int rules_all(struct rule r[MAX_RULES + 16]); /* forward.h: the ports for everybody, with its own */
 static const char *talk_order(const char *what, char *v, const char *who); /* access_ask.h */
 
 static const char *spare_name(const uint8_t k[32]) /* of somebody that is not a friend at the moment */
@@ -43,7 +45,7 @@ static struct grant *grant_of(const uint8_t *who, int net)
     for (int i = 0; i < MAX_LISTS; i++) if (grants[i].used && grants[i].net == net && !memcmp(grants[i].who, who, net ? 8 : 32)) return &grants[i];
     return 0;
 }
-static void grant_tidy(struct grant *g) { if (!g->l.n && !g->shut && !g->blocked) g->used = 0; }
+static void grant_tidy(struct grant *g) { if (!g->l.n && !g->f.n && !g->shut && !g->blocked) g->used = 0; }
 static int blocked(const uint8_t k[32])
 {
     const struct grant *g = grant_of(k, 0);
@@ -77,7 +79,7 @@ static int lease_add(struct grant *g, struct rule r, int64_t until)
 {
     lease_del(g, r);
     for (int k = 0; k < g->l.n; k++) if (g->l.r[k].lo == r.lo && g->l.r[k].hi == r.hi && g->until[k] == until) return g->l.r[k].proto |= r.proto, 0;
-    if (g->l.n == LIST_PORTS) return -1;
+    if (g->l.n == LEASES) return -1;
     g->l.r[g->l.n] = r, g->until[g->l.n++] = until;
     return 0;
 }
@@ -103,7 +105,7 @@ static int guests_all(struct guest g[MAX_PEERS], struct list l[MAX_LISTS])
     static int had;
     int n = 0, any = 0;
     for (int i = 0; i < MAX_LISTS; i++) any |= grants[i].used;
-    for (int i = 0; i < MAX_LISTS && (any || had); i++) l[i] = grants[i].l;
+    for (int i = 0; i < MAX_LISTS && (any || had); i++) for (int k = (l[i] = grants[i].l).n; k < LIST_PORTS && k - grants[i].l.n < grants[i].f.n; k++) l[i].r[k] = grants[i].f.r[k - grants[i].l.n], l[i].n++;
     had = any;
     for (int i = 0; i < MAX_PEERS && any; i++) if (peers[i].used && guest_of(&peers[i], &g[n])) n++;
     return n;
@@ -122,7 +124,7 @@ static void grants_sync(void)
         any = 1;
     }
     if (any && is_on) firewall();
-    councils_sync(), orgs_sync(), domains_sync(), onion_sync();
+    councils_sync(), orgs_sync(), domains_sync(), onion_sync(), fwds_sync();
 }
 static int64_t grants_tick(void)
 {
@@ -149,7 +151,7 @@ static void rule_text(char b[24], struct rule r)
 }
 static void grants_save(FILE *f)
 {
-    for (int i = 0; i < MAX_LISTS; i++) if (grants[i].used) {
+    for (int i = 0; i < MAX_LISTS; i++) if (grants[i].used && (grants[i].l.n || grants[i].shut || grants[i].blocked)) {
         const struct grant *g = &grants[i];
         fprintf(f, "access %c %d ", g->net ? 'n' : 'p', g->shut | g->blocked << 1), hex(f, g->who, g->net ? 8 : 32), fputs("\n", f);
         for (int k = 0; k < g->l.n; k++) fprintf(f, "lease %d %d %d %lld\n", g->l.r[k].proto, g->l.r[k].lo, g->l.r[k].hi, (long long)g->until[k]);
@@ -255,7 +257,7 @@ static void access_json(const struct grant *g, char *b, size_t cap, size_t *at)
 {
     size_t n = *at;
     char t[24];
-    if (!g) return;
+    if (!g || (!g->l.n && !g->shut && !g->blocked)) return;
     ADD(",\"access\":{\"everybody\":%s,\"ports\":[", g->shut ? "false" : "true");
     for (int i = 0; i < g->l.n; i++) {
         rule_text(t, g->l.r[i]), ADD("%s\"%s", i ? "," : "", t);
@@ -277,7 +279,10 @@ static void reach_json(const struct peer *p, char *b, size_t cap, size_t *at)
     int k = 0;
     char t[24];
     if (!guest_of(p, &g)) return;
-    for (int i = 0; i < MAX_LISTS; i++) if (g.lists >> i & 1) for (int m = 0; m < grants[i].l.n; m++) list_add(r, &k, 64, grants[i].l.r[m]);
+    for (int i = 0; i < MAX_LISTS; i++) if (g.lists >> i & 1) {
+        for (int m = 0; m < grants[i].l.n; m++) list_add(r, &k, 64, grants[i].l.r[m]);
+        for (int m = 0; m < grants[i].f.n; m++) list_add(r, &k, 64, grants[i].f.r[m]);
+    }
     ADD(",\"reach\":{\"everybody\":%s,\"ports\":[", g.shut ? "false" : "true");
     for (int i = 0; i < k; i++) rule_text(t, r[i]), ADD("%s\"%s\"", i ? "," : "", t);
     ADD("]}"), *at = n;

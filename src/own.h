@@ -10,7 +10,8 @@
  * network with several administrators is in council.h, and its
  * managers in manager.h. The invitations that are one text are in ticket.h. A
  * network that belongs to nobody is in organic.h. A name of the Internet as a
- * place to meet is in domain.h, and the network of Tor as one in onion.h. */
+ * place to meet is in domain.h, and the network of Tor as one in onion.h. Ports
+ * that go on to another PC are in forward.h. */
 #ifndef OWN_H
 #define OWN_H
 #include <stdio.h>
@@ -54,6 +55,9 @@ static void own_let_in(struct net *t, const struct ask *k), own_reinvite(const s
     "            organic who NET 0|1 | organic let NET ID 0|1     change that; allow a member, or not any more\n" \
     "            domain set NAME | domain off | domain check     where friends find this PC when its address changed\n" \
     "            tor on | tor off                       friends that have it on too are found there when both addresses changed\n" \
+    "            forward add PORTS[@MINUTES] IP:PORT[!] WHO     what comes to these ports of this PC goes on to that place. WHO:\n" \
+    "                all, a friend, a network, or another network of this PC, as 192.168.0.0/24; !: also to this PC itself\n" \
+    "            forward on ID [MINUTES, 0 = no limit] | forward off ID | forward del ID\n" \
     "            access allow tcp/22 WHO | access allow tcp/22@60 WHO | access deny tcp/22 WHO | access everybody 0|1 WHO\n" \
     "                ports of a friend or a network, here for 60 minutes; everybody: the ports that are for all\n" \
     "            access block 0|1 WHO\n" \

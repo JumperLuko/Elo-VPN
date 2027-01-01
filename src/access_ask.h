@@ -46,12 +46,14 @@ static int reach_of(const struct peer *p, struct rule r[LETS_MOST], int64_t unti
     struct guest g = {0};
     int n = 0;
     guest_of(p, &g), *every = !g.shut && fw_open;
-    for (int i = 0; i < nrules && !g.shut; i++) r[n] = rules[i], until[n++] = 0;
-    for (int i = 0; i < MAX_LISTS; i++) if (g.lists >> i & 1) for (int k = 0; k < grants[i].l.n; k++) {
-        int at = 0;
-        while (at < n && !same_rule(r[at], grants[i].l.r[k])) at++;
-        if (at == n && n < LETS_MOST) r[n] = grants[i].l.r[k], until[n++] = grants[i].until[k];
-        else if (at < n && until[at] && (!grants[i].until[k] || grants[i].until[k] > until[at])) until[at] = grants[i].until[k];
+    if (!g.shut) n = rules_all(r), memset(until, 0, (size_t)n * sizeof *until);
+    for (int i = 0; i < MAX_LISTS; i++) if (g.lists >> i & 1) for (int k = 0; k < grants[i].l.n + grants[i].f.n; k++) {
+        int at = 0, his = k - grants[i].l.n; /* the ones of forward.h come after */
+        const struct rule *x = his < 0 ? &grants[i].l.r[k] : &grants[i].f.r[his];
+        int64_t end = his < 0 ? grants[i].until[k] : 0;
+        while (at < n && !same_rule(r[at], *x)) at++;
+        if (at == n && n < LETS_MOST) r[n] = *x, until[n++] = end;
+        else if (at < n && until[at] && (!end || end > until[at])) until[at] = end;
     }
     return n;
 }

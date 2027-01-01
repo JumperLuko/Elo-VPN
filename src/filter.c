@@ -19,7 +19,7 @@ static struct { uint32_t until; uint16_t port; } asked[32];       /* ports that 
 static struct { uint32_t src, until, id, turn; uint8_t proto, v6; } parts[32]; /* packets that come in pieces */
 static uint32_t turns;
 static struct { uint32_t ip, until; uint16_t port; } doors[16];  /* where the window waits for a file */
-static struct rule rules[MAX_RULES];
+static struct rule rules[MAX_RULES + 16]; /* and the ones of forward.h */
 static int nrules, everything, lan = 1;
 static struct guest guests[MAX_GUESTS]; /* friends with other ports than everybody */
 static struct list lists[MAX_LISTS];
