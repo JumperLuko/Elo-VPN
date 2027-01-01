@@ -260,6 +260,59 @@ def part_spoken():
         print(said, end='', flush=True); result('window with voice messages ends well', p.returncode == 0)
     sh(f'rm -rf {d}')
 
+def part_elo_cli(): # elo-cli, with the official Elo: run by tests/elo_cli.sh
+    from term import Term
+    topo({'pcfw': 1}, {'pcfw': 1}); start('a', name='Ana'); start('b', name='Bob'); ready('a'); ready('b')
+    prog = os.path.join(HERE, '../elo-cli/elo-cli')
+    env = lambda s, l='en_US.UTF-8', **k: {'ELOD': f'{ELOD} --sock {T}/{s}.sock', 'LC_ALL': l, **k}
+    term = lambda s, **k: Term(['ip', 'netns', 'exec', 'p' + s, prog], env(s), **k)
+    def cli(s, *a, l='en_US.UTF-8', **k):
+        r = sp.run(['ip', 'netns', 'exec', 'p' + s, prog, *a], env={**os.environ, **env(s, l, **k)}, text=True, capture_output=True, stdin=sp.DEVNULL)
+        return r.stdout.strip() if not r.returncode else f'ERROR {r.returncode} {r.stdout}{r.stderr}'
+    a, b = term('a'), term('b')
+    result('elo-cli: opens and says what to do first', bool(a.see('Create a network, or join')) and bool(b.see('Elo [0-9.]+ .* Bob')))
+    result('elo-cli: says that this Elo has no pass', bool(a.see('did not come from the official package')))
+    a.go('New network'); a.see('Name of the network'); a.write('Casa da Ana'); result('elo-cli: a new network goes on to the invitation', bool(a.see('Invite to Casa da Ana')) and [n['name'] for n in st('a')['nets']] == ['Casa da Ana'])
+    b.go('Join a network'); code = b.see(r'elo-[a-z0-9]{40,}'); result('elo-cli: joining shows my code', bool(code))
+    a.go('Paste the code'); a.see('Code of your friend'); a.write('elo-nonsense'); result('elo-cli: a bad code is explained', bool(a.see('not a complete code|not the code of your friend|another Elo')), a.screen())
+    a.go('Paste the code'); a.see('Code of your friend'); a.write(code.group(0) if code else ''); inv = a.see(r'elo-[a-z0-9]{100,}'); result('elo-cli: the invitation is whole on the screen', bool(inv))
+    b.go('Paste the invitation'); b.see('Paste it here'); b.write(inv.group(0) if inv else '')
+    if not a.see('Accept Bob', 13): # nobody hears: by the reply code
+        reply = b.see(r'(?s)Send this reply code.*?(elo-[a-z0-9]{100,})', 20); result('elo-cli: the reply code comes when nobody hears', bool(reply))
+        a.go('The request did not come'); a.see('Reply code'); a.write(reply.group(1) if reply else '')
+    result('elo-cli: who asks shows up on the same page', bool(a.see('Accept Bob', 10)))
+    a.go('Accept Bob'); result('elo-cli: accepted, and both know', bool(a.see('Done')) and bool(b.see('You are in', 20)), a.screen() + b.screen())
+    result('elo-cli: connected', bool(wait_up(15)))
+    a.key('q'); a.go('Networks and friends'); result('elo-cli: the list shows the friend online', bool(a.see(r'● Bob +10\.66\.\S+ .*IPv4', 15)))
+    a.go('.*● Bob'); result('elo-cli: the page of a friend', bool(a.see(r'Networks: Casa da Ana')))
+    a.go('Ping'); result('elo-cli: ping', bool(a.see(r'4: [0-9.]+ ms', 9))); a.key('x')
+    a.key('q'); a.go('.*Casa da Ana'); result('elo-cli: the page of a network', bool(a.see(r'This network is yours. 2 members')))
+    small = term('b', cols=40, rows=12); small.go('This PC'); result('elo-cli: fits in a small terminal', bool(small.see('Name: Bob')) and all(len(x) <= 40 for x in small.screen().split('\n')), small.screen()); small.end()
+    a.end(), b.end()
+    # as commands
+    result('elo-cli: status', 'Casa da Ana' in cli('b', 'status') and '● Ana' in cli('b', 'status'), cli('b', 'status'))
+    result('elo-cli: and in Portuguese', 'amigos online' in cli('b', 'status', l='pt_BR.UTF-8'))
+    result('elo-cli: without a language too', '● Ana' in cli('b', 'status', l='C'))
+    cli('a', 'allow', 'tcp/8000,9000'); cli('a', 'deny', 'tcp/9000'); result('elo-cli: ports', cli('a', 'ports') == 'tcp/8000' and st('a')['allow'] == ['tcp/8000'], cli('a', 'ports'))
+    result('elo-cli: a wrong port says why and fails', cli('a', 'allow', '99999').startswith('ERROR 1') and '65535' in cli('a', 'allow', '99999'))
+    result('elo-cli: a name that is not here', 'Nobody here is called Zed' in cli('a', 'ping', 'Zed'))
+    result('elo-cli: only the owner invites', 'Only the owner' in cli('b', 'invite', 'Casa da Ana', cli('a', 'code')))
+    result('elo-cli: a message', cli('a', 'say', 'bob', 'oi, tudo bem?') == '' and until(lambda: st('b')['peers'][0]['unread'] == 1, 5) is not None)
+    cli('b', 'pause', 'casa da ana'); x = st('b')['nets'][0]['state']; y = cli('b', 'status'); cli('b', 'resume', 'Casa da Ana'); result('elo-cli: pause and resume', (x, st('b')['nets'][0]['state']) == ('paused', 'member') and 'off on this PC' in y, y)
+    cli('b', 'name', 'Bob do servidor'); result('elo-cli: the name', st('b')['name'] == 'Bob do servidor')
+    x = cli('a', 'check'); result('elo-cli: check', '✓ The service answers' in x and 'did not answer' in x, x)
+    cli('b', 'off'); result('elo-cli: off, and on', not st('b')['on'] and 'Disconnected' in cli('b', 'status') and cli('b', 'on') == '' and st('b')['on'])
+    until(lambda: st('a')['peers'][0]['up'] and st('a')['peers'][0]['name'] == 'Bob do servidor', 30); cli('a', 'kick', 'Casa da Ana', 'Bob do servidor'); result('elo-cli: kick', until(lambda: st('b')['nets'][0]['state'] == 'out', 9) is not None)
+    cli('b', 'leave', 'Casa da Ana'); result('elo-cli: leave', not st('b')['nets'])
+    # the command line from start to end, with who never gets the word of the owner
+    cli('a', 'new', 'Praia'); inv = cli('a', 'invite', 'Praia', cli('b', 'code')); cli('b', 'join', inv); x = until(lambda: st('a')['nets'][-1]['asks'], 13)
+    if x is None: until(lambda: st('b')['nets'][0]['code'], 20); cli('a', 'join', st('b')['nets'][0]['code'])
+    result('elo-cli: requests', 'Bob do servidor -> Praia' in cli('a', 'requests'), cli('a', 'requests'))
+    result('elo-cli: accept', cli('a', 'accept') == 'Bob do servidor' and until(lambda: st('b')['nets'][0]['state'] == 'member', 20) is not None)
+    result('elo-cli: a confirmation code', cli('a', 'confirm', 'Praia', 'Bob do servidor').startswith('elo-'), cli('a', 'confirm', 'Praia', 'Bob do servidor'))
+    # a service that could not start leaves its socket open, and nobody answers
+    bg('pb', f"""python3 -c "import socket,time;s=socket.socket(socket.AF_UNIX);s.bind('{T}/mute.sock');s.listen(9);time.sleep(60)" """, 'mute.log'); time.sleep(.5)
+    t0 = time.time(); x = cli('b', 'status', ELOD=f'{ELOD} --sock {T}/mute.sock'); result('elo-cli: a mute service is no empty screen', 'journalctl' in x and time.time() - t0 < 9, x)
 def part_cli(): # enlace-cli: the menus from start to end, and then the commands
     from term import Term
     topo({'pcfw': 1}, {'pcfw': 1}); start('a', name='Ana'); start('b', name='Bob'); ready('a'); ready('b')

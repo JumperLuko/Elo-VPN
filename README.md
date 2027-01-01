@@ -250,6 +250,8 @@ The same as commands, for scripts. They end with 0 when it worked, and `enlace-c
 
 `elod` is still there with [its own commands](docs/elo.md#command-line), for everything that the service understands. `elod --help` has those of Enlace too.
 
+For a PC with the official Elo there is [`elo-cli`](elo-cli/README.md), with menus like these.
+
 ## On a server
 
 ```sh

@@ -37,7 +37,10 @@ tests_of() { case $1 in
   rust/*|src/rust.h|tests/fuzz_book.c) echo rust sim_council sim_organic ;;
   src/talk_apps.h) echo t_talk ;;
   src/elo.c|src/own_tray.h|src/rt.h|src/dbus.h) echo icon ;;
-  data/enlace-cli|tests/term.py) echo cli ;;
+  data/enlace-cli) echo cli ;;
+  tests/term.py) echo cli elo_cli.sh ;;
+  elo-cli/*.md) ;;
+  elo-cli/*|tests/elo_cli.sh) echo elo_cli.sh ;;
   tests/lab2.py|tests/lab_own.py) git diff -U0 "$base" -- "$1" | grep -E '^(@@|\+def)' | grep -oE 'def part_[a-z0-9_]+' | cut -c10- ;;
   tests/t_*.c*|tests/fuzz_*.c) t=${1##*/}; t=${t%.c*}; for x in "${!window[@]}"; do [ "${window[$x]}" != "$t" ] || t=$x; done; echo "${t/t_plugins/plugins.sh}" ;;
   *.md|*.txt|.git*|LICENSE*|assets/*|data/*|docs/*|install.sh|packaging/*|src/win/*|src/*_win.*|tests/*) ;; # GitHub, or eyes
@@ -60,7 +63,7 @@ cmp -s $make.new $make && rm $make.new || mv $make.new $make
 need=$q/elod; ln -sfn ../elo-media $q/elo-media; ln -sfn ../samples $q/samples
 unshare -Urn ip link add w type wireguard 2>/dev/null || { export USER_NET=abc; need+=" $q/elod-user" note=' (no WireGuard in this kernel: its firewall was left out)'; }
 for t; do case $t in
-  plugins.sh) need+=" $q/t_plugins" ;; compat|rust) ;; t_card) need+=" build/pretend/t_card" ;; t_*|fuzz_*|sim_*) need+=" $q/$t" ;;
+  plugins.sh) need+=" $q/t_plugins" ;; compat|rust|elo_cli.sh) ;; t_card) need+=" build/pretend/t_card" ;; t_*|fuzz_*|sim_*) need+=" $q/$t" ;;
   *) grep -qs "^def part_$t(" tests/lab2.py tests/lab_own.py || { echo "quick: there is no test called $t"; exit 2; }
      [ -z "${window[$t]}" ] || need+=" $q/${window[$t]}"; [ $t != files ] || need+=" build/samples.ok"; [[ $t != card* ]] || need+=" build/pretend/elo-card" ;;
 esac; done
@@ -70,6 +73,7 @@ built=$SECONDS
 run() { case $1 in # its text goes to a file
   rust) make -s check-rust ;;
   compat) PARTS='chat return two_nets' tests/compat.sh ;;
+  elo_cli.sh) tests/elo_cli.sh ;;
   plugins.sh) T_PLUGINS=$q/t_plugins tests/plugins.sh ;;
   t_card) build/pretend/t_card ;;
   t_*|fuzz_*|sim_*) $q/"$1" && echo "PASS $1" || echo "FAIL $1 ended with $?" ;;

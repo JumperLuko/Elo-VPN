@@ -1,0 +1,695 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# elo-cli: the official Elo in the terminal, next to its window or without one.
+# Elo is made by Kxinha, https://github.com/Kxinha/Elo-VPN. This is not part of
+# it, and not official. It is the sister of data/enlace-cli, for Elo.
+#
+#   elo-cli          menus: arrows or numbers, Enter, q to go back
+#   elo-cli help     the same as commands, for scripts
+#
+# This one file is all of it: "bash elo-cli" works without an installation.
+# It only talks to the service, with elod, and reads the answers with jq. It
+# changes nothing of Elo: an elod that is not the one of the package does not
+# connect with the friends. It keeps nothing, and costs nothing while closed.
+if [ -z "${BASH_VERSION:-}" ]; then echo "elo-cli needs bash. Run: bash elo-cli" >&2; exit 2; fi
+shopt -s extglob
+CLI_VERSION=1.0.0
+read -ra ELOD <<<"${ELOD:-elod}"
+UPDATER=${ELO_UPDATER:-/usr/lib/elo/elo-update}
+SITES=(https://raw.githubusercontent.com/Kxinha/Elo-VPN/updates https://gitlab.com/kxinha/Elo-VPN/-/raw/updates)
+INSTALLERS=(https://raw.githubusercontent.com/Kxinha/Elo-VPN/main/install.sh https://gitlab.com/kxinha/Elo-VPN/-/raw/main/install.sh)
+STAY=/etc/systemd/system/elo.service.d/elo-cli.conf
+case ${LC_ALL:-${LC_MESSAGES:-${LANG:-}}} in pt*) PT=1 ;; *) PT= ;; esac
+# servers often have no language: the letters are still counted as UTF-8
+if [ "$(locale charmap 2>/dev/null)" != UTF-8 ]; then { unset LC_ALL; export LC_CTYPE=C.UTF-8; } 2>/dev/null; fi
+t() { if [ "$PT" ]; then printf %s "$2"; else printf %s "$1"; fi; }
+US=$'\x1f' S='' OUT='' MSG='' BAD='' R='' PICK='' END=''
+if [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then
+  N=$'\e[0m' B=$'\e[1m' D=$'\e[2m' INV=$'\e[7m' RED=$'\e[31m' GRN=$'\e[32m' YEL=$'\e[33m' CYA=$'\e[36m'
+else N='' B='' D='' INV='' RED='' GRN='' YEL='' CYA=''; fi
+
+# ------------------------------------------------------------ the service
+die() { printf '%s\n' "$*" >&2; exit 1; }
+# the state of the service, in S. The first call may have to start it. When the
+# service cannot start, systemd keeps its socket open, and an answer never comes.
+get() {
+  local i r
+  for i in 1 2 3 4 5 6; do
+    S=$(timeout --foreground 6 "${ELOD[@]}" status 2>&1); r=$?
+    [ $r != 0 ] || [[ $S != '{'* ]] || break
+    if [ $r = 124 ] || [[ $S == *'err denied'* ]]; then break; fi
+    sleep .4
+  done
+  if [[ $S == '{'* ]] && [ $r = 0 ]; then
+    [[ $S != *'"enlace":'* ]] || { S='' BAD=1 MSG=$(t "This PC has Enlace, and not Elo. Use enlace-cli" "Este PC tem o Enlace, e não o Elo. Use o enlace-cli"); return 1; }
+    return 0
+  fi
+  if [[ $S == *'err denied'* ]]; then MSG=$(t "Only root, or who is logged in at this PC, gives orders to Elo. Try: sudo bash $0" "Só o root, ou quem está com a sessão aberta neste PC, dá ordens ao Elo. Tente: sudo bash $0")
+  elif [ $r = 124 ]; then MSG=$(t "The service of Elo did not start. See why: sudo journalctl -u elo.service -n 30" "O serviço do Elo não iniciou. Veja o motivo: sudo journalctl -u elo.service -n 30")
+  else MSG=$(t "The service of Elo does not answer. See: systemctl status elo.socket elo.service" "O serviço do Elo não responde. Veja: systemctl status elo.socket elo.service"); fi
+  S='' BAD=1
+  return 1
+}
+q() { jq -r "$@" <<<"$S"; }
+# fields of the state, one line for each thing, without control characters
+rows() { local f=$1; shift; q "$@" "def c: if . == null then \"\" else tostring | gsub(\"[[:cntrl:]]\"; \"\") end; $f | map(c) | join(\"\\u001f\")"; }
+problem() {
+  case $1 in
+    code) t "This is not a complete code. Copy it again, from elo- to the end." "Isso não é um código completo. Copie de novo, de elo- até o fim." ;;
+    expired) t "The confirmation expired. Ask for a new one." "A confirmação venceu. Peça uma nova." ;;
+    wrong_confirm) t "This confirmation does not match a pending request on this PC." "Esta confirmação não corresponde a um pedido pendente neste PC." ;;
+    own) t "This is your own invitation. Send it to your friend." "Este é o seu próprio convite. Mande para o amigo." ;;
+    own_code) t "This is your own code. Paste the one of your friend." "Este é o seu próprio código. Cole o do seu amigo." ;;
+    is_code) t "This is the code of somebody who wants an invitation. It goes in Invite, inside the network." "Este é o código de quem quer um convite. Ele vai em Convidar, dentro da rede." ;;
+    not_code) t "This is not the code of your friend. It appears there in Join." "Este não é o código do seu amigo. Ele aparece lá em Entrar." ;;
+    other_code) t "This invitation was made for another code. Send the code above again and ask for a new invitation." "Este convite foi feito para outro código. Mande de novo o código de cima e peça outro convite." ;;
+    starting) t "Elo is still getting ready. Try again in a moment." "O Elo ainda está se preparando. Tente de novo em instantes." ;;
+    own_reply) t "This is your own reply. Send it to whoever invited you." "Esta é a sua própria resposta. Mande para quem convidou você." ;;
+    old) t "This reply is for an invitation that is no longer valid. Send a new one." "Esta resposta é de um convite que não vale mais. Mande um novo." ;;
+    other) t "This reply is for a network of somebody else." "Esta resposta é da rede de outra pessoa." ;;
+    already) t "You are already in this network." "Você já está nesta rede." ;;
+    clash) t "By rare chance two PCs got the same address." "Por um acaso raro, dois PCs ficaram com o mesmo endereço." ;;
+    full) t "There is no more room." "Não cabe mais." ;;
+    name) t "Write a name." "Escreva um nome." ;;
+    port) t "Write ports from 1 to 65535, as 25565, 7777-7780, tcp/22 or udp/9000." "Escreva portas de 1 a 65535, como 25565, 7777-7780, tcp/22 ou udp/9000." ;;
+    firewall) t "The system firewall refused the change." "O firewall do sistema recusou a mudança." ;;
+    network) t "The network could not start. See the diagnosis." "A rede não conseguiu ligar. Veja o diagnóstico." ;;
+    paused) t "This network is turned off on this PC. Turn it on first." "Esta rede está desligada neste PC. Ligue antes." ;;
+    not_owner) t "Only the owner of the network can do this." "Só o dono da rede pode fazer isso." ;;
+    no_chat) t "Your friend has a version without chat." "Seu amigo tem uma versão sem conversa." ;;
+    not_up) t "This friend is not connected now." "Este amigo não está conectado agora." ;;
+    unknown) t "This is not here any more." "Isto não está mais aqui." ;;
+    other_elo) t "This code is of another Elo. You both need the newest official one." "Este código é de outro Elo. Vocês dois precisam do oficial mais novo." ;;
+    update) t "A newer Elo is out, and this one no longer connects. Update first." "Saiu um Elo mais novo, e este não conecta mais. Atualize antes." ;;
+    left) t "This friend is no longer in the network." "Este amigo não está mais na rede." ;;
+    not_member) t "You are not in this network yet." "Você ainda não está nesta rede." ;;
+    save) t "It could not be written to the disk." "Não deu para gravar no disco." ;;
+    *) t "It did not work: $1" "Não deu certo: $1" ;;
+  esac
+}
+# gives an order to the service. The answer stays in OUT, the reason in MSG.
+order() {
+  OUT=$(timeout --foreground 30 "${ELOD[@]}" "$@" 2>&1) && [[ $OUT != err* ]] && return 0
+  MSG=$(problem "${OUT##*err }") BAD=1
+  return 1
+}
+good() { MSG=$1 BAD=''; }
+bad() { MSG=$1 BAD=1; }
+root() {
+  if [ "$(id -u)" = 0 ]; then "$@"
+  elif command -v sudo >/dev/null; then sudo "$@"
+  elif command -v pkexec >/dev/null; then pkexec "$@"
+  else bad "$(t "This needs root" "Isto precisa do root")"; return 1; fi
+}
+
+# ------------------------------------------------------------ words
+via() { # VIA BRIDGE
+  case $1 in bridge) t "Internet of $2" "internet de $2" ;; LAN) t "local network" "rede local" ;; router) t "local network, through the router" "rede local, pelo roteador" ;; *) printf %s "$1" ;; esac
+}
+why() {
+  case $1 in
+    connecting|starting) t "connecting..." "conectando..." ;;
+    old_elo) t "has an old or changed Elo" "está com um Elo antigo ou modificado" ;;
+    new_elo) t "has a newer Elo than yours: update this PC" "está com um Elo mais novo que o seu: atualize este PC" ;;
+    other_elo) if [ "$(q .official)" = true ]; then t "has an Elo that is not official" "está com um Elo não oficial"; else t "your Elo is not official" "o seu Elo não é oficial"; fi ;;
+    offline) t "you have no Internet" "você está sem internet" ;;
+    blocked) t "UDP is blocked, trying TCP" "UDP bloqueado, tentando TCP" ;;
+    both_hard) t "both networks block direct connections" "as duas redes barram conexão direta" ;;
+    no_way) t "could not connect" "não deu para conectar" ;;
+    *) printf offline ;;
+  esac
+}
+rule() { # both/25565 as people read it
+  case $1 in both/*) printf '%s  TCP + UDP' "${1#both/}" ;; tcp/*) printf '%s  TCP' "${1#tcp/}" ;; *) printf '%s  UDP' "${1#udp/}" ;; esac
+}
+onoff() { if [ "$1" = true ]; then printf %s "$GRN$(t on ligado)$N"; else printf %s "$D$(t off desligado)$N"; fi; }
+stays() { [ -e "$STAY" ] && systemctl -q is-enabled elo.service 2>/dev/null; }
+
+# ------------------------------------------------------------ the menus
+# A page is a function that fills TITLE, HEAD (lines of text) and the choices,
+# with add TEXT ORDER... It runs again every two seconds, so that the list of
+# friends is alive. When it fails, what it was about is gone, and it closes.
+add() { ITEMS+=("$1"); shift; ACTS+=("$*"); }
+head_() { HEAD+=("$1"); }
+plain() { R=${1//$'\e['*([0-9;])m/}; }
+draw() {
+  local rows=24 cols=80 b=$'\e[H' line used=3 n=${#ITEMS[@]} room top i mark num=0 k=()
+  read -r rows cols < <(stty size 2>/dev/null) || :
+  ((rows > 5 && cols > 20)) || rows=24 cols=80
+  b+=" $B$TITLE$N"$'\e[K\n\e[K\n'
+  if [ "$MSG" ]; then
+    plain "$MSG"; ((used += 1 + (${#R} + 1) / cols + 1))
+    if [ "$BAD" ]; then b+=" $RED$MSG$N"; else b+=" $GRN$MSG$N"; fi; b+=$'\e[K\n\e[K\n'
+  fi
+  for line in "${HEAD[@]}"; do plain "$line"; ((used += 1 + (${#R} > 0 ? ${#R} : 0) / cols)); b+=" $line"$'\e[K\n'; done
+  [ ${#HEAD[@]} = 0 ] || { b+=$'\e[K\n'; ((used++)); }
+  room=$((rows - used - 1)); ((room > 2)) || room=3
+  top=$((SEL >= room ? SEL - room + 1 : 0))
+  for ((i = 0; i < n; i++)); do
+    if [ -n "${ACTS[i]}" ]; then ((++num < 10)) && k[i]=$num; fi
+    ((i >= top && i < top + room)) || continue
+    line=${ITEMS[i]}; plain "$line"
+    ((${#R} + 6 <= cols)) || line=${R:0:cols - 7}…
+    if [ -z "${ACTS[i]}" ]; then b+=" $D$line$N"
+    elif [ "$i" = "$SEL" ]; then plain "$line"; b+=" $INV ${k[i]:- } $R $N"
+    else b+=" $D ${k[i]:- }$N $line"; fi
+    b+=$'\e[K\n'
+  done
+  mark=$(t "arrows or number, Enter chooses, q goes back" "setas ou número, Enter escolhe, q volta")
+  printf '%s' "$b"$'\e[K\n'" $D${mark:0:cols - 2}$N"$'\e[J'
+}
+key() { # KEY, or 1 when nothing came in two seconds
+  local c r
+  IFS= read -rsn1 -t "${1:-2}" c; r=$?
+  ((r <= 128)) || return 1
+  ((r == 0)) || leave
+  if [ "$c" = $'\e' ]; then IFS= read -rsn2 -t .05 r || r=''; case $r in
+      '[A'|OA) c=up ;; '[B'|OB) c=down ;; '[D'|OD) c=q ;; '[C'|OC) c='' ;; '[H'|OH) c=home ;; '[F'|OF) c=end ;; '') c=q ;; *) c=other; while read -rsn1 -t .01 r; do :; done ;; esac
+  fi
+  KEY=$c
+}
+leave() { printf '\e[?25h\e[?1049l'; stty echo 2>/dev/null; exit 0; }
+page() { # FUNCTION [WHAT...]: until the person goes back
+  local at='' i n
+  local -a a
+  while :; do
+    ITEMS=() ACTS=() HEAD=() TITLE='' SEL=-1
+    if get; then "$@" || return 0
+    else TITLE=Elo; add "$(t "Try again" "Tentar de novo")" :; fi
+    n=${#ITEMS[@]}
+    for ((i = 0; i < n; i++)); do [ "${ACTS[i]}" = "$at" ] && [ -n "$at" ] && SEL=$i; done # the same thing, wherever it is now
+    if ((SEL < 0)); then for ((i = 0; i < n; i++)); do [ -n "${ACTS[i]}" ] && SEL=$i && break; done; fi
+    draw
+    key || continue
+    case $KEY in
+      up|k) for ((i = SEL - 1; i >= 0; i--)); do [ -n "${ACTS[i]}" ] && SEL=$i && break; done; at=${ACTS[SEL]}; continue ;;
+      down|j) for ((i = SEL + 1; i < n; i++)); do [ -n "${ACTS[i]}" ] && SEL=$i && break; done; at=${ACTS[SEL]}; continue ;;
+      home) at=''; continue ;;
+      end) at=${ACTS[n - 1]}; continue ;;
+      [1-9]) local c=0; for ((i = 0; i < n; i++)); do [ -n "${ACTS[i]}" ] && ((++c == KEY)) && break; done; ((i < n)) || continue; SEL=$i ;;
+      q|Q|$'\x7f') MSG=''; return 0 ;;
+      '') ;;
+      *) continue ;;
+    esac
+    ((SEL >= 0)) || continue
+    at=${ACTS[SEL]} MSG=''
+    read -ra a <<<"$at"
+    "${a[@]}"
+    if [ "$END" ]; then END=''; return 0; fi
+  done
+}
+ask() { # QUESTION [ANSWER]: what the person wrote, in R
+  local more
+  printf '\n\e[K\n\e[?25h'
+  IFS= read -rep " $1: " -i "${2:-}" R || { R=''; printf '\e[?25l'; return 1; }
+  while IFS= read -r -t .15 more; do R+=$more; done # a code that a chat broke in lines
+  printf '\e[?25l\e[2J'
+  [ -n "${R//[[:space:]]/}" ]
+}
+sure() { # QUESTION: y or n
+  local a
+  printf '\n\e[K\n \e[1m%s\e[0m [%s] ' "$1" "$(t y/N s/N)"
+  IFS= read -rsn1 a; printf '\e[2J'
+  case $a in y|Y|s|S) ;; *) return 1 ;; esac
+}
+choices() { local i; TITLE=${CH[0]}; for ((i = 1; i < ${#CH[@]}; i++)); do add "${CH[i]}" picked $i; done; }
+picked() { PICK=$1 END=1; }
+choose() { CH=("$@") PICK=''; page choices; [ -n "$PICK" ]; }
+# the clipboard of who is on the other side of SSH, in the terminals that allow it
+clip() { printf '\e]52;c;%s\a' "$(printf %s "$1" | base64 -w0)"; good "$(t "Copied, if this terminal allows it. Otherwise select it with the mouse." "Copiado, se este terminal deixar. Senão, selecione com o mouse.")"; }
+
+# ------------------------------------------------------------ pages
+main() {
+  local name ip on err up all asks nets ver must closes official
+  IFS=$US read -r name ip on err up all asks nets ver must closes official < <(rows '[.name, .ip, .on, .error, ([.peers[] | select(.up)] | length), (.peers | length), ([.nets[].asks[]] | length), (.nets | length), .version, .must, .closes, .official]')
+  TITLE="Elo $ver  ·  $name  ·  $ip"
+  if [ "$on" != true ]; then head_ "$YEL$(t "Disconnected" "Desconectado")$N${err:+  ·  $RED$err$N}"
+  elif [ -n "$err" ]; then head_ "$RED$err$N"
+  elif [ "$nets" = 0 ]; then head_ "$(t "Connected. Create a network, or join the one of a friend." "Conectado. Crie uma rede, ou entre na de um amigo.")"
+  else head_ "$GRN$(t "Connected" "Conectado")$N, $up $(t "of" "de") $all $(t "friends online" "amigos online")"; fi
+  [ -n "$must" ] || [ -z "$NEWS" ] || ! [ -s "$NEWS" ] || { must=$(<"$NEWS"); [ "$must" != "$ver" ] || must=''; }
+  if [ -n "$must" ]; then
+    head_ "$YEL$(t "Elo $must is out. Friends only connect with the same version." "Saiu o Elo $must. Os amigos só se conectam com a mesma versão.")$N"
+    [ "${closes:-0}" = 0 ] || head_ "$YEL$(t "The network closes in $(((closes + 59) / 60)) min." "A rede fecha em $(((closes + 59) / 60)) min.")$N"
+  fi
+  [ "$official" != false ] || head_ "$YEL$(t "This Elo did not come from the official package, and does not connect with the official one." "Este Elo não veio do pacote oficial, e não se conecta com o oficial.")$N"
+  stays || pgrep -x elo >/dev/null || head_ "$YEL$(t "The network turns off 1 minute after you leave. This PC, Server mode keeps it on." "A rede desliga 1 minuto depois que você sair. Em Este PC, o Modo servidor a mantém ligada.")$N"
+  [ -z "$must" ] || add "$B$YEL$(t "Update Elo to" "Atualizar o Elo para a") $must$N" update_ask
+  [ "$asks" = 0 ] || add "$B$YEL$(t "Requests" "Pedidos") ($asks)$N" page requests
+  [ "$nets" = 0 ] || add "$(t "Networks and friends" "Redes e amigos")" page networks
+  add "$(t "New network" "Nova rede")" new_net
+  add "$(t "Join a network" "Entrar numa rede")" page join
+  add "$(t "Ports open to friends" "Portas liberadas para os amigos")" page ports
+  add "$(t "Help friends connect" "Ajudar amigos a se conectar")" page helping
+  add "$(t "This PC: name, server mode, diagnosis, update" "Este PC: nome, modo servidor, diagnóstico, atualização")" page this_pc
+  if [ "$on" = true ]; then add "$(t "Disconnect" "Desconectar")" turn off; else add "$(t "Connect" "Conectar")" turn on; fi
+  add "$(t "Exit" "Sair")" leave
+}
+turn() { order "$1"; }
+networks() {
+  local k id name x1 x2 x3 x4 x5 x6
+  TITLE=$(t "Networks and friends" "Redes e amigos")
+  while IFS=$US read -r k id name x1 x2 x3 x4 x5 x6; do
+    if [ "$k" = N ]; then
+      case $x1 in joining) x5=$(t "waiting to get in" "esperando entrar") ;; paused) x5=$(t "off on this PC" "desligada neste PC") ;; out) x5=$(t "you are no longer in it" "você não está mais nela") ;; *) x5="$x3/$x4" ;; esac
+      [ "$x2" = true ] && x5+="  ·  $(t yours sua)"
+      add "$B$name$N  $D$x5$N" page network "$id"
+    elif [ "$x1" = true ]; then add "  $GRN●$N $name  $D$x2  ·  $(via "$x4" "$x5")  ${x3:+·  $x3 ms}$N" page friend "$id"
+    else add "  $D○ $name  $x2  ·  $(why "$x6")$N" page friend "$id"; fi
+  done < <(rows '(.peers | map({key: .id, value: .}) | from_entries) as $p | .nets[] | . as $n | [$n.members[] | $p[.] | select(. != null)] as $m
+    | (["N", .id, .name, .state, .mine, ([$m[] | select(.up)] | length) + 1, ($m | length) + 1], ($m | sort_by(.up | not)[] | ["P", .id, .name, .up, .ip, (.ms | select(. >= 0) // ""), .via, .bridge, .hint]))')
+  [ ${#ITEMS[@]} -gt 0 ]
+}
+network() {
+  local id=$1 name state mine mute m k others
+  IFS=$US read -r name state mine mute m k others < <(rows '.nets[] | select(.id == $i) | [.name, .state, .mine, .mute, (.members | length), (.asks | length), .others]' --arg i "$id")
+  [ -n "$state" ] || return 1
+  TITLE=$name
+  case $state in
+    joining) head_ "$(t "Waiting to be accepted" "Esperando aceitarem")"; add "$(t "Follow the request" "Acompanhar o pedido")" page join; add "$(t "Give up" "Desistir")" leave_net "$id"; return 0 ;;
+    out) head_ "$(t "You are no longer in this network" "Você não está mais nesta rede")"; add "$(t "Remove from the list" "Tirar da lista")" leave_net "$id"; return 0 ;;
+  esac
+  m=$((${others:-$m} + 1)) # a network that is off lists nobody, and says how many
+  if [ "$mine" = true ]; then head_ "$(t "This network is yours." "Esta rede é sua.") $m $(t "members" "membros")"; else head_ "$m $(t "members. Only the owner invites." "membros. Só o dono convida.")"; fi
+  if [ "$mine" = true ] && [ "$state" = member ]; then
+    [ "$k" = 0 ] || add "$B$YEL$(t "Requests" "Pedidos") ($k)$N" page requests
+    add "$(t "Invite a friend" "Convidar um amigo")" page invite "$id"
+  fi
+  if [ "$state" = paused ]; then add "$(t "Turn on, on this PC" "Ligar neste PC")" flag pause "$id" 0; else add "$(t "Turn off, only on this PC" "Desligar só neste PC")" flag pause "$id" 1; fi
+  if [ "$mute" = true ]; then add "$(t "Turn the notices on" "Ligar os avisos")" flag mute "$id" 0; else add "$(t "Turn the notices off" "Desligar os avisos")" flag mute "$id" 1; fi
+  if [ "$mine" = true ]; then
+    add "$(t "Rename" "Mudar o nome")" rename_net "$id"
+    [ "$state" != member ] || [ "$m" -lt 2 ] || add "$(t "Remove somebody" "Tirar alguém")" page kick "$id"
+    add "$(t "Cancel the invitations sent before" "Cancelar os convites já enviados")" reinvite "$id"
+    add "$(t "Delete the network" "Apagar a rede")" leave_net "$id" all
+  else add "$(t "Leave the network" "Sair da rede")" leave_net "$id"; fi
+}
+flag() { order "$@"; }
+new_net() {
+  local had
+  ask "$(t "Name of the network, your friends see it" "Nome da rede, seus amigos veem")" || return
+  had=$(q '[.nets[].id]'); order create "$R" || return
+  get && R=$(q --argjson h "$had" '[.nets[].id] - $h | .[0] // empty') && [ -n "$R" ] && page invite "$R"
+}
+rename_net() { ask "$(t "New name" "Nome novo")" "$(q --arg i "$1" '.nets[] | select(.id == $i).name')" && order rename "$1" "$R"; }
+reinvite() { sure "$(t "Cancel every invitation that was not used yet?" "Cancelar todos os convites que ainda não foram usados?")" && order reinvite "$1" && good "$(t "The invitations sent before no longer work" "Os convites já enviados não valem mais")"; }
+leave_net() {
+  if [ -n "${2-}" ]; then sure "$(t "Delete this network? It ends for all members." "Apagar esta rede? Ela acaba para todos os membros.")" && order leave "$1"; return; fi
+  sure "$(t "Leave this network? To come back you need a new invitation." "Sair desta rede? Para voltar é preciso um convite novo.")" && order leave "$1"
+}
+kick() {
+  local id=$1 p name
+  TITLE=$(t "Remove whom?" "Tirar quem?")
+  while IFS=$US read -r p name; do add "$name" kick_one "$id" "$p"; done < <(rows '.peers as $p | .nets[] | select(.id == $i and .mine) | .members[] as $m | $p[] | select(.id == $m) | [.id, .name]' --arg i "$id")
+  [ ${#ITEMS[@]} -gt 0 ]
+}
+kick_one() { sure "$(t "Remove this PC? All members stop talking to it." "Tirar este PC? Todos os membros param de falar com ele.")" && order kick "$1" "$2"; }
+requests() {
+  local a c name x n=0
+  TITLE=$(t "Requests" "Pedidos")
+  while IFS=$US read -r a c name x; do
+    n=1
+    add "$B$name$N $(t "wants to get in" "quer entrar em") $B$x$N" ''
+    add "$(t "Accept" "Aceitar")" answer admit "$a" "$c"; add "$(t "Refuse" "Recusar")" answer refuse "$a" "$c"
+  done < <(rows '.nets[] | . as $n | .asks[] | [$n.id, .id, .name, $n.name]')
+  [ $n = 1 ] || { head_ "$(t "Nobody is asking for anything now." "Ninguém está pedindo nada agora.")"; add "$(t "Back" "Voltar")" back; }
+}
+back() { END=1; }
+answer() { order "$@" && good "$(t "Done" "Feito")"; }
+INVITE=''
+# an invitation is for one friend: the code comes first, and then the request
+invite() {
+  local id=$1 name a who
+  IFS=$US read -r name < <(rows '.nets[] | select(.id == $i and .mine) | [.name]' --arg i "$id"); [ -n "$name" ] || return 1
+  TITLE="$(t "Invite to" "Convidar para") $name"
+  if [ "${INVITE%% *}" = "$id" ]; then
+    head_ "$(t "Send this invitation to your friend. Only that friend can use it:" "Mande este convite para o seu amigo. Só ele consegue usar:")"
+    head_ ''; head_ "$CYA${INVITE#* }$N"; head_ ''
+    head_ "$(t "Then wait here. When the invitation is pasted, the request shows up below." "Depois espere aqui. Quando ele colar o convite, o pedido aparece embaixo.")"
+  else
+    head_ "$(t "1. Your friend opens Join, in Elo, and sends you the code that appears there." "1. Seu amigo abre Entrar, no Elo, e manda para você o código que aparece lá.")"
+    head_ "$(t "2. You paste it here, and send back the invitation." "2. Você cola aqui, e manda o convite de volta.")"
+  fi
+  while IFS=$US read -r a who; do
+    add "$B$YEL$(t "Accept" "Aceitar") $who$N" answer admit "$id" "$a"; add "$(t "Refuse" "Recusar") $who" answer refuse "$id" "$a"
+  done < <(rows '.nets[] | select(.id == $i) | .asks[] | [.id, .name]' --arg i "$id")
+  if [ "${INVITE%% *}" = "$id" ]; then
+    add "$(t "Copy the invitation" "Copiar o convite")" clip "${INVITE#* }"
+    add "$(t "The request did not come: paste the reply code of my friend" "O pedido não chegou: colar o código de resposta do meu amigo")" paste_reply
+    add "$(t "Invite another friend" "Convidar outro amigo")" another
+  else add "$(t "Paste the code of my friend" "Colar o código do meu amigo")" invite_code "$id"; fi
+}
+another() { INVITE=''; }
+invite_code() { ask "$(t "Code of your friend" "Código do seu amigo")" || return; if order invite "$1" "${R//[[:space:]]/}"; then INVITE="$1 $OUT"; fi; }
+paste_reply() { ask "$(t "Reply code" "Código de resposta")" && order paste "${R//[[:space:]]/}" && good "$(t "Now accept the request" "Agora aceite o pedido")"; }
+# accepted, but the word did not get there: the owner sends it as a code
+CONFIRM=''
+confirmation() {
+  local name
+  name=$(rows '.peers[] | select(.id == $i) | [.name]' --arg i "$2"); [ -n "$name" ] || return 1
+  TITLE="$(t "Confirmation for" "Confirmação para") $name"
+  if [ "${CONFIRM%% *}" != "$2" ]; then CONFIRM=''; if order confirm "$1" "$2"; then CONFIRM="$2 $OUT"; else return 1; fi; fi
+  head_ "$(t "Your friend pastes it in Join, in Already accepted. It is valid for 15 minutes. Send it only to this friend:" "Seu amigo cola em Entrar, em Já foi aceito. Vale por 15 minutos. Mande só para ele:")"
+  head_ ''; head_ "$CYA${CONFIRM#* }$N"; head_ ''
+  add "$(t "Copy" "Copiar")" clip "${CONFIRM#* }"; add "$(t "Back" "Voltar")" confirm_end
+}
+confirm_end() { CONFIRM='' END=1; }
+JOINED=''
+join() {
+  local code id name state reply s
+  code=$(q .code)
+  TITLE=$(t "Join a network" "Entrar numa rede")
+  while IFS=$US read -r id name reply s; do
+    head_ "$B$name$N: $(t "waiting for the owner to accept" "esperando o dono aceitar")"
+    if [ "${s:-0}" -ge 15 ] && [ -n "$reply" ]; then
+      head_ "$(t "The PC that invited you did not hear this one. Send this reply code to your friend:" "O PC que convidou você não ouviu este. Mande este código de resposta para o seu amigo:")"; head_ ''; head_ "$CYA$reply$N"; head_ ''
+      add "$(t "Copy the reply code" "Copiar o código de resposta")" clip "$reply"
+      add "$(t "Already accepted? Paste the confirmation of the owner" "Já foi aceito? Colar a confirmação do dono")" paste_confirm "$id"
+    fi
+    add "$(t "Give up joining" "Desistir de entrar em") $name" leave_net "$id"
+  done < <(rows '.nets[] | select(.state == "joining") | [.id, .name, .code, .asked]')
+  if [ ${#HEAD[@]} = 0 ]; then
+    [ -n "$JOINED" ] && { state=$(q '[.nets[] | select(.state == "member")] | length'); [ "$state" -gt "$JOINED" ] && { JOINED=''; good "$(t "You are in. The friends show up in Networks and friends." "Você entrou. Os amigos aparecem em Redes e amigos.")"; return 1; }; }
+    head_ "$(t "1. Send this code to who is inviting you. It changes each time Elo starts:" "1. Mande este código para quem vai convidar você. Ele muda cada vez que o Elo inicia:")"; head_ ''
+    if [ -n "$code" ]; then head_ "$CYA$code$N"; else head_ "$D$(t "getting ready..." "preparando...")$N"; fi; head_ ''
+    head_ "$(t "2. Paste here the invitation that comes back." "2. Cole aqui o convite que voltar.")"
+    [ -z "$code" ] || add "$(t "Copy my code" "Copiar meu código")" clip "$code"
+    add "$(t "Paste the invitation" "Colar o convite")" paste_invite
+  fi
+}
+paste_invite() {
+  ask "$(t "Paste it here" "Cole aqui")" || return
+  JOINED=$(q '[.nets[] | select(.state == "member")] | length')
+  order paste "${R//[[:space:]]/}"
+}
+paste_confirm() { ask "$(t "Paste it here" "Cole aqui")" && order finish "$1" "${R//[[:space:]]/}"; }
+
+friend() {
+  local id=$1 name ip ip6 up ms v bridge hint ver chat nets own
+  IFS=$US read -r name ip ip6 up ms v bridge hint ver chat nets own < <(rows '. as $s | .peers[] | select(.id == $i) | [.name, .ip, .ip6, .up, (.ms | select(. >= 0) // ""), .via, .bridge, .hint, .ver, .chat, ([$s.nets[] | select(.members | index($i)) | .name] | join(", ")), ([$s.nets[] | select(.mine and .state == "member" and (.members | index($i))) | .id][0])]' --arg i "$id")
+  [ -n "$name" ] || return 1
+  TITLE=$name
+  head_ "$ip${ip6:+  ·  $ip6}"
+  if [ "$up" = true ]; then head_ "$GRN$(t online online)$N, $(via "$v" "$bridge")${ms:+, $ms ms}  ·  Elo $ver"; else head_ "$D$(why "$hint")$N"; fi
+  head_ "$(t "Networks" "Redes"): $nets"
+  if [ "$up" = true ]; then
+    add Ping ping_friend "$id"
+    [ "$chat" != true ] || add "$(t "Send a message" "Mandar uma mensagem")" say "$id"
+  else
+    add "$(t "Look for the friends again" "Procurar os amigos de novo")" flag retry
+    [ -z "$own" ] || add "$(t "My friend still waits to get in: confirmation code" "Meu amigo ainda espera para entrar: código de confirmação")" page confirmation "$own" "$id"
+  fi
+  add "$(t "Back" "Voltar")" back
+}
+ping_friend() { printf '\e[2J\e[H\n'; "${ELOD[@]}" ping "$1" 2>&1 | sed 's/^/ /'; printf '\n %s' "$(t "Any key goes back" "Qualquer tecla volta")"; while ! key 60; do :; done; printf '\e[2J'; }
+say() { ask "$(t "Message" "Mensagem")" && order say "$1" "$R" && good "$(t "Sent" "Enviada")"; }
+ask_port() { ask "$(t "Ports, as 25565, 7777-7780, tcp/22 or udp/9000" "Portas, como 25565, 7777-7780, tcp/22 ou udp/9000")" && R=${R//[[:space:]]/}; }
+ports() {
+  local open lan p
+  IFS=$US read -r open lan < <(rows '[.open, .lan]')
+  TITLE=$(t "Ports open to friends" "Portas liberadas para os amigos")
+  if [ "$open" = true ]; then head_ "$YEL$(t "This PC is not protected: your friends reach every port." "Este PC não está protegido: seus amigos alcançam todas as portas.")$N"
+  else head_ "$(t "Your friends reach only the ports below." "Seus amigos só alcançam as portas abaixo.")"; fi
+  add "$(t "Allow a port" "Liberar uma porta")" allow_all
+  while IFS= read -r p; do [ -z "$p" ] || add "$(t "Close" "Fechar") $(rule "$p")" shut_all "$p"; done < <(q '.allow[]')
+  if [ "$open" = true ]; then add "$(t "Protect this PC" "Proteger este PC")" flag open 0; else add "$(t "Do not protect this PC" "Não proteger este PC")" unprotect; fi
+  if [ "$lan" = true ]; then add "$(t "Hide this PC from the games that search the network" "Esconder este PC dos jogos que procuram na rede")" flag lan 0; else add "$(t "Let games find this PC on the network" "Deixar os jogos acharem este PC na rede")" flag lan 1; fi
+}
+allow_all() { ask_port && order allow "$R" && good "$(t "Allowed" "Liberada")"; }
+shut_all() { sure "$(t "Close it? Who is using it at this moment is cut off." "Fechar? Quem estiver usando agora cai.")" && order deny "$1"; }
+unprotect() { sure "$(t "Open every port of this PC to all your friends?" "Abrir todas as portas deste PC para todos os seus amigos?")" && order open 1; }
+helping() {
+  local meet relay max busy
+  IFS=$US read -r meet relay max busy < <(rows '[.meet, .carry, .carry_max, .carrying]')
+  TITLE=$(t "Help friends connect" "Ajudar amigos a se conectar")
+  head_ "$(t "Meeting point, so that two friends find each other:" "Ponto de encontro, para dois amigos se acharem:") $(onoff "$meet")"
+  head_ "$(t "Lend the Internet to who has no direct way:" "Emprestar a internet para quem não tem caminho direto:") $(onoff "$relay")"
+  if [ "$relay" = true ]; then head_ "$(t "Limit" "Limite"): $([ "$max" = 0 ] && t none nenhum || printf '%s Mbit/s' "$max")  ·  $busy $(t "using it now" "usando agora")"; fi
+  if [ "$meet" = true ]; then add "$(t "Stop being a meeting point" "Deixar de ser ponto de encontro")" flag meet 0; else add "$(t "Be a meeting point" "Ser ponto de encontro")" flag meet 1; fi
+  if [ "$relay" = true ]; then add "$(t "Stop lending the Internet" "Parar de emprestar a internet")" flag relay 0; add "$(t "Change the limit" "Mudar o limite")" limit "$max"; else add "$(t "Lend the Internet" "Emprestar a internet")" flag relay 1; fi
+}
+limit() { ask "$(t "Mbit/s at most, 0 for no limit" "Mbit/s no máximo, 0 para não ter limite")" "$1" && order relay_max "${R//[[:space:]]/}"; }
+this_pc() {
+  local name want ver on=
+  IFS=$US read -r name want ver < <(rows '[.name, .router.want, .version]'); stays && on=true
+  TITLE=$(t "This PC" "Este PC")
+  head_ "$(t "Name" "Nome"): $name"
+  head_ "$(t "Server mode" "Modo servidor"): $(onoff "$on")"
+  head_ "Elo $ver  ·  elo-cli $CLI_VERSION"
+  add "$(t "Change the name" "Mudar o nome")" rename_pc
+  if [ "$on" ]; then add "$(t "Turn server mode off" "Desligar o modo servidor")" server_ask off; else add "$(t "Turn server mode on: starts with the PC and never turns off by itself" "Ligar o modo servidor: liga com o PC e nunca desliga sozinho")" server_ask on; fi
+  add "$(t "Diagnosis" "Diagnóstico")" page diagnosis
+  add "$(t "Look for a new version of Elo" "Procurar versão nova do Elo")" update_ask
+  if [ "$want" = true ]; then add "$(t "Do not ask the router for an open port" "Não pedir porta aberta ao roteador")" flag router 0; else add "$(t "Ask the router for an open port" "Pedir porta aberta ao roteador")" flag router 1; fi
+  add "$(t "Look for the friends again" "Procurar os amigos de novo")" flag retry
+}
+rename_pc() { ask "$(t "Your name, or the one of this PC. Friends see it" "Seu nome, ou o deste PC. Os amigos veem")" "$(q .name)" && order name "$R"; }
+server_ask() { printf '\e[2J\e[H\n\e[?25h'; if server "$1"; then good "$(t "Done" "Feito")"; fi; printf '\e[?25l\e[2J'; }
+update_ask() {
+  printf '\e[2J\e[H\n'
+  if update_look; then
+    if sure "Elo $NEW $(t "is out, here is" "saiu, aqui está o") $HAVE. $(t "Install? The network stops for some seconds." "Instalar? A rede para por alguns segundos.")"; then printf '\e[H\e[?25h'; update_do && good "$DONE"; fi
+  fi
+  printf '\e[?25l\e[2J'
+}
+
+# ------------------------------------------------------------ this PC
+server() { # on, off
+  if ! command -v systemctl >/dev/null; then bad "$(t "Server mode needs systemd" "O modo servidor precisa do systemd")"; return 1; fi
+  # The service ends one minute after the last program that uses it. --stay
+  # keeps it, and the enabled unit starts it with the PC. The files of Elo stay
+  # as they are: this is a file of its own next to them, as systemd asks for.
+  # shellcheck disable=SC2016
+  case $1 in
+    on) root sh -c 'set -e; mkdir -p "${1%/*}"
+      printf "%s\n" "# of elo-cli server on, and elo-cli server off takes it away" "[Service]" "ExecStart=" "ExecStart=/usr/bin/elod --stay" "[Install]" "WantedBy=multi-user.target" >"$1"
+      systemctl daemon-reload; systemctl -q enable elo.socket elo.service; systemctl start elo.socket; systemctl restart elo.service' sh "$STAY" ;;
+    off) root sh -c 'systemctl -q disable elo.service; rm -f "$1"; rmdir "${1%/*}" 2>/dev/null; systemctl daemon-reload && systemctl -q enable elo.socket && systemctl try-restart elo.service' sh "$STAY" ;;
+  esac && return 0
+  bad "$(t "This needs root, and did not work" "Isto precisa do root, e não deu certo")"; return 1
+}
+checks() { # LEVEL TEXT: ok, warn or bad
+  local on err v4 v6 nat udp door port net n
+  if get; then
+    IFS=$US read -r on err v4 v6 nat udp door port n < <(rows '[.on, .error, .v4, .v6, .nat, .udp, .router.door, .port, (.nets | length)]')
+    echo "ok $(t "The service answers" "O serviço responde")"
+    if [ -n "$err" ]; then echo "bad $err"; elif [ "$on" = true ]; then echo "ok $(t "The network card elo0 is up" "A placa de rede elo0 está ligada")"; else echo "warn $(t "Disconnected by you" "Desconectado por você")"; fi
+    if [ "$v4$v6" = falsefalse ]; then echo "bad $(t "No Internet found" "Nenhuma internet encontrada")"; else echo "ok $(t "Internet by" "Internet por") $([ "$v4" = true ] && printf 'IPv4 ')$([ "$v6" = true ] && printf IPv6)"; fi
+    if [ "$udp" = false ]; then echo "warn $(t "UDP is blocked in this network. TCP is the last way." "UDP está bloqueado nesta rede. O TCP é a última saída.")"
+    else case $nat in
+      none) echo "ok $(t "This PC has a public address. In the firewall of the provider, let UDP $port in." "Este PC tem endereço público. No firewall do provedor, libere a entrada de UDP $port.")" ;;
+      hard) echo "warn $(t "This router changes ports each time. Friends with an easy one still connect." "Este roteador muda as portas a cada vez. Amigos com um mais simples ainda conectam.")" ;;
+      easy) echo "ok $(t "The router lets friends find this PC" "O roteador deixa os amigos acharem este PC")" ;; esac; fi
+    case $door in open) echo "ok $(t "The router opened a port" "O roteador abriu uma porta")" ;; inside) echo "warn $(t "The router opened a port, but there is another router before it" "O roteador abriu uma porta, mas há outro roteador antes dele")" ;; esac
+    [ "$(q .official)" != false ] || echo "bad $(t "This Elo did not come from the official package, and does not connect with the official one" "Este Elo não veio do pacote oficial, e não se conecta com o oficial")"
+    [ "$n" != 0 ] || echo "warn $(t "No network yet" "Nenhuma rede ainda")"
+  else echo "bad $MSG"; MSG=''; fi
+  if stays; then echo "ok $(t "Server mode is on" "O modo servidor está ligado")"; else echo "warn $(t "Server mode is off: the network turns off 1 minute after the last use" "O modo servidor está desligado: a rede desliga 1 minuto depois do último uso")"; fi
+  if update_look; then echo "bad $(t "Elo $NEW is out, and friends only connect with the same version. Here is $HAVE: elo-cli update" "Saiu o Elo $NEW, e os amigos só se conectam com a mesma versão. Aqui está o $HAVE: elo-cli update")"; elif [ "$BAD" ]; then echo "warn $MSG"; else echo "ok $MSG"; fi; MSG='' BAD=''
+  for net in wireguard vxlan; do [ -d /sys/module/$net ] || modinfo $net >/dev/null 2>&1 || grep -qs "/$net.ko" "/lib/modules/$(uname -r)/modules.builtin" || echo "bad $(t "This kernel has no $net" "Este kernel não tem $net")"; done
+  net=$(systemd-detect-virt -c 2>/dev/null); case $net in ''|none) ;; *) echo "warn $(t "This is a container ($net). The PC outside needs the modules wireguard and vxlan loaded, and the container the permission NET_ADMIN" "Isto é um contêiner ($net). O PC de fora precisa dos módulos wireguard e vxlan carregados, e o contêiner da permissão NET_ADMIN")" ;; esac
+}
+LOOK=''
+diagnosis() {
+  local l x
+  TITLE=$(t "Diagnosis" "Diagnóstico")
+  [ -n "$LOOK" ] || { printf '\e[2J\e[H\n %s' "$(t "looking..." "conferindo...")"; LOOK=$(checks); } # it asks the Internet: once, and not at each drawing
+  while read -r l x; do case $l in ok) head_ "$GRN✓$N $x" ;; warn) head_ "$YEL!$N $x" ;; *) head_ "$RED✗ $x$N" ;; esac; done <<<"$LOOK"
+  add "$(t "Look again" "Conferir de novo")" look_again
+  add "$(t "Look for the friends again" "Procurar os amigos de novo")" flag retry
+}
+look_again() { LOOK=''; }
+NEW='' HAVE='' TMP='' FROM='' FILE='' DONE='' NEWS=''
+newer() { [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -n 1)" = "$1" ]; } # is $1 newer than $2
+# The list of the newest release, with the signature of Kxinha: one of his two sites is enough.
+# The service is not told about it: the window of Elo does that, and it makes the network close.
+update_look() { # 0 when there is a newer version, in NEW
+  local f u e
+  HAVE=$("${ELOD[@]}" --version 2>/dev/null | cut -d' ' -f2) NEW='' FROM='' BAD=''
+  [ -n "$TMP" ] || TMP=$(mktemp -d) || return 1
+  e=$(t "GitHub and GitLab did not answer" "GitHub e GitLab não responderam")
+  for u in ${ELO_UPDATE_URL:+"$ELO_UPDATE_URL"} "${SITES[@]}"; do
+    curl -fsSL --connect-timeout 8 --max-time 30 -o "$TMP/SHA256SUMS" "$u/latest/SHA256SUMS" -o "$TMP/SHA256SUMS.sig" "$u/latest/SHA256SUMS.sig" 2>/dev/null || { [ -z "${ELO_UPDATE_URL:-}" ] || break; continue; }
+    "${ELOD[@]}" verify "$TMP/SHA256SUMS" "$TMP/SHA256SUMS.sig" >/dev/null 2>&1 || { e=$(t "The signature of the release is not valid" "A assinatura da versão não é válida"); continue; }
+    FROM=$u; break
+  done
+  [ -n "$FROM" ] || { bad "$e"; return 1; }
+  f=$("$UPDATER" name "$TMP/SHA256SUMS" 2>&1) || { bad "$(t "This Elo was not installed as a package, and does not update itself" "Este Elo não foi instalado como pacote, e não se atualiza sozinho") ($f)"; return 1; }
+  NEW=$(sed -n 's/^elo-vpn[-_]\([0-9.]*\)-.*/\1/p' <<<"$f") FILE=$f
+  if [ -z "$NEW" ] || ! newer "$NEW" "$HAVE"; then good "$(t "Elo $HAVE is the newest one" "O Elo $HAVE é o mais novo")"; return 1; fi
+}
+# elo-update, of the package of Elo, checks the signature again, as root, before it installs anything.
+# The package starts only the socket again. In server mode the service comes back right away.
+update_do() {
+  local r
+  echo " $(t "downloading" "baixando") $FILE"
+  if ! curl -fsSL --max-time 900 -o "$TMP/$FILE" "$FROM/v$NEW/$FILE"; then bad "$(t "The download did not finish" "O download não terminou")"; return 1; fi
+  # shellcheck disable=SC2016
+  root sh -c '"$1" install "$2"; r=$?; if [ -e "$3" ] && systemctl -q is-enabled elo.service; then systemctl start elo.service; fi; exit $r' sh "$UPDATER" "$TMP" "$STAY" >"$TMP/log" 2>&1; r=$?
+  case $r in
+    0) DONE=$(t "Elo $NEW is installed" "O Elo $NEW está instalado") ;;
+    3) DONE=$(t "Elo $NEW is installed. Restart the PC to use it" "O Elo $NEW está instalado. Reinicie o PC para usar") ;;
+    *) bad "$(tail -n 1 "$TMP/log")"; return 1 ;;
+  esac
+  [ -z "$NEWS" ] || : >"$NEWS"
+}
+trap '[ -z "$TMP" ] || rm -rf "$TMP"' EXIT
+
+# ------------------------------------------------------------ what is missing here
+yes_() { local a; printf '%s [%s] ' "$1" "$(t y/N s/N)"; read -r a; case $a in y*|Y*|s*|S*) ;; *) return 1 ;; esac; }
+tool() { # NAME: with the package manager of the system
+  if command -v rpm-ostree >/dev/null && [ -e /run/ostree-booted ]; then root rpm-ostree install -y --apply-live "$1"
+  elif command -v apt-get >/dev/null; then root sh -c "apt-get update -q && apt-get install -yq $1"
+  elif command -v dnf >/dev/null; then root dnf install -y "$1"
+  elif command -v zypper >/dev/null; then root zypper --non-interactive install "$1"
+  elif command -v pacman >/dev/null; then root pacman -S --noconfirm "$1"
+  elif command -v yum >/dev/null; then root yum install -y "$1"
+  else return 1; fi
+}
+# the installer of Kxinha, as it is. It checks the signature of his packages
+elo_install() {
+  local u f; f=$(mktemp) || return 1
+  for u in "${INSTALLERS[@]}"; do if curl -fsSL --connect-timeout 8 --max-time 60 -o "$f" "$u" && grep -q '^main "\$@"' "$f"; then
+    if [[ $u = *gitlab* ]]; then ELO_MIRROR=gitlab sh "$f"; else sh "$f"; fi; u=$?; rm -f "$f"; return $u; fi; done
+  rm -f "$f"; return 1
+}
+ready_() { # asks only who is there to answer
+  local c
+  for c in jq "${ELOD[0]}"; do
+    command -v "$c" >/dev/null && continue
+    if [ "$c" = jq ]; then c=$(t "elo-cli needs jq, a small program that reads the answers of Elo." "O elo-cli precisa do jq, um programa pequeno que lê as respostas do Elo.")
+      { [ -t 0 ] && [ -t 1 ] && yes_ "$c $(t "Install it?" "Instalar?")" && tool jq && hash -r && command -v jq >/dev/null; } || die "$c $(t "Install it with the package manager of your system." "Instale com o gerenciador de pacotes do seu sistema.")"
+    else c=$(t "Elo is not installed on this PC." "O Elo não está instalado neste PC.")
+      { [ -t 0 ] && [ -t 1 ] && yes_ "$c $(t "Install the official one, from Kxinha?" "Instalar o oficial, do Kxinha?")" && elo_install && hash -r && command -v "${ELOD[0]}" >/dev/null; } || die "$c https://github.com/Kxinha/Elo-VPN#linux"
+    fi
+  done
+}
+
+# ------------------------------------------------------------ as commands
+usage() {
+  t "elo-cli                         menus
+
+elo-cli status                  networks and friends
+elo-cli on, off                 connect, disconnect
+elo-cli name TEXT               the name that friends see
+elo-cli new NAME                a new network, that is yours
+elo-cli code                    my code, for who invites me
+elo-cli invite NET CODE         an invitation for the code of a friend
+elo-cli join CODE               use an invitation, or paste a reply or confirmation code
+elo-cli uninvite NET            the invitations sent before no longer work
+elo-cli confirm NET NAME        a code for who was accepted and still waits
+elo-cli requests                who wants to get in
+elo-cli accept [NAME]           let in. Without a name, all
+elo-cli refuse [NAME]
+elo-cli kick NET NAME           take somebody out of a network of yours
+elo-cli ports                   the ports that friends reach
+elo-cli allow PORT, deny PORT   25565, tcp/22, udp/7777-7780
+elo-cli pause NET, resume NET   turn one network off and on, only on this PC
+elo-cli leave NET               if it is yours, it ends for everybody
+elo-cli ping NAME
+elo-cli say NAME TEXT           a message in the chat
+elo-cli server on, off, status  start with the PC and never turn off
+elo-cli check                   what may be wrong
+elo-cli update                  install a newer version of Elo
+elo-cli version
+
+elod --help has everything that the service understands.
+" "elo-cli                         menus
+
+elo-cli status                  redes e amigos
+elo-cli on, off                 conectar, desconectar
+elo-cli name TEXTO              o nome que os amigos veem
+elo-cli new NOME                uma rede nova, que é sua
+elo-cli code                    meu código, para quem vai me convidar
+elo-cli invite REDE CODIGO      um convite para o código de um amigo
+elo-cli join CODIGO             usar um convite, ou colar um código de resposta ou de confirmação
+elo-cli uninvite REDE           os convites já enviados não valem mais
+elo-cli confirm REDE NOME       um código para quem foi aceito e ainda espera
+elo-cli requests                quem quer entrar
+elo-cli accept [NOME]           deixar entrar. Sem nome, todos
+elo-cli refuse [NOME]
+elo-cli kick REDE NOME          tirar alguém de uma rede sua
+elo-cli ports                   as portas que os amigos alcançam
+elo-cli allow PORTA, deny PORTA 25565, tcp/22, udp/7777-7780
+elo-cli pause REDE, resume REDE desligar e ligar uma rede, só neste PC
+elo-cli leave REDE              se ela for sua, acaba para todos
+elo-cli ping NOME
+elo-cli say NOME TEXTO          uma mensagem na conversa
+elo-cli server on, off, status  liga com o PC e nunca desliga
+elo-cli check                   o que pode estar errado
+elo-cli update                  instalar uma versão mais nova do Elo
+elo-cli version
+
+elod --help tem tudo o que o serviço entende.
+"
+}
+# NAME or id, of a network (.nets[]) or of whoever is in WHERE: the id, in R
+find_() {
+  local l
+  l=$(q --arg n "$2" "[($1) | select(.id == \$n or (.name | ascii_downcase) == (\$n | ascii_downcase)) | .id] | unique | .[]")
+  case $l in '') die "$(t "Nobody here is called $2" "Ninguém aqui se chama $2")" ;; *$'\n'*) die "$(t "More than one is called $2. Use the id: " "Mais de um se chama $2. Use o id: ")${l//$'\n'/, }" ;; esac
+  R=$l
+}
+do_() { order "$@" || die "$MSG"; [ "$OUT" = ok ] || printf '%s\n' "$OUT"; }
+need() { [ -n "${!#}" ] || { usage >&2; exit 2; }; }
+answers() { # admit|refuse [NAME]
+  local a c name n=0
+  while IFS=$US read -r a c name; do
+    [ -z "$2" ] || [ "${2,,}" = "${name,,}" ] || [ "$2" = "$c" ] || continue
+    n=1; do_ "$1" "$a" "$c"; echo "$name"
+  done < <(rows '.nets[] | . as $n | .asks[] | [$n.id, .id, .name]')
+  [ $n = 1 ] || die "$(t "Nobody is asking" "Ninguém está pedindo")"
+}
+list() { local i; ITEMS=() ACTS=() HEAD=(); "$@"; echo "$TITLE"; for i in "${HEAD[@]}"; do echo "$i"; done; }
+run() {
+  local c=$1 id p; shift
+  case $c in
+    server)
+      case ${1-} in
+        on|off) server "$1" || die "$MSG"; c=$1 ;;
+        status|'') ;;
+        *) usage >&2; exit 2 ;;
+      esac
+      if stays; then t "Server mode is on" "O modo servidor está ligado"; echo; else t "Server mode is off" "O modo servidor está desligado"; echo; [ "$c" = off ] || return 1; fi; return ;;
+    check) checks | { c=0; while read -r p id; do case $p in ok) echo "$GRN✓$N $id" ;; warn) echo "$YEL!$N $id" ;; *) echo "$RED✗ $id$N"; c=1 ;; esac; done; exit $c; }; return ;;
+    update) if update_look; then echo "$HAVE -> $NEW"; update_do || die "$MSG"; echo "$DONE"; else [ -z "$BAD" ] || die "$MSG"; echo "$MSG"; fi; return ;;
+  esac
+  get || die "$MSG"
+  case $c in
+    status) list main; ITEMS=() ACTS=(); networks || :; for p in "${ITEMS[@]}"; do echo "$p"; done ;;
+    on|off) do_ "$c" ;;
+    name) need "$*"; do_ name "$*" ;;
+    new) need "$*"; do_ create "$*" ;;
+    code) for id in {1..60}; do p=$(q .code); [ -z "$p" ] || break; [ "$(q .on)" = true ] || die "$(t "Disconnected. First: elo-cli on" "Desconectado. Antes: elo-cli on")"; sleep .5; get || die "$MSG"; done; [ -n "$p" ] || die "$(problem starting)"; echo "$p" ;;
+    invite) need "${2-}"; find_ '.nets[]' "$1"; shift; p=$*; do_ invite "$R" "${p//[[:space:]]/}" ;;
+    join) need "$*"; p=$*; do_ paste "${p//[[:space:]]/}" ;;
+    uninvite) need "$*"; find_ '.nets[]' "$*"; do_ reinvite "$R" ;;
+    confirm|kick) need "${2-}"; find_ '.nets[]' "$1"; p=$R; shift; find_ '.peers[]' "$*"; do_ "$c" "$p" "$R" ;;
+    requests) rows '.nets[] | . as $n | .asks[] | [.name, "->", $n.name]' | tr "$US" ' ' ;;
+    accept) answers admit "$*" ;;
+    refuse) answers refuse "$*" ;;
+    ports) if [ "$(q .open)" = true ]; then t "All: this PC is not protected" "Todas: este PC não está protegido"; echo; else q '.allow[]'; fi ;;
+    allow|deny) need "${1-}"; do_ "$c" "$1" ;;
+    pause|resume|leave) need "$*"; find_ '.nets[]' "$*"; case $c in pause) do_ pause "$R" 1 ;; resume) do_ pause "$R" 0 ;; *) do_ leave "$R" ;; esac ;;
+    ping) need "$*"; find_ '.peers[]' "$*"; "${ELOD[@]}" ping "$R" ;;
+    say) need "${2-}"; find_ '.peers[]' "$1"; shift; do_ say "$R" "$*" ;;
+    *) usage >&2; exit 2 ;;
+  esac
+}
+
+case ${1-} in
+  help|-h|--help) usage; exit ;;
+  version|-v|--version) echo "elo-cli $CLI_VERSION"; ! command -v "${ELOD[0]}" >/dev/null || "${ELOD[@]}" --version; exit ;;
+esac
+[ $# -gt 0 ] || { [ -t 0 ] && [ -t 1 ]; } || { usage; exit 2; }
+ready_
+if [ $# -gt 0 ]; then run "$@"; exit; fi
+# a look for a new version, once and out of the way: without a window nobody else does it
+TMP=$(mktemp -d) || die "mktemp"
+NEWS=$TMP/news
+(trap - EXIT; TMP=$TMP/look; mkdir "$TMP"; if update_look; then echo "$NEW" >"$NEWS"; fi) >/dev/null 2>&1 </dev/null &
+trap leave INT TERM HUP
+printf '\e[?1049h\e[?25l\e[2J'
+page main
+leave
