@@ -191,7 +191,7 @@ def part_voice():
 def part_chat():
     a, b = up(); time.sleep(2.5); A, B = Win('a'), Win('b'); toB, toA = A.now['peers'][0]['id'], B.now['peers'][0]['id']
     result('both know they can talk', A.now['peers'][0]['chat'] and B.now['peers'][0]['chat'])
-    odd = 'oi "Zé" \\\\ \\n fim 😄👨‍👩‍👧 <b>x</b>'; tray = socket.socket(socket.AF_UNIX); tray.connect(f'{T}/b.sock'); tray.sendall(b'tray\n')
+    odd = 'oi "Zé" \\\\ \\n fim 😄👨‍👩‍👧 <b>x</b>'; tray = socket.socket(socket.AF_UNIX); tray.connect(f'{T}/b.sock'); tray.sendall(b'tray\n'); tray.recv(9999)
     A.ask(f'say {toB} {odd}'); ok = B.until(lambda w: w.texts()); result('message arrives as written', ok == ['oi "Zé" \\ \n fim 😄👨‍👩‍👧 <b>x</b>'], str(ok))
     result('and the sender knows', bool(A.until(lambda w: [m for m in w.chat.values() if m['state'] == 'sent'])))
     time.sleep(.3); r = tray.recv(9999).decode(); result('notice for the tray icon', f'msg {toA}\tAna\toi "Zé"' in r, repr(r[-80:]))

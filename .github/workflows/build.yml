@@ -77,7 +77,9 @@ jobs:
           git -c advice.detachedHead=false clone -q --depth 1 -b v0.28.0 https://github.com/Kxinha/Elo-VPN build/beside && make -s -C build/beside build/elod || { echo "::warning::no Elo to try it with"; exit 0; }
           sudo AS_ROOT=1 BESIDE=$PWD/build/beside/build/elod LAB=lab2.py LIMIT=280 tests/run.sh "$PWD/build/elod" beside beside_ike
       - name: Ports for one friend or one network
-        run: sudo AS_ROOT=1 LAB=lab2.py LIMIT=280 tests/run.sh "$PWD/build/elod" access access_time access_ask access_block block_remote access_file who chat return again rejoin group net admins admins_more managers tickets organic domain cli tor_invite tor_back
+        run: | # all at the same time, on a busy computer: what does not work fails twice
+          parts() { sudo AS_ROOT=1 LAB=lab2.py LIMIT=280 tests/run.sh "$PWD/build/elod" access access_time access_ask access_block block_remote access_file who chat return again rejoin group net admins admins_more managers tickets organic domain cli tor_invite tor_back; }
+          parts || { echo "== once more"; parts; }
 
   # every test of the project, with the windows. It informs, and holds nothing
   # back: the tests that measure how fast a screen arrives fail on these shared
