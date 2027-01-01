@@ -673,7 +673,12 @@ this_pc() {
   else add "$(t "Domain of this PC, for friends to find it when its address changes" "Domínio deste PC, para os amigos o acharem quando o endereço muda")" domain_ask; fi
   if [ "$(q .tor.on)" = true ]; then add "$(t "Stop finding friends over Tor" "Parar de reencontrar amigos pelo Tor")" flag tor off
   else add "$(t "Find friends again over Tor, when the address of both PCs changed" "Reencontrar amigos pelo Tor, quando o endereço dos dois PCs mudou")" flag tor on; fi
+  if [ "$(q .history.on)" = true ]; then add "$(t "Stop saving conversations on this PC" "Parar de salvar as conversas neste PC")" history_ask; else add "$(t "Save conversations on this PC" "Salvar as conversas neste PC")" history_ask; fi
   add "$(t "Look for the friends again" "Procurar os amigos de novo")" flag retry
+}
+history_ask() { # src/history.h
+  if [ "$(q .history.on)" != true ]; then order history on; return; fi
+  order history off || return; sure "$(t "Nothing more is saved. Delete what was saved too?" "Nada mais é salvo. Apagar também o que já foi salvo?")" && order history erase
 }
 # a name that somebody else keeps up to date, see src/domain.h
 domain_is() {
@@ -757,6 +762,7 @@ enlace-cli status                  networks and friends
 enlace-cli on, off                 connect, disconnect
 enlace-cli name TEXT               the name that friends see
 enlace-cli domain [NAME|off]       a domain that follows the address of this PC, for friends to find it
+enlace-cli history [on|off|erase]  conversations are saved on this PC, or not; clear WHO: only that one
 enlace-cli tor [on|off]            find friends again over Tor, when the address of both PCs changed
 enlace-cli new NAME                a new network, that is yours
 enlace-cli organic NAME            a new network that belongs to nobody: everybody invites
@@ -794,6 +800,7 @@ enlace-cli status                  redes e amigos
 enlace-cli on, off                 conectar, desconectar
 enlace-cli name TEXTO              o nome que os amigos veem
 enlace-cli domain [NOME|off]       um domínio que acompanha o endereço deste PC, para os amigos o acharem
+enlace-cli history [on|off|erase]  salvar as conversas neste PC, ou não; clear QUEM: limpa só essa
 enlace-cli tor [on|off]            reencontrar amigos pelo Tor, quando o endereço dos dois PCs mudou
 enlace-cli new NOME                uma rede nova, que é sua
 enlace-cli organic NOME            uma rede nova que não tem dono: todos convidam
@@ -873,6 +880,9 @@ run() {
     tor)
       case ${1-} in on|off) do_ tor "$1"; get ;; '') ;; *) usage >&2; exit 2 ;; esac
       if [ "$(q .tor.on)" = true ]; then echo "$(t "On" "Ligado"): $(tor_friends)"; else t "Off" "Desligado"; echo; fi ;;
+    history)
+      case ${1-} in on|off|erase) do_ history "$1"; get ;; clear) need "${2-}"; find_ '.nets[], .peers[]' "$2"; do_ history clear "$R" ;; '') ;; *) usage >&2; exit 2 ;; esac
+      if [ "$(q .history.on)" = true ]; then t "Conversations are saved on this PC" "As conversas ficam salvas neste PC"; else t "Conversations are not saved" "As conversas não são salvas"; fi; echo ;;
     new) need "$*"; do_ create "$*" ;;
     organic) need "$*"; do_ organic new "$*" ;;
     people) need "${1-}"; find_ '.nets[] | select(.organic)' "$1"
