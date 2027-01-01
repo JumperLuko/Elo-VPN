@@ -376,7 +376,9 @@ int main(int argc, char **argv)
         k->used->findChild<QPushButton *>("halt")->click();
         OK("stopped here: at once, and nothing is left", !c.serving && !k->used->isVisible() && until([&] { return !alive && is("cancelled"); }), item()->state);
         // a no
-        OK("asked again, and refused", until([&] { return is("wait"); }, 20000) && bubble(false) && until([&] { return is("refused"); }));
+        until([&] { return is("wait"); }, 20000);
+        const ItemP refused = item(); // the friend asks once more as soon as it hears of it, and then that is the last one
+        OK("asked again, and refused", is("wait") && bubble(false) && until([&] { return refused->state == "refused"; }), refused ? refused->state : QString());
         // the desktop says no
         until([&] { return is("wait"); }, 20000), refuses = true, bubble(true), d = dialog(k);
         if (d) d->yes->click();
