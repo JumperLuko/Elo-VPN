@@ -58,7 +58,7 @@ def part_inside6():
     # IPv6 inside the network, between two homes that have none
     topo({'pcfw': 1}, {'pcfw': 1}); start('a', name='Ana'); start('b', name='Bob da Silva'); pair(); wait_up(15); time.sleep(3)
     a, b = st('a'), st('b'); p = a['peers'][0]; to = b['ip6']
-    result('each one knows the address of the other', p['ip6'] == to and b['peers'][0]['ip6'] == a['ip6'] and to.startswith('fd67:e1ac::'), to)
+    result('each one knows the address of the other', p['ip6'] == to and b['peers'][0]['ip6'] == a['ip6'] and to.startswith('fd77:e1ac::'), to)
     result('and the version', p['ver'] == b['version'], p['ver'])
     result('ping over IPv6', ns('pa', f'ping -6 -c3 -i.2 -W2 {to}', ok=False).count('bytes from') == 3)
     bg('pb', "python3 -m http.server --bind :: 8000", 'h6.log'); time.sleep(.6)
@@ -287,7 +287,7 @@ while 1:
     def seek(dst): return ns('pa', f'''python3 -c "import socket;s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM);s.setsockopt(1,6,1);s.settimeout(2);s.sendto(b'?',('{dst}',27015))
 try: print(s.recvfrom(99))
 except Exception as e: print('none')"''').strip()
-    r = seek('10.67.255.255'); result('network broadcast finds the game', b in r and 'match ' + a in r, r)
+    r = seek('10.77.255.255'); result('network broadcast finds the game', b in r and 'match ' + a in r, r)
     if exe('a') == ELOD: # with tunnel.c this is up to the card of the system
         r = seek('255.255.255.255'); result('255.255.255.255 finds the game', b in r and 'match ' + a in r, r)
     log = open(f'{T}/a.log').read(); result('LAN rules accepted', 'LAN games' not in log)

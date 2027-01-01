@@ -17,7 +17,7 @@ void derive(const uint8_t k[32], uint8_t id[4], uint32_t *ip, uint32_t *under, u
     crypto_blake2b(h, 32, k, 32);
     memcpy(id, h, 4);
     uint32_t low = (uint32_t)h[4] << 8 | (1 + h[5] % 254);
-    *ip = 10u << 24 | 67u << 16 | low;
+    *ip = 10u << 24 | 77u << 16 | low;
     *under = 198u << 24 | 19u << 16 | low;
     mac[0] = 2, memcpy(mac + 1, h + 6, 5);
 }
@@ -25,7 +25,7 @@ void derive(const uint8_t k[32], uint8_t id[4], uint32_t *ip, uint32_t *under, u
  * which also comes from the key and which no two members share. */
 void addr6(const uint8_t id[4], uint8_t a[16])
 {
-    static const uint8_t prefix[16] = {0xfd, 0x67, 0xe1, 0xac};
+    static const uint8_t prefix[16] = {0xfd, 0x77, 0xe1, 0xac};
     memcpy(a, prefix, 16), memcpy(a + 12, id, 4);
 }
 

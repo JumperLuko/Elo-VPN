@@ -8,7 +8,7 @@ wait_() { for _ in $(seq "$1"); do sh -c "$2" >/dev/null 2>&1 && return 0; sleep
 wait_ 120 "systemctl is-system-running | grep -E 'running|degraded'"
 export LANG=C.UTF-8
 if [ "$2" = again ]; then
-  ok "on by itself after the PC restarts" wait_ 60 "systemctl -q is-active enlace.service && ip -br addr show enlace0 | grep -q 10.67."
+  ok "on by itself after the PC restarts" wait_ 60 "systemctl -q is-active enlace.service && ip -br addr show enlace0 | grep -q 10.77."
   ok "with the same network" sh -c 'enlace-cli status >/tmp/log 2>&1; grep -q Casa /tmp/log'
   ok "uninstalls" sh -c 'sh /t/new/install.sh uninstall --purge >/tmp/log 2>&1'
   ok "nothing left" sh -c '! ls /usr/bin/enlace* /usr/lib/enlace /etc/enlace /var/lib/private/enlace /var/lib/enlace /usr/lib/systemd/system/enlace.* 2>/dev/null | grep . && ! ip link show enlace0 2>/dev/null'
@@ -31,7 +31,7 @@ ok "somebody who is not may not" sh -c 'setpriv --reuid=friend --regid=friend --
 pid=$(systemctl show -p MainPID --value enlace.service)
 enlace-cli check >/tmp/log 2>&1; ok "nothing wrong in the diagnosis" sh -c '! grep -q "✗" /tmp/log'
 sleep 75
-ok "still on when nobody used it for a minute" sh -c "[ \"\$(systemctl show -p MainPID --value enlace.service)\" = $pid ] && ip -br addr show enlace0 | grep -q 10.67."
+ok "still on when nobody used it for a minute" sh -c "[ \"\$(systemctl show -p MainPID --value enlace.service)\" = $pid ] && ip -br addr show enlace0 | grep -q 10.77."
 ok "updates itself" sh -c 'ELO_UPDATE_URL=file:///t/new/ enlace-cli update >/tmp/log 2>&1; [ "$(enlaced --version)" = "enlace 9.9.9" ]'
 ok "on again as the new version, with the network" wait_ 60 'systemctl -q is-active enlace.service && enlace-cli status | grep Casa'
 ok "and there is nothing newer" sh -c 'ELO_UPDATE_URL=file:///t/new/ enlace-cli update 2>&1 | tee /tmp/log | grep -q newest'
@@ -42,7 +42,7 @@ if [ -n "$WINDOW" ]; then # to the one with the window and back: everything stay
   ok "to the version with the window" sh -c 'ENLACE_SERVER=0 ENLACE_NO_START=1 ENLACE_URL=file:///t/new sh /t/new/install.sh >/tmp/log 2>&1 && [ -x /usr/bin/enlace ]'
   ok "which has the network" wait_ 60 'enlaced status | grep "\"name\":\"Casa\""'
   ok "Elo comes beside it, and goes away" sh -c 'u=https://raw.githubusercontent.com/Kxinha/Elo-VPN/main/install.sh; curl -fsSL $u | ELO_NO_START=1 sh >/tmp/log 2>&1 && elod status | grep -q "\"on\":true" && curl -fsSL $u | sh -s -- uninstall --purge >>/tmp/log 2>&1 && [ ! -e /usr/bin/elod ]'
-  ok "and it goes on" wait_ 20 'enlaced status | grep "\"on\":true.*\"error\":\"\".*\"name\":\"Casa\"" && ip -br addr show enlace0 | grep 10.67. && nft list table inet enlace'
+  ok "and it goes on" wait_ 20 'enlaced status | grep "\"on\":true.*\"error\":\"\".*\"name\":\"Casa\"" && ip -br addr show enlace0 | grep 10.77. && nft list table inet enlace'
   ok "and back" sh -c 'ENLACE_SERVER=1 ENLACE_URL=file:///t/new sh /t/new/install.sh >/tmp/log 2>&1 && [ ! -e /usr/bin/enlace ]'
   ok "on, with the network" wait_ 60 'systemctl -q is-active enlace.service && enlace-cli server status && enlace-cli status | grep Casa'
 fi

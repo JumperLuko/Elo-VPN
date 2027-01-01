@@ -163,7 +163,7 @@ int main(int argc, char **argv)
     }
     auto *fr = new FriendDialog(a.s, &a, bob);
     fr->show();
-    ok("properties: addresses, version, network", until([&] { return fr->val["ip6"]->text().startsWith("fd67:e1ac::") && fr->val["ver"]->text() == ENLACE_NAME " " ENLACE_VERSION && fr->val["nets"]->text() == "Noite do Zé \"2\"" && fr->val["shake"]->text().endsWith("ago"); }));
+    ok("properties: addresses, version, network", until([&] { return fr->val["ip6"]->text().startsWith("fd77:e1ac::") && fr->val["ver"]->text() == ENLACE_NAME " " ENLACE_VERSION && fr->val["nets"]->text() == "Noite do Zé \"2\"" && fr->val["shake"]->text().endsWith("ago"); }));
     auto ports = [&] { return fr->val["ports"]->text() == QString("Local %1  ·  Remote %2").arg(a.s->now["port"].toInt()).arg(b.s->now["port"].toInt()); };
     ok("properties: UDP method, live ports and technical help", ports() && fr->val["method"]->text().contains("UDP") && fr->how->isVisible() && fr->how->accessibleDescription().contains("WireGuard"));
     fr->how->click();
@@ -243,7 +243,7 @@ int main(int argc, char **argv)
         shows(direct("IPv4", false, "easy"), mine(true, "easy"));
         ok("Internet: both PCs, with the name as it was written", net().contains("You") && net().contains("Bob <b>") && net().contains("does not have it") && net().contains("has it"));
         ok("Internet: who lacks IPv6, and that easy usually works", net().contains("Your friend does not have IPv6") && net().contains("usually works"));
-        ok("Internet: every term is there", net().contains("No IPv6:") && net().contains("NAT:") && net().contains("Easy NAT:") && net().contains("Hard NAT:") && net().contains("UDP blocked:") && net().contains("fd67"));
+        ok("Internet: every term is there", net().contains("No IPv6:") && net().contains("NAT:") && net().contains("Easy NAT:") && net().contains("Hard NAT:") && net().contains("UDP blocked:") && net().contains("fd77"));
         fr->inet->click();
         ok("Internet: the question mark opens it", QToolTip::text() == fr->inet->toolTip());
         QToolTip::hideText();

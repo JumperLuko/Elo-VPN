@@ -224,7 +224,7 @@ def part_access_file():
     result('access: a file is accepted, and its door opens', tcp_try(b, 7001) == 'shut' and B.ask(f'take {ia} 00000000000000a1 7001 ' + 'cd' * 16) == 'ok')
     bg('pa', f'python3 {T}/talk.py tcp {b} 7001', 'f.log'); size = lambda f: os.path.getsize(f'{T}/{f}')
     ns('pb', f"""python3 -c "import socket
-s=socket.socket(type=socket.SOCK_DGRAM); s.setsockopt(1,6,1); s.bind(('',27015)); s.sendto(b'?',('10.67.255.255',27016))\""""); bg('pb', f'python3 {T}/echo2.py 27015', 'g.log'); time.sleep(.5); bg('pa', f'python3 {T}/talk.py udp {b} 27015', 'h.log')
+s=socket.socket(type=socket.SOCK_DGRAM); s.setsockopt(1,6,1); s.bind(('',27015)); s.sendto(b'?',('10.77.255.255',27016))\""""); bg('pb', f'python3 {T}/echo2.py 27015', 'g.log'); time.sleep(.5); bg('pa', f'python3 {T}/talk.py udp {b} 27015', 'h.log')
     time.sleep(3); elo('b', 'access', 'everybody', '0', 'Ana'); time.sleep(20); n = size('h.log'); time.sleep(1); result('access: the game goes on after the search', size('h.log') > n + 2)
     elo('b', 'allow', 'tcp/1'); time.sleep(75); n = size('f.log'); time.sleep(1); result('access: the file after its door closed, and after new rules', size('f.log') > n + 2 and tcp_try(b, 7001) == 'shut')
 def part_spoken():
@@ -262,7 +262,7 @@ def part_cli(): # enlace-cli: the menus from start to end, and then the commands
     result('cli: who asks shows up on the same page', bool(a.see('Accept Bob', 10)))
     a.go('Accept Bob'); result('cli: accepted, and both know', bool(a.see('Done')) and bool(b.see('You are in', 20)))
     result('cli: connected', bool(wait_up(15)))
-    a.key('q'); a.go('Networks and friends'); result('cli: the list shows the friend online', bool(a.see(r'● Bob +10\.67\.\S+ .*IPv4', 15)))
+    a.key('q'); a.go('Networks and friends'); result('cli: the list shows the friend online', bool(a.see(r'● Bob +10\.77\.\S+ .*IPv4', 15)))
     A, B = (st(x) for x in 'ab'); pa, pb = A['peers'][0]['id'], B['peers'][0]['id']
     a.go('.*● Bob'); result('cli: the page of a friend', bool(a.see(r'Networks: Casa da Ana')))
     a.go('Ping'); result('cli: ping', bool(a.see(r'4: [0-9.]+ ms', 9))); a.key('x')
@@ -494,7 +494,7 @@ def part_beside():
     w = with_elo({}, {}); ip, ipe = ({s: f(s)['ip'] for s in 'ab'} for f in (st, est)) if os.environ.get('BESIDE') else ({}, {}); ping = lambda s, d: ns('p' + s, f'ping -c2 -i.2 -W2 {d}', ok=False).count('bytes from') == 2
     if not ip: return
     result('beside: friends in both networks at once', w is not None and ping('a', ip['b']) and ping('b', ipe['a']) and ping('b', ip['a']) and ping('a', ipe['b']), f'{w}s {ip} {ipe}')
-    result('beside: each with an address and a port of its own', all(ip[s].startswith('10.67.') and ipe[s].startswith('10.66.') and st(s)['port'] != est(s)['port'] for s in 'ab'))
+    result('beside: each with an address and a port of its own', all(ip[s].startswith('10.77.') and ipe[s].startswith('10.66.') and st(s)['port'] != est(s)['port'] for s in 'ab'))
     # what one of them lets in, the other one does not
     open(f'{T}/echo2.py', 'w').write(ECHO); bg('pa', f'python3 {T}/echo2.py 8000', 'echo.log'); time.sleep(.5); get = lambda a: ns('pb', f"""python3 -c "import socket
 s=socket.socket(); s.settimeout(1)

@@ -1,4 +1,4 @@
-> This is the README of Elo 0.25.1, as [Kxinha](https://github.com/Kxinha/Elo-VPN) wrote it. Enlace came from it, so what it says about networks, connections, calls and screens is the same here, with other names: the programs are `enlace` and `enlaced`, the invitations begin with `enlace-` and the addresses with `10.67`. To install Enlace, and for what only it has, see [its own README](../README.md). The two do not connect to each other.
+> This is the README of Elo 0.25.1, as [Kxinha](https://github.com/Kxinha/Elo-VPN) wrote it. Enlace came from it, so what it says about networks, connections, calls and screens is the same here, with other names: the programs are `enlace` and `enlaced`, the invitations begin with `enlace-` and the addresses with `10.77`. To install Enlace, and for what only it has, see [its own README](../README.md). The two do not connect to each other.
 
 # Elo VPN
 

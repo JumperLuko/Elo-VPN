@@ -672,8 +672,8 @@ static int firewall(void)
     ADD("table ip enlace4\ndelete table ip enlace4\ntable ip enlace4 {\n");
     if (lan_on)
         ADD(" chain games { type filter hook output priority filter + 5; policy accept;\n"
-            "  oifname != { \"" IF_NET "\", \"" IF_WG "\", \"lo\" } ip daddr 255.255.255.255 udp dport != { 67, 68 } dup to 10.67.255.255 device \"" IF_NET "\"\n"
-            "  oifname != { \"" IF_NET "\", \"" IF_WG "\", \"lo\" } ip daddr 224.0.2.60 dup to 10.67.255.255 device \"" IF_NET "\"\n }\n"
+            "  oifname != { \"" IF_NET "\", \"" IF_WG "\", \"lo\" } ip daddr 255.255.255.255 udp dport != { 67, 68 } dup to 10.77.255.255 device \"" IF_NET "\"\n"
+            "  oifname != { \"" IF_NET "\", \"" IF_WG "\", \"lo\" } ip daddr 224.0.2.60 dup to 10.77.255.255 device \"" IF_NET "\"\n }\n"
             " chain source { type filter hook postrouting priority 90; policy accept;\n"
             "  oifname \"" IF_NET "\" ip saddr != %s ip saddr set %s\n }\n", ip4s(my_ip), ip4s(my_ip));
     /* hard NAT: this friend is reached from the port that got through */
@@ -3413,7 +3413,7 @@ static int net_up(void)
         snprintf(run_error, sizeof run_error, "nftables: the firewall rules were refused");
         goto bad;
     }
-    TRY("address", nl_addr4(if_net, my_ip, 16, 10u << 24 | 67u << 16 | 0xffff));
+    TRY("address", nl_addr4(if_net, my_ip, 16, 10u << 24 | 77u << 16 | 0xffff));
     TRY("network", nl_link_up(IF_NET, NET_MTU));
     /* a system with IPv6 turned off refuses this one, and goes on without it */
     uint8_t a6[16];

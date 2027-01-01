@@ -181,7 +181,7 @@ Your friend presses play, and only then it is downloaded, into a folder that Enl
 3. Your friend presses **Join**, and pastes the text.
 4. You see the name and the photo of who asks to get in, and press **Accept**.
 
-Every PC gets a fixed address that starts with `10.67`. Use it in games and programs as you would use an address of your local network. Allow the port of the game only on the PC that hosts it.
+Every PC gets a fixed address that starts with `10.77`. Use it in games and programs as you would use an address of your local network. Allow the port of the game only on the PC that hosts it.
 
 [The manual](docs/elo.md#how-to-use) explains the rest: what each sign in the list means, [how the connection is found](docs/elo.md#connection-methods), [the help of a friend](docs/elo.md#help-from-a-friend), [calls](docs/elo.md#voice-calls), [screens](docs/elo.md#screen-sharing), [groups](docs/elo.md#groups), [plugins](docs/elo.md#plugins), [encryption](docs/elo.md#encryption) and [what leaves your PC](docs/elo.md#what-leaves-your-pc).
 
@@ -192,7 +192,7 @@ A crown marks the owner of each network, or all of its administrators, and an em
 `enlace-cli` opens menus. Move with the arrows or press the number, `Enter` chooses and `q` goes back. The list of friends is alive while you look at it.
 
 ```
- Enlace 2.0.0  ·  server  ·  10.67.241.214
+ Enlace 2.0.0  ·  server  ·  10.77.241.214
 
  Connected, 2 of 3 friends online
 

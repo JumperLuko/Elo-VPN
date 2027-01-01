@@ -18,13 +18,13 @@ ok "installs, in the place of Enlace 1" inst old
 ok "which is gone, and not what it saved" sh -c '! { ls /usr/bin/elo* /usr/lib/elo /usr/lib/systemd/system/elo.* /etc/systemd/system/*/elo.* 2>/dev/null | grep .; } && ! ip link show elo0 2>/dev/null && grep -q "Before\|$(printf Before | od -An -tx1 | tr -d " \n")" /var/lib/private/elo/*'
 # the official Elo comes, and stays: it has to be on until the end
 ok "Elo is installed beside it" sh -c 'curl -fsSL https://raw.githubusercontent.com/Kxinha/Elo-VPN/main/install.sh | sh >/tmp/log 2>&1 && elod --version | grep -q "^elo "'
-ok "and both are on" wait_ 60 "elod status | grep '\"on\":true.*\"error\":\"\"' && enlaced status | grep '\"on\":true.*\"error\":\"\"' && ip -br addr show elo0 | grep 10.66. && ip -br addr show enlace0 | grep 10.67."
+ok "and both are on" wait_ 60 "elod status | grep '\"on\":true.*\"error\":\"\"' && enlaced status | grep '\"on\":true.*\"error\":\"\"' && ip -br addr show elo0 | grep 10.66. && ip -br addr show enlace0 | grep 10.77."
 v=$(enlaced --version | cut -d' ' -f2)
 ok "the part in Rust works here" sh -c '[ "$(enlaced --check)" = ok ]'
 ok "service answers" wait_ 60 "enlaced status | grep '\"on\":true.*\"error\":\"\"'"
 ok "begins from zero" sh -c 'enlaced status | grep -q "\"nets\":\[\]"'
 ok "socket enabled" systemctl -q is-enabled enlace.socket
-ok "network is there" sh -c 'ip -br addr show enlace0 | grep -q 10.67.'
+ok "network is there" sh -c 'ip -br addr show enlace0 | grep -q 10.77.'
 enlaced create Test >/dev/null
 # asks enlace-media for the size and for a picture, 320 x 180, of a file of each kind
 shows() { truncate -s 921600 /dev/shm/m; printf 'V\0\0\0\0\0\0\0\100\001\0\0\264\0\0\0\0\0\0\0\0\0\0\0' | /usr/lib/enlace/enlace-media 3 4 230400 "$1" 3<"/t/samples/$1" 4<>/dev/shm/m 2>/tmp/log | cat >/tmp/media; [ "$(cut -zc1 /tmp/media | tr -d '\0' | head -c1)$(tail -c +33 /tmp/media | head -c1)" = IV ] && [ "$(head -c 230400 /dev/shm/m | tr -d '\0\377' | head -c 999 | wc -c)" = 999 ]; }
