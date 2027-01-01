@@ -481,12 +481,15 @@ def with_elo(A, B, before=lambda: None):
     elo('a', 'create', 'Casa'); join('b'); E('a', 'name', 'Ana'); E('b', 'name', 'Bob'); E('a', 'create', 'Elo'); n = est('a')['nets'][0]['id']; E('b', 'paste', E('a', 'invite', n, est('b')['code'])); E('a', 'paste', est('b')['nets'][0]['code']); E('a', 'admit', n, est('a')['nets'][0]['asks'][0]['id'])
     return until(lambda: all(up_(s) and eup(s) for s in 'ab'), 60)
 def part_beside_ike():
-    # the only way in is UDP 500 over IPv6, and both programs want it: each packet goes to the one that it is for
-    w = with_elo({'v6': 1, 'ike': 1}, {'v6': 1, 'ike': 1}, lambda: nft('inet', 'table inet only { chain f { type filter hook forward priority 0; meta l4proto tcp drop; udp dport 3478 accept; udp sport 3478 accept; meta nfproto ipv4 drop; udp dport != 500 udp sport != 500 drop\n}\n}'))
-    if not os.environ.get('BESIDE'): return
-    if w is None: return result('beside, UDP 500: both connect', False, str([[p['tried'] if 'tried' in p else p['up'] for p in x['peers']] for x in (st('a'), est('a'), st('b'), est('b'))]))
-    ping = lambda s, d: ns('p' + s, f'ping -c2 -i.2 -W2 {d}', ok=False).count('bytes from') == 2
-    result('beside, UDP 500: both connect', ping('a', st('b')['ip']) and ping('b', est('a')['ip']) and ping('b', st('a')['ip']) and ping('a', est('b')['ip']), f"{w}s {[x['peers'][0].get('method') for x in (st('a'), est('a'), st('b'), est('b'))]}")
+    # both want what comes to UDP 500 over IPv6, where some providers let nothing else in: each gets its own
+    if with_elo({'v6': 1, 'ike': 1}, {'v6': 1, 'ike': 1}) is None: return os.environ.get('BESIDE') and result('beside, UDP 500: both on', False)
+    port = {s: (st(s)['port'], est(s)['port']) for s in 'ab'}
+    for s in 'ab': nft('p' + s, f'table inet seen {{ counter e {{ }}\n counter o {{ }}\n chain c {{ type filter hook input priority -5; ip6 saddr {W6[s]}:ffff::1 udp dport {port[s][0]} counter name e\n ip6 saddr {W6[s]}:ffff::1 udp dport {port[s][1]} counter name o\n}}\n}}')
+    def knock(s, first4): # who gets a packet that begins with this: (Enlace, Elo)
+        was = got(s); ns('inet', f"""python3 -c "import socket; s=socket.socket(socket.AF_INET6,socket.SOCK_DGRAM); s.bind(('{W6[s]}:ffff::1',0)); s.sendto(bytes.fromhex('{first4}')+bytes(28),('{W6[s]}:1::10',500))" """); time.sleep(.3); return tuple(x - y for x, y in zip(got(s), was))
+    got = lambda s: [int(re.search(r'packets (\d+)', ns('p' + s, f'nft list counter inet seen {c}')).group(1)) for c in 'eo']
+    r = {s: [knock(s, 'e21ace20'), knock(s, '01000000')] for s in 'ab'}; result('beside, UDP 500: each gets its own, whoever was first', all(x == [(1, 0), (0, 1)] for x in r.values()), str(r))
+    E('a', 'quit'), elo('b', 'quit'); time.sleep(1); r = [knock('a', 'e21ace20'), knock('a', '01000000'), knock('b', '01000000')]; result('beside, UDP 500: and alone it gets all', r == [(1, 0), (1, 0), (0, 1)], str(r))
 def part_beside():
     w = with_elo({}, {}); ip, ipe = ({s: f(s)['ip'] for s in 'ab'} for f in (st, est)) if os.environ.get('BESIDE') else ({}, {}); ping = lambda s, d: ns('p' + s, f'ping -c2 -i.2 -W2 {d}', ok=False).count('bytes from') == 2
     if not ip: return
