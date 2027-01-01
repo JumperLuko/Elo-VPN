@@ -85,7 +85,7 @@ The system can send a port of your PC on to a network inside of it, as Docker, P
 - It follows the port: the same friends, the same time limit, and closing the port ends it. The program in there sees the address of your friend, and any port number works, also 80.
 - **Block passage to other networks**, in Settings, Network, is on. Turned off, your friends reach every port that the system sends on, also the ones that are not in the list. Who has only ports of their own, and organic networks, stay out.
 
-Nobody in there can call your friends. It is only for ports that this PC redirects: for a device of your home, see below. In a terminal, `enlace-cli pass PORT` and `enlace-cli passage`.
+Nobody in there can call your friends. The firewall of the system still has its say: Docker and the others open their own ports in it. It is only for ports that this PC redirects: for a device of your home, see below. In a terminal, `enlace-cli pass PORT` and `enlace-cli passage`.
 
 ### Ports that go on to another PC
 
