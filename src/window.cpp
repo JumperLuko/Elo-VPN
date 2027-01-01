@@ -170,6 +170,7 @@ public:
 signals:
     void phone(const QByteArray &line);
     void sound(const QByteArray &tag, const QByteArray &data);
+    void past(const QByteArray &line);     // history_ui.h
     void changed();
     void photoReady();
     void pong(int seq, double ms);
@@ -341,6 +342,7 @@ private:
             QByteArray l = in.left(e);
             if (l.startsWith('{')) now = QJsonDocument::fromJson(l).object(), alive = true, news = true;
             else if (l.startsWith("chat {")) emit chat(QJsonDocument::fromJson(l.mid(5)).object());
+            else if (l.startsWith("past {") || l.startsWith("cleared ")) emit past(l);
             else if (l.startsWith("voice ")) emit phone(l);
             else if (l.startsWith("audio ") && l.size() > 31 && l[22] == ' ') emit sound(l.mid(6, 16), QByteArray::fromHex(l.mid(23)));
             else if (l.startsWith("gaudio ") && l.size() > 16) emit group_sound(QString::fromLatin1(l.mid(7, 8)), QByteArray::fromHex(l.mid(16)));
@@ -481,6 +483,8 @@ static QString no_direct(const QJsonObject &me, const QJsonObject &p)
 }
 
 static QString called(const QJsonObject &p);
+static QWidget *past_button(Service *s, const QString &id); // history_ui.h
+static QString past_stays(const Service *s);
 // What the line Internet of a friend means: the two PCs side by side, what comes
 // of it between them, and every term. Only what each service measured.
 static QString net_help(const QJsonObject &me, const QJsonObject &p)
@@ -792,12 +796,12 @@ public:
     std::function<void(QString)> chat, call;
     mutable QElapsedTimer pressed;
     // of a network: whether it has a group to talk with, and a call going on
-    static bool gathers(const QJsonObject &d) { return d["state"] == "member" && (d["group"].toObject()["can"].toInt() || news(d) || calls(d)); }
+    static bool gathers(const QJsonObject &d) { return d["state"] == "member" && (d["group"].toObject()["can"].toInt() || news(d) || calls(d) || d["past"].toBool()); }
     static int calls(const QJsonObject &d) { QJsonObject g = d["group"].toObject(); return int(g["who"].toArray().size()) + g["in"].toBool(); }
     static int plus(const QJsonObject &d) { return hosts(d) && d["state"] != "paused" ? 46 : 16; } // from the right edge to what is left of the plus
     static constexpr int Spot = 32;
     static int news(const QJsonObject &d) { return d["unread"].toInt(); }
-    static bool talks(const QJsonObject &d) { return (d["up"].toBool() && d["chat"].toBool()) || news(d); }
+    static bool talks(const QJsonObject &d) { return (d["up"].toBool() && d["chat"].toBool()) || news(d) || d["past"].toBool(); }
     bool editorEvent(QEvent *e, QAbstractItemModel *, const QStyleOptionViewItem &o, const QModelIndex &i) override
     {
         if (e->type() != QEvent::MouseButtonRelease || !chat) return false;
@@ -1450,7 +1454,7 @@ public:
         auto *a = new Card, *b = new Card, *c = new Card;
         page(T("Connection", "Conexão"), {a, b});
         if (access) tabs->addTab(access, T("Remote access", "Acesso remoto"));
-        page(T("Details", "Detalhes"), {c});
+        page(T("Details", "Detalhes"), {c}), static_cast<QVBoxLayout *>(tabs->widget(tabs->count() - 1)->layout())->insertWidget(1, past_button(s, id));
         row(a, "ip", T("IPv4 address", "Endereço IPv4"), true), row(a, "ip6", T("IPv6 address", "Endereço IPv6"), true), row(a, "nets", T("Networks", "Redes"));
         row(b, "via", T("Connection", "Conexão")), row(b, "why", T("Reason", "Motivo"), false, because), row(b, "method", T("Method", "Método"), false, how);
         row(b, "ports", T("Ports", "Portas"));
@@ -2126,6 +2130,7 @@ public:
 #include "access_ui.h"
 #include "domain_ui.h"
 #include "forward_ui.h"
+#include "history_ui.h"
 class Settings : public QDialog {
 public:
     enum { General, Alerts, Network, Direct, Extra, About, Pages };
@@ -2287,6 +2292,7 @@ public:
         where->setWordWrap(false), where->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
         e->in->addSpacing(4), e->in->addLayout(option(T("Show media in the chat", "Mostrar mídia no chat"), T("Pictures, videos and sound of the files you accepted.", "Imagens, vídeos e sons dos arquivos que você aceitou."), embeds)), embeds->setAccessibleName(T("Show media in the chat", "Mostrar mídia no chat"));
         connect(embeds, &QAbstractButton::clicked, this, [this] { Chats::file().setValue("media/show", !embeds->isChecked()), embeds->set(show_media()), emit s->changed(); });
+        e->in->addSpacing(4), e->in->addWidget(new PastRow(s));
         if (auto *x = card_switch()) e->in->addSpacing(4), e->in->addLayout(option(card_title(), card_text(), x));
         auto *r = new Card;
         door_says = asked(r->in, T("Open a port in the router", "Abrir uma porta no roteador"), doors(""), why_door, door);
@@ -2474,7 +2480,7 @@ public:
     QSet<QString> closed;
     Window()
     {
-        s = new Service(this), chats = new Chats(s), Plugins::all().join(s);
+        s = new Service(this), chats = new Chats(s), new Past(s, chats), Plugins::all().join(s);
         setWindowTitle(ENLACE_NAME);
 #ifndef Q_OS_WIN // there it comes with the program
         setWindowIcon(QIcon::fromTheme("enlace-vpn"));
@@ -2706,6 +2712,7 @@ public:
             }
         }
         access_menu(this, m, i); // access_ui.h
+        past_menu(this, m, i);   // history_ui.h
         if (!m.isEmpty()) m.exec(tree->viewport()->mapToGlobal(at));
     }
     // The members of this network that ask for access. Who is in two shows up in the first one only.
@@ -2730,6 +2737,7 @@ public:
     void fill()
     {
         const QJsonObject &o = s->now;
+        PastNotice::maybe(s, this); // history_ui.h
         bool on = o["on"].toBool();
         QString err = o["error"].toString();
         power->set(on), power->setEnabled(s->alive), power->setToolTip(on ? T("Disconnect", "Desconectar") : T("Connect", "Conectar")), power->setAccessibleName(power->toolTip());
@@ -2755,6 +2763,7 @@ public:
         for (const auto &x : o["peers"].toArray()) {
             QJsonObject p = x.toObject();
             if (!on) p["hint"] = "off";
+            if (!chats->all.value(p["id"].toString()).isEmpty()) p["past"] = true; // history_ui.h: there is something to read
             peers[p["id"].toString()] = p;
         }
         // lines are made again only when who is there changes, so that a menu
@@ -2782,6 +2791,7 @@ public:
             const auto far_ = strangers(n);
             for (const auto &m : n["members"].toArray()) up += peers[m.toString()]["up"].toBool();
             n.remove("code");
+            if (!chats->groups.value(id).isEmpty()) n["past"] = true;
             n["count"] = st == "member" ? QString("%1/%2").arg(up + on).arg(all + 1 + far_.size()) : st == "paused" ? T("off", "desligada") : QString();
             t->setData(0, Kind, KNet), t->setData(0, Data, n), t->setToolTip(0, organic(n) ? T("An organic network: everybody invites, and nobody owns it", "Rede orgânica: todos convidam, e ela não tem dono") : n["post"].toInt() ? T("You are a manager of this network", "Você é gerente desta rede") : !n["mine"].toBool() ? QString() : n["admins"].toArray().isEmpty() ? T("This network is yours", "Esta rede é sua") : T("You are an administrator of this network", "Você é administrador desta rede"));
             if (again && hosts(n) && st != "paused") {

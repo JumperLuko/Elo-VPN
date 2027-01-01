@@ -160,6 +160,43 @@ int main(int argc, char **argv)
         ok("and open the window of each", q && q->id == bob);
         if (q) q->reject(), delete q;
     }
+    { // the conversation of before, see history_ui.h: the service wrote it in an earlier run
+        auto texts = [](const QList<ItemP> &l) { QStringList t; for (const ItemP &i : l) t << (i->file.isEmpty() ? i->text : i->file) + ":" + i->state; return t.join("|"); };
+        ok("history: the old messages are there", until([&] { return texts(a.chats->all.value(bob)) == "ontem:sent|perdida:lost|foto.png:cancelled|hoje:sent"; }));
+        ok("history: and the ones of the group", until([&] { return texts(a.chats->groups.value(net)) == "grupo:sent|lista.txt:gone"; }) && a.chats->groups.value(net)[0]->who == "Bob");
+        a.chats->show(bob);
+        auto *w = a.chats->windows.value(bob);
+        until([&] { return friend_()["chat"].toBool(); }), order(a.s, "say " + bob + " agora");
+        ok("history: a chat with both, in order", w && until([&] { return texts(a.chats->all.value(bob)).endsWith("hoje:sent|agora:sent"); }) && w->shown.size() == 5 && w->none->isHidden());
+        auto *old = dynamic_cast<TextBubble *>(w->shown.value(a.chats->all.value(bob)[0]->key)), *now = dynamic_cast<TextBubble *>(w->shown.value(a.chats->all.value(bob)[4]->key));
+        ok("history: with the day, when it is not today", old && now && old->foot->text().contains("/") && !now->foot->text().contains("/")), shot(w, "history");
+        ok("history: the chat is there with a friend that is away", Lines::talks({{"up", false}, {"past", true}}) && a.tree->topLevelItem(0)->child(0)->data(0, Data).toJsonObject()["past"].toBool());
+        ok("history: clear, in the menu of the network", click(a, a.tree->topLevelItem(0), T("Clear conversation…", "Limpar conversa…")).contains(T("Clear conversation…", "Limpar conversa…")));
+        auto *q = top<SureDialog>(&a);
+        if (!q) return 1;
+        shot(q, "history_clear"), q->findChildren<QPushButton *>().last()->click();
+        ok("history: cleared, only that one", until([&] { return a.chats->groups.value(net).isEmpty(); }) && a.chats->all.value(bob).size() == 5);
+        auto *p = new FriendDialog(a.s, &a, bob);
+        p->show(), p->tabs->setCurrentIndex(p->tabs->count() - 1), shot(p, "history_properties");
+        for (auto *b : p->findChildren<QPushButton *>()) if (b->text() == T("Clear conversation…", "Limpar conversa…")) b->click();
+        q = top<SureDialog>(p);
+        ok("history: and in the Properties of the friend", q != nullptr);
+        if (q) q->findChildren<QPushButton *>().last()->click();
+        ok("history: the open chat is empty too", until([&] { return a.chats->all.value(bob).isEmpty() && w->shown.isEmpty() && !w->none->isHidden(); }) && w->none->text().contains(T("stays", "Fica"))), shot(w, "history_empty");
+        p->reject(), delete p, w->close();
+        Settings st(a.s, a.u, &a);
+        st.show();
+        auto *r = [&] { for (auto *x : st.findChildren<QWidget *>()) if (auto *is = dynamic_cast<PastRow *>(x)) return is; return static_cast<PastRow *>(nullptr); }();
+        ok("history: a switch in the settings", r && r->on->isChecked() && st.height() <= 560), shot(&st, "history_settings");
+        r->on->click(), q = top<SureDialog>(&st), ok("history: off at once, and it asks about the rest", q && until([&] { return !a.s->now["history"].toObject()["on"].toBool() && !r->on->isChecked(); }));
+        if (q) shot(q, "history_off"), q->findChildren<QPushButton *>().last()->click(), q->hide(), delete q;
+        r->on->click(), ok("history: and on again", until([&] { return a.s->now["history"].toObject()["on"].toBool(); }));
+        PastNotice n(a.s, &a);
+        n.show(), shot(&n, "history_notice"), n.no->click(), q = top<SureDialog>(&a);
+        ok("history: the notice turns it off too", q && until([&] { return !a.s->now["history"].toObject()["on"].toBool(); }));
+        if (q) q->reject(), delete q;
+        order(a.s, "history on");
+    }
     { // ports that go on to another PC, see forward_ui.h
         const int f = socket(AF_INET, SOCK_STREAM, 0);
         sockaddr_in at{};

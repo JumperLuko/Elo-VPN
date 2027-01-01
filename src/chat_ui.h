@@ -264,7 +264,11 @@ public:
         QPainter g(this);
         g.setRenderHint(QPainter::Antialiasing), g.setPen(Qt::NoPen), g.setBrush(i->mine ? QColor(0x36, 0x39, 0x41) : look::card), g.drawRoundedRect(rect(), 12, 12);
     }
-    QString when() const { return QLocale().toString(QDateTime::fromMSecsSinceEpoch(i->at).time(), QLocale::ShortFormat); }
+    QString when() const // and the day, of what was said before today
+    {
+        const QDateTime t = QDateTime::fromMSecsSinceEpoch(i->at);
+        return (t.date() == QDate::currentDate() ? QString() : QLocale().toString(t.date(), QLocale::ShortFormat) + "  ") + QLocale().toString(t.time(), QLocale::ShortFormat);
+    }
 };
 class TextBubble : public Bubble {
 public:
@@ -972,7 +976,7 @@ public:
         int ms = p["ms"].toInt(-1);
         title->setProperty("full", nm), title->setText(title->fontMetrics().elidedText(nm, Qt::ElideRight, qMax(80, width() - 194 - (stage->isHidden() ? 0 : 72)))), setWindowTitle(nm);
         sub->setText(!up ? why(s->now["on"].toBool() ? p["hint"].toString() : "off") : T("Online", "Online") + "  ·  " + way(p) + (ms < 0 ? QString() : "  ·  " + (ms ? QString::number(ms) + " ms" : QString("< 1 ms"))));
-        none->setText(T("Only the two of you can read this.\nIt is gone when Elo closes.", "Só vocês dois leem isto.\nSome quando o Elo fecha."));
+        none->setText(T("Only the two of you can read this.\n", "Só vocês dois leem isto.\n") + past_stays(s));
         pen->setPlaceholderText(can ? T("Message", "Mensagem") : up ? T("Your friend needs a newer Elo", "Seu amigo precisa de um Elo mais novo") : T("Your friend is offline", "Seu amigo está offline"));
         if (pen->isEnabled() != can) {
             pen->setEnabled(can);

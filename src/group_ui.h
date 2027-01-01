@@ -235,7 +235,7 @@ public:
         screen_->setToolTip(mine ? T("Change what you share", "Trocar o que você mostra") : c->mine ? T("Already sharing the screen", "A tela já está sendo compartilhada") : T("Share screen", "Compartilhar tela")), screen_->setAccessibleName(screen_->toolTip());
         fill_live();
         if (mine != clock.isActive()) mine ? clock.start() : clock.stop();
-        none->setText(T("Only who is in this network can read this.\nIt is gone when Elo closes.", "Só quem está nesta rede lê isto.\nSome quando o Elo fecha."));
+        none->setText(T("Only who is in this network can read this.\n", "Só quem está nesta rede lê isto.\n") + past_stays(s));
         pen->setPlaceholderText(can ? T("Message to the group", "Mensagem para o grupo") : T("Nobody else is here now", "Ninguém mais está aqui agora"));
         if (pen->isEnabled() != !!can) {
             pen->setEnabled(can);
