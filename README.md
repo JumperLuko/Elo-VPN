@@ -37,7 +37,7 @@ Enlace is made for Linux and tested on Linux. That is where the work goes.
 | Remove, keep networks and keys | `curl -fsSL https://raw.githubusercontent.com/JumperLuko/Enlace/main/install.sh \| sh -s -- uninstall` |
 | Remove everything | `curl -fsSL https://raw.githubusercontent.com/JumperLuko/Enlace/main/install.sh \| sh -s -- uninstall --purge` |
 
-**Coming from Enlace 1?** 2.0.0 is another network, and begins from zero: make your networks again, and invite your friends again. It does not connect to an Enlace before it, so everybody updates. Use the command above to go from 1 to 2, and not the button of the window: that one installs it too, but says at the end that it failed. What you had before stays in `/var/lib/elo`, and nothing reads it.
+**Coming from Enlace 1?** 2.0.0 is another network, and begins from zero: make your networks again, and invite your friends again. It does not connect to an Enlace before it, so everybody updates. Use the command above to go from 1 to 2, and not the button of the window: that one installs it too, but says at the end that it failed. What you had before stays in `/var/lib/elo`. Only the official Elo reads it, if you install it.
 
 The installer picks the package of your system (`.rpm`, `.pkg.tar.zst` or `.deb`), checks its SHA256, checks the signature of the release when OpenSSL 3 is present, and hands the package to your package manager. The packages are also in the [`updates` branch](https://github.com/JumperLuko/Enlace/tree/updates).
 

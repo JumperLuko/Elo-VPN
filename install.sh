@@ -112,7 +112,7 @@ main() {
     one=1; say "Enlace 2 is another network, and begins from zero: make your networks again, and invite your friends again"
     ! has pkill || pkill -x "elo|elo-window" || :
     old=${XDG_CONFIG_HOME:-$HOME/.config}/autostart/elo.desktop
-    if grep -qs '^Name=Enlace' "$old"; then sed 's/^Exec=.*/Exec="/usr/bin/enlace" --tray/; s/^Icon=.*/Icon=enlace-vpn/' "$old" >"${old%elo.desktop}enlace.desktop" && rm "$old"; fi
+    if grep -qs '^Name=Enlace' "$old"; then sed 's|^Exec=.*|Exec="/usr/bin/enlace" --tray|; s|^Icon=.*|Icon=enlace-vpn|' "$old" >"${old%elo.desktop}enlace.desktop" && rm "$old"; fi
   fi
   # the version with the window and the one without it have the same files, so
   # the other one goes first. The state in /var/lib stays. apt does this by itself
