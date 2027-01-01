@@ -7,11 +7,11 @@ body:
       value: Please do not post invitations, reply codes or public IP addresses.
   - type: input
     id: version
-    attributes: {label: Version on both PCs, placeholder: "Enlace 1.0.0 and Elo 0.24.0"}
+    attributes: {label: Version on both PCs, placeholder: "Enlace 2.0.0 and Enlace 2.0.0"}
     validations: {required: true}
   - type: input
     id: systems
-    attributes: {label: System of both PCs, placeholder: "Fedora 44 and Windows 11"}
+    attributes: {label: System of both PCs, placeholder: "Fedora 44 and Arch"}
     validations: {required: true}
   - type: input
     id: internet

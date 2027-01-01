@@ -4,7 +4,7 @@ labels: [bug]
 body:
   - type: input
     id: version
-    attributes: {label: Enlace version and system, placeholder: "1.0.0 on Fedora 44, KDE"}
+    attributes: {label: Enlace version and system, placeholder: "2.0.0 on Fedora 44, KDE"}
     validations: {required: true}
   - type: textarea
     id: what

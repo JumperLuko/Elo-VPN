@@ -1,6 +1,16 @@
 # Changelog
 
-What Enlace changes. It has everything of Elo up to the version that each entry says, and [the changes of Elo](docs/elo-changelog.md) are in another list.
+What each version of Enlace changes.
+
+## 2.0.0
+
+Enlace has a network of its own now, and begins from zero. **It does not connect to an Enlace before it**: everybody updates, makes the networks again and invites again. [How to come from Enlace 1](README.md#install).
+
+- Enlace and the official Elo can be installed and on at the same time on one PC, each with its own networks, and a game finds the friends of both. Everything has its own name: the programs `enlace` and `enlaced`, the service `enlace.service`, the folder `/var/lib/enlace`, the addresses `10.67`, and the invitations, that begin with `enlace-`. What was saved in `/var/lib/elo` stays there.
+- Each PC signs its own name and addresses. Before, a member of a network with a changed program could pass on a wrong name or a wrong address of another member.
+- What a friend sends counts only with the address of that friend. Before, a member could pretend to be another one, or a PC of the home of that one.
+- The network with the official Elo ended: since its version 0.28.0 it only connects to the same official Elo.
+- The version of a friend, in Properties and in `enlace-cli`, is only the one of Enlace.
 
 ## 1.8.0
 
