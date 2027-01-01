@@ -32,7 +32,7 @@ Enlace is made for Linux and tested on Linux. That is where the work goes.
 | You want | Command |
 |---|---|
 | Install or update | `curl -fsSL https://raw.githubusercontent.com/JumperLuko/Enlace/main/install.sh \| sh` |
-| A certain version | `curl -fsSL https://raw.githubusercontent.com/JumperLuko/Enlace/main/install.sh \| ENLACE_VERSION=2.0.0 sh` |
+| A certain version | `curl -fsSL https://raw.githubusercontent.com/JumperLuko/Enlace/main/install.sh \| ENLACE_VERSION=2.1.0 sh` |
 | [For a server](#on-a-server), chosen by itself when there is no desktop | `curl -fsSL https://raw.githubusercontent.com/JumperLuko/Enlace/main/install.sh \| ENLACE_SERVER=1 sh` |
 | Remove, keep networks and keys | `curl -fsSL https://raw.githubusercontent.com/JumperLuko/Enlace/main/install.sh \| sh -s -- uninstall` |
 | Remove everything | `curl -fsSL https://raw.githubusercontent.com/JumperLuko/Enlace/main/install.sh \| sh -s -- uninstall --purge` |
@@ -49,6 +49,7 @@ You need a 64 bit x86 PC, systemd, and a kernel with WireGuard and VXLAN, which 
 - **Games find each other** on the network, also the ones that look for a match by themselves.
 - **Chat, [voice messages](#voice-messages), calls, groups, files and shared screens**, with [the graphics card](#screens-by-the-graphics-card) making the picture. A friend that you allow can also use your PC.
 - **You say who reaches what**: [ports for everybody, for one friend or for one network](#ports-for-one-friend-or-one-network), for good or for a time, and a way to [block somebody](#block).
+- **[A port of your PC can go on to another PC](#ports-that-go-on-to-another-pc)**, so a friend reaches the printer of your home, or a console of your home reaches the server of a friend.
 - **[One text invites](#invitations)**, for one person or for many, with a PIN if you want. And you see who asks before anybody gets in.
 - **Networks that do not depend on one person**: with [several administrators](#several-administrators) and [managers](#managers), or [organic](#organic-networks), that belong to nobody.
 - **Friends find each other again** when both addresses changed, by [a domain](#a-domain-to-meet-again) or [inside Tor](#tor-as-a-meeting-point). Tor also makes invitations without your IP address.
@@ -74,6 +75,25 @@ When you close a port, who is using it at that moment is cut off. Files, calls a
 </p>
 
 The other half of the window, **PC of** your friend, shows what is open for you there, and asks for more, also for a time. Your friend gets a notice, and the request shows up in the list of friends with **Allow** and a button to refuse. Nothing opens by itself. After a refusal the same friend is not heard about it for 10 minutes.
+
+### Ports that go on to another PC
+
+In Settings, Network, **Forward ports to another PC**, or in `enlace-cli`. Who connects to a port of your PC gets to another place, that your PC reaches:
+
+| You choose | To do what |
+| --- | --- |
+| A friend, or all of them → `192.168.0.20:8080` | Friends use a device of your home that has no Enlace: a camera, a NAS, a server |
+| A network of this PC, as `192.168.0.0/24` → a friend | A phone, a TV or a console of your home reaches the server of your friend, by the address of your PC |
+| A friend → a port of this PC | The friend uses a container, or a program that only answers to this PC. The window lists the ports that are open here |
+
+- **One port or a row of them**, up to 64, as `7777-7780`, for TCP, UDP or both, for good or for a time. The port here is from 1024 on, and there it can be any. Up to 16 of these at the same time.
+- **Only who you chose gets in**, and the list shows who is using each one. Turned off or removed, who is using it is cut off.
+- **The program at the end sees only your PC.** It gets everybody as if they were you, so a block by address there blocks all of them. If the end is the PC of a friend, tell them first.
+- **It works where you write an address.** A game that only looks for matches by itself does not find them through here.
+- **A port that only this PC reaches** (`127.0.0.1`) asks you once more, because such programs often have no password.
+- **For a network of your home**, the firewall of your PC may need the port too. Fedora Workstation already lets these numbers in; elsewhere, `sudo firewall-cmd --add-port=8000/tcp` or `sudo ufw allow 8000/tcp`. In another house, with another network, the rule waits and opens nothing.
+
+Your friends need nothing new. A small program without any privilege carries the data, and only runs while one of these is on.
 
 ### Block
 
@@ -192,7 +212,7 @@ A crown marks the owner of each network, or all of its administrators, and an em
 `enlace-cli` opens menus. Move with the arrows or press the number, `Enter` chooses and `q` goes back. The list of friends is alive while you look at it.
 
 ```
- Enlace 2.0.0  ·  server  ·  10.77.241.214
+ Enlace 2.1.0  ·  server  ·  10.77.241.214
 
  Connected, 2 of 3 friends online
 
@@ -201,10 +221,11 @@ A crown marks the owner of each network, or all of its administrators, and an em
   3 New network
   4 Join a network
   5 Ports open to everybody
-  6 Help friends connect
-  7 This PC: name, server mode, diagnosis, update
-  8 Disconnect
-  9 Exit
+  6 Forward ports to another PC
+  7 Help friends connect
+  8 This PC: name, server mode, diagnosis, update
+  9 Disconnect
+    Exit
 
  arrows or number, Enter chooses, q goes back
 ```
@@ -224,6 +245,7 @@ The same as commands, for scripts. They end with 0 when it worked, and `enlace-c
 | `enlace-cli code`, `enlace-cli invite NET CODE` | My code, and an invitation only for the code of a friend |
 | `enlace-cli requests`, `enlace-cli accept` | Who wants to get in or wants a port, and yes to them |
 | `enlace-cli allow tcp/22`, `enlace-cli allow tcp/22 WHO 60` | A port for everybody, or for one friend or network, here for 60 minutes |
+| `enlace-cli forward add 8000 192.168.0.20:80 WHO` | A [port that goes on to another PC](#ports-that-go-on-to-another-pc). `forward` alone lists them, and `forward off 1` turns the first one off |
 | `enlace-cli check` | What may be wrong |
 
 `enlaced` has [commands of its own](docs/elo.md#command-line), for everything that the service understands. `enlaced --help` lists them.

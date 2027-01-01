@@ -2,6 +2,10 @@
 
 What each version of Enlace changes.
 
+## 2.1.0
+
+- A port of your PC can [go on to another PC](README.md#ports-that-go-on-to-another-pc): a friend reaches a device of your home without Enlace, or a phone or console of your home reaches a friend. For one port or a row of them, TCP, UDP or both, for good or for a time, and you see who is using it. It is in Settings, Network, and in `enlace-cli forward`. Friends do not need this version.
+
 ## 2.0.0
 
 Enlace has a network of its own now, and begins from zero. **It does not connect to an Enlace before it**: everybody updates, makes the networks again and invites again. [How to come from Enlace 1](README.md#install).

@@ -5,6 +5,6 @@
  * one is brought in. ENLACE_VERSION is of this project, for its packages, its
  * updates and its friends: see compat.h. */
 #define ENLACE_NAME "Enlace"
-#define ENLACE_VERSION "2.0.0"
+#define ENLACE_VERSION "2.1.0"
 #define ENLACE_SITE "github.com/JumperLuko/Enlace"
 #define ENLACE_RAW "https://raw.githubusercontent.com/JumperLuko/Enlace/"

@@ -30,6 +30,61 @@ except Exception as e: print(0)\"""").strip() == '1'
     def talk(who, kind='tcp', port=8000): f = f't{len(talks)}.log'; talks.append(f); bg('p' + who, f'python3 {T}/talk.py {kind} {a} {port}', f); return f
     def alive(f, t=1.2): n = os.path.getsize(f'{T}/{f}'); time.sleep(t); return os.path.getsize(f'{T}/{f}') > n + 2
     return to, talk, alive
+def part_forward():
+    # Ana has another card: a network with a PC that has no Enlace, or a container
+    three(); join('b'); join('c'); meet('abc', 25); a, b = st('a')['ip'], st('b')['ip']
+    sh('ip netns add box'); link('pa', 'eth1', 'box', 'eth0'); ns('pa', 'ip addr add 192.168.50.1/24 dev eth1'); ns('pa', 'ip link set eth1 up'); ns('box', 'ip addr add 192.168.50.2/24 dev eth0'); ns('box', 'ip link set eth0 up'); ns('box', 'ip link set lo up')
+    nft('pa', 'insert rule inet pcfw i iifname eth1 accept') # as the person does in the firewall of the system
+    open(f'{T}/echo2.py', 'w').write(ECHO); [bg(n, f'python3 {T}/echo2.py {p_}', f'echo-{n}-{p_}.log') for n, p_ in (('box', 8000), ('box', 8001), ('pb', 7000), ('pa', 9300))]; time.sleep(.6)
+    def reach(n, ip, port, udp=False): # the answer, and not only that the port opens
+        return ns(n, f"""python3 -c "import socket
+s=socket.socket(socket.AF_INET, socket.SOCK_{'DGRAM' if udp else 'STREAM'}); s.settimeout(1.2)
+try: s.connect(('{ip}',{port})); s.send(b'x'); print(int(s.recv(9)==b'x'))
+except OSError: print(0)\"""").strip() == '1'
+    fw = lambda *x: elo('a', 'forward', *x, ok=False).strip(); all_ = lambda: st('a')['forwards']; one = lambda i: next(f for f in all_() if f['id'] == i); see = lambda port, udp=False: ''.join(s for s in 'bc' if reach('p' + s, a, port, udp))
+    def hold(n, ip, port): # a session that stays open
+        f = f'{T}/hold-{n}-{port}'; sh(f'rm -f {f}'); return bg(n, f"""python3 -c "import socket,time
+s=socket.create_connection(('{ip}',{port}),2)
+while 1:
+  s.send(b'x')
+  if not s.recv(9): break
+  open('{f}','w').write(str(time.time())); time.sleep(.1)\" """, 'hold.log'), lambda: os.path.exists(f) and time.time() - float(open(f).read() or 0) < .6
+    result('forward: nothing at first', all_() == [] and see(8000) == '')
+    bad = {x: fw('add', *x.split()) for x in ('80 192.168.50.2:8000 all', '8000-8100 192.168.50.2:8000 all', '8000,8001 192.168.50.2:8000 all', '8000 192.168.50.2 all', '8000 1.2.3.999:80 all', '8000 198.19.3.4:80 all', '8000 224.0.0.1:80 all', '8000 0.0.0.0:80 all', f'8000 {a}:80 all', '8000 192.168.50.2:0 all', '8000-8009 192.168.50.2:65530 all', '8000 127.0.0.1:9300 all', '8000 192.168.50.2:80 Zed', '8000 192.168.50.2:80 10.77.0.0/16', '8000 192.168.50.2:80 192.168.50.0/33', '8000 192.168.50.2:80')}
+    result('forward: what cannot be is refused', [x.split()[-1] for x in bad.values()] == 'fwd_low fwd_many port fwd_place fwd_place fwd_place fwd_place fwd_place fwd_place port port fwd_inside unknown fwd_place unknown command'.split() and all_() == [], str(bad))
+    r = fw('add', '8000', '192.168.50.2:8000', 'Bob'); result('forward: a friend reaches a PC behind this one', r == 'ok' and see(8000) == 'b' and see(8000, True) == 'b', f'{r} {see(8000)} {all_()}')
+    f = one(1); result('forward: and it says who uses it', until(lambda: [x['ip'] for x in one(1)['by']] == [b], 4) is not None and one(1)['answers'] and f['who'] == pr('a', 'Bob')['id'] and f['ports'] == 'both/8000' and f['at'] == a, str(one(1)))
+    result('forward: the friend hears of the port, and it is not in the general list', until(lambda: 'both/8000' in pr('b', 'Ana').get('given', {}).get('ports', []), 6) is not None and st('a')['allow'] == [] and 'access' not in pr('a', 'Bob'), str(pr('b', 'Ana').get('given')))
+    p_, alive = hold('pb', a, 8000); time.sleep(.8); live = alive(); fw('off', '1'); time.sleep(.9); result('forward: off ends who was using it', live and not alive() and see(8000) == '' and one(1)['state'] == 'off'); fw('on', '1'); result('forward: and on again', see(8000) == 'b')
+    fw('del', '1'); result('forward: taken away', all_() == [] and see(8000) == '')
+    fw('add', 'tcp/8000-8001', '192.168.50.2:8000', net('a')['id']); result('forward: a network, and ports in a row', see(8000) == see(8001) == 'bc' and see(8000, True) == '' and not reach('box', '192.168.50.1', 8000)); fw('del', '1')
+    fw('add', 'udp/8001', '192.168.50.2:8001', 'all'); elo('a', 'access', 'everybody', '0', 'Cid'); result('forward: for all, but who is held back', see(8001, True) == 'b' and see(8001) == ''); elo('a', 'access', 'everybody', '1', 'Cid'); fw('del', '1')
+    # the other way: who has no Enlace reaches a friend
+    elo('b', 'allow', '7000'); r = fw('add', '1234', f'{b}:7000', '192.168.50.0/24'); result('forward: a PC without Enlace reaches a friend', r == 'ok' and reach('box', '192.168.50.1', 1234) and reach('box', '192.168.50.1', 1234, True) and see(1234) == '' and until(lambda: one(1)['by'] == [{'ip': '192.168.50.2', 'n': 2}] or len(one(1)['by']) == 1, 4) is not None, f'{r} {all_()}')
+    ns('pa', 'ip addr del 192.168.50.1/24 dev eth1'); ns('pa', 'ip addr add 192.168.60.1/24 dev eth1'); ns('box', 'ip addr add 192.168.60.2/24 dev eth0'); t = until(lambda: one(1)['state'] == 'wait', 14); x = reach('box', '192.168.60.1', 1234)
+    ns('pa', 'ip addr add 192.168.50.1/24 dev eth1'); u = until(lambda: one(1)['state'] == 'run', 14); result('forward: in another house it waits', t is not None and not x and u is not None and reach('box', '192.168.50.1', 1234), f'{t}s {u}s'); fw('del', '1')
+    # a port that another program has here stays as closed as it was
+    r = fw('add', 'tcp/9300', '192.168.50.2:8000', 'all'); result('forward: a port of another program is not opened', r.endswith('busy') and see(9300) == '' and all_() == [], r)
+    r = fw('add', 'tcp/9301', '127.0.0.1:9300!', 'Bob'); result('forward: what only this PC reached, when the person says so', r == 'ok' and see(9301) == 'b', r)
+    fw('add', 'tcp/9400', '192.168.50.2:9', 'Bob'); reach('pb', a, 9400); result('forward: nobody there, and it says so', until(lambda: one(2)['answers'] is False, 4) is not None, str(one(2)))
+    fw('on', '2', '5'); fw('off', '2'); fw('on', '2'); left = one(2)['until'] - time.time(); elo('a', 'quit'); time.sleep(.6); q = open(f'{T}/a.state').read(); open(f'{T}/a.state', 'w').write(re.sub(r'(?m)^(forward 2 .*?) \d{13} ', r'\1 1000 ', q)); me = start('a', keep=True); meet('abc', 25)
+    result('forward: kept after a restart, and one that ended is off', 290 < left < 310 and until(lambda: one(1)['state'] == 'run', 5) is not None and see(9301) == 'b' and (one(2)['on'], one(2)['state'], one(2)['until']) == (False, 'off', 0), str(all_()))
+    elo('a', 'off'); time.sleep(.8); x = one(1)['state']; elo('a', 'on'); meet('abc', 30); result('forward: waits while Enlace is off', x == 'wait' and until(lambda: one(1)['state'] == 'run', 6) is not None and see(9301) == 'b', x)
+    elo('b', 'leave', net('b')['id']); result('forward: who left takes its own along', until(lambda: all_() == [], 15) is not None and 'forward' not in open(f'{T}/a.state').read(), str(all_()))
+    time.sleep(.3); x = [open(f'/proc/{p_}/cmdline').read() for p_ in open(f'/proc/{me.pid}/task/{me.pid}/children').read().split()]; result('forward: and no process is left', not any('--forward' in y for y in x), str(x))
+def part_forward_cli(): # the same in enlace-cli: the menus, and then the commands
+    from term import Term
+    a, b = up(); open(f'{T}/echo2.py', 'w').write(ECHO); [bg('pa', f'python3 {T}/echo2.py {p_}', f'e{p_}.log') for p_ in (9300, 7000)]; bg('pb', f'python3 {T}/echo2.py 7000', 'eb.log'); elo('b', 'allow', '7000'); time.sleep(.6); prog = os.path.join(HERE, '../data/enlace-cli')
+    env = {'ELOD': f'{ELOD} --sock {T}/a.sock', 'LC_ALL': 'en_US.UTF-8'}; cli = lambda *x: (lambda r: r.stdout.strip() if not r.returncode else f'ERROR {r.stdout}{r.stderr}')(sp.run(['ip', 'netns', 'exec', 'pa', prog, *x], env={**os.environ, **env}, text=True, capture_output=True, stdin=sp.DEVNULL))
+    def reach(ip, port): return ns('pb', f"""python3 -c "import socket
+s=socket.create_connection(('{ip}',{port}),1.5); s.send(b'x'); print(s.recv(9))\" """, ok=False).strip() == "b'x'"
+    one = lambda: st('a')['forwards']; t = Term(['ip', 'netns', 'exec', 'pa', prog], env, rows=40); t.see('friends online'); t.go('Forward ports'); t.see('gets to another one'); t.go('New'); t.see('Who is going to use it'); t.go('Friend Bob'); t.see('Where does it go')
+    x = t.see(r'Port 9300 TCP of this PC'); result('forward, cli: shows the ports of this PC', bool(x), t.screen()); t.go('Port 9300 TCP'); t.see('may be a port that only'); t.key('y'); t.see('Port on this PC'); t.write('\x159301'); t.see('For how long'); t.go('1 hour')
+    result('forward, cli: made, and it works', bool(t.see(r'9301  TCP to this PC:9300.*Bob.*on, until')) and reach(a, 9301) and len(one()) == 1 and one()[0]['until'] > 0, t.screen() + str(one()))
+    t.go('9301  TCP'); result('forward, cli: the page of one, with who uses it', bool(t.see(f'Address for them: {a}:9301')) and reach(a, 9301) and bool(t.see('Take away')), t.screen()); t.go('Take away'); t.see('Take it away'); t.key('y'); time.sleep(.5); result('forward, cli: taken away', one() == [], str(one())); t.end()
+    r = cli('forward', 'add', 'tcp/1234', 'Bob', 'home'); result('forward, cli: to a friend, for the house', r == '' and [(f['to'], f['port'], f['who']) for f in one()] == [(b, 1234, '192.168.1.0/24')], r + str(one()))
+    r = [cli('forward', 'add', *x) for x in (('tcp/1235', 'Bob:7000', '192.168.1.0/24', '30'), ('80', 'Bob:7000', 'home'), ('1300', 'Zed:7000', 'home'), ('tcp/1301', 'here:9300', 'Bob'))]; result('forward, cli: more of them, and what is wrong is explained', r[0] == r[3] == '' and 'below 1024' in r[1] and 'Nobody here is called Zed' in r[2] and len(one()) == 3 and reach(a, 1301), str(r))
+    r = cli('forward'); result('forward, cli: the list', re.search(r'(?m)^1\. 1234  TCP to Bob:1234 .*192.168.1.0/24.* on$', r) and '3. 1301  TCP to this PC:9300' in r, r); cli('forward', 'off', '1'); x = one()[0]['state']; cli('forward', 'on', '1', '5'); y = one()[0]; cli('forward', 'del', '1'); result('forward, cli: off, on and away', x == 'off' and y['state'] == 'run' and y['until'] > 0 and len(one()) == 2)
 def part_access():
     # Ana has two networks: Bob and Cid are in the first one, and only Cid is in the second
     three(); join('b'); join('c'); elo('a', 'create', 'Trabalho'); one, two = (n['id'] for n in st('a')['nets']); meet('abc', 25)

@@ -11,6 +11,8 @@ service='firewall who access chat net again return lossy t_wg fuzz_join' # acces
 tests_of() { case $1 in
   src/access_ui.h) echo access_window ;;
   src/access*.h|src/guest.h) echo access access_time access_ask access_block block_remote fuzz_access ;;
+  src/forward.h|rust/src/forward.rs|tests/forward.py) echo rust forward.py forward forward_cli ;;
+  src/forward_ui.h) echo access_window ;;
   src/compat.h) echo access_ask fuzz_access admins_more compat ;;
   src/council.h|src/manager.h|tests/sim_council.c) echo sim_council admins admins_more managers net compat ;;
   src/admins_ui.h) echo access_window ;;
@@ -38,7 +40,7 @@ tests_of() { case $1 in
   rust/*|src/rust.h|tests/fuzz_book.c) echo rust sim_council sim_organic ;;
   src/talk_apps.h) echo t_talk ;;
   src/elo.c|src/own_tray.h|src/rt.h|src/dbus.h) echo icon ;;
-  data/enlace-cli) echo cli ;;
+  data/enlace-cli) echo cli forward_cli ;;
   tests/term.py) echo cli elo_cli.sh ;;
   elo-cli/*.md) ;;
   elo-cli/*|tests/elo_cli.sh) echo elo_cli.sh ;;
@@ -64,7 +66,7 @@ cmp -s $make.new $make && rm $make.new || mv $make.new $make
 need=$q/elod; ln -sfn ../enlace-media $q/enlace-media; ln -sfn ../samples $q/samples
 unshare -Urn ip link add w type wireguard 2>/dev/null || { export USER_NET=abc; need+=" $q/elod-user" note=' (no WireGuard in this kernel: its firewall was left out)'; }
 for t; do case $t in
-  plugins.sh) need+=" $q/t_plugins" ;; compat|rust|elo_cli.sh) ;; t_card) need+=" build/pretend/t_card" ;; t_*|fuzz_*|sim_*) need+=" $q/$t" ;;
+  plugins.sh) need+=" $q/t_plugins" ;; compat|rust|elo_cli.sh|forward.py) ;; t_card) need+=" build/pretend/t_card" ;; t_*|fuzz_*|sim_*) need+=" $q/$t" ;;
   *) grep -qs "^def part_$t(" tests/lab2.py tests/lab_own.py || { echo "quick: there is no test called $t"; exit 2; }
      [ -z "${window[$t]}" ] || need+=" $q/${window[$t]}"; [ $t != files ] || need+=" build/samples.ok"; [[ $t != card* ]] || need+=" build/pretend/enlace-card" ;;
 esac; done
@@ -75,6 +77,7 @@ run() { case $1 in # its text goes to a file
   rust) make -s check-rust ;;
   compat) PARTS='chat return two_nets' tests/compat.sh ;;
   elo_cli.sh) tests/elo_cli.sh ;;
+  forward.py) tests/forward.py $q/elod ;;
   plugins.sh) T_PLUGINS=$q/t_plugins tests/plugins.sh ;;
   t_card) build/pretend/t_card ;;
   t_*|fuzz_*|sim_*) $q/"$1" && echo "PASS $1" || echo "FAIL $1 ended with $?" ;;
