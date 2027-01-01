@@ -509,8 +509,8 @@ static QString net_help(const QJsonObject &me, const QJsonObject &p)
     if (!up) l << T("The data of your friend is the last that Elo received.", "Os dados do seu amigo são os últimos que o Elo recebeu.");
     l << QString() << "<b>" + T("What each term means", "O que cada termo quer dizer") + "</b>";
     l << T("<b>IPv6</b>: the PC has its own address on the Internet, without NAT.", "<b>IPv6</b>: o PC tem um endereço próprio na internet, sem NAT.");
-    l << T("<b>No IPv6</b>: the PC has no IPv6 address of the Internet. Usually the provider does not offer it, or it is off in the router or in the PC. The one that begins with fd66 only exists inside Elo.",
-           "<b>Sem IPv6</b>: o PC não tem endereço IPv6 da internet. Em geral o provedor não oferece, ou está desligado no roteador ou no PC. O que começa com fd66 só existe dentro do Elo.");
+    l << T("<b>No IPv6</b>: the PC has no IPv6 address of the Internet. Usually the provider does not offer it, or it is off in the router or in the PC. The one that begins with fd67 only exists inside Elo.",
+           "<b>Sem IPv6</b>: o PC não tem endereço IPv6 da internet. Em geral o provedor não oferece, ou está desligado no roteador ou no PC. O que começa com fd67 só existe dentro do Elo.");
     l << T("<b>NAT</b>: the router, or the provider, puts many devices behind one IPv4 address and changes the ports on the way out.", "<b>NAT</b>: o roteador, ou o provedor, põe vários aparelhos atrás de um só IPv4 e troca as portas na saída.");
     l << T("<b>Easy NAT</b>: two servers on the Internet saw the PC on the same port, so a friend knows which one to call. It also appears without NAT, or when only one server answered.",
            "<b>NAT fácil</b>: dois servidores da internet viram o PC na mesma porta, então o amigo sabe qual chamar. Também aparece sem NAT, ou quando só um servidor respondeu.");

@@ -328,13 +328,13 @@ while 1: s.sendto(bytes([9]*8),('{ip}',{port})); time.sleep(.0005)" """, 'knock.
         to = re.search(r'dst ([\d.]+)', ns('pa', 'bridge fdb show dev enlace0')).group(1)
         ns('pa', f"""python3 -c "import socket,struct
 s=socket.socket(socket.AF_INET,socket.SOCK_RAW,17)
-for _ in range(5): s.sendto(struct.pack('!HHHH',47710,47710,8,0),('{to}',0))" """)
+for _ in range(5): s.sendto(struct.pack('!HHHH',47720,47720,8,0),('{to}',0))" """)
         time.sleep(.5); elo('a', 'name', 'Ana Clara'); time.sleep(3)
         result('an empty message stops nothing', st('b')['peers'][0]['name'] == 'Ana Clara', st('b')['peers'][0]['name'])
         # another program on the PC of the friend, which cannot have the port of the service
         W = Win('b'); ns('pa', f"""python3 -c "import socket
 s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM)
-s.sendto(b'C'+b'12345678'+b'T'+b'not me',('{to}',47710)); s.sendto(b'B',('{to}',47710))" """)
+s.sendto(b'C'+b'12345678'+b'T'+b'not me',('{to}',47720)); s.sendto(b'B',('{to}',47720))" """)
         W.hear(1.5); result('only the Elo of the friend speaks for it', not W.texts() and st('b')['peers'][0]['up'], str(W.texts()))
 def part_rejoin():
     # "online" has to be true at once: ask for data in the moment it appears
@@ -674,7 +674,7 @@ def part_behind():
     hit('a', 9); time.sleep(.5); result('a crash leaves the rule', by_router('a')); start('a', keep=True); result('and the next start takes it away', not by_router('a'))
     t = until(ok, 30); result('back after the crash', t is not None and ping_to('a', 'b') == 2, f'{t}s')
     for s in 'ab': elo(s, 'quit')
-    time.sleep(1); left = [ns('p' + s, 'ip rule | grep -c 47710; ip route show table 47710', ok=False).strip() for s in 'ab']; result('nothing left behind', left == ['0', '0'], str(left))
+    time.sleep(1); left = [ns('p' + s, 'ip rule | grep -c 47720; ip route show table 47720', ok=False).strip() for s in 'ab']; result('nothing left behind', left == ['0', '0'], str(left))
 def part_behind_first():
     # two PCs that do see each other: straight, also when one of them was already trying the router
     one_home(apart=False); start('a', name='Ana'); start('b', name='Bob'); pair(); ok = lambda: pr('a', 'Bob')['via'] == 'LAN' == pr('b', 'Ana')['via']

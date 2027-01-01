@@ -243,7 +243,7 @@ int main(int argc, char **argv)
         shows(direct("IPv4", false, "easy"), mine(true, "easy"));
         ok("Internet: both PCs, with the name as it was written", net().contains("You") && net().contains("Bob <b>") && net().contains("does not have it") && net().contains("has it"));
         ok("Internet: who lacks IPv6, and that easy usually works", net().contains("Your friend does not have IPv6") && net().contains("usually works"));
-        ok("Internet: every term is there", net().contains("No IPv6:") && net().contains("NAT:") && net().contains("Easy NAT:") && net().contains("Hard NAT:") && net().contains("UDP blocked:") && net().contains("fd66"));
+        ok("Internet: every term is there", net().contains("No IPv6:") && net().contains("NAT:") && net().contains("Easy NAT:") && net().contains("Hard NAT:") && net().contains("UDP blocked:") && net().contains("fd67"));
         fr->inet->click();
         ok("Internet: the question mark opens it", QToolTip::text() == fr->inet->toolTip());
         QToolTip::hideText();
