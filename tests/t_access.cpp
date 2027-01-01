@@ -160,6 +160,32 @@ int main(int argc, char **argv)
         ok("and open the window of each", q && q->id == bob);
         if (q) q->reject(), delete q;
     }
+    { // ports that the system sends on, see passage_ui.h. This service has none of them: the window is told of one
+        auto told = [&](Service *s, const char *port) { QJsonObject p = s->now["passage"].toObject(); p["sent"] = QJsonArray{port}, s->now["passage"] = p; };
+        ok("passage: which ports are sent on", (told(a.s, "tcp/8000-8010"), sent_on(a.s, "both/8005") && sent_on(a.s, "tcp/1,8010") && sent_on(a.s, "tcp/7000-9000") && !sent_on(a.s, "udp/8005") && !sent_on(a.s, "tcp/80")));
+        Settings st(a.s, a.u, &a);
+        st.show(), st.tabs->setCurrentIndex(Settings::Network), QCoreApplication::processEvents();
+        st.port->setText("8080"), st.proto->g->button(1)->click();
+        auto c = QObject::connect(a.s, &Service::changed, &st, [&] { if (!a.s->now["passage"].toObject()["sent"].toArray().contains("tcp/8080")) told(a.s, "tcp/8080"); });
+        st.add->click();
+        SureDialog *q = nullptr;
+        until([&] { for (auto *d : st.findChildren<SureDialog *>()) q = d; if (!q) emit a.s->changed(); return q != nullptr; });
+        ok("passage: a port that was allowed and is sent on is asked about", q != nullptr);
+        if (!q) return 1;
+        QCoreApplication::processEvents(), shot(&st, "passage_held"), shot(q, "passage_ask"), q->findChildren<QPushButton *>().last()->click();
+        ok("passage: it passes", until([&] { return a.s->now["passage"].toObject()["ports"].toArray() == QJsonArray{"tcp/8080"}; }));
+        st.list->setCurrentRow(st.list->count() - 1), ok("passage: and the list says so", until([&] { return st.list->currentItem()->text().endsWith(T("passes on", "passa adiante")) && st.pass->text() == T("Hold", "Barrar"); })), shot(&st, "passage"), printf("sizes %d %d\n", st.height(), st.pages[Settings::Network]->minimumHeight());
+        st.pass->click(), ok("passage: held again", until([&] { return a.s->now["passage"].toObject()["ports"].toArray().isEmpty() && st.pass->text() == T("Let pass", "Deixar passar"); }));
+        auto *r = [&] { for (auto *x : st.findChildren<QWidget *>()) if (auto *is = dynamic_cast<PassRow *>(x)) return is; return static_cast<PassRow *>(nullptr); }();
+        ok("passage: shut for the rest", r && r->held->isChecked()), r->held->click(), q = nullptr, until([&] { for (auto *d : st.findChildren<SureDialog *>()) if (d->isVisible()) q = d; return q != nullptr; });
+        ok("passage: to open all of it is asked about", q && !a.s->now["passage"].toObject()["open"].toBool());
+        if (q) shot(q, "passage_all"), q->findChildren<QPushButton *>().last()->click();
+        ok("passage: open", until([&] { return a.s->now["passage"].toObject()["open"].toBool() && !r->held->isChecked() && !st.pass->isEnabled(); })), r->held->click(), ok("passage: and shut, with no question", until([&] { return !a.s->now["passage"].toObject()["open"].toBool(); }));
+        QObject::disconnect(c), order(a.s, "deny tcp/8080");
+        AccessDialog d(a.s, &a, bob);
+        d.show(), order(a.s, "access allow tcp/8081 " + bob), until([&] { return d.list->count() == 2; }), d.list->setCurrentRow(1), d.pass->click();
+        ok("passage: for one friend", until([&] { return friend_()["access"].toObject()["passes"].toArray() == QJsonArray{"tcp/8081"} && d.list->item(1)->text().endsWith(T("passes on", "passa adiante")); }) && d.height() <= 500), shot(&d, "passage_friend"), order(a.s, "access deny tcp/8081 " + bob);
+    }
     { // the conversation of before, see history_ui.h: the service wrote it in an earlier run
         auto texts = [](const QList<ItemP> &l) { QStringList t; for (const ItemP &i : l) t << (i->file.isEmpty() ? i->text : i->file) + ":" + i->state; return t.join("|"); };
         ok("history: the old messages are there", until([&] { return texts(a.chats->all.value(bob)) == "ontem:sent|perdida:lost|foto.png:cancelled|hoje:sent"; }));

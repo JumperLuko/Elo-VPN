@@ -79,7 +79,8 @@ public:
     Switch *all = new Switch;
     PortsCard *give, *ask = nullptr;
     QListWidget *list = new QListWidget;
-    QPushButton *del = button(T("Remove", "Remover"));
+    QPushButton *del = button(T("Remove", "Remover"), false, true);
+    PassButton *pass; // passage_ui.h
     Pick *side = nullptr; // this PC, or the one of the friend
     QWidget *here = new QWidget, *there = nullptr;
     QLabel *his = nullptr, *state = nullptr;
@@ -103,7 +104,9 @@ public:
         al->setSpacing(2), al->addLayout(PortsCard::asked(label(T("Use the general list", "Usar a lista geral"), look::text, 1, true), new Hint(T("What is this?", "O que é isto?"), rule_text()))), al->addWidget(general);
         ah->setSpacing(14), ah->addLayout(al, 1), ah->addWidget(all, 0, Qt::AlignVCenter), a->in->addLayout(ah), all->setAccessibleName(T("Use the general list", "Usar a lista geral"));
         give = new PortsCard(mine, new Hint(T("How is it used?", "Como se usa?"), how_text()), T("Allow", "Liberar"), [this](const QString &r) { go("allow " + r, give); });
-        lh->setSpacing(8), lh->addWidget(list, 1), lh->addWidget(del, 0, Qt::AlignTop), list->setFixedHeight(74), give->in->addLayout(lh);
+        auto *sv_ = new QVBoxLayout;
+        pass = new PassButton(s, list, id), sv_->setSpacing(6), sv_->addWidget(del), sv_->addWidget(pass), sv_->addStretch();
+        lh->setSpacing(8), lh->addWidget(list, 1), lh->addLayout(sv_), list->setFixedHeight(74), give->in->addLayout(lh), s->send("passage look", [](const QString &) {});
         hv->addWidget(a), hv->addWidget(give), hv->addStretch();
         if (!net) other_side(v);
         v->addWidget(here), v->addStretch();
@@ -158,10 +161,11 @@ public:
     QJsonObject now() const { return net ? net_of(s, id) : friend_of(s, id); }
     void go(const QString &what, PortsCard *from)
     {
-        s->send("access " + what + " " + id, [w = QPointer<AccessDialog>(this), from](const QString &e) {
+        s->send("access " + what + " " + id, [w = QPointer<AccessDialog>(this), from, what](const QString &e) {
             if (!w) return;
             from->say(e.isEmpty() ? QString() : e == "full" ? from == w->ask ? T("8 at a time at most.", "No máximo 8 por vez.") : T("16 lines at most for each one.", "No máximo 16 linhas para cada um.") : problem(e));
             if (e.isEmpty()) from->port->clear();
+            if (e.isEmpty() && what.startsWith("allow ")) pass_ask(w->s, w, what.mid(6), w->id);
         });
     }
     void fill()
@@ -187,7 +191,9 @@ public:
             for (const QString &x : have) (new QListWidgetItem(shown(x), list))->setData(Qt::UserRole, x);
             del->setEnabled(false);
         }
-        for (int i = 0; i < list->count(); i++) if (QString t = shown(have[i]); t != list->item(i)->text()) list->item(i)->setText(t);
+        const QJsonArray on = a["passes"].toArray();
+        pass->fill(on);
+        for (int i = 0; i < list->count(); i++) if (QString t = shown(have[i]) + pass_note(s, have[i], on); t != list->item(i)->text()) list->item(i)->setText(t);
         if (!net) fill_there(o, nm);
         if (QString now = general->text() + reach->text() + (net ? QString() : his->text() + state->text()); now != property("text")) setProperty("text", now), isVisible() ? fit_to(this) : void();
     }

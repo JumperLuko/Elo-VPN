@@ -2128,6 +2128,7 @@ public:
 #include "organic_ui.h"
 #include "onion_ui.h"
 #include "invite_ui.h"
+#include "passage_ui.h"
 #include "access_ui.h"
 #include "domain_ui.h"
 #include "forward_ui.h"
@@ -2146,9 +2147,10 @@ public:
     Pick *proto = new Pick({"TCP + UDP", "TCP", "UDP"});
     QListWidget *list = new QListWidget;
     QLabel *msg = label("", look::trouble), *net = label("", look::faint, .92);
-    QPushButton *add = button(T("Allow", "Liberar")), *del = button(T("Remove", "Remover"));
+    QPushButton *add = button(T("Allow", "Liberar")), *del = button(T("Remove", "Remover"), false, true);
     QWidget *ports = new QWidget;
     ApartCard *apart = new ApartCard; // access_ui.h
+    PassButton *pass;                 // passage_ui.h
     Updater *u;
     QPushButton *picture = button(T("Profile photo", "Foto do perfil"), false, true);
     Switch *autoup = new Switch;
@@ -2258,11 +2260,13 @@ public:
         auto *ph = new QHBoxLayout;
         ph->setSpacing(8), port->setPlaceholderText("25565, 7777-7780"), port->setMaxLength(300);
         ph->addWidget(port, 1), ph->addWidget(add);
-        list->setFixedHeight(74);
+        list->setFixedHeight(64);
         auto *pl = new QHBoxLayout;
-        pl->setSpacing(8), pl->addWidget(list, 1), pl->addWidget(del, 0, Qt::AlignTop);
+        auto *pd = new QVBoxLayout;
+        pass = new PassButton(s, list), pd->setSpacing(6), pd->addWidget(del), pd->addWidget(pass), pd->addStretch();
+        pl->setSpacing(8), pl->addWidget(list, 1), pl->addLayout(pd);
         pv->addWidget(proto), pv->addLayout(ph), pv->addWidget(msg), msg->hide(), pv->addLayout(pl);
-        b->in->addWidget(ports);
+        b->in->addWidget(ports), b->in->addSpacing(4), b->in->addWidget(new PassRow(s));
         c->in->addLayout(option(T("Games on the network", "Jogos na rede"), T("Games find matches of friends by themselves.", "Os jogos acham sozinhos as partidas dos amigos."), lan));
         auto *k = new Card;
         auto asked = [](QVBoxLayout *to, const QString &t, const QString &sub, Hint *why, Switch *w) { // with a question mark beside the name
@@ -2342,7 +2346,7 @@ public:
         for (QWidget *w : std::initializer_list<QWidget *>{r, k, net}) v[Direct]->addWidget(w);
         for (QWidget *w : {f, f2, f3}) v[Alerts]->addWidget(w);
         for (QWidget *w : std::initializer_list<QWidget *>{b, c}) v[Network]->addWidget(w);
-        v[Network]->insertWidget(1, apart), c->in->addSpacing(4), c->in->addWidget(new ForwardCard(s)), v[Direct]->insertWidget(1, new DomainCard(s, [this] { fit(); }));
+        apart->in->setContentsMargins(0, 0, 0, 4), b->in->addSpacing(4), b->in->addWidget(apart), c->in->addSpacing(4), c->in->addWidget(new ForwardCard(s)), v[Direct]->insertWidget(1, new DomainCard(s, [this] { fit(); }));
         for (QWidget *w : std::initializer_list<QWidget *>{g, h, d, more, credit}) v[About]->addWidget(w);
         if (PluginRun::can()) v[Extra]->addWidget(new PluginsPage(u, s->findChild<VoiceCall *>()), 1);
         else tabs->setTabVisible(Extra, false);
@@ -2359,7 +2363,7 @@ public:
         auto allow = [this] {
             QString t = ports_of(port->text());
             port->setFocus();
-            if (!t.isEmpty()) go("allow " + QStringList{"both/", "tcp/", "udp/"}[proto->g->checkedId()] + t, [this] { port->clear(); });
+            if (!t.isEmpty()) go("allow " + QStringList{"both/", "tcp/", "udp/"}[proto->g->checkedId()] + t, [this, r = QStringList{"both/", "tcp/", "udp/"}[proto->g->checkedId()] + t] { port->clear(), pass_ask(s, this, r, {}); });
         };
         connect(add, &QPushButton::clicked, this, allow);
         connect(port, &QLineEdit::returnPressed, this, allow);
@@ -2386,6 +2390,7 @@ public:
         });
         asks->set(Chats::ask()), embeds->set(show_media());
         autoup->set(Updater::automatic()), news();
+        s->send("passage look", [](const QString &) {});
         fill(), resize(400, 10), fit(), show_folder();
         setFocusPolicy(Qt::ClickFocus), setFocus(); // no tab marked before the keyboard is used
     }
@@ -2448,6 +2453,9 @@ public:
             for (const QString &a : l) (new QListWidgetItem((a.startsWith("both") ? QString("TCP + UDP") : a.section('/', 0, 0).toUpper()) + "   " + a.section('/', 1), list))->setData(Qt::UserRole, a);
             del->setEnabled(false);
         }
+        const QJsonArray on = o["passage"].toObject()["ports"].toArray();
+        pass->fill(on);
+        for (int i = 0; i < list->count(); i++) if (QString r = list->item(i)->data(Qt::UserRole).toString(), t = port_text(r) + pass_note(s, r, on); t != list->item(i)->text()) list->item(i)->setText(t);
         if (apart->fill(s) && isVisible()) fit();
         QStringList n;
         if (o["ready"].toBool()) {
