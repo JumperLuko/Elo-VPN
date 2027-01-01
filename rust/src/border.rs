@@ -164,13 +164,13 @@ pub extern "C" fn rust_forward_room() -> usize {
 /// `room` is `rust_forward_room()` bytes, all zero, at the beginning of a page,
 /// and nobody else uses them.
 #[no_mangle]
-pub unsafe extern "C" fn rust_forward(room: *mut u8, ip: u32, port: u16, ports: u16, protos: c_int) {
+pub unsafe extern "C" fn rust_forward(room: *mut u8, ip: u32, port: u16, ports: u16, protos: c_int, net: u32, mask: u32) {
     if room.is_null() {
         return;
     }
     // SAFETY: all zero is a good Forward, which has only numbers, and `bool`s that are false; the rest is what C promises
     let f = unsafe { &mut *room.cast::<Forward>() };
-    f.run(&Rule { ip, port, ports, tcp: protos & 1 != 0, udp: protos & 2 != 0 });
+    f.run(&Rule { ip, port, ports, tcp: protos & 1 != 0, udp: protos & 2 != 0, net, mask });
 }
 
 /// The few things of the system that forward.rs asks for. Addresses and ports

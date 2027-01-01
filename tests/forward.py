@@ -6,7 +6,7 @@
 # rules, the firewall and the friends are in part_forward() of lab_own.py.
 import socket,subprocess as sp,sys,threading,time,os,random
 E=os.path.abspath(sys.argv[1])
-def rule(target,port,protos,n=1,ls=None):
+def rule(target,port,protos,n=1,net='0.0.0.0',mask=0):
     r,w=socket.socketpair(socket.AF_UNIX,socket.SOCK_SEQPACKET); ls=[]
     for i in range(n):
         for p in (1,2):
@@ -16,7 +16,7 @@ def rule(target,port,protos,n=1,ls=None):
         a=[os.dup2(f.fileno(),200+i) for i,f in enumerate([w]+ls)]
         for i,x in enumerate(a): os.dup2(x,3+i)
         os.closerange(3+len(a),400)
-    ip=int.from_bytes(socket.inet_aton(target),'big'); p=sp.Popen([E,f'--forward={ip}:{port}:{n}:{protos}'],preexec_fn=pre,close_fds=False); w.close(); [l.close() for l in ls]; return p,r
+    ip=int.from_bytes(socket.inet_aton(target),'big'); p=sp.Popen([E,f'--forward={ip}:{port}:{n}:{protos}:{int.from_bytes(socket.inet_aton(net),"big")}:{mask}'],preexec_fn=pre,close_fds=False); w.close(); [l.close() for l in ls]; return p,r
 def sink(port,n):
     s=socket.create_server(('127.0.0.1',port)); 
     def go():
@@ -84,4 +84,11 @@ r.close(); time.sleep(.3); ok('ends with the service',p.poll()==0,p.poll())
 # nobody there
 p,r=rule('127.0.0.1',22999,1); time.sleep(.2); ok('nobody there: closed at once',tcp(21000,b'')==b''); time.sleep(1.2); r.settimeout(2)
 while (m:=r.recv(99))[0]!=2: pass
-ok('and it says so',m[0]==2,m); r.close(); sys.exit(bad_>0)
+ok('and it says so',m[0]==2,m); r.close(); time.sleep(.2)
+# a rule for a network, and who comes from outside of it
+p,r=rule('127.0.0.1',22000,3,1,'127.0.0.0',0xffffff00); time.sleep(.2)
+def frm(ip,udp):
+    s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM if udp else socket.SOCK_STREAM); s.settimeout(1); s.bind((ip,0))
+    try: s.connect(('127.0.0.1',21000)); s.send(b'z'); return s.recv(9)==b'z'
+    except OSError: return False
+ok('only the network of the rule',[frm(i,u) for i in ('127.0.0.9','127.0.1.9') for u in (0,1)]==[True,True,False,False]); r.close(); sys.exit(bad_>0)

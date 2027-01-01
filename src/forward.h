@@ -7,7 +7,9 @@
  *     of Enlace, and the firewall lets in exactly who the rule says;
  *   - the PCs of another network of this one, as 192.168.0.0/24: the home, the
  *     one of containers, the one of Elo. It listens on the address that this PC
- *     has there, and on no other. In another house, with other numbers, it waits.
+ *     has there, and on no other, and only who is in that network gets in: the
+ *     card of a server has the whole Internet behind it. In another house, with
+ *     other numbers, it waits.
  * The connection ends here and another one begins, so this PC routes nothing,
  * and whoever is at the other end only sees this PC.
  *
@@ -93,7 +95,7 @@ static void fwd_stop(struct fwd *f, int state)
 }
 static void fwd_start(struct fwd *f)
 {
-    char card[IF_NAMESIZE] = "", how[64];
+    char card[IF_NAMESIZE] = "", how[96];
     int fd[2 * FWD_PORTS], n = 0, e = 0, say_[2];
     uint32_t at = fwd_place(f, card);
     f->again = now + (f->from == 'c' ? 10000 : 1000);
@@ -109,7 +111,7 @@ static void fwd_start(struct fwd *f)
         fwd_stop(f, e == EADDRINUSE ? FWD_BUSY : e == EADDRNOTAVAIL || e == ENODEV ? FWD_WAIT : FWD_FAIL);
         return;
     }
-    snprintf(how, sizeof how, "--forward=%u:%d:%d:%d", f->ip, f->port, f->r.hi - f->r.lo + 1, f->r.proto);
+    snprintf(how, sizeof how, "--forward=%u:%d:%d:%d:%u:%u", f->ip, f->port, f->r.hi - f->r.lo + 1, f->r.proto, f->from == 'c' ? f->net : 0, f->from == 'c' ? f->mask : 0);
     pid_t pid = fork();
     if (!pid) { /* as in helper_go(): nothing of the service, neither its key nor its two permissions */
         sigset_t none;
@@ -145,12 +147,12 @@ static void fwd_read(struct fwd *f)
 /* the other side of fwd_start, in the new process */
 static int fwd_run(const char *how)
 {
-    unsigned ip, port_, ports;
+    unsigned ip, port_, ports, net, mask;
     int protos;
-    if (sscanf(how, "%u:%u:%u:%d", &ip, &port_, &ports, &protos) != 4) return 1;
+    if (sscanf(how, "%u:%u:%u:%d:%u:%u", &ip, &port_, &ports, &protos, &net, &mask) != 6) return 1;
     void *mem = mmap(0, rust_forward_room(), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (mem == MAP_FAILED) return 1;
-    return rust_forward(mem, ip, (uint16_t)port_, (uint16_t)ports, protos), 0;
+    return rust_forward(mem, ip, (uint16_t)port_, (uint16_t)ports, protos, net, mask), 0;
 }
 #else
 static void fwd_stop(struct fwd *f, int state) { f->state = state; }

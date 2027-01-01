@@ -61,9 +61,15 @@ pub struct Rule {
     pub ports: u16,
     pub tcp: bool,
     pub udp: bool,
+    /// Who may come: `ip & mask == net`. 0 and 0 when the firewall decides.
+    pub net: u32,
+    pub mask: u32,
 }
 
 impl Rule {
+    fn lets(&self, ip: u32) -> bool {
+        ip & self.mask == self.net
+    }
     fn protos(&self) -> usize {
         usize::from(self.tcp).wrapping_add(usize::from(self.udp))
     }
@@ -184,7 +190,7 @@ impl Forward {
     fn came(&mut self, rule: &Rule, listen: Fd, port: u16, now: i64) {
         for _ in 0..TURNS {
             let Some((a, ip, from)) = sys::accept(listen) else { return };
-            let Some(c) = self.place(ip, false) else {
+            let Some(c) = (if rule.lets(ip) { self.place(ip, false) } else { None }) else {
                 sys::close(a);
                 continue;
             };
@@ -199,6 +205,9 @@ impl Forward {
     fn datagrams(&mut self, rule: &Rule, listen: Fd, port: u16, now: i64) {
         for _ in 0..64 {
             let Some((n, ip, from)) = sys::recv_from(listen, &mut self.big) else { return };
+            if !rule.lets(ip) {
+                continue;
+            }
             let known = self.conns.iter().position(|c| c.used && c.udp && c.a == listen && c.ip == ip && c.port == from);
             let c = match known.and_then(|i| self.conns.get_mut(i)) {
                 Some(c) => c,
