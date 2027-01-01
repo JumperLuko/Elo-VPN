@@ -4,7 +4,7 @@ name: Build
 on:
   push:
     branches: [main, 'next/**']
-    paths-ignore: ['**.md', 'docs/**', '.github/ISSUE_TEMPLATE/**']
+    paths-ignore: ['**.md', 'docs/**', 'elo-cli/**', '.github/ISSUE_TEMPLATE/**']
   pull_request:
   workflow_dispatch:
 permissions:

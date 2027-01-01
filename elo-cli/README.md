@@ -4,7 +4,7 @@ Menus in the terminal for the [official Elo](https://github.com/Kxinha/Elo-VPN),
 
 Elo is made by Kxinha. `elo-cli` is not part of it and is not official: if something in these menus is wrong, tell it [here](https://github.com/JumperLuko/Enlace/issues), and not there. It changes no file of Elo and only gives orders to `elod`, so your friends see the same official Elo.
 
-**This is not for Enlace**, which has `enlace-cli`. The two cannot be on the same PC, and the installer stops when it finds Enlace.
+**This is not for Enlace**, which has `enlace-cli`. Since Enlace 2.0.0 the two programs can be on the same PC, each with its own networks, its own codes and its own menus: `elo-cli` for Elo and `enlace-cli` for Enlace. Enlace 1 takes the place of Elo, so there the installer stops and changes nothing: [update it](../README.md#install) first.
 
 ## Install
 

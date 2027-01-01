@@ -42,7 +42,7 @@ get() {
     sleep .4
   done
   if [[ $S == '{'* ]] && [ $r = 0 ]; then
-    [[ $S != *'"enlace":'* ]] || { S='' BAD=1 MSG=$(t "This PC has Enlace, and not Elo. Use enlace-cli" "Este PC tem o Enlace, e não o Elo. Use o enlace-cli"); return 1; }
+    [[ $S != *'"enlace":'* ]] || { S='' BAD=1 MSG=$(t "This PC has Enlace 1, which takes the place of Elo. Use enlace-cli, or update it: Enlace 2 and Elo can be together" "Este PC tem o Enlace 1, que fica no lugar do Elo. Use o enlace-cli, ou atualize: o Enlace 2 e o Elo ficam juntos"); return 1; }
     return 0
   fi
   if [[ $S == *'err denied'* ]]; then MSG=$(t "Only root, or who is logged in at this PC, gives orders to Elo. Try: sudo bash $0" "Só o root, ou quem está com a sessão aberta neste PC, dá ordens ao Elo. Tente: sudo bash $0")
@@ -92,6 +92,8 @@ problem() {
 order() {
   OUT=$(timeout --foreground 30 "${ELOD[@]}" "$@" 2>&1) && [[ $OUT != err* ]] && return 0
   MSG=$(problem "${OUT##*err }") BAD=1
+  # the two can be on one PC, and the codes of one do not work in the other
+  [[ $1 != @(invite|paste|finish) || ${*,,} != *enlace-* ]] || MSG=$(t "This is a code of Enlace, which is another network. It goes in enlace-cli, or in its window." "Este código é do Enlace, que é outra rede. Ele vai no enlace-cli, ou na janela dele.")
   return 1
 }
 good() { MSG=$1 BAD=''; }

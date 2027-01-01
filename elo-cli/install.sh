@@ -36,12 +36,8 @@ main() {
   has curl || die "curl is missing"
   has bash || die "bash is missing"
 
-  # the two are the same service on the PC, and the installer of Elo would clash with it
-  for p in enlace-vpn enlace-server; do
-    if { has dpkg && dpkg -s $p 2>/dev/null | grep -q '^Status: .* installed$'; } || { has rpm && rpm -q $p >/dev/null 2>&1; } || { has pacman && pacman -Qq $p >/dev/null 2>&1; }; then
-      die "this PC has Enlace, which takes the place of Elo. Its menus are enlace-cli. Nothing was changed"
-    fi
-  done
+  # Enlace is beside Elo from 2.0.0 on. Before, it was in its place, with the same names
+  case $(elod --version 2>/dev/null) in enlace*) die "this PC has Enlace 1, which takes the place of Elo. Update it to Enlace 2 and run this again. Nothing was changed" ;; esac
 
   tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
   case $0 in

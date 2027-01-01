@@ -41,7 +41,9 @@ ok "and on" sh -c 'enlace-cli server on >/tmp/log 2>&1 && enlace-cli server stat
 if [ -n "$WINDOW" ]; then # to the one with the window and back: everything stays. Downloads Qt.
   ok "to the version with the window" sh -c 'ENLACE_SERVER=0 ENLACE_NO_START=1 ENLACE_URL=file:///t/new sh /t/new/install.sh >/tmp/log 2>&1 && [ -x /usr/bin/enlace ]'
   ok "which has the network" wait_ 60 'enlaced status | grep "\"name\":\"Casa\""'
-  ok "Elo comes beside it, and goes away" sh -c 'u=https://raw.githubusercontent.com/Kxinha/Elo-VPN/main/install.sh; curl -fsSL $u | ELO_NO_START=1 sh >/tmp/log 2>&1 && elod status | grep -q "\"on\":true" && curl -fsSL $u | sh -s -- uninstall --purge >>/tmp/log 2>&1 && [ ! -e /usr/bin/elod ]'
+  ok "Elo comes beside it, with elo-cli" sh -c 'ELO_NO_START=1 ELO_CLI_SERVER=1 sh /t/elo-cli/install.sh >/tmp/log 2>&1 && elo-cli server status >>/tmp/log 2>&1 && systemctl -q is-active elo.service && elo-cli new Festa >>/tmp/log 2>&1'
+  ok "and each menu has its own networks" sh -c 'elo-cli status >/tmp/log 2>&1; enlace-cli status >/tmp/log2 2>&1; grep -q Festa /tmp/log && ! grep -q Casa /tmp/log && grep -q Casa /tmp/log2 && ! grep -q Festa /tmp/log2'
+  ok "elo-cli and Elo go away" sh -c 'sh /t/elo-cli/install.sh uninstall >/tmp/log 2>&1 && [ ! -e /usr/local/bin/elo-cli ] && [ ! -e /etc/systemd/system/elo.service.d ] && curl -fsSL https://raw.githubusercontent.com/Kxinha/Elo-VPN/main/install.sh | sh -s -- uninstall --purge >>/tmp/log 2>&1 && [ ! -e /usr/bin/elod ]'
   ok "and it goes on" wait_ 20 'enlaced status | grep "\"on\":true.*\"error\":\"\".*\"name\":\"Casa\"" && ip -br addr show enlace0 | grep 10.77. && nft list table inet enlace'
   ok "and back" sh -c 'ENLACE_SERVER=1 ENLACE_URL=file:///t/new sh /t/new/install.sh >/tmp/log 2>&1 && [ ! -e /usr/bin/enlace ]'
   ok "on, with the network" wait_ 60 'systemctl -q is-active enlace.service && enlace-cli server status && enlace-cli status | grep Casa'

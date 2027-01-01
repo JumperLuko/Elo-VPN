@@ -255,6 +255,7 @@ def part_elo_cli(): # elo-cli, with the official Elo: run by tests/elo_cli.sh
     a.go('New network'); a.see('Name of the network'); a.write('Casa da Ana'); result('elo-cli: a new network goes on to the invitation', bool(a.see('Invite to Casa da Ana')) and [n['name'] for n in st('a')['nets']] == ['Casa da Ana'])
     b.go('Join a network'); code = b.see(r'elo-[a-z0-9]{40,}'); result('elo-cli: joining shows my code', bool(code))
     a.go('Paste the code'); a.see('Code of your friend'); a.write('elo-nonsense'); result('elo-cli: a bad code is explained', bool(a.see('not a complete code|not the code of your friend|another Elo')), a.screen())
+    a.go('Paste the code'); a.see('Code of your friend'); a.write('enlace-' + 'ai' * 60); result('elo-cli: and one of Enlace', bool(a.see('This is a code of Enlace')), a.screen())
     a.go('Paste the code'); a.see('Code of your friend'); a.write(code.group(0) if code else ''); inv = a.see(r'elo-[a-z0-9]{100,}'); result('elo-cli: the invitation is whole on the screen', bool(inv))
     b.go('Paste the invitation'); b.see('Paste it here'); b.write(inv.group(0) if inv else '')
     if not a.see('Accept Bob', 13): # nobody hears: by the reply code

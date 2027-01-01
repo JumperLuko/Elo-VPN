@@ -20,7 +20,7 @@ mkdir -p "$w"; if [ ! -e "$w/bad/SHA256SUMS.sig" ] || [ -n "$REBUILD" ]; then
   cp -r "$w/new" "$w/bad"; for f in "$w"/bad/enlace-*; do echo x >>"$f"; done   # changed after it was signed
   cp -r "$w/new" "$w/forged"; openssl genpkey -algorithm ed25519 -out "$w/other.pem"; ../packaging/sign.sh "$w/forged" "$w/other.pem"
 fi
-make -s -C .. build/samples.ok && rm -rf "$w/samples" && cp -r ../build/samples "$w/" && cp distro.sh distro_server.sh "$w/" || exit 1
+make -s -C .. build/samples.ok && rm -rf "$w/samples" && cp -r ../build/samples "$w/" && cp distro.sh distro_server.sh "$w/" && rm -rf "$w/elo-cli" && cp -r ../elo-cli "$w/" || exit 1
 image() { # a base system with systemd and curl, nothing of what Elo needs
   local apt='apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -yqq --no-install-recommends systemd systemd-sysv dbus curl ca-certificates openssl polkitd procps' from run
   case $1 in

@@ -293,7 +293,7 @@ The tests also need `nftables iproute iputils python3 libasan libubsan`, those o
 
 Enlace is a fork of [Elo VPN](https://github.com/Kxinha/Elo-VPN). **Created by Kxinha, https://github.com/Kxinha/Elo-VPN**, copyright (C) 2026 Kxinha: the design and most of the code are his. This is a changed version: [JumperLuko](https://github.com/JumperLuko) has changed it since December 29, 2026, and the history of this repository shows each change. It is a project apart, so report a problem with Enlace [here](https://github.com/JumperLuko/Enlace/issues), and not to Kxinha.
 
-The two do not connect to each other: since its version 0.28.0 the official Elo only connects to the same official Elo. They can be installed and on at the same time on one PC, each with its own networks.
+The two do not connect to each other: since its version 0.28.0 the official Elo only connects to the same official Elo. They can be installed and on at the same time on one PC, each with its own networks. For the official Elo in the terminal there is [`elo-cli`](elo-cli/README.md), a file apart.
 
 The license is [GPL-3.0-or-later](LICENSE). You can use, change and share it. If you share it, changed or not, the source code has to stay open under the same license, and the credit to Kxinha with the link to his repository has to stay, in the source and in the About screen. That is an additional term under section 7(b) of the GPL, written at the end of [LICENSE](LICENSE).
 
