@@ -2125,6 +2125,7 @@ public:
 #include "invite_ui.h"
 #include "access_ui.h"
 #include "domain_ui.h"
+#include "forward_ui.h"
 class Settings : public QDialog {
 public:
     enum { General, Alerts, Network, Direct, Extra, About, Pages };
@@ -2334,7 +2335,7 @@ public:
         for (QWidget *w : std::initializer_list<QWidget *>{r, k, net}) v[Direct]->addWidget(w);
         for (QWidget *w : {f, f2, f3}) v[Alerts]->addWidget(w);
         for (QWidget *w : std::initializer_list<QWidget *>{b, c}) v[Network]->addWidget(w);
-        v[Network]->insertWidget(1, apart), v[Direct]->insertWidget(1, new DomainCard(s, [this] { fit(); }));
+        v[Network]->insertWidget(1, apart), v[Network]->addWidget(new ForwardCard(s)), v[Direct]->insertWidget(1, new DomainCard(s, [this] { fit(); }));
         for (QWidget *w : std::initializer_list<QWidget *>{g, h, d, more, credit}) v[About]->addWidget(w);
         if (PluginRun::can()) v[Extra]->addWidget(new PluginsPage(u, s->findChild<VoiceCall *>()), 1);
         else tabs->setTabVisible(Extra, false);

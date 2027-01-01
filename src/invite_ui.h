@@ -11,6 +11,11 @@ static QString own_problem(const QString &e)
     if (e == "pin_shut") return T("The PIN was wrong too many times, and this invitation no longer works. Ask for another one.", "O PIN foi errado vezes demais, e este convite não vale mais. Peça outro.");
     if (e == "text") return T("This is not the whole invitation. Copy it again, from “enlace-” to the end.", "Isso não é o convite inteiro. Copie de novo, de “enlace-” até o fim.");
     if (e == "organic") return T("This network belongs to nobody: each member only leaves alone, and the name stays.", "Esta rede não tem dono: cada um só sai por conta própria, e o nome não muda.");
+    if (e == "fwd_low") return T("Ports below 1024 belong to the system. Choose another one for this PC; there it can be any.", "Portas abaixo de 1024 são do sistema. Escolha outra para este PC; lá pode ser qualquer uma.");
+    if (e == "fwd_full") return T("16 at a time at most. Remove one that is no longer needed.", "No máximo 16. Remova uma que não é mais necessária.");
+    if (e == "fwd_many") return T("64 ports in a row at most.", "No máximo 64 portas seguidas.");
+    if (e == "fwd_place") return T("This address cannot be used here.", "Este endereço não pode ser usado aqui.");
+    if (e == "fwd_busy") return T("Another program uses this port on this PC. Choose another one: who connects uses the new number.", "Outro programa usa esta porta neste PC. Escolha outra: quem conecta usa o número novo.");
     if (e == "domain") return T("Write the whole name, as in ana.duckdns.org.", "Escreva o nome inteiro, como ana.duckdns.org.");
     if (e == "yours") return T("You let 32 people into this network already. Another member can invite.", "Você já colocou 32 pessoas nesta rede. Outro membro pode convidar.");
     if (e == "tor") return tor_missing();

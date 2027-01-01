@@ -160,6 +160,38 @@ int main(int argc, char **argv)
         ok("and open the window of each", q && q->id == bob);
         if (q) q->reject(), delete q;
     }
+    { // ports that go on to another PC, see forward_ui.h
+        const int f = socket(AF_INET, SOCK_STREAM, 0);
+        sockaddr_in at{};
+        at.sin_family = AF_INET, at.sin_port = htons(8123), at.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        ok("forward: a program that only this PC reaches", !bind(f, reinterpret_cast<sockaddr *>(&at), sizeof at) && !listen(f, 1));
+        Settings st(a.s, a.u, &a);
+        ForwardCard *k = nullptr;
+        for (auto *w : st.findChildren<QWidget *>()) if (auto *is = dynamic_cast<ForwardCard *>(w)) k = is;
+        st.show(), st.tabs->setCurrentIndex(Settings::Network), QCoreApplication::processEvents();
+        ok("forward: in the settings", k && k->says->text() == T("None.", "Nenhuma.") && st.height() <= 600);
+        k->open->click();
+        auto *q = top<ForwardDialog>(&st);
+        if (!q) return 1;
+        auto pick = [](Choice *c, const QString &t) { for (int i = 0; i < c->count(); i++) if (c->itemText(i).contains(t)) return c->setCurrentIndex(i), true; return false; };
+        auto all = [&] { return a.s->now["forwards"].toArray(); };
+        ok("forward: empty, and small", q->list->parentWidget()->isHidden() && q->height() <= 560), shot(q, "forward_new");
+        ok("forward: the ports of this PC are there to choose", pick(q->to, "TCP 8123 (t_access)") && q->here->text() == "8124" && q->address->isHidden() && q->there->isHidden() && q->proto->g->checkedId() == 1);
+        pick(q->who, "Bob"), q->time->setCurrentIndex(1), q->add->click();
+        auto *sure = top<SureDialog>(q);
+        ok("forward: a port that only this PC reaches is asked about", sure && all().isEmpty());
+        if (!sure) return 1;
+        shot(sure, "forward_sure"), sure->findChildren<QPushButton *>().last()->click();
+        ok("forward: it is on", until([&] { return all().size() == 1 && all()[0].toObject()["state"] == "run" && q->list->count() == 1 && q->list->item(0)->text().contains(T("this PC:8123", "este PC:8123")); }) && all()[0].toObject()["who"] == bob && all()[0].toObject()["until"].toInteger() > 0 && q->more->text().contains(":8124"));
+        QCoreApplication::processEvents(), ok("forward: there and back from off", (q->flip->click(), until([&] { return all()[0].toObject()["state"] == "off"; })) && (q->flip->click(), until([&] { return all()[0].toObject()["state"] == "run" && all()[0].toObject()["until"].toInteger() > 0; })));
+        pick(q->to, T("Address of a PC", "Endereço de um PC")), q->here->setText("80"), q->address->setText("192.168.0.20:8080"), pick(q->who, T("All friends", "Todos os amigos")), q->add->click();
+        ok("forward: a number of the system is refused, and it says why", until([&] { return q->msg->isVisible() && q->msg->text().contains("1024"); }) && all().size() == 1);
+        q->here->setText("7777 - 7780"), q->address->setText("192.168.0.20"), q->there->setText("27015"), q->time->setCurrentIndex(0), q->add->click();
+        ok("forward: four in a row", until([&] { return all().size() == 2 && q->list->count() == 2 && q->list->currentRow() == 1; }) && all()[1].toObject()["ports"].toString().endsWith("/7777-7780") && all()[1].toObject()["port"] == 27015 && q->msg->isHidden() && q->height() <= 620);
+        printf("sizes %d %d\n", q->height(), st.height()), shot(q, "forward"), ok("forward: the line in the settings", until([&] { return k->says->text().startsWith("2 "); })), shot(&st, "forward_settings");
+        q->del->click(), ok("forward: removed", until([&] { return all().size() == 1 && q->list->count() == 1; })), q->del->click(), until([&] { return all().isEmpty(); }), ok("forward: and nothing is left", until([&] { return q->list->parentWidget()->isHidden(); }));
+        q->reject(), delete q, ::close(f);
+    }
     { // the domain of this PC, see domain_ui.h
         Settings st(a.s, a.u, &a);
         DomainCard *k = nullptr;
