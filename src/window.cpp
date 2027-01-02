@@ -10,6 +10,9 @@
 #include "capture.h"
 #include <QtEndian>
 #include <QtWidgets>
+#ifndef Q_OS_WIN
+#include <QtDBus>
+#endif
 #include <cerrno>
 #include <csignal>
 #include <deque>
@@ -64,9 +67,57 @@ static QPushButton *button(const QString &t, bool main = false, bool small = fal
 {
     auto *b = new QPushButton(t);
     b->setProperty("main", main), b->setProperty("small", small), b->setAutoDefault(false), b->setCursor(Qt::PointingHandCursor);
-    if (!small) b->setMinimumHeight(38);
+    if (!small) b->setMinimumHeight(look::plasma ? 34 : 38);
     return b;
 }
+
+#ifdef Q_OS_WIN
+struct SystemLook : QObject { explicit SystemLook(QObject *p) : QObject(p) {} };
+#else
+// What the desktop says of how it looks, now and when it changes: the portal tells, nothing is asked from time to time.
+// Its last answer is kept, so that a window does not wait for it, nor opens in other colours first.
+class SystemLook : public QObject {
+    Q_OBJECT
+public:
+    explicit SystemLook(QObject *p) : QObject(p)
+    {
+        if (qEnvironmentVariableIsSet("ENLACE_LOOK") || !QDBusConnection::sessionBus().isConnected()) return;
+        qDBusRegisterMetaType<QMap<QString, QVariantMap>>(), qRegisterMetaType<QDBusVariant>("QDBusVariant"); // without it, connect() finds no slot
+        QDBusConnection::sessionBus().connect(Portal, Path, Iface, "SettingChanged", this, SLOT(changed(QString, QString, QDBusVariant)));
+        soon.setSingleShot(true), soon.setInterval(60), connect(&soon, &QTimer::timeout, this, &SystemLook::ask);
+        if (!look::file().contains("look/desktop")) learn(QDBusConnection::sessionBus().call(question(), QDBus::Block, 400));
+        ask();
+    }
+private slots:
+    void changed(const QString &of, const QString &, const QDBusVariant &) { if (of == "org.freedesktop.appearance" || of.startsWith("org.kde.kdeglobals")) soon.start(); } // the colours come one by one
+private:
+    static constexpr const char *Portal = "org.freedesktop.portal.Desktop", *Path = "/org/freedesktop/portal/desktop", *Iface = "org.freedesktop.portal.Settings";
+    QTimer soon;
+    static QDBusMessage question() { return QDBusMessage::createMethodCall(Portal, Path, Iface, "ReadAll") << QStringList{"org.freedesktop.appearance"}; }
+    void ask()
+    {
+        auto *w = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(question()), this);
+        connect(w, &QDBusPendingCallWatcher::finished, this, [this, w] { w->deleteLater(), learn(w->reply()); });
+    }
+    void learn(const QDBusMessage &m)
+    {
+        const QDBusReply<QMap<QString, QVariantMap>> r = m;
+        if (!r.isValid() || !r.value().contains("org.freedesktop.appearance")) return; // none there: as it was, and that is dark
+        const QVariantMap now = r.value()["org.freedesktop.appearance"];
+        const bool light = now["color-scheme"].toUInt() != 1; // 1 dark, 2 light; GNOME says 0 for its light one
+        QColor c;
+        if (const QVariant v = now["accent-color"]; v.canConvert<QDBusArgument>()) {
+            const auto a = v.value<QDBusArgument>();
+            double x[3] = {-1, -1, -1};
+            if (a.currentType() == QDBusArgument::StructureType) a.beginStructure(), a >> x[0] >> x[1] >> x[2], a.endStructure();
+            if (std::all_of(x, x + 3, [](double d) { return d >= 0 && d <= 1; })) c = QColor::fromRgbF(float(x[0]), float(x[1]), float(x[2]));
+        }
+        const QString is = QString(light ? "light" : "dark") + (c.isValid() ? " " + c.name() : QString());
+        if (is == look::file().value("look/desktop").toString() && !look::plasma) return; // there the other colours may have changed
+        look::file().setValue("look/desktop", is), look::desktop.light = light, look::desktop.accent = QColor(c.isValid() ? c.name() : QString()), look::wear();
+    }
+};
+#endif
 
 // ---------------------------------------------------------------- service
 class Service : public QObject {
@@ -503,7 +554,7 @@ public:
     {
         QPainter g(this);
         g.setRenderHint(QPainter::Antialiasing);
-        if (underMouse() || hasFocus() || ((what == Chat || what == One) && isChecked())) g.setPen(Qt::NoPen), g.setBrush(isDown() ? look::over : look::raised), g.drawRoundedRect(rect(), 8, 8);
+        if (underMouse() || hasFocus() || ((what == Chat || what == One) && isChecked())) g.setPen(Qt::NoPen), g.setBrush(isDown() ? look::over : look::raised), g.drawRoundedRect(rect(), look::round(8), look::round(8));
         g.translate(width() / 2., height() / 2.);
         g.setBrush(Qt::NoBrush), g.setPen(QPen(!isEnabled() ? look::faint : underMouse() ? look::text : look::soft, 1.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
         switch (what) {
@@ -673,11 +724,13 @@ public:
 class Card : public QWidget {
 public:
     QVBoxLayout *in = new QVBoxLayout(this);
+    bool rows = false; // one thing to choose below the other, as in Settings
     Card() { in->setContentsMargins(16, 14, 16, 16), in->setSpacing(8); }
     void paintEvent(QPaintEvent *) override
     {
         QPainter g(this);
-        g.setRenderHint(QPainter::Antialiasing), g.setPen(Qt::NoPen), g.setBrush(look::card), g.drawRoundedRect(rect(), 12, 12);
+        g.setRenderHint(QPainter::Antialiasing), g.setPen(Qt::NoPen), g.setBrush(look::card), g.drawRoundedRect(rect(), look::round(12), look::round(12));
+        if (rows) look::lines(g, in, rect());
     }
 };
 
@@ -804,7 +857,7 @@ public:
             else if (crown) draw_crown(g, QPointF(r.left() + 34 + long_ + 13, r.center().y() + .5), d["mine"].toBool());
         } else if (k == KPeer) {
             bool up = d["up"].toBool();
-            if (hot || sel) g->setBrush(sel ? look::raised : look::over), g->drawRoundedRect(r.adjusted(6, 1, -6, -1), 9, 9);
+            if (hot || sel) g->setBrush(sel ? look::raised : look::over), g->drawRoundedRect(r.adjusted(6, 1, -6, -1), look::round(9), look::round(9));
             QString nm = d["name"].toString(), hint = d["hint"].toString();
             if (nm.isEmpty()) nm = d["ip"].toString();
             QRectF av(r.left() + 14, r.center().y() - 15.5, 32, 32);
@@ -2065,6 +2118,7 @@ public:
 #include "forward_ui.h"
 #include "history_ui.h"
 #include "ultra_ui.h"
+#include "look_ui.h"
 class Settings : public QDialog {
 public:
     enum { General, Alerts, Network, Direct, Extra, About, Pages };
@@ -2183,7 +2237,7 @@ public:
         auto *a = new Card, *b = new Card, *c = new Card;
         auto *profile = new QHBoxLayout;
         profile->addWidget(label(T("Your name", "Seu nome"), look::text, 1, true), 1), profile->addWidget(picture);
-        a->in->addLayout(profile), a->in->addWidget(name), a->in->addWidget(unnamed), unnamed->hide(), a->in->addWidget(new UltraRow(s));
+        a->in->addLayout(profile), a->in->addWidget(name), a->in->addWidget(unnamed), unnamed->hide(), a->in->addWidget(new UltraRow(s)), a->in->addWidget(new LookRow);
         connect(picture, &QPushButton::clicked, this, [this] { PhotoDialog::edit(s, this); });
         name->setMaxLength(32);
         b->in->addLayout(option(T("Protect this PC", "Proteger este PC"), T("Friends reach only the ports in this list. Off, they reach everything.", "Os amigos alcançam só as portas desta lista. Desligado, alcançam tudo."), guard));
@@ -2283,6 +2337,7 @@ public:
         if (PluginRun::can()) v[Extra]->addWidget(new PluginsPage(u, s->findChild<VoiceCall *>()), 1);
         else tabs->setTabVisible(Extra, false);
         for (auto *l : v) l->addStretch();
+        for (QWidget *w : findChildren<QWidget *>()) if (auto *k = dynamic_cast<Card *>(w)) k->rows = true;
         ultra_settings(this, {c, d}), tabs->setTabVisible(Direct, !ultra_on), tabs->setTabVisible(Extra, PluginRun::can() && !ultra_on);
         name->setText(s->now["name"].toString());
         connect(name, &QLineEdit::editingFinished, this, [this] {
@@ -2869,6 +2924,7 @@ int main(int argc, char **argv)
 #endif
     pt = l.startsWith("pt");
     look::dress(app);
+    new SystemLook(&app);
     Window w;
     // Calls and transfers keep running when the last window closes.
     QApplication::setQuitOnLastWindowClosed(false);

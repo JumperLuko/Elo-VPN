@@ -2,6 +2,9 @@
 // Enlace: how the windows look, dark or light. Every colour is in this table and nowhere else, by what it is for. Drawn
 // with look::text and the others; written in a style sheet as @text. Included by window.cpp.
 //
+// The desktop says whether it is light or dark, and its accent colour: see SystemLook in window.cpp. There are two
+// manners, as the programs of GNOME and as the ones of Plasma, and the person can choose each in Settings, General.
+//
 // What shows a screen, a picture or a video stays dark also in the light look: see night().
 #pragma once
 
@@ -81,8 +84,72 @@ static const struct { const char *name; QRgb dark, light; } table[Roles] = {
 };
 static bool light;                                            // the windows, see wear()
 static QColor hue[Roles];                                     // as it is now; what is being painted may be a dark one
-static QColor of(Role r, bool dark) { return QColor::fromRgba(dark ? table[r].dark : table[r].light); }
-static bool load(bool dark) { for (int i = 0; i < Roles; i++) hue[i] = of(Role(i), dark); return dark; }
+static bool plasma;                                            // the manner; else the one of GNOME
+static QColor accent;                                         // of the desktop; not valid: it says none
+static QRgb scheme[2][Roles];                                 // [1] is dark, see colours()
+static QColor of(Role r, bool dark) { return QColor::fromRgba(scheme[dark][r]); }
+
+static QColor mix(const QColor &a, const QColor &b, double t)
+{
+    return QColor::fromRgbF(float(a.redF() + (b.redF() - a.redF()) * t), float(a.greenF() + (b.greenF() - a.greenF()) * t), float(a.blueF() + (b.blueF() - a.blueF()) * t));
+}
+static double luminance(const QColor &c)
+{
+    auto f = [](double x) { return x <= .04045 ? x / 12.92 : std::pow((x + .055) / 1.055, 2.4); };
+    return .2126 * f(c.redF()) + .7152 * f(c.greenF()) + .0722 * f(c.blueF());
+}
+// The dark greys of the programs of GNOME. In the light the ones of the table are near enough
+static void gnome(bool dark)
+{
+    static constexpr struct { Role r; QRgb c; } greys[] = {
+        {R_back, 0xff222226}, {R_card, 0xff303035}, {R_over, 0xff3a3a3f}, {R_raised, 0xff434348}, {R_raised_hot, 0xff4d4d53}, {R_sunk, 0xff3a3a3f}, {R_line, 0xff3b3b40},
+        {R_text, 0xfff7f7f8}, {R_soft, 0xffb9b9bf}, {R_faint, 0xff8e8e96}, {R_off, 0xff37373c}, {R_off_text, 0xff7a7a82}, {R_field, 0xff1d1d20}, {R_field_off, 0xff262629}, {R_edge, 0xff47474d}, {R_edge_hot, 0xff5f5f67},
+        {R_select, 0xff56565e}, {R_chosen, 0xff434348}, {R_held, 0xff4a4a50}, {R_pick, 0xff1d1d20}, {R_pick_edge, 0xff3b3b40}, {R_pick_on, 0xff4a4a50}, {R_pick_off, 0xff66666e}, {R_groove, 0xff1d1d20},
+        {R_pop, 0xff36363a}, {R_pop_edge, 0xff4a4a50}, {R_scroll, 0xff4e4e55}, {R_scroll_hot, 0xff6a6a72}, {R_track, 0xff4e4e55}, {R_track_hot, 0xff5a5a62}, {R_knob, 0xffd6d6da}, {R_mine, 0xff45454c}, {R_mine_up, 0xff5a5a62}, {R_face, 0xff5a5a62}, {R_dash, 0xff5a5a62}};
+    if (dark) for (auto &g : greys) scheme[1][g.r] = g.c;
+}
+// A colour of the theme that the person chose in Plasma; not valid: Plasma did not write it
+static QColor plasma_says(const char *key)
+{
+    const QStringList l = QSettings(QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + "/kdeglobals", QSettings::IniFormat).value(key).toStringList();
+    return l.size() < 3 ? QColor() : QColor(l[0].toInt(), l[1].toInt(), l[2].toInt());
+}
+// Those of Plasma come from four of its theme, and without them from Breeze
+static void breeze(bool dark)
+{
+    QColor B = dark ? 0x202326 : 0xeff0f1, V = dark ? 0x141618 : 0xffffff, T = dark ? 0xfcfcfc : 0x232629;
+    const QColor A = accent, b = plasma_says("Colors:Window/BackgroundNormal"), v = plasma_says("Colors:View/BackgroundNormal"), t = plasma_says("Colors:Window/ForegroundNormal");
+    if (b.isValid() && v.isValid() && t.isValid() && (luminance(b) < luminance(t)) == dark) B = b, V = v, T = t; // the theme can be dark while this window is light
+    const QColor C = dark ? mix(B, Qt::white, .045) : mix(B, V, .75); // what lies on the window
+    auto put = [dark](Role r, const QColor &c) { scheme[dark][r] = c.rgba(); };
+    auto on = [&](const QColor &under, double k) { return mix(under, T, k); };
+    put(R_back, B), put(R_card, C), put(R_over, on(C, .06)), put(R_raised, on(C, .07)), put(R_raised_hot, on(C, .12)), put(R_sunk, on(C, .17)), put(R_line, on(B, .15));
+    put(R_text, T), put(R_soft, mix(T, B, .28)), put(R_faint, mix(T, B, .44)), put(R_off, on(C, .03)), put(R_off_text, mix(T, B, .6));
+    put(R_field, V), put(R_field_off, mix(V, B, .6)), put(R_edge, on(C, .24)), put(R_edge_hot, mix(A, C, .2)), put(R_chosen, mix(V, A, .3)), put(R_select, mix(V, A, .5)), put(R_held, on(C, .1));
+    put(R_pick, on(B, .05)), put(R_pick_edge, on(C, .2)), put(R_pick_on, dark ? on(C, .16) : V), put(R_pick_off, mix(T, B, .65)), put(R_groove, on(B, .14));
+    put(R_pop, C), put(R_pop_edge, on(C, .22)), put(R_scroll, on(B, .28)), put(R_scroll_hot, on(B, .42)), put(R_track, on(B, .24)), put(R_track_hot, on(B, .31)), put(R_knob, dark ? QColor(0xd8dadc) : QColor(Qt::white));
+    put(R_mine, mix(C, A, .2)), put(R_mine_up, mix(C, A, .38)), put(R_face, mix(C, A, .26)), put(R_dash, on(B, .3));
+}
+// All the colours, for the manner and the accent of now
+static void colours()
+{
+    for (int i = 0; i < Roles; i++) scheme[0][i] = table[i].light, scheme[1][i] = table[i].dark;
+    if (plasma && !accent.isValid()) accent = plasma_says("General/AccentColor"); // its portal did not always say it
+    if (plasma && !accent.isValid()) accent = plasma_says("Colors:Selection/BackgroundNormal");
+    if (plasma && !accent.isValid()) accent = QColor(0x3daee9);
+    for (bool dark : {false, true}) {
+        plasma ? breeze(dark) : gnome(dark);
+        const QColor A = accent, C = of(R_card, dark);
+        if (!A.isValid()) continue;
+        auto put = [dark](Role r, const QColor &c) { scheme[dark][r] = c.rgba(); };
+        const bool ink = 1.05 / (luminance(A) + .05) < 2.4; // white would not be read on it
+        const QColor W = ink ? QColor(0x18, 0x19, 0x1c) : QColor(Qt::white);
+        put(R_strong, A), put(R_on_strong, W), put(R_knob_on, W), put(R_strong_hot, mix(A, Qt::white, .13)), put(R_strong_down, mix(A, Qt::black, .16)), put(R_focus, A);
+        put(R_strong_off, mix(C, A, .3)), put(R_strong_none, mix(of(R_text, dark), mix(C, A, .3), .45));
+        if (!dark && !plasma) put(R_select, mix(C, A, .33)), put(R_chosen, mix(C, A, .16)), put(R_mine, mix(C, A, .18)), put(R_mine_up, mix(C, A, .36)), put(R_face, mix(C, A, .22));
+    }
+}
+static bool load(bool dark) { if (!scheme[1][0]) colours(); for (int i = 0; i < Roles; i++) hue[i] = of(Role(i), dark); return dark; }
 static bool dim = load(true);                                 // these are the dark ones
 #define X(n, d, l) [[maybe_unused]] static const QColor &n = hue[R_##n];
 LOOK_COLOURS
@@ -121,6 +188,24 @@ QMenu { background: @pop; color: @text; border: 1px solid @pop_edge; border-radi
 QMenu::item { padding: 7px 18px 7px 12px; border-radius: 6px; } QMenu::item:selected { background: @held; } QMenu::item:disabled { color: @faint; background: transparent; } QMenu::separator { height: 1px; background: @pop_edge; margin: 5px 8px; }
 QToolTip { background: @pop; color: @text; border: 1px solid @pop_edge; padding: 5px; }
 )";
+// Plasma has straighter corners, and things closer to each other
+static double round(double r) { return plasma ? r > 5 ? std::ceil(r / 2) : r : r; }
+static QString corners(const QString &t)
+{
+    if (!plasma) return t;
+    static const QRegularExpression corner("radius: ([0-9]+)px");
+    QString o;
+    qsizetype at = 0;
+    for (auto i = corner.globalMatch(t); i.hasNext();) { const auto m = i.next(); o += t.mid(at, m.capturedStart(1) - at) + QString::number(int(round(m.captured(1).toInt()))), at = m.capturedEnd(1); }
+    return o + t.mid(at);
+}
+static QString whole() // the sheet of everything
+{
+    QString t = corners(sheet);
+    if (!plasma) return t;
+    t.replace("border: 1px solid transparent; border-radius: 5px; padding: 8px 16px", "border: 1px solid @edge; border-radius: 5px; padding: 6px 14px").replace("QPushButton:hover { background: @raised_hot; }", "QPushButton:hover { background: @raised_hot; border-color: @focus; }");
+    return t + "QPushButton[main=\"true\"] { border-color: @strong_down; } QPushButton[main=\"true\"]:disabled { border-color: transparent; } QPushButton[pick=\"true\"] { border-color: transparent; }";
+}
 // a style sheet or a text with @names, in colours
 static QString css(const QString &t, bool dark)
 {
@@ -158,8 +243,8 @@ static QPalette palette(bool dark)
 static void again(QWidget *w)
 {
     const bool d = dark(w);
-    if (w->property("night").toBool()) w->setPalette(d && light ? palette(true) : QPalette()), w->setStyleSheet(light ? css(sheet, true) : QString());
-    if (const QVariant v = w->property("css"); v.isValid()) w->setStyleSheet(css(v.toString(), d));
+    if (w->property("night").toBool()) w->setPalette(d && light ? palette(true) : QPalette()), w->setStyleSheet(light ? css(whole(), true) : QString());
+    if (const QVariant v = w->property("css"); v.isValid()) w->setStyleSheet(css(corners(v.toString()), d));
     if (const QVariant v = w->property("html"); v.isValid()) static_cast<QLabel *>(w)->setText(css(v.toString(), d));
     if (const QVariant v = w->property("hue"); v.isValid()) { QPalette q = w->palette(); q.setColor(QPalette::WindowText, of(Role(v.toInt()), d)), w->setPalette(q); }
 }
@@ -179,7 +264,40 @@ static void night(QWidget *w)
     again(w);
     for (QWidget *x : w->findChildren<QWidget *>()) again(x);
 }
-// Once there was a light look: each one is painted in the colours that it has
+// In Plasma the button that does it comes before the one that gives up. Here all are written the other way round
+static void order(const QWidget *w)
+{
+    for (auto *h : w->findChildren<QHBoxLayout *>()) {
+        if (h->count() != 2) continue;
+        auto *no = qobject_cast<QPushButton *>(h->itemAt(0)->widget()), *yes = qobject_cast<QPushButton *>(h->itemAt(1)->widget());
+        if (!no || !yes || no->property("main").toBool() || !yes->property("main").toBool()) continue;
+        const int a = h->stretch(0), b = h->stretch(1);
+        h->removeWidget(no), h->addWidget(no), h->setStretch(0, b), h->setStretch(1, a), QWidget::setTabOrder(yes, no);
+        if (w->layout()) w->layout()->activate(); // before it is seen
+    }
+}
+// Lines between the rows of a card, as GNOME has them. A row begins with a name in bold
+static bool heads(const QLayoutItem *i)
+{
+    const QWidget *w = const_cast<QLayoutItem *>(i)->widget();
+    const QLabel *l = w ? w->isHidden() ? nullptr : qobject_cast<const QLabel *>(w) : nullptr;
+    if (w && !l && !w->isHidden() && w->layout()) return heads(w->layout());
+    if (const QLayout *k = const_cast<QLayoutItem *>(i)->layout()) return k->count() && heads(k->itemAt(0));
+    return l && l->font().bold();
+}
+static void lines(QPainter &g, const QVBoxLayout *in, const QRect &r)
+{
+    if (plasma) return;
+    int above = -1; // where the one before ends
+    g.setPen(QPen(line, 1));
+    for (int i = 0; i < in->count(); i++) {
+        const QLayoutItem *k = in->itemAt(i);
+        if (k->isEmpty() || (!const_cast<QLayoutItem *>(k)->widget() && !const_cast<QLayoutItem *>(k)->layout())) continue;
+        if (above >= 0 && heads(k)) g.drawLine(QPointF(r.left() + 16, (above + k->geometry().top()) / 2 + .5), QPointF(r.right() - 15, (above + k->geometry().top()) / 2 + .5));
+        above = k->geometry().bottom();
+    }
+}
+// Once there was a light look, or the one of Plasma: each one is painted in the colours that it has
 class Painter : public QObject {
 public:
     using QObject::QObject;
@@ -187,6 +305,7 @@ public:
     {
         if (!o->isWidgetType()) return false;
         auto *w = static_cast<QWidget *>(o);
+        if (e->type() == QEvent::Show && plasma && w->isWindow() && qobject_cast<QDialog *>(w)) order(w);
         if (e->type() != QEvent::Paint) return false;
         const bool d = dark(w);
         if (d != dim) dim = load(d);
@@ -212,16 +331,23 @@ public:
     }
 };
 #endif
+static QSettings &file() { static QSettings f("enlace", "enlace"); return f; }
+static struct { bool light = false; QColor accent; } desktop; // what it said the last time
 // The look of every window, also of the ones that are open
-static void wear(bool l)
+static void wear()
 {
     static Painter *painter;
-    light = l, dim = load(!l);
-    if (l && !painter) qApp->installEventFilter(painter = new Painter(qApp));
+    const QByteArray asked = qgetenv("ENLACE_LOOK"); // tests: "light", "dark plasma #ff8800"
+    const QStringList a = QString::fromLatin1(asked).split(' ', Qt::SkipEmptyParts);
+    const QString theme = a.isEmpty() ? file().value("look/theme").toString() : a.contains("light") ? "light" : "dark", manner = a.isEmpty() ? file().value("look/manner").toString() : a.contains("plasma") ? "plasma" : "gnome";
+    light = theme == "light" || (theme != "dark" && desktop.light), accent = a.isEmpty() ? desktop.accent : a.last().startsWith('#') ? QColor(a.last()) : QColor();
+    plasma = manner == "plasma" || (manner != "gnome" && qgetenv("XDG_CURRENT_DESKTOP").split(':').contains("KDE"));
+    colours(), dim = load(!light);
+    if ((light || plasma) && !painter) qApp->installEventFilter(painter = new Painter(qApp));
 #ifdef Q_OS_WIN
-    qApp->styleHints()->setColorScheme(l ? Qt::ColorScheme::Light : Qt::ColorScheme::Dark);
+    qApp->styleHints()->setColorScheme(light ? Qt::ColorScheme::Light : Qt::ColorScheme::Dark);
 #endif
-    qApp->setPalette(palette(!l)), qApp->setStyleSheet(css(sheet, !l));
+    qApp->setPalette(palette(!light)), qApp->setStyleSheet(css(whole(), !light));
     for (QWidget *w : QApplication::allWidgets()) again(w), w->update();
 }
 static void dress(QApplication &a)
@@ -229,7 +355,9 @@ static void dress(QApplication &a)
 #ifdef Q_OS_WIN
     a.installEventFilter(new Caption(&a));
 #endif
-    a.setStyle("Fusion"), wear(qgetenv("ENLACE_LOOK") == "light");
+    const QStringList was = file().value("look/desktop").toString().split(' '); // until it answers, as the last time
+    desktop.light = was.value(0) == "light", desktop.accent = QColor(was.value(1));
+    a.setStyle("Fusion"), wear();
 }
 }
 using look::tint;

@@ -18,7 +18,7 @@ build/elod build/elod-user build/fuzz_group build/fuzz_join build/fuzz_plug buil
 build/elo: src/own_tray.h src/enlace.h
 
 # ---- the window
-UI += src/enlace.h src/look.h src/signs.h src/spoken_ui.h src/access_ui.h src/admins_ui.h src/invite_ui.h src/organic_ui.h src/domain_ui.h src/forward_ui.h src/history_ui.h src/passage_ui.h src/onion_ui.h src/ultra_ui.h src/voice_note.h src/card_ui.h src/screen_codec.h
+UI += src/enlace.h src/look.h src/look_ui.h src/signs.h src/spoken_ui.h src/access_ui.h src/admins_ui.h src/invite_ui.h src/organic_ui.h src/domain_ui.h src/forward_ui.h src/history_ui.h src/passage_ui.h src/onion_ui.h src/ultra_ui.h src/voice_note.h src/card_ui.h src/screen_codec.h
 AUDIO := build/voice_note.o build/screen_codec.o $(AUDIO) build/shades.o
 build/voice_note.o: src/voice_note.cpp src/voice_note.h src/audio.h
 	@mkdir -p build
@@ -62,6 +62,8 @@ build/t_organic: tests/t_organic.cpp $(AUDIO) $(UI)
 	$(QT_TEST)
 build/t_ultra: tests/t_ultra.cpp $(AUDIO) $(UI)
 	$(QT_TEST)
+build/t_look: tests/t_look.cpp $(AUDIO) $(UI)
+	$(QT_TEST)
 build/fuzz_access: tests/fuzz_access.c $(SVC) src/group.h src/plug.h src/voice.h src/elo.h
 	@mkdir -p build
 	$(CC) -g -O1 -D_GNU_SOURCE -std=gnu11 -fsanitize=address,undefined -fno-sanitize-recover=all -o $@ $< $(filter-out src/elod.c,$(SVC))
@@ -86,13 +88,14 @@ check-rust: build/fuzz_book
 	! nm build/rust/own.o | grep -i panic
 	build/fuzz_book
 check: check-own
-check-own: check-rust build/elod build/elod-user build/fuzz_access build/fuzz_ticket build/fuzz_onion build/sim_council build/sim_organic build/t_access build/t_invite build/t_organic build/t_ultra build/t_spoken build/pretend/t_card | build/t_window build/t_chat build/t_voice build/t_screen build/t_group
+check-own: check-rust build/elod build/elod-user build/fuzz_access build/fuzz_ticket build/fuzz_onion build/sim_council build/sim_organic build/t_access build/t_invite build/t_organic build/t_ultra build/t_look build/t_spoken build/pretend/t_card | build/t_window build/t_chat build/t_voice build/t_screen build/t_group
 	build/fuzz_access
 	build/fuzz_ticket
 	build/fuzz_onion
 	build/sim_council
 	build/sim_organic
 	build/pretend/t_card
+	build/t_look
 	tests/forward.py build/elod
 	LIMIT=400 LAB=lab2.py tests/run.sh $(CURDIR)/build/elod spoken who access access_time access_ask access_block block_remote access_window forward forward_cli history passage ultra ultra_falls ultra_three ultra_window ultra_cli access_file admins admins_more managers tickets invite_window organic organic_window domain tor_invite tor_more tor_back tor_bad card card_groups card_remote
 # only what this change can break, in a minute or two: see tests/quick.sh

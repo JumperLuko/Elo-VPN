@@ -319,7 +319,7 @@ public:
     {
         QPainter g(this);
         g.setRenderHint(QPainter::Antialiasing);
-        if (underMouse() || hasFocus()) g.setPen(Qt::NoPen), g.setBrush(isDown() ? look::over : look::raised), g.drawRoundedRect(rect(), 8, 8);
+        if (underMouse() || hasFocus()) g.setPen(Qt::NoPen), g.setBrush(isDown() ? look::over : look::raised), g.drawRoundedRect(rect(), look::round(8), look::round(8));
         g.translate(width() / 2., height() / 2.);
         g.setBrush(Qt::NoBrush), g.setPen(QPen(!isEnabled() ? look::faint : underMouse() ? look::text : look::soft, 1.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
         g.drawLine(QPointF(-6, -5), QPointF(6, -5)), g.drawPolyline(QPolygonF{{-2, -5}, {-2, -7.2}, {2, -7.2}, {2, -5}});
@@ -400,7 +400,7 @@ public:
         const double s = note->seconds(), y = height() / 2.;
         const QString t = MediaView::time_of(qint64(s * 1e6));
         const int w = fontMetrics().horizontalAdvance("0:00");
-        g.setRenderHint(QPainter::Antialiasing), g.setPen(look::edge), g.setBrush(look::field), g.drawRoundedRect(r, 9, 9);
+        g.setRenderHint(QPainter::Antialiasing), g.setPen(look::edge), g.setBrush(look::field), g.drawRoundedRect(r, look::round(9), look::round(9));
         if (draft) return;
         g.setPen(Qt::NoPen), g.setBrush(audio ? look::trouble : look::faint), g.drawEllipse(QPointF(r.x() + 14, y), 4, 4);
         g.setPen(look::text), g.drawText(QRectF(r.x() + 26, 0, w + 4, height()), Qt::AlignVCenter | Qt::AlignLeft, t);

@@ -9,7 +9,7 @@ Fixes are always welcome. Before writing a feature, open an issue and wait for a
   - who is in a network, when it has several administrators: `src/council.h` and `rust/src/council.rs`, and for the managers `src/manager.h` and `rust/src/desk.rs`. `tests/sim_council.c` plays hundreds of networks where they decide apart, and has to pass;
   - the invitations that are one text: `src/ticket.h`. `tests/fuzz_ticket.c` does what somebody could with a text that got around;
   - what the system sends on to a network inside of this PC, as containers: `src/passage.h`, and `src/passage_ui.h` for the window;
-  - the colours, of the dark look and of the light one: `src/look.h`. No colour is written anywhere else; `ENLACE_LOOK=light tests/shots.sh DIR` takes pictures of the windows, and the ones of before and after show what a change did;
+  - the colours and the manners of GNOME and of Plasma: `src/look.h`. No colour is written anywhere else; `ENLACE_LOOK="light plasma #3584e4" tests/shots.sh DIR`, with any of the three words left out, takes pictures of the windows, and the ones of before and after show what a change did;
   - the profile that only talks inside Tor: `src/ultra.h`, and `src/ultra_ui.h` for the window. What sends anything out of this PC has to ask `ultra` first, and an order that goes with nothing of it belongs in `ultra_no()`;
   - the conversations that stay on this PC: `src/history.h`, with `src/history_ui.h` for the window;
   - a port that goes on to another PC: the rules in `src/forward.h`, and the process without privilege that carries the data in `rust/src/forward.rs`. `tests/forward.py` tries that one by itself;

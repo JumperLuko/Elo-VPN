@@ -30,7 +30,7 @@ public:
         const double c = width() / 2.;
         g.setRenderHint(QPainter::Antialiasing);
         g.setPen(QPen(on ? look::soft : hasFocus() ? look::faint : look::raised, 1.3)), g.setBrush(on ? look::raised : underMouse() && isEnabled() ? look::over : look::back);
-        g.drawRoundedRect(QRectF(rect()).adjusted(1, 1, -1, -1), 11, 11);
+        g.drawRoundedRect(QRectF(rect()).adjusted(1, 1, -1, -1), look::round(11), look::round(11));
         g.save(), g.translate(c, 29), g.scale(1.5, 1.5), g.setBrush(Qt::NoBrush), g.setPen(QPen(ink, 1.15, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
         bit == control::Mouse ? Glyph::mouse(g) : bit == control::Keys ? Glyph::keyboard(g) : Glyph::pad(g);
         g.restore();

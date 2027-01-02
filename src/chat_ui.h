@@ -262,7 +262,7 @@ public:
     void paintEvent(QPaintEvent *) override
     {
         QPainter g(this);
-        g.setRenderHint(QPainter::Antialiasing), g.setPen(Qt::NoPen), g.setBrush(i->mine ? look::mine : look::card), g.drawRoundedRect(rect(), 12, 12);
+        g.setRenderHint(QPainter::Antialiasing), g.setPen(Qt::NoPen), g.setBrush(i->mine ? look::mine : look::card), g.drawRoundedRect(rect(), look::round(12), look::round(12));
     }
     QString when() const // and the day, of what was said before today
     {
