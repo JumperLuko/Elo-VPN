@@ -82,7 +82,7 @@ jobs:
           tests/forward.py build/elod
           # in two halves: one of them measures how fast a friend is there
           parts "access access_time access_ask access_block block_remote access_file forward forward_cli history passage cli tor_invite tor_back"
-          parts "ultra ultra_falls ultra_cli"
+          parts "ultra ultra_falls ultra_three ultra_cli"
           parts "who chat return again rejoin group net admins admins_more managers tickets organic domain"
 
   # every test of the project, with the windows. It informs, and holds nothing

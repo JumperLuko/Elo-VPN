@@ -690,6 +690,15 @@ def part_ultra_falls():
     [os.kill(x, 19) for x in kids]; time.sleep(1); g = ultra_ping(b, 3); time.sleep(12); result('ultra: Tor stops, and nothing goes another way', g == 0 and not ultra_out(), f'{g} {len(kids)} {ultra_out()[:4]}'); [os.kill(x, 18) for x in kids]; w = until(lambda: ultra_ping(b), 90); result('ultra: and then it goes on', w is not None, f'{w}s')
     [os.kill(x, 9) for x in kids]; time.sleep(3); w = until(lambda: ultra_up() and ultra_ping(b), 110); result('ultra: Tor dies in both, and they find each other again', w is not None, f'{w}s')
     hit('a', 9); start('a', keep=True); w = until(lambda: pr('a', 'Lobo')['up'] and ultra_ping(b), 110); result('ultra: a service that starts again is still there', w is not None and st('a')['name'] == 'Raposa', f'{w}s'); result('ultra: in all of it nothing left but to Tor', not ultra_out(), f'{ultra_out()[:5]}')
+def part_ultra_three():
+    # an organic network in there: Bob lets Cid in, with a PIN, and Ana and Cid find each other by themselves
+    topo({'pcfw': 1}, {'pcfw': 1}, {'pcfw': 1}); tor_net(); who = {'a': 'Raposa', 'b': 'Lobo', 'c': 'Gato'}
+    for s in 'abc': start(s, name='x'); ready(s); ultra_err(s, 'ultra', 'on', who[s]); ultra_is(s, True)
+    up_ = lambda s, n: any(p['name'] == n and p['up'] for p in st(s)['peers']); ready('a'); ready('b'); ultra_err('a', 'organic', 'new', 'Praia'); n = net('a')['id']; t = ultra_err('a', 'ticket', 'new', n, '60', '0')
+    r = ultra_err('b', 'organic', 'join', '0', '-', t); w = until(lambda: net('a')['asks'], 90); w is not None and elo('a', 'admit', n, net('a')['asks'][0]['id']); w = until(lambda: up_('a', 'Lobo') and up_('b', 'Raposa') and net('b')['state'] == 'member', 90); result('ultra: a network that belongs to nobody', t.startswith('enlace-bz') and w is not None, f'{t[:12]} {r} {w}s')
+    if w is None: return tor_told()
+    t, pin = ultra_err('b', 'ticket', 'new', n, '60', '2').split(); r = ultra_err('c', 'organic', 'join', '0', pin, t); w = until(lambda: net('b')['asks'], 90); w is not None and elo('b', 'admit', n, net('b')['asks'][0]['id']); w = until(lambda: up_('b', 'Gato') and up_('c', 'Lobo'), 90); u = until(lambda: up_('a', 'Gato') and up_('c', 'Raposa'), 90)
+    result('ultra: three of them, each connected with the others', t.startswith('enlace-b3') and w is not None and u is not None and ping_to('a', 'c') == 2, f'{r} {w}s {u}s {[(s, [(p["name"], p["up"], p["via"]) for p in st(s)["peers"]]) for s in "abc"]}')
 def part_ultra_window():
     topo({}, {}); os.environ['ENLACE_TOR'] = '/bin/true'; start('a', name='Ana'); ready('a'); elo('a', 'create', 'Casa')
     r = sp.run(['ip', 'netns', 'exec', 'pa', f'{os.path.dirname(ELOD)}/t_ultra', f'{T}/a.sock'], env={**os.environ, 'QT_QPA_PLATFORM': SCREEN, 'LANG': 'en_US.UTF-8', 'ASAN_OPTIONS': 'detect_leaks=0'}, text=True, capture_output=True)

@@ -15,7 +15,7 @@ tests_of() { case $1 in
   src/forward_ui.h) echo access_window ;;
   src/passage.h) echo passage access firewall net fuzz_access ;;
   src/passage_ui.h) echo access_window ;;
-  src/ultra.h) echo ultra ultra_falls tor_invite firewall net ;;
+  src/ultra.h) echo ultra ultra_falls ultra_three tor_invite firewall net ;;
   src/ultra_ui.h) echo ultra_window window ;;
   src/history.h) echo history chat group net ;;
   src/history_ui.h) echo access_window talk groups ;;
