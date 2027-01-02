@@ -219,8 +219,8 @@ public:
         if (others + in) t += "  ·  " + T("%1 in the call", "%1 na chamada").arg(others + in);
         if (n_screens) t += "  ·  " + (n_screens == 1 ? T("1 screen", "1 tela") : T("%1 screens", "%1 telas").arg(n_screens));
         sub->setText(t);
-        phone->setVisible(!in), phone->setEnabled(can && !c->voice->busy());
-        phone->setToolTip(c->voice->busy() ? problem("busy") : others ? T("Join the call", "Entrar na chamada") : T("Call the group", "Ligar para o grupo")), phone->setAccessibleName(phone->toolTip());
+        phone->setVisible(!in), phone->setEnabled(can && !c->voice->busy() && !ultra_on);
+        phone->setToolTip(ultra_on ? problem("ultra") : c->voice->busy() ? problem("busy") : others ? T("Join the call", "Entrar na chamada") : T("Call the group", "Ligar para o grupo")), phone->setAccessibleName(phone->toolTip());
         there->fill();
         bool rings = g["ring"].toBool() && !in;
         ring_text->setText(T("The group is calling", "O grupo está ligando")), ring->setVisible(rings || (others && !in));
@@ -231,8 +231,8 @@ public:
         shown_text->setText(l.size() == 1 ? T("%1 shows the screen", "%1 mostra a tela").arg(names[0]) : T("%1 screens live", "%1 telas ao vivo").arg(l.size()) + "  ·  " + names.join(", "));
         shown_text->setToolTip(names.join("\n")), see->setText(l.size() == 1 ? T("Watch", "Assistir") : T("View", "Ver"));
         bool mine = c->mine && c->mine->peer == id;
-        screen_->setEnabled(mine ? sharing() : can && !c->mine);
-        screen_->setToolTip(mine ? T("Change what you share", "Trocar o que você mostra") : c->mine ? T("Already sharing the screen", "A tela já está sendo compartilhada") : T("Share screen", "Compartilhar tela")), screen_->setAccessibleName(screen_->toolTip());
+        screen_->setEnabled(mine ? sharing() : can && !c->mine && !ultra_on);
+        screen_->setToolTip(ultra_on ? problem("ultra") : mine ? T("Change what you share", "Trocar o que você mostra") : c->mine ? T("Already sharing the screen", "A tela já está sendo compartilhada") : T("Share screen", "Compartilhar tela")), screen_->setAccessibleName(screen_->toolTip());
         fill_live();
         if (mine != clock.isActive()) mine ? clock.start() : clock.stop();
         none->setText(T("Only who is in this network can read this.\n", "Só quem está nesta rede lê isto.\n") + past_stays(s));

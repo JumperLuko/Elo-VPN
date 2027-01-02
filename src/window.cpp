@@ -367,6 +367,7 @@ private:
 };
 
 static QString own_problem(const QString &e); // invite_ui.h
+static bool ultra_on, ultra_known;            // ultra_ui.h: everything goes over Tor; the service said so, or that it does not
 class NameDialog;
 static NameDialog *own_new(NameDialog *d); // organic_ui.h
 static QString own_create();
@@ -405,9 +406,8 @@ static QString problem(const QString &e)
     if (e == "no_council") return T("Your friend needs a newer Elo for this.", "Para isso, seu amigo precisa de um Elo mais novo.");
     if (e == "no_key") return T("The new administrator did not get the key yet. Try again when that friend is online.", "O novo administrador ainda não recebeu a chave. Tente de novo quando ele estiver online.");
     if (e == "refused") return T("Your friend said no. Wait some minutes to ask again.", "Seu amigo recusou. Espere alguns minutos para pedir de novo.");
-    if (e == "no_voice") return T("Your friend needs a newer Elo for this.", "Para isso, seu amigo precisa de um Elo mais novo.");
-    if (e == "no_screen") return T("Your friend needs a newer Elo for this.", "Para isso, seu amigo precisa de um Elo mais novo.");
-    if (e == "no_remote") return T("Your friend needs a newer Elo for this.", "Para isso, seu amigo precisa de um Elo mais novo.");
+    if ((e == "no_voice" || e == "no_screen" || e == "no_remote") && ultra_on) return problem("ultra");
+    if (e == "no_voice" || e == "no_screen" || e == "no_remote") return T("Your friend needs a newer Elo for this.", "Para isso, seu amigo precisa de um Elo mais novo.");
     if (e == "nobody") return T("Nobody else is online.", "Ninguém mais está online.");
     if (e == "busy") return T("You are already in a call or sharing.", "Você já está em uma chamada ou compartilhando.");
     if (e == "paused") return T("This network is turned off on this PC. Turn it on first, with a right click on its name.", "Esta rede está desligada neste PC. Ligue antes, com o botão direito no nome dela.");
@@ -825,7 +825,7 @@ public:
         QRect r = tree->visualRect(i);
         double x = r.right() - Side - plus(d) + 6 - m->position().x(); // the phone is the last one
         if (!gathers(d) || x < 0 || x >= 2 * Spot || m->position().y() < r.top() + (i.row() ? Gap : 2)) return false;
-        pressed.start(), (x < Spot && d["group"].toObject()["can"].toInt() && call ? call : chat)(d["id"].toString());
+        pressed.start(), (x < Spot && d["group"].toObject()["can"].toInt() && call && !ultra_on ? call : chat)(d["id"].toString());
         return false; // the list goes on, and sees that this was not a click to close the network
     }
     static bool whole(const QTreeWidget *t, const QJsonObject &d) // what a friend asks for fits in its line
@@ -866,7 +866,7 @@ public:
                 double end = r.right() - plus(d) + 6;
                 bool busy = calls(d);
                 g->setBrush(Qt::NoBrush), g->setPen(QPen(busy ? look::online : hot ? look::text : look::soft, 1.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-                g->save(), g->translate(end - Spot / 2., r.center().y() + .5), Glyph::handset(*g), g->restore();
+                if (!ultra_on) g->save(), g->translate(end - Spot / 2., r.center().y() + .5), Glyph::handset(*g), g->restore();
                 draw_chat(g, QPointF(end - Spot * 1.5, r.center().y() + .5), hot ? look::text : look::soft, news(d), o.font);
                 right -= 2 * Spot;
             }
@@ -1494,7 +1494,7 @@ public:
                   "Um amigo encaminha os pacotes do WireGuard entre os dois PCs. Só as duas pontas conseguem ler os dados. Não há porta direta com esse PC. O Elo continua tentando conectar vocês diretamente."));
         } else {
             QString route = via == "LAN" || via == "router" ? T("Local network", "Rede local") : via;
-            put("via", T("Direct", "Direta") + (route.isEmpty() ? "" : "  ·  " + route));
+            put("via", (ultra_on ? T("Inside Tor", "Por dentro do Tor") : T("Direct", "Direta")) + (ultra_on || route.isEmpty() ? "" : "  ·  " + route));
             if (m == "lan") describe(T("UDP on the LAN", "UDP na rede local"),
                 T("Elo reached the other PC at its local IPv4 address. WireGuard sends UDP packets straight to that PC without going out to the Internet.",
                   "O Elo alcançou o outro PC pelo IPv4 da rede local. O WireGuard envia pacotes UDP direto para ele, sem passar pela internet."));
@@ -1528,6 +1528,9 @@ public:
             else if (m == "roam") describe(T("UDP after a change", "UDP após mudança de rota"),
                 T("WireGuard received authenticated packets from a new address or port and switched to it. The ports shown are the ones in use now.",
                   "O WireGuard recebeu pacotes autenticados de outro endereço ou porta e passou a usá-lo. As portas exibidas são as atuais."));
+            else if (m == "tor") describe("WireGuard, Tor",
+                T("Everything between the two PCs goes inside the network of Tor, and neither of them learns the address of the other one. Inside it is the same encryption as always.",
+                  "Tudo entre os dois PCs passa por dentro da rede Tor, e nenhum fica sabendo o endereço do outro. Por dentro vai a mesma criptografia de sempre."));
             else if (m == "tcp-in" || m == "tcp-out") describe(m == "tcp-in" ? T("Incoming TCP", "TCP de entrada") : T("Outgoing TCP", "TCP de saída"),
                 T("When UDP does not connect in time, both PCs try to open TCP connections and listen for each other. Elo carries encrypted WireGuard packets over the TCP connection that worked.",
                   "Quando o UDP não conecta a tempo, os dois PCs tentam abrir conexões TCP e aceitam conexões de entrada. O Elo transporta os pacotes criptografados do WireGuard pela conexão TCP que funcionou."));
@@ -1871,10 +1874,12 @@ class Updater : public QObject {
 public:
     enum State { Idle, Checking, Latest, Found, Unreachable, Working, Done, Reboot, Failed } state = Idle;
     QString version, notes, step, trouble; // of the new release
+    QTimer first; // it waits to hear which profile is on: in ultra_ui.h nothing is looked for
     explicit Updater(QObject *p) : QObject(p)
     {
         daily.setInterval(24 * 3600 * 1000);
         connect(&daily, &QTimer::timeout, this, [this] { if (automatic()) check(); });
+        first.setInterval(1000), connect(&first, &QTimer::timeout, this, [this] { if (ultra_known) first.stop(), check(); });
         daily.start();
     }
     static QSettings &file() { static QSettings f("enlace", "enlace"); return f; }
@@ -1882,7 +1887,7 @@ public:
     static void set_automatic(bool on) { file().setValue("updates/automatic", on); }
     void check()
     {
-        if (state == Checking || state == Working || state == Done || state == Reboot) return;
+        if (ultra_on || state == Checking || state == Working || state == Done || state == Reboot) return; // ultra_ui.h: it would not go over Tor
         set(Checking);
         found.clear(), left = 0;
         const QList<QPair<QString, QString>> sites = mirrors();
@@ -2133,6 +2138,7 @@ public:
 #include "domain_ui.h"
 #include "forward_ui.h"
 #include "history_ui.h"
+#include "ultra_ui.h"
 class Settings : public QDialog {
 public:
     enum { General, Alerts, Network, Direct, Extra, About, Pages };
@@ -2347,10 +2353,13 @@ public:
         for (QWidget *w : {f, f2, f3}) v[Alerts]->addWidget(w);
         for (QWidget *w : std::initializer_list<QWidget *>{b, c}) v[Network]->addWidget(w);
         apart->in->setContentsMargins(0, 0, 0, 4), b->in->addSpacing(4), b->in->addWidget(apart), c->in->addSpacing(4), c->in->addWidget(new ForwardCard(s)), v[Direct]->insertWidget(1, new DomainCard(s, [this] { fit(); }));
+        auto *x = new Card;
+        x->in->addWidget(new UltraRow(s)), v[Direct]->insertWidget(0, x);
         for (QWidget *w : std::initializer_list<QWidget *>{g, h, d, more, credit}) v[About]->addWidget(w);
         if (PluginRun::can()) v[Extra]->addWidget(new PluginsPage(u, s->findChild<VoiceCall *>()), 1);
         else tabs->setTabVisible(Extra, false);
         for (auto *l : v) l->addStretch();
+        ultra_settings(this, {r, k, net, c, d}), tabs->setTabVisible(Extra, PluginRun::can() && !ultra_on);
         name->setText(s->now["name"].toString());
         connect(name, &QLineEdit::editingFinished, this, [this] {
             if (!name->text().trimmed().isEmpty() && name->text() != s->now["name"].toString()) go("name " + name->text().trimmed(), {}, unnamed);
@@ -2489,7 +2498,7 @@ public:
     QSet<QString> closed;
     Window()
     {
-        s = new Service(this), chats = new Chats(s), new Past(s, chats), Plugins::all().join(s);
+        s = new Service(this), new UltraGuard(s, this), chats = new Chats(s), new Past(s, chats), Plugins::all().join(s);
         setWindowTitle(ENLACE_NAME);
 #ifndef Q_OS_WIN // there it comes with the program
         setWindowIcon(QIcon::fromTheme("enlace-vpn"));
@@ -2520,6 +2529,7 @@ public:
         g->addWidget(state, 3, 0, 1, 2), g->setColumnStretch(0, 1);
         v->addLayout(g);
 
+        v->addWidget(new UltraBar(s));
         auto *callBar = button("", false, true);
         auto *row = new QHBoxLayout;
         row->setContentsMargins(14, 0, 14, 6);
@@ -2660,7 +2670,7 @@ public:
         if (i->data(0, Kind) == KNet) {
             if (Lines::gathers(d)) {
                 act(T("Group chat…", "Conversa do grupo…"), [=, this] { chats->show(id); });
-                if (!chats->voice->busy() && d["group"].toObject()["can"].toInt()) act(Lines::calls(d) ? T("Join the call", "Entrar na chamada") : T("Call the group", "Ligar para o grupo"), [=, this] { chats->show(id), chats->voice->join(id); });
+                if (!ultra_on && !chats->voice->busy() && d["group"].toObject()["can"].toInt()) act(Lines::calls(d) ? T("Join the call", "Entrar na chamada") : T("Call the group", "Ligar para o grupo"), [=, this] { chats->show(id), chats->voice->join(id); });
                 m.addSeparator();
             }
             if (int n = tree->topLevelItemCount(), here = tree->indexOfTopLevelItem(i); n > 1) {
@@ -2902,7 +2912,7 @@ public:
         }
         bool any = ni && s->alive && err.isEmpty();
         tree->setVisible(any), empty->setVisible(!any);
-        empty_title->setText(!s->alive ? T("No answer", "Sem resposta") : !err.isEmpty() ? T("The network could not be created", "A rede não pôde ser criada") : T("Play together, directly", "Joguem juntos, direto"));
+        empty_title->setText(!s->alive ? T("No answer", "Sem resposta") : !err.isEmpty() ? T("The network could not be created", "A rede não pôde ser criada") : ultra_on ? T("Talk without showing your IP", "Conversem sem mostrar o IP") : T("Play together, directly", "Joguem juntos, direto"));
         empty_text->setText(!s->alive ? T("The Elo service is not answering. Try closing and opening Elo again.", "O serviço do Elo não está respondendo. Tente fechar e abrir o Elo.")
                             : !err.isEmpty() ? err : T("Create a network and invite your friends, or join one with an invitation.", "Crie uma rede e convide seus amigos, ou entre em uma com um convite."));
     }
@@ -2956,7 +2966,7 @@ int main(int argc, char **argv)
     // the icon starts it so when a friend who needs no question comes in and no window is open
     if (argc > 1 && !strcmp(argv[1], "--serve")) w.chats->only_serve();
     else w.show();
-    if (w.isVisible() && Updater::automatic() && qEnvironmentVariableIsEmpty("ELO_SHOT")) w.u->check();
+    if (w.isVisible() && Updater::automatic() && qEnvironmentVariableIsEmpty("ELO_SHOT")) w.u->first.start();
     // tests: accept the new version without a click (the system still asks for the password)
     if (qEnvironmentVariableIsSet("ELO_UPDATE_GO")) QObject::connect(w.u, &Updater::changed, &w, [&w, once = false]() mutable {
         if (once || w.u->state != Updater::Found) return;

@@ -19,6 +19,9 @@ static QString own_problem(const QString &e)
     if (e == "domain") return T("Write the whole name, as in ana.duckdns.org.", "Escreva o nome inteiro, como ana.duckdns.org.");
     if (e == "yours") return T("You let 32 people into this network already. Another member can invite.", "Você já colocou 32 pessoas nesta rede. Outro membro pode convidar.");
     if (e == "tor") return tor_missing();
+    if (e == "ultra") return T("This is off in Ultra private: in there voice and picture come late, and nothing may go another way.", "Isto fica desligado no Ultra privativo: lá a voz e a imagem chegam atrasadas, e nada pode ir por outro caminho.");
+    if (e == "ultra_only") return T("This invitation is of Ultra private. Turn that on in Settings, P2P, and paste it again.", "Este convite é do Ultra privativo. Ligue ele em Configurações, P2P, e cole de novo.");
+    if (e == "ultra_plain") return T("This invitation is of the common networks. Go back to them to use it, or ask for one made in Ultra private.", "Este convite é das redes comuns. Volte para elas para usar, ou peça um feito no Ultra privativo.");
     if (e == "tickets") return T("This network has four open invitations already. Cancel one of them.", "Esta rede já tem quatro convites abertos. Cancele um deles.");
     return {};
 }
@@ -63,6 +66,7 @@ public:
         h->addWidget(label(T("Ask for a PIN", "Pedir um PIN"), look::soft), 1), h->addWidget(ask, 0, Qt::AlignVCenter), start->in->addLayout(h), ask->setAccessibleName(T("Ask for a PIN", "Pedir um PIN"));
         h = new QHBoxLayout;
         h->addWidget(label(T("Hide my IP address (Tor)", "Esconder o meu IP (Tor)"), look::soft), 1), h->addWidget(hide, 0, Qt::AlignVCenter), start->in->addLayout(h), hide->setAccessibleName(T("Hide my IP address (Tor)", "Esconder o meu IP (Tor)"));
+        if (ultra_on) hide->set(true), hide->hide(), h->itemAt(0)->widget()->hide(); // all of them go over Tor
         start->in->addSpacing(2), start->in->addWidget(note), start->in->addWidget(make);
         CodeDialog::head(open, T("Open invitations", "Convites abertos"), T("Who has the text can still ask to join.", "Quem tem o texto ainda pode pedir para entrar."));
         lines->setSpacing(6), open->in->addLayout(lines);
@@ -90,7 +94,8 @@ public:
     }
     void told()
     {
-        if (hide->isChecked())
+        if (ultra_on) note->setText((ask->isChecked() ? T("Only who knows its four digits can ask to join. ", "Só pede para entrar quem souber os quatro números. ") : QString()) + T("The text has no IP address. Your friend needs Ultra private on too, and the request can take a minute.", "O texto não leva o seu IP. Seu amigo também precisa ligar o Ultra privativo, e o pedido pode levar um minuto."));
+        else if (hide->isChecked())
             note->setText((ask->isChecked() ? T("Only who knows its four digits can ask to join. ", "Só pede para entrar quem souber os quatro números. ") : QString()) + T("The text has no IP address. Only after you accept do the two PCs tell theirs, inside Tor, and connect directly. Your friend needs the program “tor” too, and the request can take a minute.",
                 "O texto não leva o seu IP. Só depois que você aceita os dois PCs contam o deles, por dentro do Tor, e se conectam direto. Seu amigo também precisa do programa “tor”, e o pedido pode levar um minuto."));
         else note->setText(ask->isChecked() ? T("Only who knows its four digits can ask to join. The PIN does not hide your IP address, which is in the text.", "Só pede para entrar quem souber os quatro números. O PIN não esconde o seu IP, que vai no texto.")
@@ -126,7 +131,7 @@ public:
             classic = false, d->mine->setText(text->text()), d->go(InviteDialog::Send), at_(), d->fit(), copy->setFocus();
         });
     }
-    bool hidden() const { static const QRegularExpression x("^enlace-b[u-x]"); return text->text().contains(x); }
+    bool hidden() const { static const QRegularExpression x("^enlace-b[u-z23]"); return text->text().contains(x); }
     void tor() // it takes a moment to open. Until then a friend who asks waits
     {
         const QJsonObject now = d->s->now["tor"].toObject();
@@ -170,7 +175,7 @@ public:
         const bool first = d->step == InviteDialog::Code, second = d->step == InviteDialog::Send && !classic;
         start->setVisible(first && !classic), open->setVisible(first && !classic && !seen.isEmpty()), code->setVisible(first);
         code->setText(classic ? T("Back", "Voltar") : T("My friend sent me a code…", "Meu amigo me mandou um código…"));
-        d->one->setVisible(first && classic), d->two->setVisible(d->step == InviteDialog::Send && classic);
+        code->setVisible(first && !ultra_on), d->one->setVisible(first && classic), d->two->setVisible(d->step == InviteDialog::Send && classic);
         sent->setVisible(second), spoken->setVisible(second && spoken->property("has").toBool());
         const bool none = second && hidden(); // over Tor there is no reply code
         for (auto *w : d->three->findChildren<QWidget *>(QString(), Qt::FindDirectChildrenOnly)) if (qobject_cast<QLineEdit *>(w) || qobject_cast<QPushButton *>(w)) w->setVisible(!none);
@@ -206,7 +211,7 @@ public:
         d->v->removeWidget(d->two), d->v->insertWidget(0, d->two);
         retitle(d->two, T("Paste the invitation", "Cole o convite"), T("The text that your friend sent, from “enlace-” to the end.", "O texto que seu amigo mandou, de “enlace-” até o fim."));
         retitle(d->one, T("No invitation yet?", "Ainda não tem convite?"), T("If your friend asks for your code, send this one. It says nothing about you, and changes each time you open Elo.", "Se seu amigo pedir o seu código, mande este. Ele não diz nada sobre você e muda toda vez que você abre o Elo."));
-        d->send->setProperty("main", false);
+        d->send->setProperty("main", false), ultra_on ? d->one->hide() : void(); // nobody is invited by a code in there
         d->two->in->insertWidget(d->two->in->indexOf(d->msg), hint), d->two->in->insertWidget(d->two->in->indexOf(d->msg), pin);
         auto *a = new QVBoxLayout(apart);
         a->setContentsMargins(0, 6, 0, 6), a->setSpacing(8);
@@ -225,8 +230,8 @@ public:
     }
     // the first letters say what it is: src/ticket.h
     bool is(const char *what) const { return d->inv->text().contains(QRegularExpression(what, QRegularExpression::CaseInsensitiveOption)); }
-    bool closed() const { return is("enlace-(a[m-p]|b[m-pwx])"); }
-    bool nobodys() const { return is("enlace-b[i-tvx]"); }
+    bool closed() const { return is("enlace-(a[m-p]|b[m-pwx23])"); }
+    bool nobodys() const { return is("enlace-b[i-tvxz3]"); }
     void fit()
     {
         const bool w = closed(), was = pin->isVisibleTo(d->two), o = nobodys(), had = apart->isVisibleTo(d->two);
@@ -237,7 +242,7 @@ public:
     // Only when this window opens, or comes to the front with nothing in it. Never the code of this PC, or a reply.
     void take()
     {
-        static const QRegularExpression one("enlace-(a[i-pu-x]|b[i-x])[a-z2-7]{100,}", QRegularExpression::CaseInsensitiveOption);
+        static const QRegularExpression one("enlace-(a[i-pu-x]|b[i-z23])[a-z2-7]{100,}", QRegularExpression::CaseInsensitiveOption);
         if (!d->id.isEmpty() || !d->inv->text().isEmpty()) return;
         const auto m = one.match(QGuiApplication::clipboard()->text().left(8000));
         if (!m.hasMatch()) return;

@@ -84,6 +84,9 @@ problem() {
     fwd_busy) t "Another program uses this port on this PC. Choose another one: who connects uses the new number." "Outro programa usa esta porta neste PC. Escolha outra: quem conecta usa o número novo." ;;
     domain) t "Write the whole name, as in ana.duckdns.org." "Escreva o nome inteiro, como ana.duckdns.org." ;;
     tor) tor_missing ;;
+    ultra) t "This is off in Ultra private, where everything goes over Tor." "Isto fica desligado no Ultra privativo, onde tudo passa pelo Tor." ;;
+    ultra_only) t "This invitation is of Ultra private. Turn that on first: enlace-cli ultra on NAME" "Este convite é do Ultra privativo. Ligue ele antes: enlace-cli ultra on NOME" ;;
+    ultra_plain) t "This invitation is of the common networks. Go back to them first: enlace-cli ultra off" "Este convite é das redes comuns. Volte para elas antes: enlace-cli ultra off" ;;
     organic) t "This network belongs to nobody: each member only leaves alone, and the name stays." "Esta rede não tem dono: cada um só sai por conta própria, e o nome não muda." ;;
     yours) t "You let 32 people into this network already. Another member can invite." "Você já colocou 32 pessoas nesta rede. Outro membro pode convidar." ;;
     no_manager) t "Your friend needs a newer Enlace for this." "Para isso, seu amigo precisa de um Enlace mais novo." ;;
@@ -254,6 +257,7 @@ main() {
   local name ip on err up all asks nets ver code
   IFS=$US read -r name ip on err up all asks nets ver code < <(rows '[.name, .ip, .on, .error, ([.peers[] | select(.up)] | length), (.peers | length), ([.nets[].asks[]] | length) + ([.peers[] | select(.wants)] | length), (.nets | length), .enlace, .code]')
   TITLE="Enlace $ver  ·  $name  ·  $ip"
+  ! ultra || head_ "$B$(t "Ultra private" "Ultra privativo")$N: $(tor_is "all inside Tor" "tudo pelo Tor" "disconnected" "desconectado")"
   if [ "$on" != true ]; then head_ "$YEL$(t "Disconnected" "Desconectado")$N"
   elif [ -n "$err" ]; then head_ "$RED$err$N"
   elif [ "$nets" = 0 ]; then head_ "$(t "Connected. Create a network, or join the one of a friend." "Conectado. Crie uma rede, ou entre na de um amigo.")"
@@ -264,8 +268,8 @@ main() {
   add "$(t "New network" "Nova rede")" new_net
   add "$(t "Join a network" "Entrar numa rede")" page join
   add "$(t "Ports open to everybody" "Portas liberadas para todos")" page ports
-  add "$(t "Forward ports to another PC" "Repassar portas para outro PC")" page forwards
-  add "$(t "Help friends connect" "Ajudar amigos a se conectar")" page helping
+  ultra || add "$(t "Forward ports to another PC" "Repassar portas para outro PC")" page forwards
+  ultra || add "$(t "Help friends connect" "Ajudar amigos a se conectar")" page helping
   add "$(t "This PC: name, server mode, diagnosis, update" "Este PC: nome, modo servidor, diagnóstico, atualização")" page this_pc
   if [ "$on" = true ]; then add "$(t "Disconnect" "Desconectar")" turn off; else add "$(t "Connect" "Conectar")" turn on; fi
   add "$(t "Exit" "Sair")" leave
@@ -413,14 +417,15 @@ invite() {
   TITLE="$(t "Invite to" "Convidar para") $name"
   if [ "${INVITE%% *}" = "$id" ]; then
     if [ -z "$PIN" ]; then head_ "$(t "Send this invitation to your friend. Only that friend can use it:" "Mande este convite para o seu amigo. Só ele consegue usar:")"
-    elif [[ $INVITE == *enlace-b[u-x]* ]]; then head_ "$(t "Send this invitation. It has no IP address: the request comes over Tor, and can take a minute. Keep this PC on:" "Mande este convite. Ele não leva o seu IP: o pedido vem pelo Tor, e pode levar um minuto. Deixe este PC ligado:")"
+    elif [[ $INVITE == *enlace-b[u-z23]* ]]; then head_ "$(t "Send this invitation. It has no IP address: the request comes over Tor, and can take a minute. Keep this PC on:" "Mande este convite. Ele não leva o seu IP: o pedido vem pelo Tor, e pode levar um minuto. Deixe este PC ligado:")"
     else head_ "$(t "Send this invitation. Whoever has it can see your IP address, and asks to join:" "Mande este convite. Quem tiver pode ver o seu IP, e pede para entrar:")"; fi
     head_ ''; head_ "$CYA${INVITE#* }$N"; head_ ''
     case $PIN in ''|-) ;; *) head_ "$(t "And say this PIN in another way, as in a phone call:" "E diga este PIN por outro caminho, como uma ligação:") $B$PIN$N"; head_ '' ;; esac
     head_ "$(t "Then wait here. When the invitation is pasted, the request shows up below." "Depois espere aqui. Quando ele colar o convite, o pedido aparece embaixo.")"
   else
     head_ "$(t "Send one text to your friend. The request to join shows up here, and you accept." "Mande um texto para o seu amigo. O pedido para entrar aparece aqui, e você aceita.")"
-    if [ "$HIDE" != 0 ]; then head_ "$(t "The text has no IP address. The two PCs tell theirs only after you accept. Your friend needs the program tor too." "O texto não leva o seu IP. Os dois PCs só contam o deles depois que você aceita. Seu amigo também precisa do programa tor.")"
+    if ultra; then head_ "$(t "The text has no IP address. Your friend needs Ultra private on too." "O texto não leva o seu IP. Seu amigo também precisa ligar o Ultra privativo.")"
+    elif [ "$HIDE" != 0 ]; then head_ "$(t "The text has no IP address. The two PCs tell theirs only after you accept. Your friend needs the program tor too." "O texto não leva o seu IP. Os dois PCs só contam o deles depois que você aceita. Seu amigo também precisa do programa tor.")"
     else head_ "$(t "Your IP address and the name of the network are in the text, so send it only to who will join." "O seu IP e o nome da rede vão no texto, então mande só para quem vai entrar.")"; fi
   fi
   while IFS=$US read -r a who; do
@@ -434,8 +439,8 @@ invite() {
     add "$(t "Create an invitation: one person, 1 hour" "Criar convite: uma pessoa, 1 hora")" ticket "$id" 60 "$HIDE"
     add "$(t "For many people, 24 hours" "Para várias pessoas, 24 horas")" ticket "$id" 1440 $((HIDE | 1))
     add "$(t "With a PIN: one person, 1 hour" "Com PIN: uma pessoa, 1 hora")" ticket "$id" 60 $((HIDE | 2))
-    if [ "$HIDE" = 0 ]; then add "$(t "Hide my IP address in the invitation (Tor)" "Esconder o meu IP no convite (Tor)")" hide 16; else add "$(t "Do not hide my IP address" "Não esconder o meu IP")" hide 0; fi
-    add "$(t "Paste the code of my friend" "Colar o código do meu amigo")" invite_code "$id"
+    if ultra; then :; elif [ "$HIDE" = 0 ]; then add "$(t "Hide my IP address in the invitation (Tor)" "Esconder o meu IP no convite (Tor)")" hide 16; else add "$(t "Do not hide my IP address" "Não esconder o meu IP")" hide 0; fi
+    ultra || add "$(t "Paste the code of my friend" "Colar o código do meu amigo")" invite_code "$id"
   fi
   if [ "${INVITE%% *}" != "$id" ] || [ -n "$PIN" ]; then
     while IFS=$US read -r a many until pin shut; do
@@ -455,7 +460,7 @@ invite_code() { PIN=''; ask "$(t "Code of your friend" "Código do seu amigo")" 
 paste_reply() { ask "$(t "Reply code" "Código de resposta")" && order paste "${R//[[:space:]]/}" && good "$(t "Now accept the request" "Agora aceite o pedido")"; }
 join() {
   local code id name state reply s pin org tor
-  code=$(q .code)
+  code=$(q .code); ! ultra || code=''
   TITLE=$(t "Join a network" "Entrar numa rede")
   while IFS=$US read -r id name reply s pin org tor; do
     if [ -n "$pin" ]; then
@@ -475,8 +480,8 @@ join() {
   if [ ${#HEAD[@]} = 0 ]; then
     [ -n "$JOINED" ] && { state=$(q '[.nets[] | select(.state == "member")] | length'); [ "$state" -gt "$JOINED" ] && { JOINED=''; good "$(t "You are in. The friends show up in Networks and friends." "Você entrou. Os amigos aparecem em Redes e amigos.")"; return 1; }; }
     head_ "$(t "Did your friend send an invitation? Choose the first line." "Seu amigo mandou um convite? Escolha a primeira linha.")"
-    head_ "$(t "If your friend asks for your code, send this one, and keep this page open:" "Se seu amigo pedir o seu código, mande este, e deixe esta página aberta:")"; head_ ''
-    if [ -n "$code" ]; then head_ "$CYA$code$N"; else head_ "$D$(t "getting ready..." "preparando...")$N"; fi; head_ ''
+    ultra || head_ "$(t "If your friend asks for your code, send this one, and keep this page open:" "Se seu amigo pedir o seu código, mande este, e deixe esta página aberta:")"; head_ ''
+    if ultra; then :; elif [ -n "$code" ]; then head_ "$CYA$code$N"; else head_ "$D$(t "getting ready..." "preparando...")$N"; fi; head_ ''
     add "$(t "Paste the invitation" "Colar o convite")" paste_invite
     [ -z "$code" ] || add "$(t "Copy my code" "Copiar meu código")" clip "$code"
   fi
@@ -486,12 +491,12 @@ paste_invite() {
   local text
   ask "$(t "Paste it here" "Cole aqui")" || return
   text=$R JOINED=$(q '[.nets[] | select(.state == "member")] | length')
-  if [[ ${text,,} == *enlace-b[i-tvx]* ]]; then
+  if [[ ${text,,} == *enlace-b[i-tvxz3]* ]]; then
     local pin=-
-    if [[ ${text,,} == *enlace-b[m-px]* ]]; then ask "$(t "The PIN" "O PIN")" || return; pin=${R//[[:space:]]/}; fi
+    if [[ ${text,,} == *enlace-b[m-px3]* ]]; then ask "$(t "The PIN" "O PIN")" || return; pin=${R//[[:space:]]/}; fi
     choose "$(t "This network is organic: you will be with people that you may not know" "Esta rede é orgânica: você vai estar com pessoas que talvez não conheça")" "$(t "Connect with everybody. They will know my IP address" "Conectar com todos. Eles vão saber o meu IP")" "$(t "Only with who invited me and who I allow" "Só com quem me convidou e quem eu permitir")" || return
     order organic join $((PICK - 1)) "$pin" "${text//[[:space:]]/}"
-  elif [[ ${text,,} == *enlace-a[m-p]* || ${text,,} == *enlace-bw* ]]; then ask "$(t "The PIN" "O PIN")" && order ticket use "${R//[[:space:]]/}" "${text//[[:space:]]/}"
+  elif [[ ${text,,} == *enlace-a[m-p]* || ${text,,} == *enlace-b[w2]* ]]; then ask "$(t "The PIN" "O PIN")" && order ticket use "${R//[[:space:]]/}" "${text//[[:space:]]/}"
   else order paste "${text//[[:space:]]/}"; fi
 }
 
@@ -691,6 +696,11 @@ this_pc() {
   add "$(t "Change the name" "Mudar o nome")" rename_pc
   if [ "$on" ]; then add "$(t "Turn server mode off" "Desligar o modo servidor")" server_ask off; else add "$(t "Turn server mode on: starts with the PC and never turns off by itself" "Ligar o modo servidor: liga com o PC e nunca desliga sozinho")" server_ask on; fi
   add "$(t "Diagnosis" "Diagnóstico")" page diagnosis
+  if ultra; then
+    add "$(t "Leave Ultra private: back to the common networks" "Sair do Ultra privativo: voltar às redes comuns")" ultra_ask off
+    add "$(t "Look for the friends again" "Procurar os amigos de novo")" flag retry; return
+  fi
+  add "$(t "Ultra private: another profile, all inside Tor, friends do not see your IP" "Ultra privativo: outro perfil, todo pelo Tor, os amigos não veem o seu IP")" ultra_ask on
   add "$(t "Look for a new version" "Procurar versão nova")" update_ask
   if [ "$want" = true ]; then add "$(t "Do not ask the router for an open port" "Não pedir porta aberta ao roteador")" flag router 0; else add "$(t "Ask the router for an open port" "Pedir porta aberta ao roteador")" flag router 1; fi
   if [ -n "$dom" ]; then add "$(t "Take the domain away" "Tirar o domínio")" flag domain off; add "$(t "Look at the domain again" "Conferir o domínio de novo")" flag domain check
@@ -699,6 +709,22 @@ this_pc() {
   else add "$(t "Find friends again over Tor, when the address of both PCs changed" "Reencontrar amigos pelo Tor, quando o endereço dos dois PCs mudou")" flag tor on; fi
   if [ "$(q .history.on)" = true ]; then add "$(t "Stop saving conversations on this PC" "Parar de salvar as conversas neste PC")" history_ask; else add "$(t "Save conversations on this PC" "Salvar as conversas neste PC")" history_ask; fi
   add "$(t "Look for the friends again" "Procurar os amigos de novo")" flag retry
+}
+# the other profile, see src/ultra.h. The service begins again, and that takes a moment
+ultra() { [ "$(q .ultra.on)" = true ]; }
+ultra_ask() {
+  local nm=''
+  if [ "$1" = off ]; then sure "$(t "Go back to the common networks? The ones of this mode stay for the next time." "Voltar às redes comuns? As deste modo ficam guardadas para a próxima vez.")" && ultra_go off; return; fi
+  [ "$(q .tor.have)" = true ] || { bad "$(tor_missing)"; return; }
+  sure "$(t "Everything goes inside Tor, and much slower. The common networks stay off meanwhile, and there are no calls, no screen and no saved conversations. It is not a promise of anonymity. Turn on?" "Tudo passa por dentro do Tor, e bem mais lento. As redes comuns ficam desligadas enquanto isso, e não há chamada, tela nem conversa salva. Não é promessa de anonimato. Ligar?")" || return
+  if [ "$(q .ultra.had)" != true ]; then ask "$(t "Your name in there, not the one of every day" "Seu nome lá dentro, que não seja o de sempre")" || return; nm=$R; fi
+  ultra_go on "$nm"
+}
+ultra_go() { # on [NAME], off
+  local i want=true; [ "$1" = on ] || want=false
+  order ultra "$1" ${2:+"$2"} || return
+  for i in 1 2 3 4 5 6 7 8 9 10; do sleep .3; get && [ "$(q .ultra.on)" = $want ] && break; done
+  MSG='' BAD=''; [ "$(q .ultra.on)" = $want ]
 }
 history_ask() { # src/history.h
   if [ "$(q .history.on)" != true ]; then order history on; return; fi
@@ -741,7 +767,8 @@ checks() { # LEVEL TEXT: ok, warn or bad
     echo "ok $(t "The service answers" "O serviço responde")"
     if [ -n "$err" ]; then echo "bad $err"; elif [ "$on" = true ]; then echo "ok $(t "The network card enlace0 is up" "A placa de rede enlace0 está ligada")"; else echo "warn $(t "Disconnected by you" "Desconectado por você")"; fi
     if [ "$v4$v6" = falsefalse ]; then echo "bad $(t "No Internet found" "Nenhuma internet encontrada")"; else echo "ok $(t "Internet by" "Internet por") $([ "$v4" = true ] && printf 'IPv4 ')$([ "$v6" = true ] && printf IPv6)"; fi
-    if [ "$udp" = false ]; then echo "warn $(t "UDP is blocked in this network. TCP is the last way." "UDP está bloqueado nesta rede. O TCP é a última saída.")"
+    if ultra; then echo "ok $(t "Ultra private" "Ultra privativo"): $(tor_is "all inside Tor" "tudo pelo Tor" "disconnected" "desconectado")"
+    elif [ "$udp" = false ]; then echo "warn $(t "UDP is blocked in this network. TCP is the last way." "UDP está bloqueado nesta rede. O TCP é a última saída.")"
     else case $nat in
       none) echo "ok $(t "This PC has a public address. In the firewall of the provider, let UDP $port in." "Este PC tem endereço público. No firewall do provedor, libere a entrada de UDP $port.")" ;;
       hard) echo "warn $(t "This router changes ports each time. Friends with an easy one still connect." "Este roteador muda as portas a cada vez. Amigos com um mais simples ainda conectam.")" ;;
@@ -788,6 +815,8 @@ enlace-cli name TEXT               the name that friends see
 enlace-cli domain [NAME|off]       a domain that follows the address of this PC, for friends to find it
 enlace-cli history [on|off|erase]  conversations are saved on this PC, or not; clear WHO: only that one
 enlace-cli tor [on|off]            find friends again over Tor, when the address of both PCs changed
+enlace-cli ultra [on NAME|off]     another profile, NAME in it, where everything goes inside Tor: friends do not see
+                                   your IP address. Slower, without calls and screen; the common networks wait
 enlace-cli new NAME                a new network, that is yours
 enlace-cli organic NAME            a new network that belongs to nobody: everybody invites
 enlace-cli code                    my code, for who invites me
@@ -828,6 +857,8 @@ enlace-cli name TEXTO              o nome que os amigos veem
 enlace-cli domain [NOME|off]       um domínio que acompanha o endereço deste PC, para os amigos o acharem
 enlace-cli history [on|off|erase]  salvar as conversas neste PC, ou não; clear QUEM: limpa só essa
 enlace-cli tor [on|off]            reencontrar amigos pelo Tor, quando o endereço dos dois PCs mudou
+enlace-cli ultra [on NOME|off]     outro perfil, com NOME nele, em que tudo passa por dentro do Tor: os amigos não veem
+                                   o seu IP. Mais lento, sem chamada e sem tela; as redes comuns esperam
 enlace-cli new NOME                uma rede nova, que é sua
 enlace-cli organic NOME            uma rede nova que não tem dono: todos convidam
 enlace-cli code                    meu código, para quem vai me convidar
@@ -894,7 +925,7 @@ run() {
         *) usage >&2; exit 2 ;;
       esac; return ;;
     check) checks | while read -r p id; do case $p in ok) echo "$GRN✓$N $id" ;; warn) echo "$YEL!$N $id" ;; *) echo "$RED✗ $id$N" ;; esac; done; return ;;
-    update) if update_look; then echo "$HAVE -> $NEW"; update_do || die "$MSG"; echo "Enlace $NEW"; else [ -z "$BAD" ] || die "$MSG"; echo "$MSG"; fi; return ;;
+    update) ! { get && ultra; } || die "$(t "In Ultra private nothing is looked for. Go back first: enlace-cli ultra off" "No Ultra privativo nada é procurado. Volte antes: enlace-cli ultra off")"; if update_look; then echo "$HAVE -> $NEW"; update_do || die "$MSG"; echo "Enlace $NEW"; else [ -z "$BAD" ] || die "$MSG"; echo "$MSG"; fi; return ;;
   esac
   get || die "$MSG"
   case $c in
@@ -908,6 +939,13 @@ run() {
     tor)
       case ${1-} in on|off) do_ tor "$1"; get ;; '') ;; *) usage >&2; exit 2 ;; esac
       if [ "$(q .tor.on)" = true ]; then echo "$(t "On" "Ligado"): $(tor_friends)"; else t "Off" "Desligado"; echo; fi ;;
+    ultra)
+      case ${1-} in
+        on) p=${*:2}; if [ "$(q .ultra.had)" != true ]; then need "$p"; fi; ultra_go on "$p" || die "${MSG:-$(t "It did not start" "Não começou")}" ;;
+        off) ultra_go off || die "${MSG:-$(t "It did not start" "Não começou")}" ;;
+        '') ;; *) usage >&2; exit 2 ;;
+      esac
+      if ultra; then echo "$(t "On" "Ligado"): $(q .name), $(tor_is "all inside Tor" "tudo pelo Tor" "disconnected" "desconectado")"; else t "Off" "Desligado"; echo; fi ;;
     history)
       case ${1-} in on|off|erase) do_ history "$1"; get ;; clear) need "${2-}"; find_ '.nets[], .peers[]' "$2"; do_ history clear "$R" ;; '') ;; *) usage >&2; exit 2 ;; esac
       if [ "$(q .history.on)" = true ]; then t "Conversations are saved on this PC" "As conversas ficam salvas neste PC"; else t "Conversations are not saved" "As conversas não são salvas"; fi; echo ;;
@@ -923,9 +961,9 @@ run() {
       ticket "$R" $((p & 1 ? 1440 : 60)) $p || die "$MSG"; echo "${INVITE#* }"; [ "$PIN" = - ] || echo "$PIN" ;;
     uninvite) need "$*"; find_ '.nets[]' "$*"; do_ reinvite "$R" ;;
     join) need "${1-}"; p=$*
-      if [[ ${p,,} != *enlace-a[m-p]* && ${p,,} != *enlace-b[i-x]* ]]; then do_ paste "${p//[[:space:]]/}"; return; fi
-      if [[ ${1,,} == *enlace-bu* ]]; then do_ paste "$1"
-      elif [[ ${1,,} == *enlace-b[i-tvx]* ]]; then
+      if [[ ${p,,} != *enlace-a[m-p]* && ${p,,} != *enlace-b[i-z23]* ]]; then do_ paste "${p//[[:space:]]/}"; return; fi
+      if [[ ${1,,} == *enlace-b[uy]* ]]; then do_ paste "$1"
+      elif [[ ${1,,} == *enlace-b[i-tvxz3]* ]]; then
         id=0; [ "${*: -1}" != only ] || { id=1; set -- "${@:1:$#-1}"; }
         do_ organic join $id "${2:--}" "$1"
       else do_ ticket use "${2-}" "$1"; fi
