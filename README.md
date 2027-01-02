@@ -185,7 +185,7 @@ It also needs a way in: a port open in the router, which Enlace asks for by itse
 
 ### Ultra private
 
-**Settings, P2P, Ultra private** is another profile, where everything between you and your friends goes inside [Tor](https://www.torproject.org), and nobody in a network learns your IP address, not even your friends. It has its own key, name, photo, networks and allowed ports, so nobody can tell that it is you, unless you say so: choose another name. Only one profile is on at a time. The common networks are off meanwhile, and come back as they were when you leave.
+**Settings, General, Ultra private** is another profile, where everything between you and your friends goes inside [Tor](https://www.torproject.org), and nobody in a network learns your IP address, not even your friends. It has its own key, name, photo, networks and allowed ports, so nobody can tell that it is you, unless you say so: choose another name. Only one profile is on at a time. The common networks are off meanwhile, and come back as they were when you leave.
 
 It needs the program `tor` of the system and Enlace 2.4.0 on both PCs, and both have to be in Ultra private: its invitations only work there, and the ones of the common networks do not.
 

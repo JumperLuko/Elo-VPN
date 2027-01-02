@@ -20,7 +20,7 @@ static QString own_problem(const QString &e)
     if (e == "yours") return T("You let 32 people into this network already. Another member can invite.", "Você já colocou 32 pessoas nesta rede. Outro membro pode convidar.");
     if (e == "tor") return tor_missing();
     if (e == "ultra") return T("This is off in Ultra private: in there voice and picture come late, and nothing may go another way.", "Isto fica desligado no Ultra privativo: lá a voz e a imagem chegam atrasadas, e nada pode ir por outro caminho.");
-    if (e == "ultra_only") return T("This invitation is of Ultra private. Turn that on in Settings, P2P, and paste it again.", "Este convite é do Ultra privativo. Ligue ele em Configurações, P2P, e cole de novo.");
+    if (e == "ultra_only") return T("This invitation is of Ultra private. Turn that on in Settings, General, and paste it again.", "Este convite é do Ultra privativo. Ligue ele em Configurações, Geral, e cole de novo.");
     if (e == "ultra_plain") return T("This invitation is of the common networks. Go back to them to use it, or ask for one made in Ultra private.", "Este convite é das redes comuns. Volte para elas para usar, ou peça um feito no Ultra privativo.");
     if (e == "tickets") return T("This network has four open invitations already. Cancel one of them.", "Esta rede já tem quatro convites abertos. Cancele um deles.");
     return {};

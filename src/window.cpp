@@ -2257,7 +2257,7 @@ public:
         auto *a = new Card, *b = new Card, *c = new Card;
         auto *profile = new QHBoxLayout;
         profile->addWidget(label(T("Your name", "Seu nome"), look::text, 1, true), 1), profile->addWidget(picture);
-        a->in->addLayout(profile), a->in->addWidget(name), a->in->addWidget(unnamed), unnamed->hide();
+        a->in->addLayout(profile), a->in->addWidget(name), a->in->addWidget(unnamed), unnamed->hide(), a->in->addWidget(new UltraRow(s));
         connect(picture, &QPushButton::clicked, this, [this] { PhotoDialog::edit(s, this); });
         name->setMaxLength(32);
         b->in->addLayout(option(T("Protect this PC", "Proteger este PC"), T("Friends reach only the ports in this list. Off, they reach everything.", "Os amigos alcançam só as portas desta lista. Desligado, alcançam tudo."), guard));
@@ -2353,13 +2353,11 @@ public:
         for (QWidget *w : {f, f2, f3}) v[Alerts]->addWidget(w);
         for (QWidget *w : std::initializer_list<QWidget *>{b, c}) v[Network]->addWidget(w);
         apart->in->setContentsMargins(0, 0, 0, 4), b->in->addSpacing(4), b->in->addWidget(apart), c->in->addSpacing(4), c->in->addWidget(new ForwardCard(s)), v[Direct]->insertWidget(1, new DomainCard(s, [this] { fit(); }));
-        auto *x = new Card;
-        x->in->addWidget(new UltraRow(s)), v[Direct]->insertWidget(0, x);
         for (QWidget *w : std::initializer_list<QWidget *>{g, h, d, more, credit}) v[About]->addWidget(w);
         if (PluginRun::can()) v[Extra]->addWidget(new PluginsPage(u, s->findChild<VoiceCall *>()), 1);
         else tabs->setTabVisible(Extra, false);
         for (auto *l : v) l->addStretch();
-        ultra_settings(this, {r, k, net, c, d}), tabs->setTabVisible(Extra, PluginRun::can() && !ultra_on);
+        ultra_settings(this, {c, d}), tabs->setTabVisible(Direct, !ultra_on), tabs->setTabVisible(Extra, PluginRun::can() && !ultra_on);
         name->setText(s->now["name"].toString());
         connect(name, &QLineEdit::editingFinished, this, [this] {
             if (!name->text().trimmed().isEmpty() && name->text() != s->now["name"].toString()) go("name " + name->text().trimmed(), {}, unnamed);

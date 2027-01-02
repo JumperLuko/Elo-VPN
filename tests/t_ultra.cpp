@@ -34,9 +34,9 @@ int main(int argc, char **argv)
     ok("nothing of it in the common profile", until(ready) && ultra_known && !ultra_on && !bar->isVisible());
     const QString name = w.s->now["name"].toString(), ip = w.s->now["ip"].toString();
     auto *c = new Settings(w.s, w.u, &w);
-    c->tabs->setCurrentIndex(Settings::Direct), c->show();
+    c->tabs->setCurrentIndex(Settings::General), c->show();
     auto *row = in<UltraRow>(c);
-    ok("its row is in Settings, off, and Settings is not taller than a small notebook", row && row->isVisible() && !row->on->isChecked() && c->height() <= 560);
+    ok("its row is in Settings, off, and Settings is not taller than a small notebook", row && row->isVisible() && !row->on->isChecked() && c->height() <= 500);
     printf("     %d\n", c->height()), shot(c, "settings");
     row->on->click();
     UltraDialog *d = nullptr;
@@ -50,8 +50,8 @@ int main(int argc, char **argv)
     w.u->first.start(), w.u->check(), ok("nothing looks for a new version", w.u->state == Updater::Idle);
     QTest::qWait(1200), ok("not by itself either", w.u->state == Updater::Idle && !w.u->first.isActive());
     delete c, shot(&w, "main");
-    c = new Settings(w.s, w.u, &w), c->tabs->setCurrentIndex(Settings::Direct), c->show(), row = in<UltraRow>(c);
-    ok("Settings has only what goes with it", row->isVisible() && row->on->isChecked() && !in<DomainCard>(c)->isVisible() && !c->door->isVisible() && !c->relay->isVisible() && !c->tabs->isTabVisible(Settings::Extra));
+    c = new Settings(w.s, w.u, &w), c->tabs->setCurrentIndex(Settings::General), c->show(), row = in<UltraRow>(c);
+    ok("Settings has only what goes with it", row->isVisible() && row->on->isChecked() && !c->tabs->isTabVisible(Settings::Direct) && !c->tabs->isTabVisible(Settings::Extra));
     shot(c, "settings-on"), c->tabs->setCurrentIndex(Settings::Network), ok("and no forwards, no games, no passage", !c->lan->isVisible() && !in<PassRow>(c)->isVisible() && c->guard->isVisible());
     shot(c, "network-on"), c->tabs->setCurrentIndex(Settings::General), ok("and nothing that stays written", !in<PastRow>(c)->isVisible());
     c->tabs->setCurrentIndex(Settings::About), ok("and no updates", !c->autoup->isVisible()), delete c;

@@ -705,14 +705,14 @@ def part_ultra_cli(): # the same in enlace-cli
     x.see('Ultra private: another profile'); x.go('Ultra private: another'); x.see('Everything goes inside Tor'); x.key('y'); w = until(lambda: elo('a', 'status', ok=False).startswith('{') and st('a')['ultra']['on'], 8); result('ultra, cli: and the way in, where the name is known', w is not None and st('a')['name'] == 'Raposa Azul', x.screen()); x.end()
     r = cli('ultra', 'off'), cli('join', t[0], t[1]); result('ultra, cli: off, and its invitation is not for here', r[0] == 'Off' and 'Turn that on first' in r[1], str(r))
 def ultra_kernel(b): # the firewall, when somebody tries to learn where this PC is, or a program of it says so
-    mine = '192.168.1.10'; rules = ns('pa', 'nft list table inet enlace'); result('ultra: the lock is in the firewall', all(x in rules for x in ('ultra_out', 'ultra_in', 'ultra_on')))
+    mine = '172.20.7.7'; rules = ns('pa', f'ip addr add {mine}/32 dev eth0; nft list table inet enlace'); result('ultra: the lock is in the firewall', all(x in rules for x in ('ultra_out', 'ultra_in', 'ultra_on')))
     a = st('a')['ip']; ns('pb', f'ip route add {mine}/32 dev enlace0; ip neigh replace {mine} lladdr {pr("b", "Raposa")["mac"]} dev enlace0 nud permanent', ok=False); g = ns('pb', f'ping -c3 -W3 {mine}', ok=False).count('bytes from')
     bg('pb', 'tcpdump -Z root -lnni enlace0', 'in.log'); time.sleep(1); ns('pa', f'ping -c2 -W1 -I {mine} {b}; ping -c2 -W1 -b 10.77.255.255; ping -c1 -W3 {b}', ok=False); time.sleep(2); seen = open(f'{T}/in.log').read()
     result('ultra: a friend does not learn which addresses this PC has', g == 0 and mine not in seen and '10.77.255.255' not in seen and a in seen, f'{g} {seen[-300:]}')
     if not sh('command -v wg', ok=False): return result('ultra: wg is here to try', False)
     port, pub = st('a')['port'], pr('a', 'Lobo')['key']; import base64; k = base64.b64encode(bytes.fromhex(pub)).decode(); was = ns('pa', f'wg show enlacewg0 endpoints').split()[-1]
     ns('pa', f'wg set enlacewg0 peer {k} endpoint {WAN["b"]}:4444'); ns('pa', f'ping -c3 -W1 {b}', ok=False); ns('pa', f'wg set enlacewg0 peer {k} endpoint {was}'); w = until(lambda: ns('pa', f'ping -c1 -W3 {b}', ok=False).count('bytes from'), 30)
-    result('ultra: WireGuard itself does not get out', '.4444' not in open(f'{T}/spya.log').read() and w is not None, f'{w}')
+    result('ultra: WireGuard itself does not get out', WAN['b'] + '.4444' not in open(f'{T}/spya.log').read() and w is not None, f'{w}')
 def part_who():
     # Bob sends to Ana with the address of Cid, who is a friend of hers too: nobody speaks for another one
     three(); join('b'); join('c'); meet('abc', 25); a, b, c = (st(s) for s in 'abc'); elo('a', 'allow', 'udp/8000')

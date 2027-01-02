@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Enlace: the mode Ultra in the windows, another profile where everything goes over Tor: see ultra.h. The row that
-// turns it on in Settings, P2P, and a bar in the window of the networks for as long as it is on.
+// turns it on in Settings, General, and a bar in the window of the networks for as long as it is on.
 #pragma once
 #include <unistd.h>
 
@@ -89,17 +89,18 @@ static void ultra_leave(Service *s, QWidget *w)
     q->setAttribute(Qt::WA_DeleteOnClose), q->setModal(true), q->open();
 }
 
-// In Settings, P2P
+// In Settings, General: in one line, as the page has to fit a small notebook
 class UltraRow : public QWidget {
 public:
     Switch *on = new Switch;
     UltraRow(Service *s)
     {
         auto *h = new QHBoxLayout(this);
-        auto *l = new QVBoxLayout;
-        l->setSpacing(2), l->addWidget(label(ultra_name(), look::text, 1, true)), on->setAccessibleName(ultra_name());
-        l->addWidget(label(T("Another profile, all inside Tor: friends do not see your IP address.", "Outro perfil, todo por dentro do Tor: os amigos não veem o seu IP."), look::soft, .93));
-        h->setContentsMargins(0, 0, 0, 0), h->setSpacing(14), h->addLayout(l, 1), h->addWidget(on, 0, Qt::AlignVCenter);
+        auto *l = label(ultra_name(), look::text, 1, true);
+        l->setWordWrap(false), on->setAccessibleName(ultra_name()), h->setContentsMargins(0, 2, 0, 0), h->setSpacing(5), h->addWidget(l);
+        h->addWidget(new Hint(T("What is it?", "O que é?"), "<table width='350'><tr><td>" + T("Another profile, with its own name, photo and networks, where everything goes inside Tor. Your friends do not see your IP address. It is slower, and has no calls and no screen. The common networks wait, and come back as they were.",
+            "Outro perfil, com nome, foto e redes próprias, em que tudo passa por dentro do Tor. Os seus amigos não veem o seu IP. É mais lento, sem chamada e sem tela. As redes comuns esperam, e voltam como estavam.") + "</td></tr></table>"), 0, Qt::AlignVCenter);
+        h->addStretch(), h->addWidget(on, 0, Qt::AlignVCenter);
         connect(on, &QAbstractButton::clicked, this, [this, s] { // a Switch waits for who decides
             if (on->isChecked()) return ultra_leave(s, window());
             auto *d = new UltraDialog(s, window());
