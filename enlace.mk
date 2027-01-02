@@ -39,6 +39,14 @@ build/card/lib/libavcodec.a: packaging/card.sh packaging/card-rate.patch
 	@touch $@
 build/enlace-card: src/card.c src/card.h src/live.h build/card/lib/libavcodec.a
 	$(CARD) -Ibuild/card/include -o $@ $< $(LDFLAGS) -Lbuild/card/lib -Wl,-rpath-link,build/card/lib -lavcodec -lavutil -lva-drm -lva -lm -lpthread -Wl,--gc-sections -Wl,-z,relro,-z,now -s
+# the pictures of the desktop, read off the card: see src/grab.c. It links nothing of OpenGL
+all: $(if $(QT_LIBS),$(shell pkg-config --exists egl && echo build/enlace-grab))
+build/enlace-grab: src/grab.c src/grab.h
+	$(CARD) -o $@ $< $(LDFLAGS) -ldl -Wl,--gc-sections -Wl,-z,relro,-z,now -s
+build/pretend/enlace-grab: src/grab.c src/grab.h
+	@mkdir -p build/pretend
+	$(CARD) -DGRAB_PRETEND -o $@ $<
+build/capture.o: src/capture_grab.h src/grab.h src/enlace.h
 # the same with the processor in the place of the card, for the tests: with the FFmpeg of the system
 build/pretend/enlace-card: src/card.c src/card.h src/live.h build/enlace-media
 	@mkdir -p build/pretend
@@ -106,6 +114,7 @@ quick:
 # ---- the files that Elo does not have.
 define INSTALL_OWN
 if [ -f build/enlace-card ]; then install -Dm755 build/enlace-card $(LIBDIR)/enlace/enlace-card; fi
+	if [ -f build/enlace-grab ]; then install -Dm755 build/enlace-grab $(LIBDIR)/enlace/enlace-grab; fi
 	install -Dm755 data/enlace-cli $(DESTDIR)$(PREFIX)/bin/enlace-cli
 	install -Dm644 rust/LICENSE.core $(SHARE)/licenses/enlace/LICENSE.rust
 endef

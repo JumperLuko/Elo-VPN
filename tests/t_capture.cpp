@@ -16,9 +16,10 @@ int main(int argc, char **argv)
     QApplication app(argc, argv);
     QGuiApplication::setDesktopFileName("enlace");
     int seconds = argc > 1 ? atoi(argv[1]) : 3;
-    std::unique_ptr<Capture> c(Capture::make()), next;
+    std::unique_ptr<Capture> c(Capture::make(qEnvironmentVariableIsSet("AWAY"))), next;
     std::unique_ptr<Hearing> ear(Hearing::make());
     Capture::Want w;
+    w.away = qEnvironmentVariableIsSet("AWAY");
     w.fps = qEnvironmentVariableIsSet("FPS") ? qEnvironmentVariableIntValue("FPS") : 60, w.sound = argc > 2 ? argv[2] : "";
 #ifdef Q_OS_WIN
     for (const auto &t : Capture::targets()) printf("target %s \"%s\" %d x %d\n", t.window ? "window" : "screen", t.name.toUtf8().constData(), t.picture.width(), t.picture.height());
@@ -31,7 +32,7 @@ int main(int argc, char **argv)
     ear->out = [&](const int16_t *pcm, unsigned n) { std::lock_guard<std::mutex> g(m); heard.insert(heard.end(), pcm, pcm + n * 2); };
     c->failed = [&](const QString &e) { printf("failed: %s\n", e.toUtf8().constData()), fflush(stdout), app.exit(2); };
     c->over = [&] { printf("over\n"), fflush(stdout), app.exit(3); };
-    int frames = 0, before = 0;
+    int frames = 0, before = 0, least = -1; // RED=1: the picture with the least red, in points
     size_t cut = 0;
     Capture::Frame f;
     c->ready = [&](bool window) {
@@ -56,7 +57,13 @@ int main(int argc, char **argv)
         printf("programs: %s\n", p.join(", ").toUtf8().constData()), fflush(stdout);
         QTimer::singleShot(seconds * 1000, &app, [&] { app.exit(0); });
         auto *t = new QTimer(&app);
-        QObject::connect(t, &QTimer::timeout, [&] { while (c->take(f, 0)) frames++; }), t->setTimerType(Qt::PreciseTimer), t->start(1);
+        QObject::connect(t, &QTimer::timeout, [&] { while (c->take(f, 0)) {
+            frames++;
+            if (qEnvironmentVariableIsEmpty("RED")) continue;
+            int n = 0;
+            for (int y = 0; y < f.p.h; y++) for (int x = 0; x < f.p.w; x++) { const uint8_t *p = f.p.data + y * f.p.stride + x * 4; n += p[f.p.rgb ? 0 : 2] > 250 && p[1] < 5 && p[f.p.rgb ? 2 : 0] < 5; }
+            if (frames > 3) least = least < 0 ? n : std::min(least, n); // the first ones are of before
+        } }), t->setTimerType(Qt::PreciseTimer), t->start(1);
     };
     QTimer::singleShot(seconds * 1000 + 30000, &app, [&] { printf("nothing happened\n"), app.exit(4); });
     c->start(w);
@@ -64,6 +71,7 @@ int main(int argc, char **argv)
     if (f.p.data) {
         QImage i(f.p.data, f.p.w, f.p.h, f.p.stride, f.p.rgb ? QImage::Format_RGBX8888 : QImage::Format_RGB32);
         printf("frames: %d, %d x %d\n", frames, f.p.w, f.p.h);
+        if (least >= 0) printf("red: %d\n", least);
         if (before) printf("frames of the first half: %d, of the second: %d\n", before, frames - before);
         if (argc > 3) i.save(argv[3]);
     } else printf("frames: 0\n"), r = r ? r : 5;

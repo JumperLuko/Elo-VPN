@@ -2,6 +2,10 @@
 
 What each version of Enlace changes.
 
+## 2.5.1
+
+- In GNOME, a window that an extension bends, as the one of Compiz does, had holes or was not there at all for who watched the shared screen. It was GNOME, when it paints the screen a second time for the recording. Enlace takes the picture [straight from the graphics card](README.md#screens-by-the-graphics-card) now, as OBS does, and GNOME does not paint it twice. When that does not work, it goes on as before.
+
 ## 2.5.0
 
 - Enlace [looks as your desktop](README.md#how-it-looks): light when it is light and dark when it is dark, with its accent colour in the buttons and switches, and it changes while it is open. **Who has the desktop in the light sees Enlace in the light after this update.** To keep it dark: Settings, General, Look.

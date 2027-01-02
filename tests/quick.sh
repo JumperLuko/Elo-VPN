@@ -53,6 +53,7 @@ tests_of() { case $1 in
   elo-cli/*|tests/elo_cli.sh) echo elo_cli.sh ;;
   tests/lab2.py|tests/lab_own.py) git diff -U0 "$base" -- "$1" | grep -E '^(@@|\+def)' | grep -oE 'def part_[a-z0-9_]+' | cut -c10- ;;
   tests/t_*.c*|tests/fuzz_*.c) t=${1##*/}; t=${t%.c*}; for x in "${!window[@]}"; do [ "${window[$x]}" != "$t" ] || t=$x; done; echo "${t/t_plugins/plugins.sh}" ;;
+  src/grab.[ch]|src/capture_grab.h) echo screen ;; # and tests/grab.sh, on GitHub
   *.md|*.txt|.git*|LICENSE*|assets/*|data/*|docs/*|install.sh|packaging/*|src/win/*|src/*_win.*|tests/*) ;; # GitHub, or eyes
   src/elod.c|src/own*.h|src/wg.[ch]|src/filter.[ch]|src/nl.c|src/code.c|src/helper.c|src/tunnel.*|src/elo.h|Makefile|enlace.mk) echo $service ;;
   *) echo "quick: $1 is not in the table, so it gets the tests of the service" >&2; echo $service ;;

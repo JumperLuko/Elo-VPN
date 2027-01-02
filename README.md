@@ -32,7 +32,7 @@ Enlace is made for Linux and tested on Linux. That is where the work goes.
 | You want | Command |
 |---|---|
 | Install or update | `curl -fsSL https://raw.githubusercontent.com/JumperLuko/Enlace/main/install.sh \| sh` |
-| A certain version | `curl -fsSL https://raw.githubusercontent.com/JumperLuko/Enlace/main/install.sh \| ENLACE_VERSION=2.5.0 sh` |
+| A certain version | `curl -fsSL https://raw.githubusercontent.com/JumperLuko/Enlace/main/install.sh \| ENLACE_VERSION=2.5.1 sh` |
 | [For a server](#on-a-server), chosen by itself when there is no desktop | `curl -fsSL https://raw.githubusercontent.com/JumperLuko/Enlace/main/install.sh \| ENLACE_SERVER=1 sh` |
 | Remove, keep networks and keys | `curl -fsSL https://raw.githubusercontent.com/JumperLuko/Enlace/main/install.sh \| sh -s -- uninstall` |
 | Remove everything | `curl -fsSL https://raw.githubusercontent.com/JumperLuko/Enlace/main/install.sh \| sh -s -- uninstall --purge` |
@@ -213,6 +213,8 @@ Nothing has to be chosen. It needs a driver with VA-API, which Mesa has for AMD 
 
 `enlace-card`, a program of its own, talks to the driver, and runs only while a screen needs it. If the driver fails, the processor takes over in the same picture. A card that stops answering, even once, stays off until you turn it on again in the settings: when a card hangs the system may have to reset it, and your session can end with it. What a friend sends is opened there without your files and without the network, or in `enlace-media`, which may do even less.
 
+In GNOME the picture of the screen also comes from the card, as OBS takes it, and not through plain memory: GNOME does not have to paint everything a second time, and windows that an extension bends are whole. `enlace-grab` reads it, with OpenGL, and the part of the card that compresses has nothing to do with it. It needs a driver of Mesa. Without one, or when something goes wrong, the picture comes in plain memory, and after a driver that crashed or hung it stays that way until the next version of Enlace.
+
 ### Saved conversations
 
 Messages with friends and with groups stay on this PC, so you can read them later, also with the friend away. The day is beside the time of what was said before today.
@@ -253,7 +255,7 @@ A crown marks the owner of each network, or all of its administrators, and an em
 `enlace-cli` opens menus. Move with the arrows or press the number, `Enter` chooses and `q` goes back. The list of friends is alive while you look at it.
 
 ```
- Enlace 2.5.0  ·  server  ·  10.77.241.214
+ Enlace 2.5.1  ·  server  ·  10.77.241.214
 
  Connected, 2 of 3 friends online
 
@@ -345,6 +347,7 @@ The tests also need `nftables iproute iputils python3 libasan libubsan`, those o
 | `tests/compat.sh` | This Enlace and the ones since 2.0.0 in the same network, on both sides |
 | `tests/distros.sh` | Install, use, update and remove, in each distro, also over Enlace 1 and beside Elo. With `SERVER=1`, the same for a server that is turned off and on |
 | `tests/gnome.sh` | The window in a real GNOME, clicked |
+| `tests/grab.sh` | The screen of a real GNOME, by a pretended graphics card and by plain memory, with a window that is bent |
 
 [The others](docs/elo.md#tests) are in the manual.
 

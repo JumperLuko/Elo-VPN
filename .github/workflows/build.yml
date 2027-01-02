@@ -96,7 +96,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Tools
         run: |
-          sudo apt-get -q update && sudo apt-get -yq install gcc g++ make cargo pkg-config nasm perl meson ninja-build qt6-base-dev libgl-dev libopus-dev libpipewire-0.3-dev zlib1g-dev patch libdrm-dev libavcodec-dev nftables iproute2 iputils-ping tcpdump tor wireguard-tools dbus-daemon ffmpeg bubblewrap openssl python3 python3-numpy fonts-noto-core
+          sudo apt-get -q update && sudo apt-get -yq install gcc g++ make cargo pkg-config nasm perl meson ninja-build qt6-base-dev libgl-dev libegl-dev libopus-dev libpipewire-0.3-dev zlib1g-dev patch libdrm-dev libavcodec-dev nftables iproute2 iputils-ping tcpdump tor wireguard-tools dbus-daemon ffmpeg bubblewrap openssl python3 python3-numpy fonts-noto-core
           sudo modprobe -a wireguard vxlan nf_tables || true
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
       - run: make -j4 all
@@ -118,6 +118,16 @@ jobs:
       - uses: actions/download-artifact@v4
         with: {name: enlace, path: out}
       - run: sudo PODMAN_ARGS='--security-opt apparmor=unconfined' tests/gnome.sh out/dist/enlace-vpn-*.x86_64.rpm
+
+  # the screen of a real GNOME, read off a card that is only pretended
+  grab:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get -q update && sudo apt-get -yq install podman gcc g++ make cargo pkg-config nasm perl meson ninja-build qt6-base-dev libgl-dev libegl-dev libopus-dev libpipewire-0.3-dev zlib1g-dev patch
+      - run: make -s -j4 build/t_capture build/enlace-grab build/pretend/enlace-grab
+      - run: sudo tests/grab.sh
 
   publish:
     needs: [packages, distros, service, gnome]

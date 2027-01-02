@@ -384,6 +384,7 @@ public:
 Capture *wayland_capture(); // where there is no such portal: hands_linux.cpp
 
 // ---------------------------------------------------------------- the picture
+#include "capture_grab.h"
 class LinuxCapture : public QObject, public Capture {
     Q_OBJECT
     enum { Create, Devices, Sources, Begin };
@@ -413,6 +414,8 @@ class LinuxCapture : public QObject, public Capture {
     pw_buffer *held = nullptr; // the newest one, until its time comes
     spa_source *alarm = nullptr;
     qint64 due = 0;
+    std::unique_ptr<Grab> grab; // capture_grab.h: the pictures come from the graphics card
+    spa_source *again = nullptr;
 public:
     ~LinuxCapture() override
     {
@@ -432,6 +435,7 @@ public:
         m << QGuiApplication::desktopFileName() << QVariantMap(), bus.send(m);
         far = w.away && (property("AvailableDeviceTypes", REMOTE) & 3) == 3;
         if (w.away) watch_screens();
+        if (gnome() && !w.settle && Grab::wanted()) if (grab = std::make_unique<Grab>(); !grab->open()) grab.reset();
         next();
     }
     std::shared_ptr<control::Hands> hands() override { return moves; }
@@ -454,9 +458,8 @@ public:
     {
         if (n < 0 || n >= int(nodes.size()) || n == at || !loop) return;
         pw_thread_loop_lock(loop);
-        at = n, last() = name_of(nodes[size_t(n)]), held = nullptr, drawn = {};
-        spa_hook_remove(&hook), pw_stream_destroy(stream), stream = nullptr;
-        bool ok = look(nodes[size_t(n)].id);
+        at = n, last() = name_of(nodes[size_t(n)]), drawn = {};
+        bool ok = renew();
         pw_thread_loop_unlock(loop);
         if (!ok) return end();
         none_yet(), aim();
@@ -466,6 +469,7 @@ public:
         rate = fps;
         if (!stream || fixed) return;
         pw_thread_loop_lock(loop);
+        if (grab) return pw_thread_loop_unlock(loop); // see grabs()
         uint8_t b[2048];
         spa_pod_builder pod = SPA_POD_BUILDER_INIT(b, sizeof b);
         const spa_pod *params[] = {offer(pod)};
@@ -636,8 +640,33 @@ private:
         fixed = !(kde() || gnome()) || bus.interface()->isServiceRegistered("org.freedesktop.impl.portal.desktop.wlr").value();
         if (!(loop = pw_thread_loop_new("enlace-screen", nullptr)) || !(context = pw_context_new(pw_thread_loop_get_loop(loop), nullptr, 0))) return ::close(fd), false;
         if (!(core = pw_context_connect_fd(context, fd, nullptr, 0))) return false; // it closes the descriptor itself
-        if (fixed) alarm = pw_loop_add_timer(pw_thread_loop_get_loop(loop), [](void *d, uint64_t) { static_cast<LinuxCapture *>(d)->picture(); }, this);
+        if (grab && !grab->ready()) grab.reset();
+        if (grab) again = pw_loop_add_event(pw_thread_loop_get_loop(loop), [](void *d, uint64_t) { auto *c = static_cast<LinuxCapture *>(d); if (c->grab) if (c->grab.reset(); !c->renew()) c->end(); }, this);
+        if (fixed || grab) alarm = pw_loop_add_timer(pw_thread_loop_get_loop(loop), [](void *d, uint64_t) { static_cast<LinuxCapture *>(d)->picture(); }, this);
         return look(node) && !pw_thread_loop_start(loop);
+    }
+    bool renew() // in the thread of PipeWire, or with it locked
+    {
+        spa_hook_remove(&hook), pw_stream_destroy(stream), stream = nullptr, held = nullptr;
+        return look(nodes[size_t(at)].id);
+    }
+    // On the card, as many a second as the screen has: when fewer are asked for, GNOME
+    // paints those that it left for later in the other way, the one that goes wrong.
+    // What is too much is left where it is. No limit is a word that older ones do not know
+    const spa_pod *grabs(spa_pod_builder &pod, spa_video_format what, bool limit) const
+    {
+        spa_fraction none = SPA_FRACTION(0, 1), most = SPA_FRACTION(1000, 1), least = SPA_FRACTION(1, 1);
+        spa_pod_frame f, c;
+        spa_pod_builder_push_object(&pod, &f, SPA_TYPE_OBJECT_Format, SPA_PARAM_EnumFormat);
+        spa_pod_builder_add(&pod, SPA_FORMAT_mediaType, SPA_POD_Id(SPA_MEDIA_TYPE_video), SPA_FORMAT_mediaSubtype, SPA_POD_Id(SPA_MEDIA_SUBTYPE_raw), SPA_FORMAT_VIDEO_format, SPA_POD_Id(what), 0);
+        spa_pod_builder_prop(&pod, SPA_FORMAT_VIDEO_modifier, SPA_POD_PROP_FLAG_MANDATORY | SPA_POD_PROP_FLAG_DONT_FIXATE);
+        spa_pod_builder_push_choice(&pod, &c, SPA_CHOICE_Enum, 0), spa_pod_builder_long(&pod, int64_t(grab->says().ways[0]));
+        for (uint32_t i = 0; i < grab->says().n; i++) spa_pod_builder_long(&pod, int64_t(grab->says().ways[i]));
+        spa_pod_builder_pop(&pod, &c);
+        spa_pod_builder_add(&pod, SPA_FORMAT_VIDEO_framerate, SPA_POD_Fraction(&none), 0);
+        if (limit) spa_pod_builder_add(&pod, SPA_FORMAT_VIDEO_maxFramerate, SPA_POD_CHOICE_RANGE_Fraction(&most, &least, &most), 0);
+        else spa_pod_builder_add(&pod, SPA_FORMAT_VIDEO_maxFramerate, SPA_POD_Fraction(&none), 0);
+        return static_cast<const spa_pod *>(spa_pod_builder_pop(&pod, &f));
     }
     bool look(uint32_t node)
     {
@@ -651,10 +680,13 @@ private:
         stream = pw_stream_new(core, "Elo screen", pw_properties_new(PW_KEY_MEDIA_TYPE, "Video", PW_KEY_MEDIA_CATEGORY, "Capture", PW_KEY_MEDIA_ROLE, "Screen", nullptr));
         if (!stream) return false;
         pw_stream_add_listener(stream, &hook, &events, this);
-        uint8_t b[2048];
+        uint8_t b[8192];
         spa_pod_builder pod = SPA_POD_BUILDER_INIT(b, sizeof b);
-        const spa_pod *params[] = {offer(pod)};
-        return !pw_stream_connect(stream, PW_DIRECTION_INPUT, node, pw_stream_flags(PW_STREAM_FLAG_AUTOCONNECT | PW_STREAM_FLAG_MAP_BUFFERS), params, 1);
+        const spa_pod *params[5];
+        uint32_t n = 0;
+        if (grab) for (bool limit : {false, true}) for (auto what : {SPA_VIDEO_FORMAT_BGRx, SPA_VIDEO_FORMAT_BGRA}) params[n++] = grabs(pod, what, limit); // the first that both can is taken
+        params[n++] = offer(pod);
+        return !pw_stream_connect(stream, PW_DIRECTION_INPUT, node, pw_stream_flags(PW_STREAM_FLAG_AUTOCONNECT | PW_STREAM_FLAG_MAP_BUFFERS), params, n);
     }
     void agreed(uint32_t id, const spa_pod *p)
     {
@@ -663,10 +695,13 @@ private:
         uint8_t b[1024];
         spa_pod_builder pod = SPA_POD_BUILDER_INIT(b, sizeof b);
         const int one = int(sizeof(spa_meta_cursor) + sizeof(spa_meta_bitmap)), usual = one + 64 * 64 * 4, least = one + 4, most = one + 512 * 512 * 4;
+        const bool there = grab && spa_pod_find_prop(p, nullptr, SPA_FORMAT_VIDEO_modifier);
+        if (gnome()) fprintf(stderr, "enlace: the desktop leaves its pictures %s, %u x %u\n", there ? "on the card" : "in memory", format.size.width, format.size.height);
+        if (!there) grab.reset(); // it did not want to
         // plain memory: every desktop can write there, whatever the graphics card
         const spa_pod *params[] = {
-            static_cast<spa_pod *>(spa_pod_builder_add_object(&pod, SPA_TYPE_OBJECT_ParamBuffers, SPA_PARAM_Buffers, SPA_PARAM_BUFFERS_buffers, SPA_POD_CHOICE_RANGE_Int(4, 2, 8),
-                SPA_PARAM_BUFFERS_dataType, SPA_POD_CHOICE_FLAGS_Int((1 << SPA_DATA_MemFd) | (1 << SPA_DATA_MemPtr)))),
+            static_cast<spa_pod *>(spa_pod_builder_add_object(&pod, SPA_TYPE_OBJECT_ParamBuffers, SPA_PARAM_Buffers, SPA_PARAM_BUFFERS_buffers, SPA_POD_CHOICE_RANGE_Int(there ? 8 : 4, there ? 4 : 2, there ? 16 : 8),
+                SPA_PARAM_BUFFERS_dataType, SPA_POD_CHOICE_FLAGS_Int(there ? 1 << SPA_DATA_DmaBuf : (1 << SPA_DATA_MemFd) | (1 << SPA_DATA_MemPtr)))),
             static_cast<spa_pod *>(spa_pod_builder_add_object(&pod, SPA_TYPE_OBJECT_ParamMeta, SPA_PARAM_Meta, SPA_PARAM_META_type, SPA_POD_Id(SPA_META_Header), SPA_PARAM_META_size, SPA_POD_Int(sizeof(spa_meta_header)))),
             static_cast<spa_pod *>(spa_pod_builder_add_object(&pod, SPA_TYPE_OBJECT_ParamMeta, SPA_PARAM_Meta, SPA_PARAM_META_type, SPA_POD_Id(SPA_META_VideoCrop), SPA_PARAM_META_size, SPA_POD_Int(sizeof(spa_meta_region)))),
             static_cast<spa_pod *>(spa_pod_builder_add_object(&pod, SPA_TYPE_OBJECT_ParamMeta, SPA_PARAM_Meta, SPA_PARAM_META_type, SPA_POD_Id(MetaTurn), SPA_PARAM_META_size, SPA_POD_Int(sizeof(uint32_t)))),
@@ -712,11 +747,13 @@ private:
     void came()
     {
         while (pw_buffer *n = pw_stream_dequeue_buffer(stream)) { // the newest one
+            cursor(n);
+            if (held && grab && !n->buffer->datas[0].chunk->size) { pw_stream_queue_buffer(stream, n); continue; } // only the cursor moved: the picture still waits
             if (held) pw_stream_queue_buffer(stream, held);
-            held = n, cursor(n);
+            held = n;
         }
         qint64 wait = due - now();
-        if (!alarm || wait < gap() / 4) return picture();
+        if (!(fixed || grab) || wait < gap() / 4) return picture();
         wait += gap() / 2; // the next one is newer. If none comes, this is how the screen stays
         timespec t{time_t(wait / 1000000000), long(wait % 1000000000)};
         pw_loop_update_timer(pw_thread_loop_get_loop(loop), alarm, &t, nullptr, false);
@@ -735,6 +772,15 @@ private:
         if (crop && crop->region.size.width && crop->region.size.height && crop->region.position.x >= 0 && crop->region.position.y >= 0 &&
             crop->region.position.x + int64_t(crop->region.size.width) <= w && crop->region.position.y + int64_t(crop->region.size.height) <= h)
             x = crop->region.position.x, y = crop->region.position.y, w = int(crop->region.size.width), h = int(crop->region.size.height);
+        if (d.type == SPA_DATA_DmaBuf) {
+            bool turned = false;
+            const grab_ask q{format.modifier, format.size.width, format.size.height, d.chunk->offset, uint32_t(stride), uint32_t(x), uint32_t(y), uint32_t(w), uint32_t(h)};
+            const bool got = bad || (grab && !(turn && *turn & 3) && grab->take(int(d.fd), q, &turned));
+            if (got && !bad) put(grab->memory, w, h, w * 4, turned);
+            pw_stream_queue_buffer(stream, b);
+            if (!got && grab) pw_loop_signal_event(pw_thread_loop_get_loop(loop), again); // from the beginning in memory, so that a screen that does not change is shown again
+            return;
+        }
         if (d.data && !bad && stride >= int(format.size.width) * 4 && uint64_t(d.chunk->offset) + uint64_t(stride) * format.size.height <= d.maxsize)
             put(static_cast<uint8_t *>(d.data) + d.chunk->offset + size_t(y) * size_t(stride) + size_t(x) * 4, w, h, stride,
                 format.format == SPA_VIDEO_FORMAT_RGBx || format.format == SPA_VIDEO_FORMAT_RGBA, turn ? int(*turn & 3) : 0);

@@ -71,7 +71,7 @@ rust_files="cargo:f0a81f7ea2e3238e85fadb3b9f5bc03111ed368697a04dd350567f6ed836d6
 image=localhost/elo-build-card:22.04-rust$rust
 podman image exists $image || podman build -q -t $image - <<D
 FROM docker.io/library/ubuntu:22.04
-RUN export DEBIAN_FRONTEND=noninteractive; apt-get -qq update && apt-get -qq install -y --no-install-recommends gcc g++ make pkg-config libopus-dev libpipewire-0.3-dev qt6-base-dev libgl-dev binutils nasm perl meson ninja-build patch libdrm-dev zlib1g-dev xz-utils curl ca-certificates && rm -rf /var/lib/apt/lists/*
+RUN export DEBIAN_FRONTEND=noninteractive; apt-get -qq update && apt-get -qq install -y --no-install-recommends gcc g++ make pkg-config libopus-dev libpipewire-0.3-dev qt6-base-dev libgl-dev libegl-dev binutils nasm perl meson ninja-build patch libdrm-dev zlib1g-dev xz-utils curl ca-certificates && rm -rf /var/lib/apt/lists/*
 RUN set -e; cd /tmp; for f in $(echo $rust_files); do n=\${f%:*}-$rust-x86_64-unknown-linux-gnu; curl -fsSLO https://static.rust-lang.org/dist/$rust_day/\$n.tar.xz; echo "\${f#*:}  \$n.tar.xz" | sha256sum -c -; tar -xJf \$n.tar.xz; \$n/install.sh --prefix=/usr/local --disable-ldconfig --without=rust-docs >/dev/null; rm -rf \$n*; done; cargo --version
 D
 podman run --rm --network none -v "$work/$name:/src:Z" -w /src $image make -j4 -s all QT_CFLAGS="-I/usr/include/x86_64-linux-gnu/qt6 -I/usr/include/x86_64-linux-gnu/qt6/QtCore -I/usr/include/x86_64-linux-gnu/qt6/QtGui -I/usr/include/x86_64-linux-gnu/qt6/QtWidgets -I/usr/include/x86_64-linux-gnu/qt6/QtDBus" QT_LIBS="-lQt6DBus -lQt6Widgets -lQt6Gui -lQt6Core"
@@ -79,7 +79,7 @@ stage=$work/stage
 make -s -o all -C "$work/$name" DESTDIR="$stage" install
 make -s -o build/elod -C "$work/$name" DESTDIR="$stage-server" install-server
 find "$stage" "$stage-server" -exec touch -h -d "@$SOURCE_DATE_EPOCH" {} +
-libc=$(objdump -T "$stage"/usr/bin/enlaced "$stage"/usr/lib/enlace/enlace-window "$stage"/usr/lib/enlace/enlace-media "$stage"/usr/lib/enlace/enlace-card | grep -o 'GLIBC_[0-9.]*' | sed 's/GLIBC_//' | sort -V | tail -1)
+libc=$(objdump -T "$stage"/usr/bin/enlaced "$stage"/usr/lib/enlace/enlace-window "$stage"/usr/lib/enlace/enlace-media "$stage"/usr/lib/enlace/enlace-card "$stage"/usr/lib/enlace/enlace-grab | grep -o 'GLIBC_[0-9.]*' | sed 's/GLIBC_//' | sort -V | tail -1)
 qt=$(objdump -T "$stage"/usr/lib/enlace/enlace-window | grep -o 'Qt_6[0-9.]*' | sort -Vu | tail -1)
 cxx=$(objdump -T "$stage"/usr/lib/enlace/enlace-window | grep -o 'GLIBCXX_[0-9.]*' | sed 's/GLIBCXX_//' | sort -V | tail -1)
 echo "needs glibc $libc, libstdc++ $cxx, Qt $qt"
