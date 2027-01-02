@@ -710,7 +710,7 @@ public:
 // A list that opens; the arrow says that there is more.
 class Choice : public QComboBox {
 public:
-    Choice() { setSizeAdjustPolicy(AdjustToMinimumContentsLengthWithIcon); }
+    Choice() { setSizeAdjustPolicy(AdjustToMinimumContentsLengthWithIcon), setItemDelegate(new QStyledItemDelegate(this)), view()->window()->setContentsMargins(0, 0, 0, 0); }
     void paintEvent(QPaintEvent *e) override
     {
         QComboBox::paintEvent(e);

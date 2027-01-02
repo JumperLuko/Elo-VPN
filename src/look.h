@@ -182,8 +182,8 @@ QTabBar::tab:hover { color: @text; } QTabBar::tab:selected { color: @text; borde
 QScrollArea, QTreeWidget { background: transparent; border: 0; outline: 0; }
 QScrollBar:vertical { background: transparent; width: 9px; margin: 2px; } QScrollBar::handle:vertical { background: @scroll; border-radius: 2px; min-height: 28px; }
 QScrollBar::handle:vertical:hover { background: @scroll_hot; } QScrollBar::add-line, QScrollBar::sub-line { height: 0; } QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
-QComboBox { background: @field; color: @text; border: 1px solid @edge; border-radius: 9px; padding: 7px 10px; } QComboBox:hover { border-color: @edge_hot; } QComboBox:focus { border-color: @focus; }
-QComboBox::drop-down { border: 0; width: 28px; } QComboBox QAbstractItemView { background: @pop; color: @text; border: 1px solid @pop_edge; selection-background-color: @held; selection-color: @text; outline: 0; padding: 4px; }
+QComboBox { combobox-popup: 0; background: @field; color: @text; border: 1px solid @edge; border-radius: 9px; padding: 7px 10px; } QComboBox:hover { border-color: @edge_hot; } QComboBox:focus { border-color: @focus; }
+QComboBox::drop-down { border: 0; width: 28px; } QComboBox QAbstractItemView { background: @pop; color: @text; border: 1px solid @pop_edge; selection-background-color: @held; selection-color: @text; outline: 0; padding: 4px; } QComboBox QAbstractItemView::item { min-height: 26px; padding: 0 8px; border: 0; border-radius: 6px; } QComboBox QAbstractItemView::item:selected { background: @held; color: @text; } QComboBox QAbstractItemView::item:disabled { color: @off_text; }
 QMenu { background: @pop; color: @text; border: 1px solid @pop_edge; border-radius: 10px; padding: 5px; }
 QMenu::item { padding: 7px 18px 7px 12px; border-radius: 6px; } QMenu::item:selected { background: @held; } QMenu::item:disabled { color: @faint; background: transparent; } QMenu::separator { height: 1px; background: @pop_edge; margin: 5px 8px; }
 QToolTip { background: @pop; color: @text; border: 1px solid @pop_edge; padding: 5px; }
