@@ -35,7 +35,7 @@ protected:
         if (alone) return;
         QPainterPath one(QPointF(0, 0));
         one.lineTo(10, 0), one.arcTo(QRectF(0, 0, 20, 20), 90, 90), one.closeSubpath();
-        g.save(), g.setRenderHint(QPainter::Antialiasing), g.setPen(Qt::NoPen), g.setBrush(look::back);
+        g.save(), g.setRenderHint(QPainter::Antialiasing), g.setPen(Qt::NoPen), g.setBrush(look::day(look::R_back));
         for (int i = 0; i < 4; i++) {
             g.save(), g.translate(i == 1 || i == 2 ? width() : 0, i > 1 ? height() : 0), g.rotate(90 * i), g.drawPath(one), g.restore();
         }
@@ -114,7 +114,7 @@ public:
         connect(grid, &QAbstractButton::clicked, this, [this] { if (all) all(); });
         connect(full, &QAbstractButton::clicked, this, &ScreenView::flip);
         connect(leave, &QAbstractButton::clicked, this, [this] { if (alone) flip(); close(); });
-        hide_bar.setSingleShot(true), hide_bar.setInterval(2600);
+        look::night(this), hide_bar.setSingleShot(true), hide_bar.setInterval(2600);
         connect(&hide_bar, &QTimer::timeout, this, [this] { if (bar->underMouse() && isActiveWindow()) return hide_bar.start(); bar->hide(), update(), rest(); });
         connect(&clock, &QTimer::timeout, this, &ScreenView::look);
         clock.start(1000), j->view = this, sounds(), names(), bar->hide(), look();
@@ -205,13 +205,14 @@ public:
     static QPushButton *halt_button()
     {
         auto *b = button(T("Stop", "Parar"), false, true);
-        b->setObjectName("halt"), b->setStyleSheet("QPushButton { color: #ffb7b8; background: #4e2c32; padding: 5px 9px; } QPushButton:hover { background: #67343c; }");
+        b->setObjectName("halt"), look::style(b, "QPushButton { color: @on_end; background: @end; padding: 5px 9px; } QPushButton:hover { background: @end_hot; }");
         return b;
     }
     MyScreen(Service *sv, std::shared_ptr<ScreenJob> job, std::function<void()> other, std::function<void()> stop) : Tile(sv, "mine", "me"), j(std::move(job))
     {
         setAttribute(Qt::WA_OpaquePaintEvent), setAccessibleName(T("Your screen", "Sua tela"));
         for (auto *b : {tune, halt}) b->setParent(this), b->setFocusPolicy(Qt::NoFocus), b->setCursor(Qt::ArrowCursor);
+        look::night(this);
         connect(tune, &QPushButton::clicked, this, [other] { other(); });
         connect(halt, &QPushButton::clicked, this, [stop] { stop(); }, Qt::QueuedConnection); // it takes this tile away
         connect(&clock, &QTimer::timeout, this, [this] { look(); });
@@ -272,7 +273,7 @@ public:
     void paintEvent(QPaintEvent *) override
     {
         QPainter g(this);
-        QPen p(underMouse() ? look::faint : QColor(0x4a, 0x4e, 0x57), 1.5);
+        QPen p(underMouse() ? look::faint : look::dash, 1.5);
         QColor ink = underMouse() ? look::text : look::soft;
         double c = height() / 2., k = small() ? 1.2 : 1.8;
         p.setDashPattern({4, 4});
@@ -297,7 +298,7 @@ public:
     {
         setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding), hide();
         more->setFocusPolicy(Qt::NoFocus), more->setCursor(Qt::PointingHandCursor), more->hide();
-        more->setStyleSheet("QPushButton { background: transparent; color: #a6a8b0; border: 0; border-radius: 7px; padding: 2px 12px; font-weight: 600; } QPushButton:hover { background: #2f3238; color: #f0f0f2; }");
+        look::style(more, "QPushButton { background: transparent; color: @soft; border: 0; border-radius: 7px; padding: 2px 12px; font-weight: 600; } QPushButton:hover { background: @raised; color: @text; }");
         connect(more, &QPushButton::clicked, this, [this] { only = false, moved ? moved() : place(); });
     }
     ~Stage() override { auto l = std::exchange(tiles, {}); for (Tile *t : l) t->disconnect(this), delete t; }
@@ -397,7 +398,7 @@ public:
         if (out) g.rotate(180);
         g.setBrush(Qt::NoBrush), g.setPen(QPen(underMouse() ? look::text : look::soft, 1.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
         for (double x : {-3.6, .6}) g.drawPolyline(QPolygonF{{x, -3.8}, {x + 3.2, 0}, {x, 3.8}});
-        if (out && news) g.setPen(Qt::NoPen), g.setBrush(QColor(0xec, 0xec, 0xef)), g.drawEllipse(QPointF(0, 14), 2.6, 2.6);
+        if (out && news) g.setPen(Qt::NoPen), g.setBrush(look::strong), g.drawEllipse(QPointF(0, 14), 2.6, 2.6);
     }
 };
 
@@ -440,7 +441,7 @@ public:
         all = new QVBoxLayout(this);
         all->setContentsMargins(0, 14, 0, 12), all->setSpacing(10), all->addWidget(top), all->addLayout(body, 1);
         body->setSpacing(10), body->addWidget(left), body->addWidget(rule), body->addWidget(side, 1);
-        rule->setFixedWidth(1), rule->setStyleSheet("background: #2c2e34;"), rule->hide(), left->hide();
+        rule->setFixedWidth(1), look::style(rule, "background: @line;"), rule->hide(), left->hide();
         lefts->setContentsMargins(12, 0, 12, 0), lefts->setSpacing(10), lefts->addWidget(stage, 1), lefts->addWidget(calls, 0, Qt::AlignHCenter);
         under->setContentsMargins(0, 0, 0, 0), under->setSpacing(10), column->setContentsMargins(0, 0, 0, 0), column->setSpacing(10);
         for (Glyph *g : {words, shut}) g->setFocusPolicy(Qt::TabFocus), g->hide();

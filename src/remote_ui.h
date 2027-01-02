@@ -227,7 +227,7 @@ public:
     {
         QPainter g(this);
         g.setRenderHint(QPainter::Antialiasing), g.setPen(QPen(look::faint, 1)), g.setBrush(look::card), g.drawRoundedRect(QRectF(rect()).adjusted(.5, .5, -.5, -.5), 12, 12);
-        g.setPen(Qt::NoPen), g.setBrush(QColor(0xff, 0x6b, 0x6b)), g.drawEllipse(QPointF(17, height() / 2.), 4.5, 4.5);
+        g.setPen(Qt::NoPen), g.setBrush(look::live), g.drawEllipse(QPointF(17, height() / 2.), 4.5, 4.5);
     }
 };
 

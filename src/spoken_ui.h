@@ -92,7 +92,7 @@ public:
         g.setRenderHint(QPainter::Antialiasing), g.setPen(Qt::NoPen);
         for (int i = 0; i < n; i++) {
             const double h = 3 + (height() - 8) * uint8_t(bars[i * Spoken::Bars / n]) / 100., l = 6 + i * step;
-            g.setBrush(l + 1.3 <= x ? QColor(0xec, 0xec, 0xef) : QColor(255, 255, 255, 72)), g.drawRoundedRect(QRectF(l, (height() - h) / 2, 2.6, h), 1.3, 1.3);
+            g.setBrush(l + 1.3 <= x ? look::strong : look::rail_up), g.drawRoundedRect(QRectF(l, (height() - h) / 2, 2.6, h), 1.3, 1.3);
         }
     }
 };
@@ -126,7 +126,7 @@ public:
         connect(&beat, &QTimer::timeout, this, &SpokenView::step);
         connect(&rest, &QTimer::timeout, this, [this] { pcm = {}; });
         fast->setCursor(Qt::PointingHandCursor), fast->setToolTip(T("Speed", "Velocidade")), fast->setFocusPolicy(Qt::TabFocus);
-        fast->setStyleSheet("QPushButton { background: transparent; color: #a6a8b0; border: 0; border-radius: 6px; padding: 1px 6px; font-weight: 600; } QPushButton:hover, QPushButton:focus { background: #3a3d45; color: #f0f0f2; }"), fast->setFont(sized(font(), .85));
+        look::style(fast, "QPushButton { background: transparent; color: @soft; border: 0; border-radius: 6px; padding: 1px 6px; font-weight: 600; } QPushButton:hover, QPushButton:focus { background: @held; color: @text; }"), fast->setFont(sized(font(), .85));
         connect(fast, &QPushButton::clicked, this, [this] {
             const double v = speed();
             MediaView::file().setValue("voice/speed", v < 1.4 ? 1.5 : v < 1.9 ? 2. : 1.);
@@ -297,7 +297,7 @@ public:
         Bubble::paintEvent(e);
         if (!fresh) return;
         QPainter g(this);
-        g.setRenderHint(QPainter::Antialiasing), g.setPen(Qt::NoPen), g.setBrush(QColor(0xec, 0xec, 0xef)), g.drawEllipse(QPointF(width() - 11, 11), 3, 3);
+        g.setRenderHint(QPainter::Antialiasing), g.setPen(Qt::NoPen), g.setBrush(look::strong), g.drawEllipse(QPointF(width() - 11, 11), 3, 3);
     }
     void fit(int most) override
     {
@@ -400,7 +400,7 @@ public:
         const double s = note->seconds(), y = height() / 2.;
         const QString t = MediaView::time_of(qint64(s * 1e6));
         const int w = fontMetrics().horizontalAdvance("0:00");
-        g.setRenderHint(QPainter::Antialiasing), g.setPen(QColor(0x2f, 0x32, 0x38)), g.setBrush(QColor(0x13, 0x14, 0x16)), g.drawRoundedRect(r, 9, 9);
+        g.setRenderHint(QPainter::Antialiasing), g.setPen(look::edge), g.setBrush(look::field), g.drawRoundedRect(r, 9, 9);
         if (draft) return;
         g.setPen(Qt::NoPen), g.setBrush(audio ? look::trouble : look::faint), g.drawEllipse(QPointF(r.x() + 14, y), 4, 4);
         g.setPen(look::text), g.drawText(QRectF(r.x() + 26, 0, w + 4, height()), Qt::AlignVCenter | Qt::AlignLeft, t);

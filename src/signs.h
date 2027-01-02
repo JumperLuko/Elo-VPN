@@ -34,7 +34,7 @@ static bool rules(const QJsonObject &n, const QString &who) { return n["admins"]
 static QString let_in_by(const QJsonObject &d) { return d["by"].toString().isEmpty() ? QString() : T("  ·  invited by ", "  ·  por ") + d["by"].toString(); }
 static void draw_nobody(QPainter *g, const QPointF &c) // three friends and no crown
 {
-    g->save(), g->translate(c), g->setPen(QPen(QColor(0x8f, 0xc0, 0x9a), 1.2, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin)), g->setBrush(Qt::NoBrush);
+    g->save(), g->translate(c), g->setPen(QPen(look::relay, 1.2, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin)), g->setBrush(Qt::NoBrush);
     const QPointF at[] = {{0, -4.4}, {-4.8, 3.4}, {4.8, 3.4}};
     for (int i = 0; i < 3; i++) g->drawLine(at[i] + (at[(i + 1) % 3] - at[i]) * .3, at[i] + (at[(i + 1) % 3] - at[i]) * .7);
     g->setBrush(g->pen().color());
@@ -43,7 +43,7 @@ static void draw_nobody(QPainter *g, const QPointF &c) // three friends and no c
 }
 static void draw_crown(QPainter *g, const QPointF &c, bool full = true) // not full: a manager
 {
-    g->save(), g->translate(c), g->setPen(QPen(QColor(0xd8, 0xb4, 0x62), 1, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin)), g->setBrush(full ? QBrush(g->pen().color()) : QBrush(Qt::NoBrush));
+    g->save(), g->translate(c), g->setPen(QPen(look::crown, 1, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin)), g->setBrush(full ? QBrush(g->pen().color()) : QBrush(Qt::NoBrush));
     g->drawPolygon(QPolygonF{{-4.6, 3.8}, {-5.8, -2.6}, {-2.6, -.2}, {0, -4.4}, {2.6, -.2}, {5.8, -2.6}, {4.6, 3.8}});
     g->restore();
 }

@@ -262,7 +262,7 @@ public:
     void paintEvent(QPaintEvent *) override
     {
         QPainter g(this);
-        g.setRenderHint(QPainter::Antialiasing), g.setPen(Qt::NoPen), g.setBrush(i->mine ? QColor(0x36, 0x39, 0x41) : look::card), g.drawRoundedRect(rect(), 12, 12);
+        g.setRenderHint(QPainter::Antialiasing), g.setPen(Qt::NoPen), g.setBrush(i->mine ? look::mine : look::card), g.drawRoundedRect(rect(), 12, 12);
     }
     QString when() const // and the day, of what was said before today
     {
@@ -375,7 +375,7 @@ public:
         if (view && !holder->isHidden()) return;
         QPainter g(this);
         g.setRenderHint(QPainter::Antialiasing), g.translate(30, 30 + (head ? head->height() - 3 : 0));
-        g.setPen(Qt::NoPen), g.setBrush(i->mine ? QColor(0x4a, 0x4e, 0x58) : look::raised), g.drawEllipse(QPointF(0, 0), 17, 17);
+        g.setPen(Qt::NoPen), g.setBrush(i->mine ? look::mine_up : look::raised), g.drawEllipse(QPointF(0, 0), 17, 17);
         g.setBrush(Qt::NoBrush), g.setPen(QPen(look::text, 1.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
         if (!i->remote.isEmpty()) return Glyph::far_mouse(g);
         if (!i->screen.isEmpty()) return Glyph::monitor(g);
@@ -512,7 +512,7 @@ public:
     void paintEvent(QPaintEvent *) override
     {
         QPainter g(this);
-        g.setRenderHint(QPainter::Antialiasing), g.setPen(QColor(0x3a, 0x3d, 0x45)), g.setBrush(look::over), g.drawRoundedRect(QRectF(rect()).adjusted(.5, .5, -.5, -.5), 10, 10);
+        g.setRenderHint(QPainter::Antialiasing), g.setPen(look::pop_edge), g.setBrush(look::pop), g.drawRoundedRect(QRectF(rect()).adjusted(.5, .5, -.5, -.5), 10, 10);
     }
 };
 // Where the person writes: grows up to six lines, Enter sends.
@@ -638,8 +638,8 @@ private:
             g.restore(), g.setPen(QPen(look::line, 1)), g.setBrush(Qt::NoBrush), g.drawPath(p);
             const QRectF c = QRectF(cross_of(r));
             bool hot = int(i) == over && cross;
-            g.setPen(Qt::NoPen), g.setBrush(hot ? look::text : QColor(24, 25, 28, 225)), g.drawEllipse(c);
-            g.setPen(QPen(hot ? look::back : look::text, 1.4, Qt::SolidLine, Qt::RoundCap));
+            g.setPen(Qt::NoPen), g.setBrush(hot ? look::of(look::R_text, true) : QColor(24, 25, 28, 225)), g.drawEllipse(c);
+            g.setPen(QPen(look::of(hot ? look::R_back : look::R_text, true), 1.4, Qt::SolidLine, Qt::RoundCap));
             for (double k : {-1., 1.}) g.drawLine(c.center() + QPointF(-2.8, -2.8 * k), c.center() + QPointF(2.8, 2.8 * k));
         }
     }
@@ -851,7 +851,7 @@ public:
         auto strip = [this](QFrame *f, QLabel *text, std::function<void()> tune_, std::function<void()> halt_) {
             auto *lr = new QHBoxLayout, *lh = new QHBoxLayout(f);
             auto *tune = MyScreen::tune_button(), *halt = MyScreen::halt_button();
-            f->setObjectName("call"), f->setStyleSheet("QFrame#call { background: #212327; border-radius: 10px; }"), f->hide();
+            f->setObjectName("call"), look::style(f, "QFrame#call { background: @card; border-radius: 10px; }"), f->hide();
             lh->setContentsMargins(9, 6, 9, 6), lh->addWidget(text, 1), lh->addWidget(tune), lh->addWidget(halt);
             lr->setContentsMargins(12, 0, 12, 0), lr->addWidget(f), column->addLayout(lr);
             for (auto [b, does] : {std::pair{tune, tune_}, std::pair{halt, halt_}}) b->setFocusPolicy(Qt::TabFocus), connect(b, &QPushButton::clicked, this, [does = does] { does(); });

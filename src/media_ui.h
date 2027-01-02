@@ -465,8 +465,8 @@ public:
         QPainter g(this);
         double x = 6 + (width() - 12) * qBound(0., at, 1.), y = height() / 2.;
         g.setRenderHint(QPainter::Antialiasing), g.setPen(Qt::NoPen);
-        g.setBrush(QColor(255, 255, 255, 60)), g.drawRoundedRect(QRectF(6, y - 2, width() - 12, 4), 2, 2);
-        g.setBrush(QColor(0xec, 0xec, 0xef)), g.drawRoundedRect(QRectF(6, y - 2, x - 6, 4), 2, 2);
+        g.setBrush(look::rail), g.drawRoundedRect(QRectF(6, y - 2, width() - 12, 4), 2, 2);
+        g.setBrush(look::strong), g.drawRoundedRect(QRectF(6, y - 2, x - 6, 4), 2, 2);
         double r = down || underMouse() ? 6 : 4.5;
         g.drawEllipse(QPointF(x, y), r, r);
     }
@@ -689,7 +689,7 @@ public:
             h->addWidget(play_), h->addWidget(seek, 1), h->addWidget(clock), h->addWidget(speaker), h->addWidget(level), full->hide();
             bar->show();
         } else {
-            bar->setStyleSheet("QWidget#over { background: rgba(24,25,28,225); border-radius: 10px; }");
+            look::night(this), bar->setStyleSheet("QWidget#over { background: rgba(24,25,28,225); border-radius: 10px; }");
             v->addWidget(seek), h->addWidget(play_), h->addWidget(clock), h->addStretch(), h->addWidget(speaker), h->addWidget(level), h->addWidget(full);
         }
         v->addLayout(h);

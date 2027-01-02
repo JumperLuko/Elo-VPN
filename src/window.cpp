@@ -48,81 +48,7 @@ static QString T(const char *en, const char *por)
 
 // The look: soft dark surfaces and light text, no strong colour anywhere. The
 // one thing that calls for attention is the light button of each screen.
-namespace look {
-static const QColor back(0x18, 0x19, 0x1c), card(0x21, 0x23, 0x27), over(0x29, 0x2b, 0x30), raised(0x2f, 0x32, 0x38), line(0x2c, 0x2e, 0x34),
-    text(0xf0, 0xf0, 0xf2), soft(0xa6, 0xa8, 0xb0), faint(0x74, 0x77, 0x80), trouble(0xe5, 0x9a, 0x9a), online(0x4a, 0xd2, 0x7d), relayed(0xf5, 0xc2, 0x42);
-static const char *const sheet = R"(
-QPushButton { background: #2f3238; color: #f0f0f2; border: 1px solid transparent; border-radius: 9px; padding: 8px 16px; font-weight: 600; }
-QPushButton:hover { background: #383b42; } QPushButton:pressed { background: #292b30; } QPushButton:focus { border-color: #747780; }
-QPushButton:disabled { background: #25272b; color: #6a6d75; }
-QPushButton[main="true"] { background: #ececef; color: #18191c; }
-QPushButton[main="true"]:hover { background: #ffffff; } QPushButton[main="true"]:pressed { background: #cfd0d5; }
-QPushButton[main="true"]:disabled { background: #33363c; color: #7d8088; }
-QPushButton[small="true"] { padding: 4px 12px; border-radius: 7px; }
-QLineEdit, QListWidget { background: #131416; color: #f0f0f2; border: 1px solid #2f3238; border-radius: 9px; padding: 8px 10px; selection-background-color: #4a4e57; }
-QLineEdit:focus, QListWidget:focus { border-color: #747780; }
-QListWidget { padding: 4px; outline: 0; } QListWidget::item { padding: 6px 8px; border-radius: 6px; } QListWidget::item:selected { background: #33363c; color: #f0f0f2; }
-#pick { background: #131416; border: 1px solid #2f3238; border-radius: 9px; }
-QPushButton[pick="true"] { background: transparent; color: #a6a8b0; border-radius: 7px; padding: 6px 4px; }
-QPushButton[pick="true"]:hover { color: #f0f0f2; } QPushButton[pick="true"]:checked { background: #3a3d45; color: #f0f0f2; }
-QPushButton[pick="true"]:disabled { color: #5b5e66; } QPushButton[pick="true"]:checked:disabled { background: #25272b; color: #6a6d75; }
-QTextEdit#said { background: transparent; border: 0; }
-QPlainTextEdit#pen { color: #f0f0f2; padding: 5px 6px; } QPlainTextEdit#pen:focus { border-color: #747780; } QPlainTextEdit#pen:disabled { background: #1c1d21; }
-QToolButton { background: transparent; border: 0; border-radius: 7px; } QToolButton:hover { background: #3a3d45; }
-QPlainTextEdit { background: #131416; color: #a6a8b0; border: 1px solid #2f3238; border-radius: 9px; padding: 6px 8px; }
-QProgressBar { background: #131416; border: 0; border-radius: 3px; max-height: 6px; } QProgressBar::chunk { background: #ececef; border-radius: 3px; }
-QTabWidget::pane { border: 0; border-top: 1px solid #2c2e34; } QTabWidget::tab-bar { left: 10px; }
-QTabBar { background: transparent; } QTabBar::tab { background: transparent; color: #a6a8b0; border: 0; border-bottom: 2px solid transparent; border-top-left-radius: 7px; border-top-right-radius: 7px; padding: 11px 10px 9px 10px; margin-right: 6px; font-weight: 600; }
-QTabBar::tab:hover { color: #f0f0f2; } QTabBar::tab:selected { color: #f0f0f2; border-bottom-color: #ececef; } QTabBar::tab:selected:focus { background: #25272b; }
-QScrollArea, QTreeWidget { background: transparent; border: 0; outline: 0; }
-QScrollBar:vertical { background: transparent; width: 9px; margin: 2px; } QScrollBar::handle:vertical { background: #3a3d45; border-radius: 2px; min-height: 28px; }
-QScrollBar::handle:vertical:hover { background: #565a64; } QScrollBar::add-line, QScrollBar::sub-line { height: 0; } QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
-QComboBox { background: #131416; color: #f0f0f2; border: 1px solid #2f3238; border-radius: 9px; padding: 7px 10px; } QComboBox:hover { border-color: #4a4e57; } QComboBox:focus { border-color: #747780; }
-QComboBox::drop-down { border: 0; width: 28px; } QComboBox QAbstractItemView { background: #292b30; color: #f0f0f2; border: 1px solid #3a3d45; selection-background-color: #3a3d45; selection-color: #f0f0f2; outline: 0; padding: 4px; }
-QMenu { background: #292b30; color: #f0f0f2; border: 1px solid #3a3d45; border-radius: 10px; padding: 5px; }
-QMenu::item { padding: 7px 18px 7px 12px; border-radius: 6px; } QMenu::item:selected { background: #3a3d45; } QMenu::item:disabled { color: #747780; background: transparent; } QMenu::separator { height: 1px; background: #3a3d45; margin: 5px 8px; }
-QToolTip { background: #292b30; color: #f0f0f2; border: 1px solid #3a3d45; padding: 5px; }
-)";
-#ifdef Q_OS_WIN
-// the title bar of every window in the colour of what is below it; Windows 10
-// only knows light and dark
-class Caption : public QObject {
-public:
-    using QObject::QObject;
-    bool eventFilter(QObject *o, QEvent *e) override
-    {
-        auto *w = e->type() == QEvent::Show && o->isWidgetType() ? static_cast<QWidget *>(o) : nullptr;
-        if (w && w->isWindow() && (w->windowType() == Qt::Window || w->windowType() == Qt::Dialog)) {
-            COLORREF c = RGB(back.red(), back.green(), back.blue());
-            DwmSetWindowAttribute(reinterpret_cast<HWND>(w->winId()), 35 /* DWMWA_CAPTION_COLOR */, &c, sizeof c);
-        }
-        return false;
-    }
-};
-#endif
-static void dress(QApplication &a)
-{
-#ifdef Q_OS_WIN
-    a.styleHints()->setColorScheme(Qt::ColorScheme::Dark);
-    a.installEventFilter(new Caption(&a));
-#endif
-    a.setStyle("Fusion");
-    QPalette p(raised, back);
-    for (auto r : {QPalette::WindowText, QPalette::Text, QPalette::ButtonText, QPalette::ToolTipText, QPalette::BrightText}) p.setColor(r, text), p.setColor(QPalette::Disabled, r, faint);
-    p.setColor(QPalette::Base, QColor(0x13, 0x14, 0x16)), p.setColor(QPalette::AlternateBase, card), p.setColor(QPalette::ToolTipBase, over);
-    p.setColor(QPalette::Highlight, QColor(0x4a, 0x4e, 0x57)), p.setColor(QPalette::HighlightedText, text), p.setColor(QPalette::PlaceholderText, faint);
-#if QT_VERSION >= QT_VERSION_CHECK(6, 6, 0)
-    p.setColor(QPalette::Accent, soft);
-#endif
-    p.setColor(QPalette::Link, text);
-    a.setPalette(p), a.setStyleSheet(sheet);
-}
-}
-static void tint(QWidget *w, const QColor &c)
-{
-    QPalette q = w->palette();
-    q.setColor(QPalette::WindowText, c), w->setPalette(q);
-}
+#include "look.h"
 static QFont sized(QFont f, double k, bool bold = false)
 {
     f.setPointSizeF(f.pointSizeF() * k), f.setBold(bold);
@@ -619,7 +545,7 @@ public:
             QPainterPath p, t(QPointF(-4, 3));
             p.addRoundedRect(QRectF(-7, -6.5, 14, 10.5), 3.5, 3.5);
             t.lineTo(-4, 7), t.lineTo(.5, 3), t.closeSubpath(), g.drawPath(p.united(t));
-            if (news) g.setPen(QPen(look::back, 2)), g.setBrush(QColor(0xec, 0xec, 0xef)), g.drawEllipse(QPointF(7, -6.5), 4.5, 4.5);
+            if (news) g.setPen(QPen(look::back, 2)), g.setBrush(look::strong), g.drawEllipse(QPointF(7, -6.5), 4.5, 4.5);
             break;
         }
         case Copy:
@@ -707,9 +633,9 @@ public:
         auto mix = [](const QColor &a, const QColor &b, qreal t) { return QColor(int(a.red() + (b.red() - a.red()) * t), int(a.green() + (b.green() - a.green()) * t), int(a.blue() + (b.blue() - a.blue()) * t)); };
         QRectF r = QRectF(rect()).adjusted(1, 1, -1, -1);
         g.setPen(hasFocus() ? QPen(look::faint, 1.5) : QPen(Qt::NoPen));
-        g.setBrush(mix(underMouse() ? QColor(0x42, 0x46, 0x4f) : QColor(0x38, 0x3b, 0x43), QColor(0xec, 0xec, 0xef), at));
+        g.setBrush(mix(underMouse() ? look::track_hot : look::track, look::strong, at));
         g.drawRoundedRect(r, r.height() / 2, r.height() / 2);
-        g.setPen(Qt::NoPen), g.setBrush(mix(look::soft, look::back, at));
+        g.setPen(Qt::NoPen), g.setBrush(mix(look::knob, look::knob_on, at));
         g.drawEllipse(QPointF(13 + at * 20, 13), 8.5, 8.5);
     }
 };
@@ -776,8 +702,8 @@ static void draw_chat(QPainter *g, const QPointF &c, const QColor &ink, int news
         QFont b = sized(f, .82, true);
         double w = qMax(20., QFontMetricsF(b).horizontalAdvance(n) + 11.);
         QRectF r(c.x() - w / 2, c.y() - 10, w, 20);
-        g->setPen(Qt::NoPen), g->setBrush(QColor(0xec, 0xec, 0xef)), g->drawRoundedRect(r, 10, 10);
-        g->setFont(b), g->setPen(look::back), g->drawText(r, Qt::AlignCenter, n);
+        g->setPen(Qt::NoPen), g->setBrush(look::strong), g->drawRoundedRect(r, 10, 10);
+        g->setFont(b), g->setPen(look::on_strong), g->drawText(r, Qt::AlignCenter, n);
         return;
     }
     QPainterPath p;
@@ -930,7 +856,7 @@ public:
     void say(const QString &s, bool bad = false)
     {
         setText(s);
-        setStyleSheet(QString("background:%1;color:%2;border-radius:10px").arg(bad ? "#4a2f31" : "#ececef", bad ? "#f6dcdc" : "#18191c"));
+        look::style(this, QString("background:@%1;color:@on_%1;border-radius:10px").arg(bad ? "note_bad" : "note"));
         int w = qMin(parentWidget()->width() - 48, bad ? 400 : QFontMetrics(font()).horizontalAdvance(s) + 40);
         setFixedWidth(w), setFixedHeight(heightForWidth(w));
         move((parentWidget()->width() - w) / 2, parentWidget()->height() - height() - 80);
@@ -2345,9 +2271,9 @@ public:
         auto *credit = label("Created by Kxinha, https://github.com/Kxinha/Elo-VPN", look::faint, .88); // the license asks for it, word by word
         credit->setAlignment(Qt::AlignHCenter);
         auto *more = label("", look::faint, .92);
-        const QString link = "<a style='color:#a6a8b0' href='https://" ENLACE_SITE "%1'>%2</a>";
+        const QString link = "<a style='color:@soft' href='https://" ENLACE_SITE "%1'>%2</a>";
         more->setTextFormat(Qt::RichText), more->setTextInteractionFlags(Qt::TextBrowserInteraction), more->setOpenExternalLinks(true), more->setAlignment(Qt::AlignHCenter);
-        more->setText(link.arg("", T("Source code", "Código fonte")) + "&nbsp; · &nbsp;" + link.arg("/issues", T("Report a problem", "Relatar um problema")) + "&nbsp; · &nbsp;" + link.arg("/blob/main/LICENSE", T("GPL 3 license", "Licença GPL 3")));
+        look::html(more, link.arg("", T("Source code", "Código fonte")) + "&nbsp; · &nbsp;" + link.arg("/issues", T("Report a problem", "Relatar um problema")) + "&nbsp; · &nbsp;" + link.arg("/blob/main/LICENSE", T("GPL 3 license", "Licença GPL 3")));
         for (QWidget *w : {a, e}) v[General]->addWidget(w);
         for (QWidget *w : std::initializer_list<QWidget *>{r, k, net}) v[Direct]->addWidget(w);
         for (QWidget *w : {f, f2, f3}) v[Alerts]->addWidget(w);

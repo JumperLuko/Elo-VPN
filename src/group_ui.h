@@ -92,14 +92,14 @@ public:
         under->addWidget(bar);
         auto strip = [&](QFrame *f, QLabel *t, QList<QPushButton *> bs) {
             auto *r = new QHBoxLayout(f), *o = new QHBoxLayout;
-            f->setObjectName("call"), f->setStyleSheet("QFrame#call { background: #212327; border-radius: 10px; }"), f->hide();
+            f->setObjectName("call"), look::style(f, "QFrame#call { background: @card; border-radius: 10px; }"), f->hide();
             t->setWordWrap(false), t->setTextFormat(Qt::PlainText), t->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
             r->setContentsMargins(11, 6, 9, 6), r->addWidget(t, 1);
             for (auto *b : bs) r->addWidget(b), b->setFocusPolicy(Qt::TabFocus);
             o->setContentsMargins(12, 0, 12, 0), o->addWidget(f), column->addLayout(o);
         };
         strip(ring, ring_text, {yes, no}), strip(live, live_text, {tune, halt}), strip(shown_, shown_text, {see});
-        no->setStyleSheet(halt->styleSheet());
+        look::style(no, halt->property("css").toString());
         connect(yes, &QPushButton::clicked, this, [this] { pen->setFocus(), c->voice->join(id); });
         connect(no, &QPushButton::clicked, this, [this] { pen->setFocus(), s->send("gdecline " + id); });
         connect(tune, &QPushButton::clicked, this, [this] { c->ask_change(this); });

@@ -18,7 +18,7 @@ build/elod build/elod-user build/fuzz_group build/fuzz_join build/fuzz_plug buil
 build/elo: src/own_tray.h src/enlace.h
 
 # ---- the window
-UI += src/enlace.h src/signs.h src/spoken_ui.h src/access_ui.h src/admins_ui.h src/invite_ui.h src/organic_ui.h src/domain_ui.h src/forward_ui.h src/history_ui.h src/passage_ui.h src/onion_ui.h src/ultra_ui.h src/voice_note.h src/card_ui.h src/screen_codec.h
+UI += src/enlace.h src/look.h src/signs.h src/spoken_ui.h src/access_ui.h src/admins_ui.h src/invite_ui.h src/organic_ui.h src/domain_ui.h src/forward_ui.h src/history_ui.h src/passage_ui.h src/onion_ui.h src/ultra_ui.h src/voice_note.h src/card_ui.h src/screen_codec.h
 AUDIO := build/voice_note.o build/screen_codec.o $(AUDIO) build/shades.o
 build/voice_note.o: src/voice_note.cpp src/voice_note.h src/audio.h
 	@mkdir -p build

@@ -15,7 +15,7 @@ static void draw_photo(QPainter &g, const QRectF &r, const QImage &img, const QS
         if (!up) g.setOpacity(.58);
         g.drawImage(r, img);
     } else {
-        g.setPen(Qt::NoPen), g.setBrush(up ? QColor(0x4a, 0x4e, 0x58) : look::raised), g.drawEllipse(r);
+        g.setPen(Qt::NoPen), g.setBrush(up ? look::face : look::raised), g.drawEllipse(r);
         g.setPen(up ? look::text : look::faint), g.setFont(font);
         QTextBoundaryFinder letters(QTextBoundaryFinder::Grapheme, name);
         g.drawText(r, Qt::AlignCenter, name.left(letters.toNextBoundary()).toUpper());
@@ -50,7 +50,7 @@ public:
         draw_photo(g, rect(), image, name, sized(font(), 1, true), up);
         if (edit && (image.isNull() || hot)) {
             QPointF c(width() - 6, height() - 6);
-            g.setPen(QPen(look::back, 2)), g.setBrush(hot ? Qt::white : look::text), g.drawEllipse(c, 6.7, 6.7);
+            g.setPen(QPen(look::back, 2)), g.setBrush(hot ? look::bright : look::text), g.drawEllipse(c, 6.7, 6.7);
             g.setPen(QPen(look::back, 1.5, Qt::SolidLine, Qt::RoundCap));
             g.drawLine(c - QPointF(2.5, 0), c + QPointF(2.5, 0)), g.drawLine(c - QPointF(0, 2.5), c + QPointF(0, 2.5));
         }
@@ -169,7 +169,7 @@ public:
     {
         // Even the corners outside the circular preview stay on this PC.
         QImage out(PHOTO_SIDE, PHOTO_SIDE, QImage::Format_RGB32);
-        out.fill(look::raised);
+        out.fill(look::of(look::R_raised, true)); // the friends see this one
         QPainter g(&out);
         draw_photo(g, out.rect(), cropped(PHOTO_SIDE), {}, font());
         g.end();

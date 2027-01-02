@@ -17,7 +17,7 @@ public:
     CallBar(VoiceCall *call, const QString &id) : voice(call), peer(id)
     {
         setObjectName("call");
-        setStyleSheet("QFrame#call { background: #212327; border-radius: 10px; }");
+        look::style(this, "QFrame#call { background: @card; border-radius: 10px; }");
         auto *layout = new QVBoxLayout(this);
         auto *row = new QHBoxLayout;
         layout->setContentsMargins(9, 6, 9, 6), layout->setSpacing(4);
@@ -26,8 +26,8 @@ public:
         row->addWidget(options), row->addWidget(accept), row->addWidget(end);
         for (Glyph *g : {mic, speaker, options}) g->setFocusPolicy(Qt::TabFocus);
         mic->setCheckable(true), speaker->setCheckable(true);
-        hold->setStyleSheet("QPushButton:pressed { background: #386551; }");
-        end->setStyleSheet("QPushButton { color: #ffb7b8; background: #4e2c32; padding: 5px 9px; } QPushButton:hover { background: #67343c; }");
+        look::style(hold, "QPushButton:pressed { background: @spoke; }");
+        look::style(end, "QPushButton { color: @on_end; background: @end; padding: 5px 9px; } QPushButton:hover { background: @end_hot; }");
         connect(accept, &QPushButton::clicked, voice, &VoiceCall::answer);
         connect(end, &QPushButton::clicked, voice, &VoiceCall::end);
         connect(mic, &QAbstractButton::clicked, this, [this](bool on) { voice->muted = on, voice->levels(), fill(); });
