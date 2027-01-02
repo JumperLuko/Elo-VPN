@@ -94,7 +94,7 @@ static void domain_in(struct peer *p, const uint8_t *b, int n)
 static void look_go(const char *const *names, int n)
 {
     int f[2];
-    if (look.fd >= 0 || pipe2(f, O_CLOEXEC) < 0) return;
+    if (ultra || look.fd >= 0 || pipe2(f, O_CLOEXEC) < 0) return;
     pid_t pid = fork();
     if (!pid) { /* as in helper_go(): the resolver never runs in the service, nor sees its key */
         sigset_t none;

@@ -29,8 +29,8 @@
  * For on_knock() who is at the other end of a stream is an address too: one
  * with v6 = 2, that no packet and no card can have. */
 #ifndef _WIN32
-enum { T_ONION = 98 /* only wakes the service, as T_LOOK */, C_ONION = 13, ONION_EP = 2, ONION_BARE = 1 /* the stamp of a card without addresses */ };
-enum { ONION_HOSTS = 24, ONION_STREAMS = 16, ONION_AT_ONCE = 8, ONION_FRAME = 1400, ONION_CARD = 8 + 4 + 24 + 16 };
+enum { T_ONION = 98 /* only wakes the service, as T_LOOK */, C_ONION = 13, C_ULTRA = 14 /* as that one, and only for ultra.h */, ONION_EP = 2, ONION_BARE = 1 /* the stamp of a card without addresses */ };
+enum { ONION_HOSTS = 48, ONION_STREAMS = 16, ONION_AT_ONCE = 8, ONION_FRAME = 1400, ONION_CARD = 8 + 4 + 24 + 16 };
 enum { ONION_HOUR = 3600000, ONION_DAY = 86400000, ONION_STAY = 120, ONION_IDLE = 20000, ONION_AGAIN = 11000, ONION_WAIT = 25000 /* most friends are found without it */ };
 enum { TOR_OFF, TOR_OPENS, TOR_JOINS, TOR_READY };
 static int onion_on;                                             /* friends may be looked for there */
@@ -40,7 +40,8 @@ static uint8_t onion_next[32];                                   /* the place in
 static struct olost { uint8_t id[4]; int64_t since, dial, met; int tries; } olost[MAX_PEERS]; /* missing since; not again before; the cards went */
 static struct ohost { uint8_t id[17]; char name[57]; int on, want; } ohosts[ONION_HOSTS];
 static struct ostream { int fd, stage, in, len, told; uint8_t id[4], net[8]; uint16_t uid; int64_t since, heard, say, wait; uint8_t b[ONION_FRAME + 2]; } ostreams[ONION_STREAMS]; /* stage: 0 none, 1 tor is calling, 2 open */
-static struct { pid_t pid; int state, pct, ctl, srv, len, fails; int64_t at, plan, retry, idle, fresh; char b[2048]; } tor = {.ctl = -1, .srv = -1};
+static struct { pid_t pid; int state, pct, ctl, srv, way, len, fails; int64_t at, plan, retry, idle, fresh; char b[2048]; } tor = {.ctl = -1, .srv = -1, .way = -1};
+static int ultra_plan(int64_t *next), ultra_take(struct ostream *s, struct peer *p); static void ultra_accept(void); static int64_t ultra_rest(const struct peer *p); /* ultra.h */
 
 /* ---- the name of a place: its key, a checksum and a version, in base32 */
 static void sha3_256(uint8_t out[32], const uint8_t *m, size_t n) /* of less than 136 bytes */
@@ -125,8 +126,9 @@ static void tor_down(void)
     if (tor.pid) kill(tor.pid, SIGTERM);
     if (tor.ctl >= 0) close(tor.ctl); /* and it ends when that one does, see TAKEOWNERSHIP */
     if (tor.srv >= 0) close(tor.srv);
+    if (tor.way >= 0) close(tor.way);
     memset(ohosts, 0, sizeof ohosts);
-    tor.pid = 0, tor.ctl = tor.srv = -1, tor.state = TOR_OFF, tor.pct = tor.len = 0, tor.idle = 0, dirty = 1;
+    tor.pid = 0, tor.ctl = tor.srv = tor.way = -1, tor.state = TOR_OFF, tor.pct = tor.len = 0, tor.idle = 0, dirty = 1;
 }
 static void tor_broke(const char *why)
 {
@@ -140,7 +142,7 @@ static void tor_up(void)
     int f[2];
     if (!exe || now < tor.retry) return;
     snprintf(dir, sizeof dir, "%s.tor", state_path), mkdir(dir, 0700);
-    if ((tor.srv = tor_socket("in", 1)) < 0) { tor.retry = now + 60000; return; }
+    if ((tor.srv = tor_socket("in", 1)) < 0 || (ultra && (tor.way = tor_socket("way", 1)) < 0)) { tor_down(), tor.retry = now + 60000; return; }
     int n = snprintf(conf, sizeof conf, "DataDirectory %s/data\nSocksPort unix:%s/out\nControlSocket %s/say\nCookieAuthentication 0\nClientOnly 1\nAvoidDiskWrites 1\n"
                      "Log err stderr\n__OwningControllerProcess %d\n%s%s\n", dir, dir, dir, (int)getpid(), more ? "%include " : "", more ? more : "");
     if (pipe2(f, O_CLOEXEC) < 0) { tor_broke("no pipe"); return; }
@@ -280,6 +282,7 @@ static void ostream_read(struct ostream *s)
             if (s->len < k) continue;
             s->len -= k, memmove(s->b, s->b + k, (size_t)s->len), s->stage = 2, s->heard = now;
             struct peer *p = by_id(s->id);
+            if (ultra_take(s, p)) return;
             if (p && !memcmp(s->net, (uint8_t[8]){0}, 8)) onion_tell(s, p);
             else onion_ask(s);
         }
@@ -353,7 +356,7 @@ static void ohost_want(const uint8_t id[17], const uint8_t from[32], const void 
         o[n] = 0;
     }
     memcpy(o + 86, "==", 3), onion_name(at, h->name);
-    snprintf(line, sizeof line, "ADD_ONION ED25519-V3:%s Flags=Detach,DiscardPK Port=1,unix:%s.tor/in\r\n", o, state_path);
+    snprintf(line, sizeof line, "ADD_ONION ED25519-V3:%s Flags=Detach,DiscardPK Port=1,unix:%s.tor/%s\r\n", o, state_path, from && ultra ? "way" : "in");
     tor_say(line), crypto_wipe(k, 66), crypto_wipe(o, sizeof o), crypto_wipe(line, sizeof line);
     memcpy(h->id, id, 17), h->on = h->want = 1, dbg("tor: waiting at %.12s...", h->name);
 }
@@ -391,6 +394,7 @@ static int onion_plan(int64_t *next) /* 1: tor is needed */
         need = 1;
         if (tor.state == TOR_READY && !ostream_of(0, nets[i].id)) onion_call(&ojoins[k].dial, &ojoins[k].tries, ojoins[k].at, p ? p->id : 0, nets[i].id);
     }
+    if (ultra && is_on) return ultra_plan(next);
     if (!onion_on || !is_on) return need;
     static const uint8_t none[8];
     for (int i = 0; i < MAX_PEERS; i++) if (peers[i].used) {
@@ -424,7 +428,7 @@ static void onion_streams(int64_t *next)
         else if (s->since && !s->in) { /* it ended: how soon to call again */
             struct peer *p = by_id(s->id);
             for (int k = 0; k < MAX_NETS; k++) if (!memcmp(ojoins[k].net, s->net, 8)) ojoins[k].dial = now + ONION_AGAIN;
-            if (p) olost[p - peers].dial = now + ONION_AGAIN;
+            if (p) olost[p - peers].dial = now + (ultra ? ultra_rest(p) : ONION_AGAIN);
             s->since = 0, tor.plan = now + ONION_AGAIN;
         }
     }
@@ -438,7 +442,7 @@ static int64_t onion_tick(void)
         else next = now + 100;
     }
     if (tor.ctl >= 0) tor_read();
-    if (tor.srv >= 0) onion_accept(), onion_streams(&next);
+    if (tor.srv >= 0) onion_accept(), ultra_accept(), onion_streams(&next);
     if (dirty || now >= tor.plan) {
         int64_t then = now + ONION_HOUR;
         if (onion_plan(&then)) {
@@ -474,7 +478,7 @@ static const struct card *own_face(const struct net *t) /* what a request says o
 }
 static void onion_text(const struct net *t, const struct ticket *k, char out[CODE_MAX])
 {
-    uint8_t b[34 + 50 + NAME_MAX_LEN + CARD_MAX] = {C_ONION, (uint8_t)((k->how & TK_PIN ? 0x80 : 0) | (own_saves(t) ? 0x40 : 0))}, s[64], *i = b + 33;
+    uint8_t b[34 + 50 + NAME_MAX_LEN + CARD_MAX] = {ultra ? C_ULTRA : C_ONION, (uint8_t)((k->how & TK_PIN ? 0x80 : 0) | (own_saves(t) ? 0x40 : 0))}, s[64], *i = b + 33;
     int nl = (int)strlen(t->name);
     onion_ticket(k, s, b + 2), crypto_wipe(s, 64);
     memcpy(i + 1, t->npub, 32), memcpy(i + 33, k->secret, 16), i[49] = (uint8_t)nl, memcpy(i + 50, t->name, (size_t)nl);
@@ -482,6 +486,7 @@ static void onion_text(const struct net *t, const struct ticket *k, char out[COD
 }
 /* The orders that take an invitation. One that goes over Tor has another one
  * inside, as they know it: arg becomes that, and the place is kept apart. */
+static const char *const onion_wrong[] = {0, "tor", "ultra_only", "ultra_plain"}; /* one that only works there; one that does not */
 static int onion_inside(char *arg)
 {
     static char code[CODE_MAX];
@@ -490,6 +495,7 @@ static int onion_inside(char *arg)
     while (*t && strncasecmp(t, "enlace-", 7)) t++;
     if (!*t || strlen(t) > 2000) return 0;
     int n = code_read(b, t), how = n > 0 ? rust_onion_text(b, (size_t)n) : -1;
+    if (n > 0 && ultra != (how > 0 && how & 4)) return ultra ? -3 : -2;
     if (how < 0) return 0;
     if (!tor_exe()) return -1;
     memcpy(onion_next, b + 2, 32);
@@ -597,4 +603,13 @@ static int64_t onion_tick(void) { return INT64_MAX; }
 static void onion_json(char *b, size_t cap, size_t *at) { (void)b, (void)cap, (void)at; }
 static void onion_peer_json(const struct peer *p, char *b, size_t cap, size_t *at) { (void)p, onion_json(b, cap, at); }
 static void onion_net_json(const struct net *t, char *b, size_t cap, size_t *at) { (void)t, onion_json(b, cap, at); }
+static const char *const onion_wrong[] = {0};
+static const char *ultra_order(const char *l) { return (void)l, "tor"; }
+static const char *ultra_no(const char *what, const char *arg) { return (void)what, (void)arg, NULL; }
+static int ultra_deaf(uint8_t kind) { return (void)kind, 0; }
+static void own_way(struct peer *p, int c) { (void)p, (void)c; }
+static void ultra_json(char *b, size_t cap, size_t *at) { (void)b, (void)cap, (void)at; }
+static void ultra_pick(void) {}
+static void ultra_start(void) {}
+static void ultra_end(char **argv) { (void)argv; }
 #endif

@@ -8,6 +8,8 @@ pub const FRAME: usize = 1400;
 /// An invitation: its kind, how, where to ask (32), and then what every
 /// invitation has: the network (32), a secret (16), a name and a card.
 const KIND: u8 = 13;
+/// The same, between two that are in the mode Ultra: see src/ultra.h.
+const ULTRA: u8 = 14;
 const INNER: usize = 34;
 const LEAST: usize = INNER + 32 + 16 + 1;
 
@@ -28,10 +30,15 @@ pub fn frame(b: &[u8]) -> Option<usize> {
 }
 
 /// How to use an invitation that goes over Tor: 1 with a PIN, 2 of a network
-/// that belongs to nobody. `None`: it is not one.
+/// that belongs to nobody, 4 of the mode Ultra. `None`: it is not one.
 pub fn text(b: &[u8]) -> Option<u8> {
     let how = *b.get(1)?;
-    (b.first() == Some(&KIND) && how & 0x3f == 0 && b.len() > LEAST).then_some((how >> 7) | (how >> 5 & 2))
+    let ultra = match *b.first()? {
+        KIND => 0,
+        ULTRA => 4,
+        _ => return None,
+    };
+    (how & 0x3f == 0 && b.len() > LEAST).then_some((how >> 7) | (how >> 5 & 2) | ultra)
 }
 
 #[cfg(test)]
@@ -62,6 +69,9 @@ mod tests {
         for how in 0..=255u8 {
             b[1] = how;
             let want = [(0, 0), (0x40, 2), (0x80, 1), (0xc0, 3)].iter().find(|x| x.0 == how).map(|x| x.1);
+            b[0] = ULTRA;
+            assert_eq!(text(&b), want.map(|x| x | 4));
+            b[0] = KIND;
             assert_eq!(text(&b), want);
         }
         b[1] = 0;

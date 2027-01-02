@@ -18,8 +18,8 @@ static int own_text(struct client *c)
 static int own_order_(const char *what, char *arg, const char **err);
 static int own_order(const char *what, char *arg, const char **err)
 {
-    int over = !strcmp(what, "ticket") || !strcmp(what, "organic") ? onion_inside(arg) : 0; /* an invitation that goes over Tor has one of these in it */
-    if (over < 0) return *err = "tor", 1;
+    int over = !strcmp(what, "ticket") || (!strcmp(what, "organic") && strncmp(arg, "new ", 4)) ? onion_inside(arg) : 0; /* an invitation that goes over Tor has one of these in it */
+    if (over < 0) return *err = onion_wrong[-over], 1;
     int mine = own_order_(what, arg, err);
     if (over && !*err) onion_joined();
     return mine;
@@ -27,12 +27,13 @@ static int own_order(const char *what, char *arg, const char **err)
 static const char *own_paste(char *arg)
 {
     int over = onion_inside(arg);
-    const char *err = over < 0 ? "tor" : paste(arg);
+    const char *err = over < 0 ? onion_wrong[-over] : paste(arg);
     if (over && !err) onion_joined();
     return err;
 }
 static int own_order_(const char *what, char *arg, const char **err)
 {
+    if (!strcmp(what, "ultra")) return *err = ultra_order(arg), 1;
     if (!strcmp(what, "tor")) return *err = onion_order(arg), 1;
     if (!strcmp(what, "organic")) return *err = org_order(arg), 1;
     if (!strcmp(what, "forward")) return *err = fwd_order(arg), 1;
@@ -54,7 +55,7 @@ static int64_t own_tick(void)
     if ((t = councils_tick()) < next) next = t;
     if ((t = tickets_tick()) < next) next = t;
     if ((t = orgs_tick()) < next) next = t;
-    if ((t = domains_tick()) < next) next = t;
+    if (!ultra && (t = domains_tick()) < next) next = t;
     if ((t = onion_tick()) < next) next = t;
     if ((t = fwds_tick()) < next) next = t;
     if ((t = past_tick()) < next) next = t;
@@ -84,7 +85,7 @@ static void own_net_json(const struct net *t, char *b, size_t cap, size_t *at)
     ADD("]");
     access_json(grant_of(t->id, 1), b, cap, &n), council_json(t, b, cap, &n), tickets_json(t, b, cap, &n), org_json(t, b, cap, &n), onion_net_json(t, b, cap, &n), *at = n;
 }
-static void own_json(char *b, size_t cap, size_t *at) { domain_json(b, cap, at), onion_json(b, cap, at), fwds_json(b, cap, at), past_json(b, cap, at), passage_json(b, cap, at); }
+static void own_json(char *b, size_t cap, size_t *at) { domain_json(b, cap, at), onion_json(b, cap, at), fwds_json(b, cap, at), past_json(b, cap, at), passage_json(b, cap, at), ultra_json(b, cap, at); }
 static void own_peer_json(const struct peer *p, char *b, size_t cap, size_t *at)
 {
     access_json(grant_of(p->card.pub, 0), b, cap, at), reach_json(p, b, cap, at), talk_json(p, b, cap, at), domain_of_json(p, b, cap, at), onion_peer_json(p, b, cap, at);

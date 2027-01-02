@@ -29,7 +29,8 @@ int rust_tree_join(const uint8_t *a, size_t an, const uint8_t *b, size_t bn, uin
 int rust_name_good(const uint8_t *b, size_t n);
 /* What comes over Tor, see rust/src/onion.rs: how long the frame is that b
  * begins with, with the two bytes of its length, or 0 when it is not whole yet;
- * and how to use an invitation: 1 with a PIN, 2 of a network of organic.h. */
+ * and how to use an invitation: 1 with a PIN, 2 of a network of organic.h,
+ * 4 of the mode of ultra.h. */
 int rust_onion_frame(const uint8_t *b, size_t n);
 int rust_onion_text(const uint8_t *b, size_t n);
 /* What comes to the ports of a rule of forward.h goes on to ip and port, and the

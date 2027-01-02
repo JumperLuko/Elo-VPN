@@ -186,6 +186,7 @@ static const char *ticket_order(char *l, char *out)
     if (!own_host(t)) return "not_owner";
     if (!strcmp(what, "new")) {
         if (sscanf(l, "%*s %*s %d %d", &minutes, &how) != 2 || minutes < 1 || minutes > TICKET_MOST || how & ~(TK_MANY | TK_PIN | TICKET_TOR)) return "command";
+        if (ultra) how |= TICKET_TOR;
         if (how & TICKET_TOR && !own_tor()) return "tor";
         if (t->state == N_PAUSED) return "paused";
         if (!ready || !have_card) return "starting";

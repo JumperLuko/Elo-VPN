@@ -70,7 +70,7 @@
 #define MAX_CAND 14
 #define MAX_CLIENTS 8
 #define MAX_TRUST 64
-#define MAX_TCP 12
+#define MAX_TCP 48 /* 12 of them but in ultra.h, where every friend has one */
 #define NALT 256
 #define MAGIC 0xE21ACE20u
 #define COOKIE 0x2112A442u
@@ -520,6 +520,7 @@ static void load_state(void)
 #define ADD(...) n += (size_t)snprintf(b + n, n < cap ? cap - n : 0, __VA_ARGS__)
 #include "access.h"
 #include "passage.h"
+#include "ultra.h"
 #ifdef USER_NET
 /* The same protection as below: filter.c looks at every packet of a friend. */
 static int firewall(void)
@@ -597,7 +598,7 @@ static int firewall(void)
     int some = 0;
     for (int i = 0; i < ng; i++) cap += 80 * (size_t)(1 + __builtin_popcountll(g[i].lists));
     for (int i = 0; i < MAX_LISTS; i++) cap += 120 + 80 * (size_t)l[i].n;
-    cap += passage_room(g, ng, l);
+    cap += passage_room(g, ng, l) + ULTRA_ROOM;
     char *b = malloc(cap);
     if (!b) return -1;
     ADD("table inet enlace\ndelete table inet enlace\ntable inet enlace {\n"
@@ -653,7 +654,7 @@ static int firewall(void)
         if (lan_on) ADD("  meta pkttype { broadcast, multicast } meta l4proto udp udp dport 1024-65535 udp dport != { 1900, 3389, 3702, 5353, 5355 } accept\n"); /* not services of the system; filter.c has them too */
         ADD("  drop\n");
     }
-    ADD(" }\n"), n = passage_nft(b, cap, n, mark, g, ng, l);
+    ADD(" }\n"), n = passage_nft(b, cap, n, mark, g, ng, l), n = ultra_nft(b, cap, n);
     /* a game that asked "who is there?" gets the answers on the port it asked
      * from; and only this process speaks for Elo to the friends */
     ADD(" chain output { type filter hook output priority filter; policy accept;\n"
@@ -762,7 +763,7 @@ static void gate_hold(uint32_t *mine, uint32_t ip)
     if (ip && (gate_held(ip) || !gate_set(&house, ip, port, 1))) *mine = ip, held++, dbg("%s: through the router now", ip4s(ip));
 }
 #ifdef USER_NET
-static int raw_send(const struct ep *to, const void *data, size_t len) { return to->v6 > 1 ? own_send(to, data, len) : tun_send(to, data, (int)len); }
+static int raw_send(const struct ep *to, const void *data, size_t len) { return to->v6 > 1 ? own_send(to, data, len) : ultra ? -1 : tun_send(to, data, (int)len); }
 #else
 /* Sends a datagram from the port of WireGuard, which the kernel holds: that
  * needs a raw socket, and the UDP header written here. */
@@ -773,6 +774,7 @@ static int raw_send(const struct ep *to, const void *data, size_t len)
     uint32_t mark = !to->v6 && gate_held(ip_of(to)) ? GATE_MARK : 0, none = 0;
     if (len > 1400) return -1;
     if (to->v6 > 1) return own_send(to, data, len);
+    if (ultra) return -1;
     b[0] = (uint8_t)(port >> 8), b[1] = (uint8_t)port, b[2] = (uint8_t)(to->port >> 8), b[3] = (uint8_t)to->port;
     b[4] = (uint8_t)((len + 8) >> 8), b[5] = (uint8_t)(len + 8), b[6] = b[7] = 0;
     memcpy(b + 8, data, len);
@@ -968,6 +970,7 @@ static void wg_kick(struct peer *p)
 }
 static void wg_path(struct peer *p, const struct ep *e, int kind)
 {
+    if (ultra && p->relay < 0) return; /* only a socket of this PC */
     int r = nl_wg_peer(if_wg, p->card.pub, e, 0, 0);
     dbg("%s: trying %s (%d)", p->card.name, eps(e), r);
     p->moving = p->state == S_UP; /* the friend does not go away meanwhile */
@@ -1030,7 +1033,7 @@ static void on_probe(const uint8_t *b, int n, const struct ep *from, int via, in
     if (crypto_verify16(mac, b + 40)) return;
     if (via == V_TCP) {
         if (tcps[arg].peer >= 0 && tcps[arg].peer != (int)(p - peers)) return;
-        tcps[arg].peer = (int)(p - peers);
+        tcps[arg].peer = (int)(p - peers), own_way(p, arg);
     }
     /* It came straight from the PC next door: then the router is not needed. Not
      * again and again, for a network that lets only one of the two through. */
@@ -1120,7 +1123,7 @@ static void on_probe(const uint8_t *b, int n, const struct ep *from, int via, in
 /* ----------------------------------------------------------------- TCP */
 static int tcp_slot(int fd, int peer)
 {
-    for (int i = 0; i < MAX_TCP; i++) if (tcps[i].fd < 0) {
+    for (int i = 0; i < (ultra ? MAX_TCP : 12); i++) if (tcps[i].fd < 0) {
         int one = 1;
         setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
         tcps[i] = (struct tconn){.fd = fd, .peer = peer, .dialed = peer >= 0, .born = now};
@@ -1211,6 +1214,7 @@ gone:;
 }
 static int tcp_socket(int v6)
 {
+    if (ultra) return -1;
     int one = 1, zero = 0, fd = socket(v6 ? AF_INET6 : AF_INET, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
     if (fd < 0) return -1;
     setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
@@ -1377,6 +1381,7 @@ static void make_card(void)
     if (mapped.port && ep_public(&mapped) && !(n4 && ep_eq(&mapped, &v4[n4 - 1]))) PUT(K_MAPPED, mapped);
     if (udp_dead) c.flags |= F_NOUDP;
     c.tcp = tcp_seen.port;
+    if (ultra) c.n = c.flags = 0, c.tcp = c.delta = 0, c.port = 1;
     int same = c.flags == me.flags && c.tcp == me.tcp && c.n == me.n && c.delta == me.delta && !strcmp(c.name, me.name);
     for (int i = 0; same && i < c.n; i++) same = c.c[i].kind == me.c[i].kind && ep_eq(&c.c[i].e, &me.c[i].e);
     if (same && have_card) return;
@@ -1438,6 +1443,7 @@ static void on_stun(const uint8_t *b, int n)
 static void helper_stop(void) { helper_kill(), helper_fd = -1; }
 static void helper_go(const char *job)
 {
+    if (ultra) { resolved = 1; return; }
     if (helper_fd >= 0 || helper_spawn(port, stun_arg, job)) return;
     helper_fd = 0, helper_len = 0;
 }
@@ -1456,6 +1462,7 @@ static void helper_wait(int ms)
 static void helper_go(const char *job)
 {
     int p[2];
+    if (ultra) { resolved = 1; return; }
     if (helper_fd >= 0 || pipe2(p, O_CLOEXEC) < 0) return;
     helper_pid = fork();
     if (helper_pid == 0) {
@@ -2008,7 +2015,7 @@ static int trust_set(const uint8_t key_of[32], int can) /* -1 when there is no r
 static void about(struct peer *p, int how)
 {
     char v[] = "V?" ELO_VERSION;
-    uint8_t b[1150 + 16] = {'F', (uint8_t)(CHAT | PHOTOS | VOICE | SCREEN | GATHER | BRIDGED | (carry_on ? CARRY : 0)), (uint8_t)(how | KNOWS | REMOTE | (meet_on ? MEET : 0) | (carry_on ? LEND : 0) | (trust_of(p->card.pub) ? LETS : 0))};
+    uint8_t b[1150 + 16] = {'F', (uint8_t)(CHAT | PHOTOS | GATHER | (ultra ? 0 : VOICE | SCREEN | BRIDGED) | (carry_on ? CARRY : 0)), (uint8_t)(how | KNOWS | (ultra ? 0 : REMOTE) | (meet_on ? MEET : 0) | (carry_on ? LEND : 0) | (trust_of(p->card.pub) ? LETS : 0))};
     int n = 4;
     v[1] = in6_on ? '6' : '4';
     ctl_send(p, v, sizeof v - 1);
@@ -2892,7 +2899,7 @@ static void ctl_in(uint32_t under, uint8_t *b, int n)
 {
     struct peer *p = 0;
     for (int i = 0; i < MAX_PEERS; i++) if (peers[i].used && peers[i].under == under) p = &peers[i];
-    if (!p || n < 1) return;
+    if (!p || n < 1 || ultra_deaf(b[0])) return;
     if (b[0] == 'T') voice_receive(p, b, n);
     else if (b[0] == 'G') group_in(p, b, n);
     else if (b[0] == 'Q' || b[0] == 'q') plug_in(p, b, n);
@@ -3190,6 +3197,7 @@ static int64_t peer_tick(struct peer *p)
         return next;
     }
 look:
+    if (ultra) return next; /* ultra_plan() looks for it */
     if (p->first_ok) {
         if (now - p->first_ok >= 350) {
             int64_t at = choose(p);
@@ -3282,7 +3290,7 @@ look:
 /* ------------------------------------------------------------ network up */
 static void raw_in(const uint8_t *d, int n, const struct ep *from)
 {
-    if (n < 20) return;
+    if (n < 20 || ultra) return;
     if (d[0] == MAGIC >> 24) on_probe(d, n, from, V_RAW, 0);
     else on_stun(d, n);
 }
@@ -3539,7 +3547,8 @@ static struct path_info path_info(const struct peer *p)
         return r;
     }
     if (p->over_tcp) {
-        if (p->tc < 0) return r;
+        if (ultra) r.method = "tor";
+        if (ultra || p->tc < 0) return r;
         const struct tconn *t = &tcps[p->tc];
         struct sockaddr_storage a;
         socklen_t n = sizeof a;
@@ -3652,7 +3661,7 @@ static char *status(void)
         ADD("\",\"photo\":\"%s", p->photo ? p->photo->hex : "");
         ADD("\",\"ip\":\"%s\",\"up\":%s,\"hint\":\"%s\",\"via\":\"%s\",\"ms\":%d,\"rx\":%llu,\"tx\":%llu,\"for\":%lld",
             ip4s(p->ip), up ? "true" : "false", hint(p),
-            !up ? "" : p->bridge ? "bridge" : p->over_tcp ? "TCP" : p->cur.v6 ? "IPv6" : !ep_public(&p->cur) ? p->gate ? "router" : "LAN" : "IPv4",
+            !up ? "" : p->bridge ? "bridge" : p->over_tcp ? ultra ? "Tor" : "TCP" : p->cur.v6 ? "IPv6" : !ep_public(&p->cur) ? p->gate ? "router" : "LAN" : "IPv4",
             up ? p->ms : -1, (unsigned long long)p->rx, (unsigned long long)p->tx, up ? (long long)(now - p->up_at) / 1000 : 0LL);
         /* The public address of a friend stays here: windows end up in
          * pictures. One of the local network says nothing to others. */
@@ -3813,6 +3822,9 @@ static struct net *net_by_id(const char *h);
 #include "onion.h"
 #include "forward.h"
 #include "history.h"
+#ifndef _WIN32
+#include "ultra.h"
+#endif
 #include "access_ask.h"
 #include "own_svc.h"
 #include "group.h"
@@ -3913,6 +3925,7 @@ static void command(struct client *c, char *l)
     const char *err = 0;
     if (arg) *arg++ = 0;
     else arg = l + strlen(l);
+    if ((err = ultra_no(l, arg))) return snprintf(out, sizeof out, "err %s\n", err), client_send(c, out);
     if (!strcmp(l, "status")) {
         client_send(c, status());
         return;
@@ -4474,7 +4487,7 @@ int main(int argc, char **argv)
     sigemptyset(&ss), sigaddset(&ss, SIGTERM), sigaddset(&ss, SIGINT), sigaddset(&ss, SIGCHLD), sigaddset(&ss, SIGPIPE);
     sigprocmask(SIG_BLOCK, &ss, 0);
     sigfd = signalfd(-1, &ss, SFD_CLOEXEC | SFD_NONBLOCK);
-    load_state();
+    ultra_pick(), load_state(), ultra_start();
     lsock = listen_socket();
     struct sockaddr_nl nl = {.nl_family = AF_NETLINK, .nl_groups = RTMGRP_IPV4_IFADDR | RTMGRP_IPV6_IFADDR | RTMGRP_IPV4_ROUTE | RTMGRP_IPV6_ROUTE};
     nlmon = socket(AF_NETLINK, SOCK_RAW | SOCK_CLOEXEC | SOCK_NONBLOCK, NETLINK_ROUTE);
@@ -4564,5 +4577,6 @@ int main(int argc, char **argv)
     if (helper_closing) helper_wait(3000), helper_stop(); /* also when it was disconnected just before */
     if (save_at) save_state();
     crypto_wipe(key, 32), crypto_wipe(once, 32);
+    ultra_end(argv);
     return 0;
 }

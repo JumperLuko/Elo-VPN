@@ -12,13 +12,14 @@
  * network that belongs to nobody is in organic.h. A name of the Internet as a
  * place to meet is in domain.h, and the network of Tor as one in onion.h. Ports
  * that go on to another PC are in forward.h, what the system sends on by
- * itself in passage.h, and the conversations that stay on
- * this one in history.h. */
+ * itself in passage.h, the conversations that stay on this one in history.h,
+ * and the profile that only talks inside Tor in ultra.h. */
 #ifndef OWN_H
 #define OWN_H
 #include <stdio.h>
 #include "enlace.h"
 #include "rust.h"
+static int ultra;                                     /* this is the mode Ultra, see ultra.h: everything inside Tor */
 struct peer; struct net; struct ask; struct card; struct client; struct ep;
 
 static void own_save(FILE *f);                       /* the state is written: lines that Elo skips */
@@ -33,6 +34,8 @@ static void own_json(char *b, size_t cap, size_t *at); /* of this PC */
 static void own_peer_json(const struct peer *p, char *b, size_t cap, size_t *at);
 static int own_send(const struct ep *to, const void *data, size_t n), own_seen(struct peer *p, const struct ep *e); /* onion.h: a packet for who is at the other end of a stream of Tor; 1 = this address is one */
 static const struct card *own_face(const struct net *t); /* the card that goes with a request to get in there */
+static void own_way(struct peer *p, int c), ultra_pick(void), ultra_start(void), ultra_end(char **argv); /* ultra.h: this friend came by this connection; before and after the state is read, and the last thing */
+static const char *ultra_no(const char *what, const char *arg); static int ultra_deaf(uint8_t kind); /* an order, and a message of a friend, that are not for that mode */
 static int own_option(const char *o);                /* of the command line */
 static void kin_in(struct peer *p, const uint8_t *b, int n), kin_up(struct peer *p); /* compat.h: a message that Elo does not know; the friend connected */
 static void own_signing(struct net *t), own_signed(struct net *t); /* council.h: this PC signs a list of members */
@@ -57,6 +60,7 @@ static void own_let_in(struct net *t, const struct ask *k), own_reinvite(const s
     "            organic who NET 0|1 | organic let NET ID 0|1     change that; allow a member, or not any more\n" \
     "            domain set NAME | domain off | domain check     where friends find this PC when its address changed\n" \
     "            tor on | tor off                       friends that have it on too are found there when both addresses changed\n" \
+    "            ultra on [NAME] | ultra off            another profile, NAME in it, where everything goes over Tor\n" \
     "            passage open|shut | passage 0|1 PORTS [WHO]   what this PC sends on to a network inside of it, as containers\n" \
     "            history on|off|erase | history clear WHO   conversations stay on this PC; WHO: a friend or a network\n" \
     "            forward add PORTS[@MINUTES] IP:PORT[!] WHO     what comes to these ports of this PC goes on to that place. WHO:\n" \
