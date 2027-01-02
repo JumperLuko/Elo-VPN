@@ -217,6 +217,7 @@ static char my_name[NAME_MAX_LEN + 1], state_path[512], sock_path[108], run_erro
 static const char *stun_arg = "";
 static struct card me;
 static int have_card;
+static int ultra; /* PROTOTYPE: everything inside Tor */
 static int ep, raw4 = -1, raw6 = -1, lsock = -1, helper_fd = -1, ctl = -1, tlisten = -1, tstun = -1;
 #ifndef _WIN32
 static int nlmon = -1, sigfd = -1;
@@ -762,12 +763,13 @@ static void gate_hold(uint32_t *mine, uint32_t ip)
     if (ip && (gate_held(ip) || !gate_set(&house, ip, port, 1))) *mine = ip, held++, dbg("%s: through the router now", ip4s(ip));
 }
 #ifdef USER_NET
-static int raw_send(const struct ep *to, const void *data, size_t len) { return to->v6 > 1 ? own_send(to, data, len) : tun_send(to, data, (int)len); }
+static int raw_send(const struct ep *to, const void *data, size_t len) { return ultra ? -1 : to->v6 > 1 ? own_send(to, data, len) : tun_send(to, data, (int)len); }
 #else
 /* Sends a datagram from the port of WireGuard, which the kernel holds: that
  * needs a raw socket, and the UDP header written here. */
 static int raw_send(const struct ep *to, const void *data, size_t len)
 {
+    if (ultra) return -1;
     uint8_t b[8 + 1400];
     struct sockaddr_storage d;
     uint32_t mark = !to->v6 && gate_held(ip_of(to)) ? GATE_MARK : 0, none = 0;
@@ -968,6 +970,7 @@ static void wg_kick(struct peer *p)
 }
 static void wg_path(struct peer *p, const struct ep *e, int kind)
 {
+    if (ultra && p->relay < 0) return;
     int r = nl_wg_peer(if_wg, p->card.pub, e, 0, 0);
     dbg("%s: trying %s (%d)", p->card.name, eps(e), r);
     p->moving = p->state == S_UP; /* the friend does not go away meanwhile */
@@ -1494,6 +1497,7 @@ static const char *helper_job(const char *what)
 }
 static void helper_start(void)
 {
+    if (ultra) { next_helper = now + 3600000, resolved = 1; return; }
     if (helper_closing) helper_stop();
     helper_closing = 0;
     helper_go(door_on ? helper_job("open") : "names");
@@ -1595,6 +1599,11 @@ static int watched(void)
 static void stun_tick(void)
 {
     if (now < next_stun) return;
+    if (ultra) {
+        next_stun = now + 3600000;
+        if (!ready) { ready = 1, udp_dead = 0, make_card(), dirty = 1; for (int i = 0; i < MAX_PEERS; i++) if (peers[i].used && peers[i].state != S_UP) search(&peers[i], 120000); }
+        return;
+    }
     if (ready) { /* keep the public port alive and notice when it changes */
         int left = anyone(0) || watched();
         next_stun = now + 20000;
@@ -3256,8 +3265,7 @@ look:
         int64_t beat = now >= p->retry_until && p->met && now - p->met < 90000 ? now - p->met : wall();
         if (!p->next_tcp) p->next_tcp = now + step - beat % step;
         if (now >= p->next_tcp) {
-            tcp_listen(1);
-            tcp_dial(p);
+            if (!ultra) tcp_listen(1), tcp_dial(p);
             p->next_tcp = now + step - beat % step;
         }
         SOON(p->next_tcp);
@@ -4433,6 +4441,7 @@ int main(int argc, char **argv)
     snprintf(sock_path, sizeof sock_path, "/run/enlace/enlace.sock");
     snprintf(state_path, sizeof state_path, "%s/state", dir ? dir : "/var/lib/enlace");
 #endif
+    ultra = !!getenv("ELO_ULTRA");
     int i = 1;
     for (; i < argc && argv[i][0] == '-'; i++) {
         if (!strcmp(argv[i], "--stay")) stay = 1;

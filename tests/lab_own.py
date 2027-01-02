@@ -720,3 +720,32 @@ while 1: d, a = s.recvfrom(99); print(a[0], flush=True); s.sendto(b'here', a)"""
     start('b', keep=True); w = until(lambda: up_('a') and up_('b'), 40); result('beside: and comes back too', w is not None and ping('b', ipe['a']) and ping('b', ip['a']), f'{w}s')
     for s in 'ab': E(s, 'quit'), elo(s, 'quit')
     time.sleep(1); left = ''.join(ns('p' + s, 'ip -br link') + ns('p' + s, 'nft list tables') + ns('p' + s, 'ip rule') for s in 'ab'); result('beside: and nothing is left', not re.search('elo|enlace|4771|4772', left), left if re.search('elo|enlace|4771|4772', left) else '')
+
+def part_ultra():
+    topo({}, {'pcfw': 1}); tor_net(); start('a', name='Ana'); start('b', name='Bob'); ready('a'); ready('b'); elo('a', 'create', 'Casa'); join('b'); print('INFO direct', meet('ab', 25)); elo('a', 'allow', '7000'); elo('b', 'allow', '7000')
+    for s in 'ab': elo(s, 'quit')
+    time.sleep(1); os.environ['ELO_ULTRA'] = '1'
+    for s in 'ab': bg('p' + s, 'tcpdump -Z root -lnni eth0 ip or ip6', f'spy{s}.log')
+    time.sleep(1); t = time.time(); start('a', keep=True); start('b', keep=True); w = until(lambda: pr('a', 'Bob')['up'] and pr('b', 'Ana')['up'], 150); result('ultra: they connect inside Tor', w is not None, f'{w}s via {pr("a", "Bob")["via"]}')
+    if w is None: print(*(f'{s}: ' + open(f'{T}/{s}.log').read()[-3500:] for s in 'ab'), sep='\n'); return
+    b = st('b')['ip']; time.sleep(3); print('INFO', ns('pa', f'ping -c20 -i.2 -W5 {b}', ok=False)[-160:])
+    bg('pb', f"""python3 -c "import socket
+s=socket.create_server(('{b}',7000)); c,_=s.accept(); b=b'x'*65536
+for i in range(160): c.sendall(b)" """, 'srv.log'); time.sleep(.7)
+    print('INFO 10 MB:', ns('pa', f"""python3 -c "import socket,time
+s=socket.create_connection(('{b}',7000),9); s.settimeout(40); t=time.time(); n=0
+while n<160*65536:
+    x=s.recv(65536)
+    if not x: break
+    n+=len(x)
+print(n, round(n*8/(time.time()-t)/1e6,1),'Mbit/s')" """, ok=False))
+    def out(s): # what left that is not for a relay of Tor
+        bad = set()
+        for l in open(f'{T}/spy{s}.log'):
+            if 'ICMP6' in l or 'ARP' in l or ' > ' not in l: continue
+            x = re.search(r'IP6? (\S+) > (\S+?):', l)
+            if x and not re.search(r'9\.9\.9\.1[1-8]\.(5000|7000)', x.group(0)): bad.add(re.sub(r'\d+:\d+:\S+ ', '', l)[:110])
+        return bad
+    result('ultra: nothing leaves but to Tor', not out('a') and not out('b'), str(list(out('a'))[:5]) + str(list(out('b'))[:5]))
+    sh("pkill -f 'DataDirectory.*a.state.tor' || true", ok=False); k = [x for x in sh('pgrep -x tor').split() if 'f\0-' in open(f'/proc/{x}/cmdline').read()]; [os.kill(int(x), 19) for x in k]; time.sleep(1); g = ns('pa', f'ping -c3 -W2 {b}', ok=False).count('bytes from'); time.sleep(5); result('ultra: Tor stops, and the friend is not reached another way', g == 0 and not out('a') and not out('b'), f'{g} {len(k)}'); [os.kill(int(x), 18) for x in k]
+    print(*(f'{s}: ' + open(f'{T}/{s}.log').read()[-1800:] for s in 'ab'), sep='\n'); w = until(lambda: ns('pa', f'ping -c1 -W3 {b}', ok=False).count('bytes from'), 90); result('ultra: and then it goes on', w is not None, f'{w}s')

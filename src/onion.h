@@ -280,6 +280,7 @@ static void ostream_read(struct ostream *s)
             if (s->len < k) continue;
             s->len -= k, memmove(s->b, s->b + k, (size_t)s->len), s->stage = 2, s->heard = now;
             struct peer *p = by_id(s->id);
+            if (ultra && p) { int c = tcp_slot(s->fd, (int)(p - peers)); dbg("tor: a way to %s", p->card.name); s->stage = 0, s->since = 0, s->uid++, olost[p - peers].dial = now + ONION_AGAIN; if (c >= 0) tcp_events(c, 1); return; }
             if (p && !memcmp(s->net, (uint8_t[8]){0}, 8)) onion_tell(s, p);
             else onion_ask(s);
         }
@@ -295,6 +296,7 @@ static void ostream_read(struct ostream *s)
 static void onion_accept(void)
 {
     for (int fd; (fd = accept4(tor.srv, 0, 0, SOCK_CLOEXEC | SOCK_NONBLOCK)) >= 0;) {
+        if (ultra) { int c = tcp_slot(fd, -1); dbg("tor: somebody came"); if (c >= 0) tcp_events(c, 0); continue; }
         struct ostream *s = 0;
         int in = 0;
         for (int i = 0; i < ONION_STREAMS; i++) if (ostreams[i].stage) in += ostreams[i].in; else s = &ostreams[i];
@@ -376,6 +378,22 @@ static int onion_plan(int64_t *next) /* 1: tor is needed */
     int need = 0, lost = 0, share = 1;
     int64_t w = wall() / 1000;
     for (int i = 0; i < ONION_HOSTS; i++) ohosts[i].want = 0;
+    if (ultra) {
+        static const uint8_t none_[8];
+        if (!is_on) return 0;
+        if (now + 1000 < *next) *next = now + 1000;
+        for (int i = 0; i < MAX_PEERS; i++) if (peers[i].used && peers[i].admitted) {
+            struct peer *p = &peers[i];
+            struct olost *o = &olost[i];
+            if (memcmp(o->id, p->id, 4)) *o = (struct olost){0}, memcpy(o->id, p->id, 4);
+            if (tor.state != TOR_READY) continue;
+            if (onion_waits(p)) { uint8_t id[17] = {2}; memcpy(id + 1, p->id, 4), ohost_want(id, p->kp, p); continue; }
+            int has = 0;
+            for (int k = 0; k < MAX_TCP; k++) if (tcps[k].fd >= 0 && tcps[k].peer == i) { if (tcps[k].up || now - tcps[k].born < 30000) has = 1; else tcp_close(k); }
+            if (!has && !ostream_of(p->id, none_)) { uint8_t k[64], at[32]; onion_pair(p, k, at), crypto_wipe(k, 64), onion_call(&o->dial, &o->tries, at, p->id, 0); }
+        }
+        return 1;
+    }
     for (int i = 0; i < TICKETS; i++) if (tickets[i].used && tickets[i].how & TICKET_TOR && is_on) {
         const struct net *t = ticket_net(&tickets[i]);
         int goes = !(tickets[i].how & TK_USED);
