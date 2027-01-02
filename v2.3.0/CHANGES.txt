@@ -1,0 +1,1 @@
+Friends can reach a port that this PC sends on to a container or a virtual machine. Before, it stayed shut even when it was allowed. Each allowed port has a key for it, **Let pass**, and Enlace asks when you allow such a port. Nothing opens by this update. A new switch in Settings, Network, lets all of them pass at once, and it is off.
