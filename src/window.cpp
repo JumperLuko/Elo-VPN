@@ -2217,7 +2217,7 @@ public:
         auto *kl = new QHBoxLayout(most_row);
         kl->setContentsMargins(0, 2, 0, 0), kl->addWidget(label(T("Limit", "Limite"), look::soft, .95), 1), kl->addWidget(most), k->in->addWidget(most_row), most_row->hide();
         for (int m : {0, 5, 10, 25, 50, 100}) most->addItem(m ? T("Up to ", "Até ") + QString::number(m) + " Mbit/s" : T("No limit", "Sem limite"), m);
-        most->setAccessibleName(T("Most that friends may use of your Internet", "Máximo que os amigos podem usar da sua internet")), most->setToolTip(most->accessibleName());
+        most->setSizeAdjustPolicy(QComboBox::AdjustToContents), most->setAccessibleName(T("Most that friends may use of your Internet", "Máximo que os amigos podem usar da sua internet")), most->setToolTip(most->accessibleName());
         auto *d = new Card;
         d->in->addLayout(option(T("Updates", "Atualizações"), T("Look for a new version when Elo opens.", "Procurar versão nova quando o Elo abre."), autoup));
         auto *uh = new QHBoxLayout;

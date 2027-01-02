@@ -16,7 +16,7 @@ namespace look {
     X(line, 0xff2c2e34, 0xffdcdde2) /* between two parts */ \
     X(text, 0xfff0f0f2, 0xff1e1f24) \
     X(soft, 0xffa6a8b0, 0xff5a5d67) \
-    X(faint, 0xff747780, 0xff7d808a) \
+    X(faint, 0xff747780, 0xff6b6e78) \
     X(trouble, 0xffe59a9a, 0xffb4323a) \
     X(online, 0xff4ad27d, 0xff1f9e57) \
     X(relayed, 0xfff5c242, 0xffc98a00) \
@@ -179,7 +179,7 @@ static void night(QWidget *w)
     again(w);
     for (QWidget *x : w->findChildren<QWidget *>()) again(x);
 }
-// Only in the light look: each one is painted in the colours that it has
+// Once there was a light look: each one is painted in the colours that it has
 class Painter : public QObject {
 public:
     using QObject::QObject;
@@ -187,8 +187,11 @@ public:
     {
         if (!o->isWidgetType()) return false;
         auto *w = static_cast<QWidget *>(o);
-        if (e->type() == QEvent::Paint) { if (const bool d = dark(w); d != dim) dim = load(d); }
-        else if (e->type() == QEvent::Polish && dark(w) && !w->property("night").toBool()) again(w); // it came into a dark one
+        if (e->type() != QEvent::Paint) return false;
+        const bool d = dark(w);
+        if (d != dim) dim = load(d);
+        // a style sheet that changes above it gives a label the colour of before
+        if (const QVariant v = w->property("hue"); v.isValid() && w->palette().color(QPalette::WindowText) != of(Role(v.toInt()), d)) again(w);
         return false;
     }
 };
@@ -215,7 +218,6 @@ static void wear(bool l)
     static Painter *painter;
     light = l, dim = load(!l);
     if (l && !painter) qApp->installEventFilter(painter = new Painter(qApp));
-    else if (!l && painter) delete painter, painter = nullptr;
 #ifdef Q_OS_WIN
     qApp->styleHints()->setColorScheme(l ? Qt::ColorScheme::Light : Qt::ColorScheme::Dark);
 #endif
