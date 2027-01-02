@@ -1,0 +1,24 @@
+name: Try
+on: {push: {branches: ['try-11']}}
+permissions: {contents: write}
+jobs:
+  grab:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get -q update >/dev/null && sudo apt-get -yq install podman gcc g++ make cargo pkg-config nasm perl meson ninja-build qt6-base-dev libgl-dev libegl-dev libopus-dev libpipewire-0.3-dev zlib1g-dev patch libdrm-dev >/dev/null
+      - run: make -s -j4 build/t_capture build/enlace-grab build/pretend/enlace-grab 2>&1 | grep -E "error|warning. .*grab|\*\*\*" || true
+      - run: sudo MORE=1 tests/grab.sh || true
+  packages:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - run: sudo apt-get -q update >/dev/null && sudo apt-get -yq install podman libarchive-tools zstd rpm xxd cargo gcc make pkg-config >/dev/null
+      - run: packaging/build.sh && make -s build/elod-user
+      - run: |
+          mkdir out && cp dist/enlace-vpn*.x86_64.rpm build/elod-user out/ && cd out && git init -q -b try-11-pkg && git add -A
+          git -c user.name=github-actions -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit -q -m "To try on a PC, not signed: $GITHUB_SHA"
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $(printf 'x-access-token:%s' "${{ github.token }}" | base64 -w0)" push -qf "https://github.com/$GITHUB_REPOSITORY" try-11-pkg
