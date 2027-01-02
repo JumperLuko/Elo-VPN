@@ -651,6 +651,68 @@ def part_tor_bad():
     held = [socket.socket(socket.AF_UNIX) for _ in range(30)]; [s.connect(place) for s in held[:8]]; time.sleep(.5); more = knock_(b''); result('tor: a crowd does not take all the places', more in (b'', 'ConnectionResetError', 'BrokenPipeError') and pr('a', 'Bob')['up'], str(more)); [s.close() for s in held]
     pid = lambda: sp.run(['pgrep', '-P', str(next(p.pid for p in procs if 'a.sock ' in p.args))], capture_output=True, text=True).stdout.split(); one = pid(); sh('kill -9 ' + one[0]); w = until(lambda: st('a')['tor']['is'] == 'ready' and pid() not in ([], one), 60); result('tor: one that died is started again', w is not None and pr('a', 'Bob')['up'], f'{w}s {one} {pid()}')
     two = pid(); hit('a', 9); w = until(lambda: not os.path.exists(f'/proc/{two[0]}') or open(f'/proc/{two[0]}/stat').read().split()[2] == 'Z', 5); result('tor: and it does not stay without its service', w is not None, f'{w}s')
+ultra_err = lambda s, *x: elo(s, *x, ok=False).strip()
+def ultra_is(s, v): return until(lambda: (lambda t: t.startswith('{') and json.loads(t)['ultra']['on'] == v)(elo(s, 'status', ok=False)), 10)
+def ultra_out(): # what left the two that is not for a relay of Tor
+    bad = set()
+    for s in 'ab':
+        for l in open(f'{T}/spy{s}.log'):
+            x = re.search(r'IP6? (\S+) > (\S+?):', l)
+            if x and 'ICMP6' not in l and not re.search(r'9\.9\.9\.1[1-8]\.(5000|7000)\b', x.group(0)): bad.add(re.sub(r'\d+:\d+:\S+ ', '', l)[:110])
+    return sorted(bad)
+def ultra_up(): return pr('a', 'Lobo')['up'] and pr('b', 'Raposa')['up']
+def ultra_ping(b, n=1): return ns('pa', f'ping -c{n} -i.3 -W3 {b}', ok=False).count('bytes from')
+def ultra_two(): # two that only talk inside Tor. The names of the common profile are Ana and Bob
+    topo({}, {'pcfw': 1}); tor_net(); start('a', name='Ana'); start('b', name='Bob'); pair(); wait_up(20); old = st('a'); ultra_err('a', 'ultra', 'on', 'Raposa'); ultra_is('a', True); ultra_err('b', 'ultra', 'on', 'Lobo'); ultra_is('b', True); return old
+def ultra_join():
+    time.sleep(1); [bg('p' + s, 'tcpdump -Z root -lnni eth0 ip or ip6', f'spy{s}.log') for s in 'ab']; time.sleep(1); elo('a', 'create', 'Toca'); n = net('a')['id']; ready('a'); t = ultra_err('a', 'ticket', 'new', n, '60', '0'); tor_up('a'); elo('b', 'paste', t)
+    w = until(lambda: net('a')['asks'], 90); w is not None and elo('a', 'admit', n, net('a')['asks'][0]['id']); u = until(ultra_up, 100) if w is not None else None
+    result('ultra: the request arrives, and they connect inside Tor', u is not None and pr('a', 'Lobo')['via'] == pr('b', 'Raposa')['via'] == 'Tor', f'{w}s {u}s'); return tor_told() if u is None else t
+def part_ultra():
+    # the mode where nothing leaves but to Tor: another profile, and friends that are only reached inside
+    import glob; old = ultra_two(); err = ultra_err; new = st('a'); err('a', 'ultra', 'off'); ultra_is('a', False); ready('a'); plain = elo('a', 'ticket', 'new', net('a')['id'], '60', '0').strip(); r = err('b', 'ultra', 'on'); err('a', 'ultra', 'on'); ultra_is('a', True)
+    result('ultra: another profile', st('a')['name'] == new['name'] == 'Raposa' and new['ip'] == st('a')['ip'] != old['ip'] and not new['nets'] and not new['peers'] and not new['allow'] and new['on'] and not new['photo'] and r == 'ok')
+    r = [err('a', *x.split()) for x in ('lan 1', 'meet 1', 'relay 1', 'router 1', 'domain set ana.example', 'forward add 2000 1.1.1.1:2000 all', 'passage open', 'history on', 'tor on', 'voice call x', 'share x', 'control x', 'plugins x', 'invite x y')]; result('ultra: what would leave another way is off', set(r) == {'err ultra'} and err('a', 'lan', '0') == 'ok', str(r))
+    t = ultra_join()
+    if not t: return
+    b = st('b')['ip']; time.sleep(3); got = ultra_ping(b, 5); elo('a', 'say', pr('a', 'Lobo')['id'], 'oi'); w = until(lambda: pr('b', 'Raposa')['unread'] == 1, 15); result('ultra: and talk', got >= 4 and w is not None, f'{got} {w}')
+    p = pr('a', 'Lobo'); result('ultra: no call and no screen there, and nothing stays written', p['chat'] and not p['voice'] and not p['screen'] and not p['remote'] and not glob.glob(f'{T}/a.state.ultra.chats*'), str({k: p[k] for k in ('voice', 'screen', 'remote')}))
+    if not os.environ.get('USER_NET'): ultra_kernel(b)
+    sp.run(['ip', 'netns', 'exec', 'pa', 'ip', 'addr', 'add', '192.168.1.77/24', 'dev', 'eth0']); time.sleep(5); w = until(lambda: ultra_up() and ultra_ping(b), 60); result('ultra: the network of the PC changes, and nothing but Tor was spoken to', w is not None and not ultra_out(), f'{w}s {ultra_out()[:5]}')
+    r = err('a', 'paste', plain); err('a', 'ultra', 'off'); err('b', 'ultra', 'off'); w = ultra_is('a', False); ultra_is('b', False); u = wait_up(25); now = st('a'); result('ultra: turned off, the profile of before is back, as it was', w is not None and bool(u) and all(now[k] == old[k] for k in ('name', 'ip', 'lan', 'meet')) and net('a')['name'] == old['nets'][0]['name'], f'{u and round(u[0], 1)}s')
+    result('ultra: its invitations are of Tor, and only for there', re.match('enlace-b[yz23]', t) and bytes([192, 168, 1, 10]) not in inside(t) and (err('b', 'paste', t), r) == ('err ultra_only', 'err ultra_plain'), f'{t[:20]} {r}')
+    err('a', 'ultra', 'on'); ultra_is('a', True); mode = {f: oct(os.stat(f).st_mode & 0o777) for f in glob.glob(f'{T}/a.state.*') if os.path.isfile(f)}; result('ultra: and the other one waits for the next time', net('a')['name'] == 'Toca' and st('a')['name'] == 'Raposa' and set(mode.values()) == {'0o600'}, str(mode))
+def part_ultra_falls():
+    # Tor stops, dies, and the service does: nothing goes another way, and then it goes on
+    ultra_two()
+    if not ultra_join(): return
+    b = st('b')['ip']; until(lambda: ultra_ping(b), 20); kids = [int(x) for s in 'ab' for x in sp.run(['pgrep', '-P', str(next(p.pid for p in procs if f'{s}.sock ' in p.args))], capture_output=True, text=True).stdout.split()]
+    [os.kill(x, 19) for x in kids]; time.sleep(1); g = ultra_ping(b, 3); time.sleep(12); result('ultra: Tor stops, and nothing goes another way', g == 0 and not ultra_out(), f'{g} {len(kids)} {ultra_out()[:4]}'); [os.kill(x, 18) for x in kids]; w = until(lambda: ultra_ping(b), 90); result('ultra: and then it goes on', w is not None, f'{w}s')
+    [os.kill(x, 9) for x in kids]; time.sleep(3); w = until(lambda: ultra_up() and ultra_ping(b), 110); result('ultra: Tor dies in both, and they find each other again', w is not None, f'{w}s')
+    hit('a', 9); start('a', keep=True); w = until(lambda: pr('a', 'Lobo')['up'] and ultra_ping(b), 110); result('ultra: a service that starts again is still there', w is not None and st('a')['name'] == 'Raposa', f'{w}s'); result('ultra: in all of it nothing left but to Tor', not ultra_out(), f'{ultra_out()[:5]}')
+def part_ultra_window():
+    topo({}, {}); os.environ['ENLACE_TOR'] = '/bin/true'; start('a', name='Ana'); ready('a'); elo('a', 'create', 'Casa')
+    r = sp.run(['ip', 'netns', 'exec', 'pa', f'{os.path.dirname(ELOD)}/t_ultra', f'{T}/a.sock'], env={**os.environ, 'QT_QPA_PLATFORM': SCREEN, 'LANG': 'en_US.UTF-8', 'ASAN_OPTIONS': 'detect_leaks=0'}, text=True, capture_output=True)
+    print(r.stdout + r.stderr[-4000:], end=''); result('ultra: the window ends well', r.returncode == 0)
+def part_ultra_cli(): # the same in enlace-cli
+    from term import Term
+    topo({}, {}); os.environ['ENLACE_TOR'] = '/bin/true'; start('a', name='Ana'); ready('a'); elo('a', 'create', 'Casa'); plain = elo('a', 'ticket', 'new', net('a')['id'], '60', '0').strip(); prog = os.path.join(HERE, '../data/enlace-cli'); env = {'ELOD': f'{ELOD} --sock {T}/a.sock', 'LC_ALL': 'en_US.UTF-8'}
+    cli = lambda *x: (lambda r: r.stdout.strip() if not r.returncode else f'ERROR {r.stdout}{r.stderr}')(sp.run(['ip', 'netns', 'exec', 'pa', prog, *x], env={**os.environ, **env}, text=True, capture_output=True, stdin=sp.DEVNULL))
+    r = cli('ultra'), cli('ultra', 'on'), cli('ultra', 'on', 'Raposa', 'Azul'); result('ultra, cli: on, and with a name', r[0] == 'Off' and r[1].startswith('ERROR') and r[2].startswith('On: Raposa Azul') and st('a')['ultra']['on'], str(r)[-300:])
+    cli('new', 'Toca'); time.sleep(.5); t = cli('invite', 'Toca', 'pin').split(); r = cli('join', plain), cli('update'), cli('domain', 'ana.example'), cli('forward', 'add', 'tcp/1234', 'all', 'home'), cli('status'); result('ultra, cli: its invitation, and what is off says why', len(t) == 2 and t[0].startswith('enlace-b2') and 'common networks' in r[0] and 'ultra off' in r[1] and 'Ultra private' in r[2] and 'Ultra private' in r[4] and 'Toca' in r[4], str(r))
+    x = Term(['ip', 'netns', 'exec', 'pa', prog], env, rows=40); x.see('Ultra private'); one = x.screen(); x.go('This PC'); x.see('Leave Ultra private'); two = x.screen(); x.go('Leave Ultra private'); x.see('Go back to the common'); x.key('y'); w = until(lambda: elo('a', 'status', ok=False).startswith('{') and not st('a')['ultra']['on'], 8)
+    result('ultra, cli: the menus have only what goes with it, and the way out', 'Forward ports' not in one and 'Help friends' not in one and 'domain' not in two.lower() and 'new version' not in two and w is not None and net('a')['name'] == 'Casa', one + two)
+    x.see('Ultra private: another profile'); x.go('Ultra private: another'); x.see('Everything goes inside Tor'); x.key('y'); w = until(lambda: elo('a', 'status', ok=False).startswith('{') and st('a')['ultra']['on'], 8); result('ultra, cli: and the way in, where the name is known', w is not None and st('a')['name'] == 'Raposa Azul', x.screen()); x.end()
+    r = cli('ultra', 'off'), cli('join', t[0], t[1]); result('ultra, cli: off, and its invitation is not for here', r[0] == 'Off' and 'Turn that on first' in r[1], str(r))
+def ultra_kernel(b): # the firewall, when somebody tries to learn where this PC is, or a program of it says so
+    mine = '192.168.1.10'; rules = ns('pa', 'nft list table inet enlace'); result('ultra: the lock is in the firewall', all(x in rules for x in ('ultra_out', 'ultra_in', 'ultra_on')))
+    a = st('a')['ip']; ns('pb', f'ip route add {mine}/32 dev enlace0; ip neigh replace {mine} lladdr {pr("b", "Raposa")["mac"]} dev enlace0 nud permanent', ok=False); g = ns('pb', f'ping -c3 -W3 {mine}', ok=False).count('bytes from')
+    bg('pb', 'tcpdump -Z root -lnni enlace0', 'in.log'); time.sleep(1); ns('pa', f'ping -c2 -W1 -I {mine} {b}; ping -c2 -W1 -b 10.77.255.255; ping -c1 -W3 {b}', ok=False); time.sleep(2); seen = open(f'{T}/in.log').read()
+    result('ultra: a friend does not learn which addresses this PC has', g == 0 and mine not in seen and '10.77.255.255' not in seen and a in seen, f'{g} {seen[-300:]}')
+    if not sh('command -v wg', ok=False): return result('ultra: wg is here to try', False)
+    port, pub = st('a')['port'], pr('a', 'Lobo')['key']; import base64; k = base64.b64encode(bytes.fromhex(pub)).decode(); was = ns('pa', f'wg show enlacewg0 endpoints').split()[-1]
+    ns('pa', f'wg set enlacewg0 peer {k} endpoint {WAN["b"]}:4444'); ns('pa', f'ping -c3 -W1 {b}', ok=False); ns('pa', f'wg set enlacewg0 peer {k} endpoint {was}'); w = until(lambda: ns('pa', f'ping -c1 -W3 {b}', ok=False).count('bytes from'), 30)
+    result('ultra: WireGuard itself does not get out', '.4444' not in open(f'{T}/spya.log').read() and w is not None, f'{w}')
 def part_who():
     # Bob sends to Ana with the address of Cid, who is a friend of hers too: nobody speaks for another one
     three(); join('b'); join('c'); meet('abc', 25); a, b, c = (st(s) for s in 'abc'); elo('a', 'allow', 'udp/8000')

@@ -9,6 +9,7 @@ Fixes are always welcome. Before writing a feature, open an issue and wait for a
   - who is in a network, when it has several administrators: `src/council.h` and `rust/src/council.rs`, and for the managers `src/manager.h` and `rust/src/desk.rs`. `tests/sim_council.c` plays hundreds of networks where they decide apart, and has to pass;
   - the invitations that are one text: `src/ticket.h`. `tests/fuzz_ticket.c` does what somebody could with a text that got around;
   - what the system sends on to a network inside of this PC, as containers: `src/passage.h`, and `src/passage_ui.h` for the window;
+  - the profile that only talks inside Tor: `src/ultra.h`, and `src/ultra_ui.h` for the window. What sends anything out of this PC has to ask `ultra` first, and an order that goes with nothing of it belongs in `ultra_no()`;
   - the conversations that stay on this PC: `src/history.h`, with `src/history_ui.h` for the window;
   - a port that goes on to another PC: the rules in `src/forward.h`, and the process without privilege that carries the data in `rust/src/forward.rs`. `tests/forward.py` tries that one by itself;
   - the window: `access_ui.h`, `forward_ui.h`, `admins_ui.h`, `invite_ui.h`, `spoken_ui.h` and `signs.h`. What goes in a menu that is there already is put there after it is made, as `access_menu()` does;

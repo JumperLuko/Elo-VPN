@@ -15,6 +15,8 @@ tests_of() { case $1 in
   src/forward_ui.h) echo access_window ;;
   src/passage.h) echo passage access firewall net fuzz_access ;;
   src/passage_ui.h) echo access_window ;;
+  src/ultra.h) echo ultra ultra_falls tor_invite firewall net ;;
+  src/ultra_ui.h) echo ultra_window window ;;
   src/history.h) echo history chat group net ;;
   src/history_ui.h) echo access_window talk groups ;;
   src/compat.h) echo access_ask fuzz_access admins_more compat ;;
@@ -44,7 +46,7 @@ tests_of() { case $1 in
   rust/*|src/rust.h|tests/fuzz_book.c) echo rust sim_council sim_organic ;;
   src/talk_apps.h) echo t_talk ;;
   src/elo.c|src/own_tray.h|src/rt.h|src/dbus.h) echo icon ;;
-  data/enlace-cli) echo cli forward_cli history passage ;;
+  data/enlace-cli) echo cli forward_cli history passage ultra_cli ;;
   tests/term.py) echo cli elo_cli.sh ;;
   elo-cli/*.md) ;;
   elo-cli/*|tests/elo_cli.sh) echo elo_cli.sh ;;

@@ -2,6 +2,11 @@
 
 What each version of Enlace changes.
 
+## 2.4.0
+
+- **[Ultra private](README.md#ultra-private)**, in Settings, P2P: another profile, with its own name, photo and networks, where everything goes inside Tor. Your friends do not see your IP address, and when Tor stops the connection stops: nothing goes another way, and the firewall of the PC holds that too. It is off until you turn it on. It is good for talking, small files and ports as the one of SSH; calls, screen sharing and remote access are off in it, and conversations are not saved. The common networks wait, and come back as they were. Who you invite needs Enlace 2.4.0 and the program `tor`.
+- In the terminal, `enlace-cli ultra on NAME` and `enlace-cli ultra off`.
+
 ## 2.3.0
 
 - Friends can reach a port that this PC sends on to a [container or a virtual machine](README.md#containers-and-virtual-machines). Before, it stayed shut even when it was allowed. Each allowed port has a key for it, **Let pass**, and Enlace asks when you allow such a port. Nothing opens by this update. A new switch in Settings, Network, lets all of them pass at once, and it is off.

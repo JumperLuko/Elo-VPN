@@ -32,7 +32,7 @@ Enlace is made for Linux and tested on Linux. That is where the work goes.
 | You want | Command |
 |---|---|
 | Install or update | `curl -fsSL https://raw.githubusercontent.com/JumperLuko/Enlace/main/install.sh \| sh` |
-| A certain version | `curl -fsSL https://raw.githubusercontent.com/JumperLuko/Enlace/main/install.sh \| ENLACE_VERSION=2.3.0 sh` |
+| A certain version | `curl -fsSL https://raw.githubusercontent.com/JumperLuko/Enlace/main/install.sh \| ENLACE_VERSION=2.4.0 sh` |
 | [For a server](#on-a-server), chosen by itself when there is no desktop | `curl -fsSL https://raw.githubusercontent.com/JumperLuko/Enlace/main/install.sh \| ENLACE_SERVER=1 sh` |
 | Remove, keep networks and keys | `curl -fsSL https://raw.githubusercontent.com/JumperLuko/Enlace/main/install.sh \| sh -s -- uninstall` |
 | Remove everything | `curl -fsSL https://raw.githubusercontent.com/JumperLuko/Enlace/main/install.sh \| sh -s -- uninstall --purge` |
@@ -178,10 +178,24 @@ It also needs a way in: a port open in the router, which Enlace asks for by itse
 
 **An invitation without your IP address.** In **Invite friends** turn on **Hide my IP address (Tor)**. The text has a place inside Tor in the stead of your address, only for that invitation. The request comes from there, also when no router lets anything in, and does not say where your friend is either. Who gets the text by accident learns the name of the network and yours, and not where you are. It can have a PIN, and works in organic networks.
 
-- When you **accept**, the two PCs tell each other their addresses, because they connect directly. This does not hide your IP address from your friends.
+- When you **accept**, the two PCs tell each other their addresses, because they connect directly. This does not hide your IP address from your friends: for that there is [Ultra private](#ultra-private).
 - Your Internet provider can see that this PC uses Tor. In a network that blocks Tor it does not work.
 - It costs nothing while nobody is missing and no such invitation is open. Then `tor` takes some 50 MB of memory and almost no processor. For a friend who is missing it is open during the first hour, and after that for two minutes in each quarter of an hour, or in each hour after a day. For an invitation, while it is good.
 - An invitation takes from some seconds to a minute to get there. Keep your PC on.
+
+### Ultra private
+
+**Settings, P2P, Ultra private** is another profile, where everything between you and your friends goes inside [Tor](https://www.torproject.org), and nobody in a network learns your IP address, not even your friends. It has its own key, name, photo, networks and allowed ports, so nobody can tell that it is you, unless you say so: choose another name. Only one profile is on at a time. The common networks are off meanwhile, and come back as they were when you leave.
+
+It needs the program `tor` of the system and Enlace 2.4.0 on both PCs, and both have to be in Ultra private: its invitations only work there, and the ones of the common networks do not.
+
+- **If Tor stops, the connection stops.** Nothing is tried another way. Two locks see to that: the service does not send anything but to Tor, and the firewall of the PC throws away what would get out, also when it comes from WireGuard itself. In the same way a friend cannot find out which other addresses this PC has, and the names that a Linux announces by itself do not get to the friends.
+- **What works:** chat, group chat, voice messages, files, ports for a friend or a network, organic networks, managers. Measured over the real Tor, between two services on one PC: connected in 18 to 40 seconds, half a second to the friend and back, some 4 Mbit/s.
+- **What is off,** because it would leave another way, stay written, or come too late: calls, screen sharing and remote access, ports that go on to another PC or to containers, help for friends and the relay, the port in the router, the domain, finding games, saved conversations, and the search for a new version. Leave the mode to update.
+- **What it does not do:** it does not hide from your provider that this PC uses Tor, and it is no promise of anonymity: nobody audited it. Your browser and your other programs go out as always. A program that you let a friend reach may tell who you are by itself. And who sees both of your profiles come and go at the same moments can guess that they are one.
+- While it is on, `tor` takes some 50 MB of memory. Off, it costs nothing.
+
+In the terminal: `enlace-cli ultra on NAME`, `enlace-cli ultra off`.
 
 ### Screens by the graphics card
 
@@ -235,7 +249,7 @@ A crown marks the owner of each network, or all of its administrators, and an em
 `enlace-cli` opens menus. Move with the arrows or press the number, `Enter` chooses and `q` goes back. The list of friends is alive while you look at it.
 
 ```
- Enlace 2.3.0  ·  server  ·  10.77.241.214
+ Enlace 2.4.0  ·  server  ·  10.77.241.214
 
  Connected, 2 of 3 friends online
 
@@ -264,6 +278,7 @@ The same as commands, for scripts. They end with 0 when it worked, and `enlace-c
 | `enlace-cli join INVITATION`, or with the PIN after it | Use one |
 | `enlace-cli domain NAME` | The [domain](#a-domain-to-meet-again) of this PC. Alone it says where it points, and `off` takes it away |
 | `enlace-cli tor on` | [Tor](#tor-as-a-meeting-point), to find friends again. Alone it says how it is, and `off` turns it off |
+| `enlace-cli ultra on NAME` | [Ultra private](#ultra-private), another profile where everything goes inside Tor. `off` goes back to the common networks |
 | `enlace-cli organic NAME`, `enlace-cli people NET` | A network that belongs to nobody, and who is in one. `only` after it: connect only with who I allow, with `let` and `unlet` |
 | `enlace-cli code`, `enlace-cli invite NET CODE` | My code, and an invitation only for the code of a friend |
 | `enlace-cli requests`, `enlace-cli accept` | Who wants to get in or wants a port, and yes to them |
