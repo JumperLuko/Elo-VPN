@@ -1,0 +1,3 @@
+Enlace looks as your desktop: light when it is light and dark when it is dark, with its accent colour in the buttons and switches, and it changes while it is open. **Who has the desktop in the light sees Enlace in the light after this update.** To keep it dark: Settings, General, Look.
+It has two manners, the one of the programs of GNOME and the one of Plasma, with the colours of the theme of Plasma, straighter corners and the buttons in its order. Enlace picks the one of your desktop, or you do, in the same place.
+The field of the limit of who lends the internet shows what was chosen.
