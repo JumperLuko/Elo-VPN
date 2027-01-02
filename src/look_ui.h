@@ -10,7 +10,7 @@ public:
     {
         auto *h = new QHBoxLayout(this);
         auto *l = label(T("Look", "Aparência"), look::text, 1, true);
-        l->setWordWrap(false), h->setContentsMargins(0, 2, 0, 0), h->setSpacing(8), h->addWidget(l), h->addStretch();
+        l->setWordWrap(false), h->setContentsMargins(0, 0, 0, 0), h->setSpacing(8), h->addWidget(l), h->addStretch();
         theme->addItem(T("System", "Sistema"), ""), theme->addItem(T("Light", "Claro"), "light"), theme->addItem(T("Dark", "Escuro"), "dark");
         manner->addItem(T("Automatic", "Automático"), ""), manner->addItem("GNOME", "gnome"), manner->addItem("Plasma", "plasma");
         put(theme, "look/theme", T("Light or dark. System: as your desktop, also its accent colour.", "Claro ou escuro. Sistema: como o seu ambiente, também na cor de destaque."));
@@ -21,7 +21,7 @@ public:
 private:
     void put(Choice *c, const QString &key, const QString &what)
     {
-        c->setSizeAdjustPolicy(QComboBox::AdjustToContents), c->setToolTip(what), c->setAccessibleName(what), c->setCurrentIndex(qMax(0, c->findData(look::file().value(key).toString())));
+        c->setSizeAdjustPolicy(QComboBox::AdjustToContents), c->setFixedHeight(32), c->setToolTip(what), c->setAccessibleName(what), c->setCurrentIndex(qMax(0, c->findData(look::file().value(key).toString())));
         connect(c, &QComboBox::activated, this, [c, key] { look::file().setValue(key, c->currentData()), look::wear(); });
     }
 };

@@ -2140,11 +2140,11 @@ public:
     Updater *u;
     QPushButton *picture = button(T("Profile photo", "Foto do perfil"), false, true);
     Switch *autoup = new Switch;
-    QLabel *upstate = label("", look::faint, .93);
+    QLabel *upstate = label("", look::soft, .93);
     QPushButton *look_now = button(T("Check now", "Verificar"));
     Switch *asks = new Switch, *embeds = new Switch;
-    QLabel *where = label("", look::faint, .93);
-    QPushButton *move_it = button(T("Change…", "Mudar…"));
+    QLabel *where = label("", look::soft, .93);
+    QPushButton *move_it = button(T("Change…", "Mudar…"), false, true);
     Switch *ding = new Switch, *rings = new Switch, *arrives = new Switch, *arrival = new Switch, *joins = new Switch;
     std::unique_ptr<Chime> sample;
     QLabel *unnamed = label("", look::trouble);
@@ -2277,9 +2277,10 @@ public:
         auto *uh = new QHBoxLayout;
         uh->setSpacing(8), uh->addWidget(upstate, 1), uh->addWidget(look_now), d->in->addLayout(uh);
         auto *e = new Card;
-        e->in->addLayout(option(T("Ask where to save", "Perguntar onde salvar"), T("Off, the files you accept go to this folder.", "Desligado, os arquivos que você aceitar vão para esta pasta."), asks));
-        auto *fh = new QHBoxLayout;
-        fh->setSpacing(8), fh->addWidget(where, 1), fh->addWidget(move_it), e->in->addLayout(fh);
+        auto *fh = new QHBoxLayout; // the folder is in the line of the switch: with all its rows this page was too tall
+        auto *fv = new QVBoxLayout;
+        fv->setSpacing(2), fv->addWidget(label(T("Ask where to save", "Perguntar onde salvar"), look::text, 1, true)), fv->addWidget(where);
+        fh->setSpacing(14), fh->addLayout(fv, 1), fh->addWidget(move_it, 0, Qt::AlignVCenter), fh->addWidget(asks, 0, Qt::AlignVCenter), e->in->addLayout(fh);
         where->setWordWrap(false), where->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
         e->in->addSpacing(4), e->in->addLayout(option(T("Show media in the chat", "Mostrar mídia no chat"), T("Pictures, videos and sound of the files you accepted.", "Imagens, vídeos e sons dos arquivos que você aceitou."), embeds)), embeds->setAccessibleName(T("Show media in the chat", "Mostrar mídia no chat"));
         connect(embeds, &QAbstractButton::clicked, this, [this] { Chats::file().setValue("media/show", !embeds->isChecked()), embeds->set(show_media()), emit s->changed(); });
@@ -2397,7 +2398,8 @@ public:
     {
         QString d = QDir::toNativeSeparators(Chats::folder());
         if (d.startsWith(QDir::homePath() + "/")) d.replace(0, QDir::homePath().size(), "~");
-        where->setToolTip(Chats::folder()), where->setText(where->fontMetrics().elidedText(d, Qt::ElideMiddle, qMax(120, width() - 80 - move_it->sizeHint().width())));
+        where->setToolTip(T("The folder of the files you accept: ", "A pasta dos arquivos que você aceitar: ") + Chats::folder());
+        where->setText(where->fontMetrics().elidedText(T("Off, they go to ", "Desligado, vão para ") + d, Qt::ElideMiddle, qMax(120, width() - 68 - 74 - move_it->sizeHint().width())));
     }
     void go(const QString &c, std::function<void()> ok = {}, QLabel *tell = nullptr)
     {
