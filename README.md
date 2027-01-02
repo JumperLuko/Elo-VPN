@@ -32,7 +32,7 @@ Enlace is made for Linux and tested on Linux. That is where the work goes.
 | You want | Command |
 |---|---|
 | Install or update | `curl -fsSL https://raw.githubusercontent.com/JumperLuko/Enlace/main/install.sh \| sh` |
-| A certain version | `curl -fsSL https://raw.githubusercontent.com/JumperLuko/Enlace/main/install.sh \| ENLACE_VERSION=2.4.0 sh` |
+| A certain version | `curl -fsSL https://raw.githubusercontent.com/JumperLuko/Enlace/main/install.sh \| ENLACE_VERSION=2.5.0 sh` |
 | [For a server](#on-a-server), chosen by itself when there is no desktop | `curl -fsSL https://raw.githubusercontent.com/JumperLuko/Enlace/main/install.sh \| ENLACE_SERVER=1 sh` |
 | Remove, keep networks and keys | `curl -fsSL https://raw.githubusercontent.com/JumperLuko/Enlace/main/install.sh \| sh -s -- uninstall` |
 | Remove everything | `curl -fsSL https://raw.githubusercontent.com/JumperLuko/Enlace/main/install.sh \| sh -s -- uninstall --purge` |
@@ -231,6 +231,10 @@ With nothing written in the chat, the microphone takes the place of the arrow. C
 
 Your friend presses play, and only then it is downloaded, into a folder that Enlace empties later. You see when it was heard, and can take it back before that. It can play 1.5 or 2 times as fast with the same voice, and the next one plays by itself when it comes right after. The microphone and the noise reduction are those of the calls.
 
+### How it looks
+
+Enlace is light or dark as your desktop, with its accent colour, and changes with it. In **Settings → General → Look** you choose another way: light or dark, whatever the desktop says, and the manner of GNOME or the one of Plasma. In Plasma it takes the colours of your theme. Enlace asks the desktop through its portal (`xdg-desktop-portal`), and without one it is dark. Screens, pictures and videos have a dark frame always.
+
 ## How to use
 
 1. Press **New network** and give it a name.
@@ -249,7 +253,7 @@ A crown marks the owner of each network, or all of its administrators, and an em
 `enlace-cli` opens menus. Move with the arrows or press the number, `Enter` chooses and `q` goes back. The list of friends is alive while you look at it.
 
 ```
- Enlace 2.4.0  ·  server  ·  10.77.241.214
+ Enlace 2.5.0  ·  server  ·  10.77.241.214
 
  Connected, 2 of 3 friends online
 

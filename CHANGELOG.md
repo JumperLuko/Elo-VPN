@@ -2,6 +2,12 @@
 
 What each version of Enlace changes.
 
+## 2.5.0
+
+- Enlace [looks as your desktop](README.md#how-it-looks): light when it is light and dark when it is dark, with its accent colour in the buttons and switches, and it changes while it is open. **Who has the desktop in the light sees Enlace in the light after this update.** To keep it dark: Settings, General, Look.
+- It has two manners, the one of the programs of GNOME and the one of Plasma, with the colours of the theme of Plasma, straighter corners and the buttons in its order. Enlace picks the one of your desktop, or you do, in the same place.
+- The field of the limit of who lends the internet shows what was chosen.
+
 ## 2.4.0
 
 - **[Ultra private](README.md#ultra-private)**, in Settings, General: another profile, with its own name, photo and networks, where everything goes inside Tor. Your friends do not see your IP address, and when Tor stops the connection stops: nothing goes another way, and the firewall of the PC holds that too. It is off until you turn it on. It is good for talking, small files and ports as the one of SSH; calls, screen sharing and remote access are off in it, and conversations are not saved. The common networks wait, and come back as they were. Who you invite needs Enlace 2.4.0 and the program `tor`.
